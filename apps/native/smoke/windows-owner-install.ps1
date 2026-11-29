@@ -73,9 +73,10 @@ if ($SideBySide) {
     foreach ($path in $legacyFiles) {
         if ($path -ne $legacyRemove) { [IO.File]::WriteAllText($path, $fixtureText) }
     }
-    New-Item -Path $legacyUninstall | Out-Null
+    # Fresh runner profiles can lack the parent Uninstall and Classes keys.
+    New-Item -Path $legacyUninstall -Force | Out-Null
     New-ItemProperty -LiteralPath $legacyUninstall -Name UninstallString -Value ('"' + $legacyRemove + '"') | Out-Null
-    New-Item -Path $candidateProtocol -Value 'URL:synthetic candidate' | Out-Null
+    New-Item -Path $candidateProtocol -Force -Value 'URL:synthetic candidate' | Out-Null
     New-ItemProperty -LiteralPath $candidateProtocol -Name 'URL Protocol' -Value '' | Out-Null
     $candidateCommand = '"C:\synthetic-fixture\klaxon-planner-candidate.exe" "%1"'
     New-Item -Path "$candidateProtocol\shell\open\command" -Force -Value $candidateCommand | Out-Null
