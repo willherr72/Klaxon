@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { appendFile, copyFile, cp, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, parse } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -98,7 +98,15 @@ export async function withLocalProvider(action, apiPort = 3230,
     throw new Error("Install the pinned local Convex binary and run npm ci in apps/backend");
   }
 
-  const tempRoot = await realpath(tmpdir());
+  let tempRoot = await realpath(tmpdir());
+  const dependencies = await realpath(nodeModules);
+  // Convex resolves the junction before emitting relative component imports.
+  // A Windows checkout and TEMP on different drives would produce "./D:/...".
+  if (parse(tempRoot).root.toLowerCase() !== parse(dependencies).root.toLowerCase()) {
+    const cache = join(dependencies, ".cache");
+    await mkdir(cache, { recursive: true });
+    tempRoot = await realpath(cache);
+  }
   const fixture = await mkdtemp(join(tempRoot, prefix));
   let backend;
   let backendPid;
