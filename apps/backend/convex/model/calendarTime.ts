@@ -14,8 +14,12 @@ export function overlaps(a: Interval, b: Interval) {
   return a.startAt < b.endAt && b.startAt < a.endAt;
 }
 
+export function isValidInstant(value: number) {
+  return Number.isSafeInteger(value) && Math.abs(value) <= 8.64e15;
+}
+
 export function validateInstant(value: number) {
-  if (!Number.isSafeInteger(value) || Math.abs(value) > 8.64e15) {
+  if (!isValidInstant(value)) {
     calendarError("INVALID_ARGUMENT", "Expected a valid UTC millisecond timestamp");
   }
 }
@@ -69,8 +73,7 @@ export function zonedClock(timezone: string) {
     return Date.parse(`${date}T${time}Z`);
   }
 
-  function at(localDate: string, minute: number) {
-    const wall = midnight(localDate) + minute * minuteMs;
+  function resolveWallSecond(wall: number) {
     const candidates = new Set<number>();
     // Both sides of an offset transition are needed to resolve gaps and folds.
     for (const offsetHours of [-36, -12, 0, 12, 36]) {
@@ -78,6 +81,20 @@ export function zonedClock(timezone: string) {
       candidates.add(wall - (wallTime(probe) - probe));
     }
     const exact = [...candidates].filter(instant => wallTime(instant) === wall);
+    return { candidates, exact };
+  }
+
+  // Imported appointments need one provable instant for the stated wall time.
+  function uniqueInstant(wallMillis: number) {
+    const wallSecond = Math.floor(wallMillis / 1_000) * 1_000;
+    const { exact } = resolveWallSecond(wallSecond);
+    if (exact.length !== 1) calendarError("INVALID_ARGUMENT", "Local appointment time is missing or ambiguous");
+    return exact[0] + (wallMillis - wallSecond);
+  }
+
+  function at(localDate: string, minute: number) {
+    const wall = midnight(localDate) + minute * minuteMs;
+    const { candidates, exact } = resolveWallSecond(wall);
     if (exact.length) return Math.min(...exact); // Earlier occurrence on a fold.
     // Clamp a missing wall time to the transition. A work window contained
     // entirely in the gap then contributes zero elapsed minutes.
@@ -94,7 +111,47 @@ export function zonedClock(timezone: string) {
     return after;
   }
 
-  return { timezone: formatter.resolvedOptions().timeZone, date: (instant: number) => fields(instant).date, at };
+  function midnightBoundaries(localDate: string) {
+    const wall = midnight(localDate);
+    const { exact } = resolveWallSecond(wall);
+    if (!exact.length) return [at(localDate, 0)]; // A gap starting or spanning midnight.
+    if (exact.length === 1) return exact;
+
+    // A backward shift can bring the previous local date back after midnight.
+    // Both midnights and the rollback between them can change date membership.
+    const early = Math.min(...exact);
+    const late = Math.max(...exact);
+    const oldOffset = wall - early;
+    let before = early, after = late;
+    while (after - before > 1_000) {
+      const probe = Math.floor((before + (after - before) / 2) / 1_000) * 1_000;
+      if (wallTime(probe) - probe === oldOffset) before = probe;
+      else after = probe;
+    }
+    return [early, after, late];
+  }
+
+  function dateRanges(from: string, days: number): Interval[] {
+    const until = addLocalDays(from, days);
+    const boundaries = new Set<number>();
+    for (let i = 0; i <= days; i++) {
+      for (const boundary of midnightBoundaries(addLocalDays(from, i))) boundaries.add(boundary);
+    }
+    const times = [...boundaries].sort((a, b) => a - b);
+    const pieces = times.slice(0, -1).map((startAt, i) => ({ startAt, endAt: times[i + 1], date: fields(startAt).date }))
+      .filter(piece => piece.date >= from && piece.date < until)
+      .sort((a, b) => a.date.localeCompare(b.date) || a.startAt - b.startAt);
+    const ranges: Interval[] = [];
+    for (const { startAt, endAt } of pieces) {
+      const previous = ranges.at(-1);
+      if (previous?.endAt === startAt) previous.endAt = endAt;
+      else ranges.push({ startAt, endAt });
+    }
+    return ranges;
+  }
+
+  return { timezone: formatter.resolvedOptions().timeZone, date: (instant: number) => fields(instant).date,
+    at, uniqueInstant, dateRanges };
 }
 
 export function calendarRange(localDate: string, days: number, clock: ReturnType<typeof zonedClock>) {

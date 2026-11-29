@@ -2,6 +2,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { query } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
+import { importCheckpoints } from "./model/integrationCadenceJobs";
 import { integrationTables } from "./model/integrations";
 import { ledgerTables } from "./model/ledger";
 import { instant, provider, workspaceId } from "./model/values";
@@ -55,9 +56,10 @@ export const integrations = query({
     truncated: v.boolean(),
   }),
   handler: async (ctx, { workspaceId }) => {
-    await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "manage");
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    await authorize(ctx.db, workspaceId, userId, "manage");
     const records = await ctx.db.query("integrationConnections")
-      .withIndex("by_workspace_provider_account", q => q.eq("workspaceId", workspaceId))
+      .withIndex("by_workspace_user", q => q.eq("workspaceId", workspaceId).eq("userId", userId))
       .take(maxRows + 1);
     return {
       rows: records.slice(0, maxRows).map(row => ({
@@ -83,12 +85,11 @@ export const checkpoints = query({
     truncated: v.boolean(),
   }),
   handler: async (ctx, { workspaceId, connectionId }) => {
-    await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "manage");
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    await authorize(ctx.db, workspaceId, userId, "manage");
     const selected = await ctx.db.get("integrationConnections", connectionId);
-    if (selected?.workspaceId !== workspaceId) throw new ConvexError("INTEGRATION_UNAVAILABLE");
-    const records = await ctx.db.query("syncCheckpoints")
-      .withIndex("by_workspace_connection_stream", q => q.eq("workspaceId", workspaceId).eq("connectionId", connectionId))
-      .take(maxRows + 1);
+    if (selected?.workspaceId !== workspaceId || selected.userId !== userId) throw new ConvexError("INTEGRATION_UNAVAILABLE");
+    const records = await importCheckpoints(ctx.db, selected).take(maxRows + 1);
     return {
       rows: records.slice(0, maxRows).map(row => ({
         id: row._id,

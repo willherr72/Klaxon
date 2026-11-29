@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createConnection, createServer } from "node:net";
+import { createServer as httpServer } from "node:http";
 import { buffer } from "node:stream/consumers";
 import test from "node:test";
 import { withLoopbackRelay } from "./relay.mjs";
@@ -47,6 +48,31 @@ async function roundTrip({ socket }) {
   }
   assert.deepEqual(Buffer.concat(chunks), fixture);
 }
+
+test("drops the selected mutation response once after the upstream handles it", { timeout }, async t => {
+  const calls = [];
+  const server = httpServer(async (req, res) => {
+    calls.push(JSON.parse((await buffer(req)).toString()).path);
+    res.end("committed");
+  });
+  server.listen({ host, port: 0 });
+  await once(server, "listening");
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  await withLoopbackRelay(server.address().port, async ({ port, loseFirstMutationResponse }) => {
+    const loss = loseFirstMutationResponse("nativeReminders:reportPost");
+    const post = path => fetch(`http://${host}:${port}/api/mutation`, { method: "POST",
+      headers: { Connection: "close" }, body: JSON.stringify({ path }) });
+    assert.equal(await (await post("other:mutation")).text(), "committed");
+    const lost = await post("nativeReminders:reportPost");
+    assert.equal(lost.status, 503);
+    assert.equal(await lost.text(), "");
+    assert.deepEqual(loss(), { matches: 1, dropped: true, retryAfterMs: undefined });
+    assert.equal(await (await post("nativeReminders:reportPost")).text(), "committed");
+    assert.equal(loss().matches, 2);
+    assert.ok(loss().retryAfterMs >= 0);
+    assert.deepEqual(calls, ["other:mutation", "nativeReminders:reportPost", "nativeReminders:reportPost"]);
+  });
+});
 
 test("cuts established pairs, refuses new peers while cut, and reconnects after restore", { timeout }, async t => {
   const upstream = await echoServer(t);

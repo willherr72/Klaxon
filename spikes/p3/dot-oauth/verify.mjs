@@ -1,9 +1,9 @@
-import { copyFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { stage } from "./stage.mjs";
+import { linkCachedDependencies, stage } from "./stage.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const backend = resolve(here, "../../../apps/backend");
@@ -13,7 +13,7 @@ try {
   await stage(staged);
   await mkdir(join(staged, "test"));
   await copyFile(join(here, "test", "dotOAuth.test.ts"), join(staged, "test", "dotOAuth.test.ts"));
-  await symlink(join(backend, "node_modules"), join(staged, "node_modules"), "junction");
+  await linkCachedDependencies(staged, join(backend, "node_modules"));
   const types = spawnSync(process.execPath, [join(backend, "node_modules", "typescript", "bin", "tsc"), "--noEmit"],
     { cwd: staged, stdio: "inherit" });
   if (types.error) throw types.error;

@@ -233,6 +233,34 @@ test("legacy and restored reminders are dormant until explicitly activated", asy
   expect(await get("restored")).toMatchObject({ dormant: true, revision: 2, dueAt: date("2027-03-15T08:30Z") });
 });
 
+test("due finds sparse imported and restored reminders in effective-time order through the inclusive cutoff", async () => {
+  const { t, owner, scope, otherWorkspaceId } = await fixture();
+  const asOf = 10;
+  const base = { ...scope, ...recordVersion, title: "Imported", state: "pending" as const,
+    dueAt: 11, timezone: "UTC", priority: "normal" as const };
+  await t.run(async ({ db }) => {
+    for (let i = 0; i < 105; i++) await db.insert("reminders", { ...base, publicId: `future-${i}` });
+    await db.insert("reminders", { ...base, publicId: "imported", dueAt: -1 });
+    await db.insert("reminders", { ...base, publicId: "fired", state: "fired", dueAt: 1 });
+    await db.insert("reminders", { ...base, publicId: "snoozed", state: "snoozed", dueAt: -3, snoozeUntil: asOf,
+      nextTriggerAt: asOf });
+    await db.insert("reminders", { ...base, publicId: "future-snooze", state: "snoozed", dueAt: -3, snoozeUntil: 11 });
+    await db.insert("reminders", { ...base, workspaceId: otherWorkspaceId, publicId: "other", dueAt: -3 });
+    await db.insert("reminders", { ...base, publicId: "dismissed", state: "dismissed", dueAt: -3 });
+  });
+  const read = (limit: number) => owner.query(api.due, { ...scope, asOf, limit });
+  expect(await read(3)).toMatchObject({ partial: false, items: [
+    { publicId: "imported", overdue: true, dormant: true },
+    { publicId: "fired", overdue: true, dormant: true },
+    { publicId: "snoozed", overdue: false, dormant: true, occurrence: { triggerAt: asOf } },
+  ] });
+  expect(await read(2)).toMatchObject({ partial: true, items: [{ publicId: "imported" }, { publicId: "fired" }] });
+  await t.run(async ({ db }) => {
+    expect(await db.query("reminderOccurrences").collect()).toEqual([]);
+    expect(await db.system.query("_scheduled_functions").collect()).toEqual([]);
+  });
+});
+
 test("internal firing claims the current due revision once and rollover preserves its history", async () => {
   const dueAt = date("2027-01-10T12:00Z");
   const clock = vi.spyOn(Date, "now").mockReturnValue(dueAt - 1_000);

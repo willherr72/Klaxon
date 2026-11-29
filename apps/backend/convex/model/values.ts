@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 
 // Shared storage conventions. Domain functions validate dates, IANA zones,
 // finite ranks, integer timestamps/revisions and payload limits before writing.
@@ -6,6 +6,14 @@ export const localDate = v.string(); // YYYY-MM-DD
 export const timezone = v.string();
 export const instant = v.number(); // UTC epoch milliseconds
 export const workspaceId = v.id("workspaces");
+
+export const projectAreaFilter = v.union(v.literal("work"), v.literal("personal"));
+export const projectAreaBucket = v.union(projectAreaFilter, v.literal("other"));
+
+export function classifyProjectArea(label: string | undefined): Infer<typeof projectAreaBucket> {
+  const area = label?.trim().toLowerCase();
+  return area === "work" || area === "personal" ? area : "other";
+}
 
 export const recordFields = {
   publicId: v.string(),
@@ -29,6 +37,7 @@ export const unarchivedTaskStatus = v.union(
   v.literal("done"),
 );
 export const taskStatus = v.union(unarchivedTaskStatus, v.literal("archived"));
+export const taskRepeat = v.union(v.literal("daily"), v.literal("weekly"));
 
 export const priority = v.union(
   v.literal("none"),

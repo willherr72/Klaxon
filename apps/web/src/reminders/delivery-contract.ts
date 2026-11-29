@@ -14,7 +14,7 @@ export type DeliveryWrite = { kind: 'setEnabled'; args: Change & { enabled: bool
 export type DeliveryAttempt = {
   publicId: string; deviceId: string; channel: 'web_push' | 'native'; occurrencePublicId?: string;
   status: 'scheduled' | 'attempted' | 'accepted_by_provider' | 'uncertain' | 'acknowledged' | 'failed' | 'cancelled';
-  createdAt: number; acceptedAt?: number; acknowledgedAt?: number;
+  createdAt: number; acceptedAt?: number; acknowledgedAt?: number; androidPostedAt?: number;
 };
 
 export const deliveryLabels: Record<DeliveryAttempt['status'], string> = {
@@ -22,8 +22,15 @@ export const deliveryLabels: Record<DeliveryAttempt['status'], string> = {
   uncertain: 'Delivery unconfirmed', acknowledged: 'Browser reported display', failed: 'Failed', cancelled: 'Cancelled',
 };
 
+export function deliveryLabel(item: DeliveryAttempt) {
+  if (item.channel === 'native' && item.status === 'acknowledged') {
+    return item.androidPostedAt === undefined ? 'Device acknowledged receipt' : 'Android reported a posted notification';
+  }
+  return deliveryLabels[item.status];
+}
+
 export const deliveryApi = {
-  status: makeFunctionReference<'query', DeviceArgs, DeliveryStatus>('delivery:status'),
+  status: makeFunctionReference<'query', Scope & { deviceId?: string }, DeliveryStatus>('delivery:status'),
   setEnabled: makeFunctionReference<'mutation', Change & { enabled: boolean }, OperationReceipt>('delivery:setEnabled'),
   register: makeFunctionReference<'mutation', DeviceChange & { permission: 'granted'; subscription: WireSubscription }, OperationReceipt>('delivery:register'),
   setPermission: makeFunctionReference<'mutation', DeviceChange & { permission: NotificationPermission }, OperationReceipt>('delivery:setPermission'),

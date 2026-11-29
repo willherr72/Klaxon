@@ -8,7 +8,7 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
 import dev.klaxon.p0session.FixtureStore
 import dev.klaxon.p0session.FixtureStore.PublishBoundary
-import dev.klaxon.p0session.FixtureStore.SignOutState
+import dev.klaxon.p0session.KeystoreSessionStore.SignOutState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File

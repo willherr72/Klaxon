@@ -36,13 +36,15 @@ function isAgentPreview(saved: Revision | null): saved is AgentPreview {
 function portablePreview(saved: AgentPreview, revision: number) {
   const { publicId, localDate, timezone, expiresAt, baseDayPlanRevision, reason, previewSummary, agentSummary } = saved;
   const names = new Map(agentSummary.tasks.map(task => [task.taskPublicId, task]));
-  const moves = new Map(agentSummary.moves.map(move => [move.blockPublicId, move]));
+  const moves = new Map(agentSummary.moves?.map(move => [move.blockPublicId, move]));
   function task(publicId: string) {
     const row = names.get(publicId);
     if (!row) throw new Error("Missing reviewed task");
     return row;
   }
   return { publicId, revision, localDate, timezone, expiresAt, baseDayPlanRevision, reason, agentLabel: agentSummary.agentLabel,
+    ...(previewSummary.outlookMayBeStale && { outlookMayBeStale: true }),
+    ...(previewSummary.confirmedTaskPublicIds?.length && { confirmedTasks: previewSummary.confirmedTaskPublicIds.map(task) }),
     placements: previewSummary.placements.map(item => ({
       ...item, ...task(item.taskPublicId),
       ...(item.blockPublicId === undefined ? {} : moves.get(item.blockPublicId)),
@@ -82,20 +84,13 @@ export async function createAgentPreview(db: DatabaseWriter, grant: AgentGrant,
       agentSummary: (context, { changes }) => {
         const existingFocus = new Set(context.plan?.focusTaskIds);
         const publicIds = new Map(context.tasks.map(task => [task._id, task.publicId]));
-        const blocks = new Map(context.blocks.map(block => [block._id, block]));
         const focusTaskPublicIds = changes.flatMap(change => change.kind === "set_focus"
           ? change.taskIds.filter(id => !existingFocus.has(id)).map(id => {
             const publicId = publicIds.get(id);
             if (!publicId) throw new Error("New focus task was not selected");
             return publicId;
           }) : []);
-        const moves = changes.flatMap(change => {
-          if (change.kind !== "move_block") return [];
-          const block = blocks.get(change.blockId);
-          if (!block) throw new Error("A proposed move is missing its source block");
-          return [{ blockPublicId: block.publicId, previousStartAt: block.startAt, previousEndAt: block.endAt }];
-        });
-        return { agentLabel: credential.label, focusTaskPublicIds, moves, briefing,
+        return { agentLabel: credential.label, focusTaskPublicIds, briefing,
           previousBriefing: lifecycle?.previousBriefing,
           carryForwards: lifecycle?.carries.map(({ task, intent }) => ({ ...intent, taskTitle: task.title })),
           tasks: context.tasks.map(task => ({ taskPublicId: task.publicId, taskTitle: task.title })) };
@@ -114,16 +109,14 @@ function applyAgentProposal(db: DatabaseWriter, saved: AgentPreview, userId: Doc
   const { briefing, previousBriefing, carryForwards = [] } = agentSummary;
   const hasLifecycle = briefing !== undefined || carryForwards.length > 0;
   let lifecycle: Awaited<ReturnType<typeof prepareLifecycle>> | undefined;
-  const scheduled = new Set<string>();
   return applyPreview(db, saved, userId, now, "agent", async tasks => {
     if (hasLifecycle) {
       lifecycle = await prepareLifecycle(db, workspaceId, localDate, timezone, briefing, carryForwards, now);
       if (lifecycle.previousBriefing !== previousBriefing) calendarError("PLAN_CONTEXT_CHANGED");
     }
     await enforceAutonomy(db, workspaceId, scopeTasks(tasks, lifecycle), now, phase);
-    for (const task of tasks) scheduled.add(task.publicId);
-  }, async () => {
-    if (lifecycle) await writeLifecycle(db, workspaceId, localDate, timezone, lifecycle, scheduled, now);
+  }, async appliedSchedule => {
+    if (lifecycle) await writeLifecycle(db, workspaceId, localDate, timezone, lifecycle, appliedSchedule, now);
   });
 }
 

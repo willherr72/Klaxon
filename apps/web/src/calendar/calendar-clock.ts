@@ -77,12 +77,23 @@ export function calendarClock(timezone: string) {
     return value.endsWith(':00') ? value.slice(0, -3) : value;
   }
 
+  function intervalLabel({ startAt, endAt }: Interval, includeDate = false) {
+    const start = wall(startAt).slice(0, 10);
+    const end = wall(endAt).slice(0, 10);
+    const crossesYear = start.slice(0, 4) !== end.slice(0, 4);
+    const dated = (date: string, instant: number) =>
+      labelDate(date) + (crossesYear ? ', ' + date.slice(0, 4) : '') + ', ' + label.format(instant);
+    const first = includeDate || start !== end ? dated(start, startAt) : label.format(startAt);
+    const last = start !== end ? dated(end, endAt) : label.format(endAt);
+    return first + '–' + last;
+  }
+
   return {
     date: (instant: number) => wall(instant).slice(0, 10),
     midnight: (date: string) => resolve(`${date}T00:00`, true),
     label: (instant: number) => label.format(instant),
     hourLabel: (instant: number) => hourLabel.format(instant),
-    candidates: (local: string) => samples(local)?.exact ?? [], resolve, input,
+    candidates: (local: string) => samples(local)?.exact ?? [], resolve, input, intervalLabel,
   };
 }
 

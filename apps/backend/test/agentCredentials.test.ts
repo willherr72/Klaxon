@@ -37,6 +37,9 @@ test("OAuth requires an operator mapping, explicit owner consent and a current s
   const binding = { workspaceId: workspace._id, publicId: credential.publicId, expectedPrincipal: principal };
   const check = () => t.run(({ db }) => authorizeAgent(db, auth, "tasks:read"));
   const mapping = { ...principal, ...pair };
+  vi.stubEnv("KLAXON_OAUTH_ISSUER", principal.issuer);
+  vi.stubEnv("KLAXON_OAUTH_JWKS_URL", principal.issuer + "/keys");
+  vi.stubEnv("KLAXON_OAUTH_RESOURCE", "https://planner.example/mcp");
   vi.stubEnv("KLAXON_OAUTH_BINDINGS", JSON.stringify([mapping]));
   try {
     expect((await owner.query(anyApi.agentCredentials.list, listArgs)).page[0].oauthBindingAvailable).toBe(true);
@@ -54,6 +57,32 @@ test("OAuth requires an operator mapping, explicit owner consent and a current s
     vi.stubEnv("KLAXON_OAUTH_BINDINGS", JSON.stringify([mapping]));
     await owner.mutation(anyApi.agentCredentials.revoke, { workspaceId: workspace._id, publicId: credential.publicId });
     await expect(check()).rejects.toThrow(/AGENT_UNAUTHORIZED/);
+  } finally { vi.unstubAllEnvs(); }
+});
+
+test.each([
+  { name: "a different configured issuer", configuredIssuer: "https://another.example" },
+  { name: "an unavailable JWKS configuration", jwksUrl: "" },
+  { name: "a different resource path", resource: "https://planner.example/other" },
+  { name: "a padded subject", subject: "agent " },
+  { name: "a client identifier longer than the token verifier allows", clientId: "x".repeat(257) },
+  { name: "a control character in the client identifier", clientId: "test\nclient" },
+])("Settings withholds an unusable binding for $name", async scenario => {
+  const { owner, workspace, listArgs, issue } = await setup();
+  const credential = await issue();
+  const principal = { issuer: "https://issuer.example", subject: scenario.subject ?? "agent", clientId: scenario.clientId ?? "client" };
+  vi.stubEnv("KLAXON_OAUTH_ISSUER", scenario.configuredIssuer ?? principal.issuer);
+  vi.stubEnv("KLAXON_OAUTH_JWKS_URL", scenario.jwksUrl ?? "https://issuer.example/keys");
+  vi.stubEnv("KLAXON_OAUTH_RESOURCE", scenario.resource ?? "https://planner.example/mcp");
+  vi.stubEnv("KLAXON_OAUTH_BINDINGS", JSON.stringify([{
+    workspacePublicId: workspace.publicId, credentialPublicId: credential.publicId, ...principal,
+  }]));
+  try {
+    const { page } = await owner.query(anyApi.agentCredentials.list, listArgs);
+    expect(page).toEqual([credential]);
+    await expect(owner.mutation(anyApi.agentCredentials.bindOAuth, {
+      workspaceId: workspace._id, publicId: credential.publicId, expectedPrincipal: principal,
+    })).rejects.toThrow(/AGENT_BINDING_UNAVAILABLE/);
   } finally { vi.unstubAllEnvs(); }
 });
 

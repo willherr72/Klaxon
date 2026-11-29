@@ -1,12 +1,12 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import {
-  legacyError, legacyHash, legacyKinds, MAX_LEGACY_ENTRIES, projectedRowHash, sourceTables,
+  legacyError, legacyHash, legacyKinds, MAX_LEGACY_FIELD_ITEMS, projectedRowHash, sourceTables,
   type LegacyArchive, type LegacyKind, type LegacyRow, type SourceCandidate, type SourceHold, type Tombstone,
 } from "./legacyImportFormat";
 
 type Writer = MutationCtx["db"];
-type Count = Doc<"importRuns">["counts"][number];
+export type Count = Doc<"importRuns">["counts"][number];
 type Mapping = Doc<"importMappings">;
 type Destination = NonNullable<Mapping["destination"]>;
 type Candidate = { kind: LegacyKind; row: LegacyRow; order: number };
@@ -18,9 +18,9 @@ type SourceGroup = {
   sourceCandidates: SourceCandidate[];
   tombstone?: Tombstone;
 };
-type Planned = {
+export type Planned = {
   group: SourceGroup;
-  row?: LegacyRow;
+  fallbackRank?: number;
   state: Mapping["state"];
   issue?: string;
 };
@@ -33,7 +33,7 @@ export async function existingLegacyRun(db: Writer, workspaceId: Id<"workspaces"
   return run;
 }
 
-async function requireEmptyDestination(db: Writer, workspaceId: Id<"workspaces">) {
+export async function requireEmptyDestination(db: Writer, workspaceId: Id<"workspaces">) {
   const tables = ["lanes", "tasks", "taskSteps", "reminders", "captures", "dayNotes", "projects", "dayPlans", "timeBlocks",
     "externalLinks", "preferences", "integrationConnections", "pushSubscriptions", "reminderOccurrences", "importMappings"] as const;
   const existing = await Promise.all(tables.map(table => db.query(table)
@@ -97,18 +97,21 @@ function planArchive(archive: LegacyArchive, counts: Map<string, Count>, issues:
     }
     const [{ row }] = rows;
     // A source record can be valid evidence while exceeding the destination's import limits.
-    if (("tags" in row && row.tags.length > MAX_LEGACY_ENTRIES) ||
-        ("recurrence" in row && row.recurrence?.kind === "weekly" && row.recurrence.weekdays.length > MAX_LEGACY_ENTRIES)) {
-      return { group, row, state: "quarantined", issue: "invalid_projected_row" };
+    if (("tags" in row && row.tags.length > MAX_LEGACY_FIELD_ITEMS) ||
+        ("recurrence" in row && row.recurrence?.kind === "weekly" && row.recurrence.weekdays.length > MAX_LEGACY_FIELD_ITEMS)) {
+      return { group, state: "quarantined", issue: "invalid_projected_row" };
     }
     if ("lanePublicId" in row && ((row.state !== "pending" && row.state !== "completed") ||
         row.recurrence !== undefined || row.snoozeUntil !== undefined)) {
-      return { group, row, state: "quarantined", issue: "unsupported_task_schedule" };
+      return { group, state: "quarantined", issue: "unsupported_task_schedule" };
     }
-    return { group, row, state: "pending" };
+    return { group, state: "pending" };
   });
 
-  const defaults = plan.filter(item => item.state === "pending" && item.row && "isDefault" in item.row && item.row.isDefault);
+  const defaults = plan.filter(item => {
+    const row = item.group.rows[0]?.row;
+    return item.state === "pending" && row && "isDefault" in row && row.isDefault;
+  });
   if (defaults.length === 0) issueCounter(issues, "missing_projected_default_lane");
   if (defaults.length > 1) {
     for (const item of defaults) {
@@ -119,10 +122,9 @@ function planArchive(archive: LegacyArchive, counts: Map<string, Count>, issues:
   return plan;
 }
 
-export async function writeLegacyArchive(
+export async function prepareLegacyRun(
   db: Writer,
   workspaceId: Id<"workspaces">,
-  userId: Id<"users">,
   archive: LegacyArchive,
   now: number,
 ) {
@@ -133,11 +135,16 @@ export async function writeLegacyArchive(
   const plan = planArchive(archive, counts, issues);
   const maxRank = new Map<string, number>();
   for (const item of plan) {
-    const row = item.row;
+    const row = item.group.rows[0]?.row;
     if (item.state === "pending" && row && "lanePublicId" in row && row.rank !== undefined) {
       const previous = maxRank.get(row.lanePublicId) ?? 0;
       maxRank.set(row.lanePublicId, Math.max(previous, row.rank));
     }
+  }
+
+  for (const item of plan) {
+    const row = item.group.rows[0]?.row;
+    if (row && "lanePublicId" in row && row.rank === undefined) item.fallbackRank = maxRank.get(row.lanePublicId) ?? 0;
   }
 
   const ledger = { workspaceId, createdAt: now, updatedAt: now, revision: 1 };
@@ -148,9 +155,17 @@ export async function writeLegacyArchive(
     state: "running", checkpoint: { phase: "materialize", nextBatch: 0 }, counts: [], errors: [],
   });
 
+  return { runId, runPublicId, plan, counts, issues };
+}
+
+export async function materializeLegacyBatch(
+  db: Writer, workspaceId: Id<"workspaces">, runId: Id<"importRuns">, now: number,
+  timezone: string, reportHash: string, plan: Planned[], counts: Map<string, Count>, issues: Map<string, number>,
+) {
+  const ledger = { workspaceId, createdAt: now, updatedAt: now, revision: 1 };
   const laneIds = new Map<string, Id<"lanes">>();
   const taskIds = new Map<string, Id<"tasks">>();
-  async function insert(row: LegacyRow, order: number): Promise<Destination | undefined> {
+  async function insert(row: LegacyRow, order: number, fallbackRank?: number): Promise<Destination | undefined> {
     const rowBase = { workspaceId, publicId: row.publicId, createdAt: row.createdAt, updatedAt: row.updatedAt, revision: 1 };
     if ("orderIndex" in row) {
       const id = await db.insert("lanes", { ...rowBase, name: row.name, isDefault: row.isDefault, rank: order });
@@ -158,7 +173,9 @@ export async function writeLegacyArchive(
       return { kind: "lane", id };
     }
     if ("taskPublicId" in row) {
-      const taskId = taskIds.get(row.taskPublicId);
+      const taskId = taskIds.get(row.taskPublicId) ?? (await db.query("tasks")
+        .withIndex("by_workspace_public_id", q => q.eq("workspaceId", workspaceId).eq("publicId", row.taskPublicId)).unique())?._id;
+      if (taskId) taskIds.set(row.taskPublicId, taskId);
       if (!taskId) return undefined;
       const id = await db.insert("taskSteps", { ...rowBase, taskId, title: row.title, completed: row.completed, rank: order });
       return { kind: "task_step", id };
@@ -169,12 +186,14 @@ export async function writeLegacyArchive(
         source: { kind: "legacy" as const, ...row.attribution },
       };
       if ("lanePublicId" in row) {
-        const laneId = laneIds.get(row.lanePublicId);
+        const laneId = laneIds.get(row.lanePublicId) ?? (await db.query("lanes")
+          .withIndex("by_workspace_public_id", q => q.eq("workspaceId", workspaceId).eq("publicId", row.lanePublicId)).unique())?._id;
+        if (laneId) laneIds.set(row.lanePublicId, laneId);
         if (!laneId) return undefined;
         const id = await db.insert("tasks", {
           ...common, laneId, status: row.state === "completed" ? "done" : "ready",
           deadline: row.dueAt === undefined ? undefined : { kind: "instant", at: row.dueAt },
-          rank: row.rank ?? maxRank.get(row.lanePublicId) ?? 0, rankTieBreak: order,
+          rank: row.rank ?? fallbackRank ?? 0, rankTieBreak: order,
         });
         if (row.rank === undefined) issueCounter(issues, "task_rank_from_projection_order");
         taskIds.set(row.publicId, id);
@@ -186,7 +205,7 @@ export async function writeLegacyArchive(
         : row.recurrence;
       const id = await db.insert("reminders", {
         ...common, dueAt: row.dueAt, state: row.state, snoozeUntil: row.snoozeUntil,
-        timezone: archive.timezone, recurrence, recurrenceBasis: row.recurrenceBasis,
+        timezone, recurrence, recurrenceBasis: row.recurrenceBasis,
       });
       return { kind: "reminder", id };
     }
@@ -201,7 +220,8 @@ export async function writeLegacyArchive(
   }
 
   for (const item of plan) {
-    const { group, row } = item;
+    const { group } = item;
+    const row = group.rows[0]?.row;
     const { sourceTable, legacyId, rows, holds, sourceCandidates, tombstone } = group;
     const count = counts.get(sourceTable)!;
     const candidates = rows.length || 1;
@@ -209,7 +229,7 @@ export async function writeLegacyArchive(
     let { state, issue } = item;
     let destination: Destination | undefined;
     if (state === "pending" && row) {
-      destination = await insert(row, rows[0].order);
+      destination = await insert(row, rows[0].order, item.fallbackRank);
       if (destination) state = "imported";
       else {
         state = "quarantined";
@@ -245,7 +265,7 @@ export async function writeLegacyArchive(
       });
     }
     if (!evidence.length) evidence.push({
-      runId, payloadHash: await legacyHash(JSON.stringify([archive.reportHash, sourceTable, legacyId])),
+      runId, payloadHash: await legacyHash(JSON.stringify([reportHash, sourceTable, legacyId])),
       sourceDeletedAt: tombstone?.deletedAt ?? undefined,
     });
     if (codes.length) {
@@ -257,12 +277,18 @@ export async function writeLegacyArchive(
       destinationPublicId: destination && row?.publicId, selectedRunId: runId, candidates: evidence,
     });
   }
+}
 
+export async function finishLegacyRun(
+  db: Writer, runId: Id<"importRuns">, userId: Id<"users">, now: number,
+  archive: Pick<LegacyArchive, "needsReview" | "diagnostics" | "reportHash">,
+  counts: Map<string, Count>, issues: Map<string, number>, completedBatches: number,
+) {
   const resultCounts = Array.from(counts.values());
   const needsReview = archive.needsReview || issues.has("missing_projected_default_lane") ||
     resultCounts.some(count => count.rejected > 0 || count.divergent > 0);
   await db.patch("importRuns", runId, {
-    state: needsReview ? "needs_reconciliation" : "verified", checkpoint: { phase: "complete", nextBatch: 1 },
+    state: needsReview ? "needs_reconciliation" : "verified", checkpoint: { phase: "complete", nextBatch: completedBatches },
     counts: resultCounts, errors: [...archive.diagnostics, ...Array.from(issues, ([code, total]) => ({ code, message: String(total) }))],
     verification: {
       verifiedAt: now, verifiedBy: userId, reportHash: archive.reportHash,
@@ -270,5 +296,13 @@ export async function writeLegacyArchive(
         { code: "workspace_reconciliation", passed: !needsReview }],
     },
   });
+}
+
+export async function writeLegacyArchive(
+  db: Writer, workspaceId: Id<"workspaces">, userId: Id<"users">, archive: LegacyArchive, now: number,
+) {
+  const { runId, runPublicId, plan, counts, issues } = await prepareLegacyRun(db, workspaceId, archive, now);
+  await materializeLegacyBatch(db, workspaceId, runId, now, archive.timezone, archive.reportHash, plan, counts, issues);
+  await finishLegacyRun(db, runId, userId, now, archive, counts, issues, 1);
   return { id: runId, publicId: runPublicId, revision: 1 };
 }

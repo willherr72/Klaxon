@@ -10,6 +10,29 @@ import {
   workspaceMutableFields,
 } from "./values";
 
+export const inactiveIssueAction = v.union(v.literal("keep"), v.literal("waiting"));
+export const githubChecks = v.union(v.literal("pending"), v.literal("passed"), v.literal("failed"));
+export const githubReview = v.union(v.literal("required"), v.literal("approved"), v.literal("changes_requested"));
+export const outlookWindow = v.object({ startAt: instant, endAt: instant });
+export const cadenceIntervalHours = v.union(v.literal(0), v.literal(1), v.literal(6), v.literal(24));
+const cadence = v.object({
+  revision: v.number(), intervalHours: cadenceIntervalHours, ownerId: v.id("users"), connectionRevision: v.number(),
+  nextAt: v.optional(instant), wakeJobId: v.optional(v.id("_scheduled_functions")),
+  usageDeferred: v.optional(v.literal(true)),
+  stopReason: v.optional(v.literal("read_failed")),
+});
+const refreshJob = v.object({
+  id: v.id("_scheduled_functions"), connectionRevision: v.number(), checkpointRevision: v.number(),
+  automatic: v.optional(v.literal(true)),
+});
+
+const authorizationAttempt = {
+  connectionId: v.id("integrationConnections"), workspaceId: v.id("workspaces"), userId: v.id("users"),
+  connectionRevision: v.number(), secretRevision: v.number(), operationId: v.string(),
+  nonce: v.string(), stateHash: v.string(), expiresAt: instant, claimedAt: v.optional(instant),
+  clientId: v.string(), redirectUri: v.string(),
+};
+
 export const integrationTables = {
   externalLinks: defineTable({
     ...workspaceMutableFields,
@@ -20,6 +43,25 @@ export const integrationTables = {
     canonicalUrl: v.optional(v.string()),
     label: v.optional(v.string()),
     relationship: v.union(v.literal("reference"), v.literal("managed_mirror")),
+    importedTaskTitleDigest: v.optional(v.string()),
+    githubPrKey: v.optional(v.string()),
+    githubRefreshJob: v.optional(v.object({
+      connectionId: v.id("integrationConnections"), connectionRevision: v.number(), linkRevision: v.number(),
+      ownerId: v.id("users"), targetKey: v.string(), failures: v.number(),
+      automatic: v.optional(v.object({ checkpointId: v.id("syncCheckpoints"), cadenceRevision: v.number() })),
+      lastResult: v.optional(v.union(v.literal("confirmed"), v.literal("unavailable"), v.literal("transient"), v.literal("rate_limited"))),
+      lastResultAt: v.optional(instant), lastConfirmedAt: v.optional(instant),
+      started: v.optional(v.boolean()), operationId: v.optional(v.string()), retryAt: v.optional(instant),
+    })),
+    githubPullRequest: v.optional(v.object({
+      connectionId: v.id("integrationConnections"), repository: v.string(), number: v.number(), sourceUpdatedAt: instant,
+      state: v.union(v.literal("open"), v.literal("closed"), v.literal("merged"), v.literal("removed")),
+      review: v.optional(githubReview), checks: v.optional(githubChecks),
+      directRead: v.optional(v.object({
+        ownerId: v.id("users"), connectionRevision: v.number(), review: v.optional(githubReview),
+        head: v.optional(v.object({oid: v.string(), checks: v.optional(githubChecks)})),
+      })),
+    })),
     removedAt: v.optional(instant),
     cached: v.optional(v.object({
       title: v.optional(v.string()),
@@ -31,8 +73,13 @@ export const integrationTables = {
   })
     .index("by_workspace_task", ["workspaceId", "taskId"])
     .index("by_workspace_removed_task", ["workspaceId", "removedAt", "taskId"])
+    .index("by_workspace_url_removed", ["workspaceId", "canonicalUrl", "removedAt"])
+    .index("by_workspace_github_pr_removed", ["workspaceId", "githubPrKey", "removedAt"])
+    .index("by_workspace_github_connection", ["workspaceId", "githubPullRequest.connectionId"])
+    .index("by_workspace_github_refresh_connection", ["workspaceId", "githubRefreshJob.connectionId"])
     .index("by_workspace_task_reference", ["workspaceId", "taskId", "provider", "relationship", "connectionId", "removedAt"])
-    .index("by_workspace_external_id_removed", ["workspaceId", "externalObjectId", "removedAt"])
+    .index("by_workspace_external_id_removed", ["workspaceId", "externalObjectId", "removedAt", "relationship", "provider"])
+    .index("by_workspace_provider_relationship_label_removed", ["workspaceId", "provider", "relationship", "label", "removedAt", "connectionId"])
     // A managed mirror is unique within a connection and object. Manual links can share it.
     .index("by_workspace_connection_external_id", [
       "workspaceId", "connectionId", "externalObjectId", "relationship",
@@ -76,9 +123,14 @@ export const integrationTables = {
     userId: v.id("users"),
     provider,
     accountId: v.string(),
+    outlookTenantId: v.optional(v.string()),
+    outlookAuthorizationRevision: v.optional(v.number()),
     scopeIds: v.array(v.string()),
+    requestedScopes: v.optional(v.array(v.string())),
     grantedScopes: v.optional(v.array(v.string())),
+    githubRateLimitedUntil: v.optional(instant),
     secretRef: v.optional(v.string()),
+    purgeComplete: v.optional(v.boolean()),
     state: v.union(
       v.literal("active"),
       v.literal("paused"),
@@ -86,27 +138,112 @@ export const integrationTables = {
       v.literal("disconnected"),
     ),
     metadataPolicy: v.optional(v.union(v.literal("minimal"), v.literal("busy_only"))),
+    inactiveIssueAction: v.optional(inactiveIssueAction),
+    linearWebhookRevision: v.optional(v.number()),
+    linearWebhookClaimId: v.optional(v.id("linearWebhookClaims")),
     label: v.optional(v.string()),
   })
     .index("by_workspace_provider_account", ["workspaceId", "provider", "accountId"])
+    .index("by_workspace_user_provider_state", ["workspaceId", "userId", "provider", "state"])
+    .index("by_workspace_user_provider_account_state", ["workspaceId", "userId", "provider", "accountId", "state"])
+    .index("by_workspace_user", ["workspaceId", "userId"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
+
+  linearAuthorizationAttempts: defineTable(authorizationAttempt)
+    .index("by_connection", ["connectionId"]).index("by_state_hash", ["stateHash"]),
+  // Keep the opaque routing claim after removal so an old signed delivery
+  // can never be routed to a different connection, even after disconnect.
+  linearWebhookClaims: defineTable({
+    webhookIdHash: v.string(), connectionId: v.id("integrationConnections"),
+    registration: v.optional(v.object({
+      webhookId: v.string(), organizationId: v.string(), iv: v.string(), sealed: v.string(),
+    })),
+  }).index("by_webhook_hash", ["webhookIdHash"]),
+  outlookAuthorizationAttempts: defineTable({ ...authorizationAttempt, tenantId: v.string() })
+    .index("by_connection", ["connectionId"]).index("by_state_hash", ["stateHash"]),
+  githubAuthorizationAttempts: defineTable({ ...authorizationAttempt, appId: v.string(), consentHash: v.string() })
+    .index("by_connection", ["connectionId"]).index("by_state_hash", ["stateHash"]),
+
+  integrationSecrets: defineTable({
+    connectionId: v.id("integrationConnections"),
+    revision: v.number(),
+    sealed: v.string(),
+    iv: v.string(),
+    githubRenewal: v.optional(v.object({ claimId: v.string(), expiresAt: instant })),
+    linearRenewal: v.optional(v.union(v.object({
+      claimId: v.string(), retryAt: instant, rateLimited: v.optional(v.literal(true)),
+    }), v.literal("reauthorize"))),
+  }).index("by_connection", ["connectionId"]),
+
+  linearIssueVersions: defineTable({
+    workspaceId: v.id("workspaces"),
+    connectionId: v.id("integrationConnections"),
+    externalObjectId: v.string(),
+    sourceUpdatedAt: instant,
+    disposition: v.union(v.literal("assigned"), v.literal("inactive"), v.literal("deleted")),
+    inactiveAssigned: v.optional(v.boolean()),
+  }).index("by_workspace_connection_issue", ["workspaceId", "connectionId", "externalObjectId"]),
+
+  outlookEventVersions: defineTable({
+    workspaceId: v.id("workspaces"),
+    connectionId: v.id("integrationConnections"),
+    calendarId: v.string(),
+    externalEventId: v.string(),
+    sourceUpdatedAt: instant,
+    sourceSubmillisecondTicks: v.optional(v.number()),
+    eventId: v.optional(v.id("calendarEvents")),
+  }).index("by_workspace_connection_calendar_event", ["workspaceId", "connectionId", "calendarId", "externalEventId"]),
 
   syncCheckpoints: defineTable({
     ...workspaceMutableFields,
+    outlookRecoveryOwnerId: v.optional(v.id("users")),
     connectionId: v.id("integrationConnections"),
     stream: v.string(),
     cursor: v.optional(v.string()),
+    linearRefreshJob: v.optional(refreshJob),
+    linearCadence: v.optional(cadence),
+    githubCadence: v.optional(cadence),
+    githubCadenceCursor: v.optional(v.string()),
+    linearScan: v.optional(v.object({
+      connectionRevision: v.number(), inProgress: v.boolean(), lastCompleteAt: v.optional(instant),
+    })),
+    outlookWindow: v.optional(outlookWindow),
+    outlookNextWindow: v.optional(outlookWindow),
+    outlookRefreshJob: v.optional(refreshJob),
+    outlookCadence: v.optional(cadence),
+    outlookKeepUntil: v.optional(instant),
+    outlookNextCursorDigests: v.optional(v.array(v.string())),
+    outlookPartialOwnerId: v.optional(v.id("users")),
+    outlookCoverageOwnerId: v.optional(v.id("users")),
+    outlookSavedReadFailed: v.optional(v.boolean()),
+    outlookConfirmedConnectionRevision: v.optional(v.number()),
     lastSuccessAt: v.optional(instant),
     lastError: v.optional(diagnostic),
     lastErrorAt: v.optional(instant),
+    consecutiveFailures: v.optional(v.number()),
+    retryAt: v.optional(instant),
   })
     .index("by_workspace_connection_stream", ["workspaceId", "connectionId", "stream"])
+    .index("by_workspace_connection_cadence_stream", ["workspaceId", "connectionId", "githubCadence.revision", "stream"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
 
   pushDeliveryGrants: defineTable({
     workspaceId: v.id("workspaces"), userId: v.id("users"), enabled: v.boolean(),
     enabledAt: v.optional(instant), updatedAt: instant, revision: v.optional(v.number()),
   }).index("by_workspace_user", ["workspaceId","userId"]),
+
+  nativeReminderGrants: defineTable({
+    workspaceId: v.id("workspaces"), userId: v.id("users"), enabled: v.boolean(), revision: v.number(),
+  }).index("by_workspace_user", ["workspaceId", "userId"]),
+
+  nativeReminderRoutes: defineTable({
+    workspaceId: v.id("workspaces"), userId: v.id("users"), deviceId: v.string(),
+    subscriptionId: v.id("pushSubscriptions"), subscriptionPublicId: v.string(),
+    occurrencePublicId: v.string(), reminderPublicId: v.string(), reminderRevision: v.number(), triggerAt: instant,
+    grantRevision: v.number(), deviceRevision: v.number(), revision: v.number(), released: v.boolean(),
+  })
+    .index("by_workspace_occurrence_device", ["workspaceId", "occurrencePublicId", "deviceId"])
+    .index("by_schedule", ["subscriptionId", "grantRevision", "deviceRevision", "released", "triggerAt"]),
 
   pushSubscriptionSecrets: defineTable({
     subscriptionId: v.id("pushSubscriptions"), sealed: v.string(), iv: v.string(),
@@ -117,6 +254,11 @@ export const integrationTables = {
     userId: v.id("users"),
     deviceId: v.string(),
     channel: notificationChannel,
+    // Written only after the native installation explicitly pairs to this exact Web Push registration.
+    nativeApproval: v.optional(v.object({
+      active: v.boolean(), revision: v.number(), grantRevision: v.number(), subscriptionRevision: v.number(),
+      postPublicKey: v.optional(v.string()),
+    })),
     subscriptionHash: v.optional(v.string()),
     permission: v.optional(v.union(v.literal("default"),v.literal("denied"),v.literal("granted"))),
     approvedAt: v.optional(instant),
@@ -155,10 +297,13 @@ export const integrationTables = {
     attemptedAt: v.optional(instant),
     acceptedAt: v.optional(instant),
     acknowledgedAt: v.optional(instant),
+    // Device-signed StatusBarNotification post time. acknowledgedAt uses the server's clock.
+    androidPostedAt: v.optional(instant),
     error: v.optional(diagnostic),
   })
     .index("by_workspace_occurrence_device", ["workspaceId", "occurrenceKey", "deviceId", "attempt"])
     .index("by_workspace_occurrence_subscription", ["workspaceId","occurrenceKey","subscriptionId","attempt"])
+    .index("by_workspace_occurrence_channel", ["workspaceId", "occurrenceKey", "channel"])
     .index("by_workspace_user_created_at", ["workspaceId","userId","createdAt"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
 };

@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] — 2026-11-28
+
+### Klaxon Planner prerelease candidate
+
+- Klaxon Planner installs alongside Klaxon on Windows and Android. Keep using v1 while you compare your imported tasks, steps, reminders, captures and day notes with the original data.
+- The shared planner includes Today, Inbox, Calendar and Reminders. Review a proposed schedule before applying it. Existing task deadlines and independent reminders keep their own dates.
+- In Settings, export the rehearsal workspace and its download details to verify the migration. After accepting the comparison, choose **Use this workspace at startup**. **Return to personal workspace** keeps the original Personal workspace accessible.
+- Imported reminders start dormant. Verify the v1 backup and stop its reminder delivery before activating the first v2 reminder. The [migration runbook](docs/migration.md#owner-approved-cutover-and-rollback) covers cutover and rollback.
+
 ## [0.11.1] — 2026-11-05
 
 Existing data, agent connections and device pairings are preserved.

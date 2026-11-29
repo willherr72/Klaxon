@@ -6,7 +6,7 @@ import { applyAgentPlanArgs, previewAgentPlanArgs } from "./agentPlans";
 import { taskActionEndpoints } from "./agentTaskActions";
 import type { GenericValidator } from "convex/values";
 import type { AgentScope } from "./agentScopes";
-import { planningContextArgs } from "./agentPlanningContext";
+import { earlierPlannedArgs, planningContextArgs } from "./agentPlanningContext";
 import { createAgentTaskArgs, getAgentTaskArgs, listAgentTaskArgs, updateAgentTaskArgs } from "./agentTasks";
 
 export type AgentEndpoint = {
@@ -30,7 +30,9 @@ export const agentEndpoints = [
   { name: "update_task", path: "tasks/update", handler: "agentTasks:update", kind: "mutation", schema: updateAgentTaskArgs, scope: "tasks:write",
     description: "Update one task using its expected revision, a UUID operation ID, a reason, and a patch." },
   { name: "get_planning_context", path: "planning/context", handler: "agentPlanningContext:get", kind: "query", schema: planningContextArgs, scope: "planning:read",
-    description: "Read one local day's bounded planning context in an IANA time zone. Check partial flags before using it to plan." },
+    description: "Read one local day's planning context in an IANA time zone. Check partial flags and outlookMayBeStale before treating a time slot as available. Use list_earlier_planned_tasks to page through all unfinished tasks planned before this day." },
+  { name: "list_earlier_planned_tasks", path: "planning/earlier-tasks", handler: "agentPlanningContext:earlierTasks", kind: "query", schema: earlierPlannedArgs, scope: "planning:read",
+    description: "List unfinished tasks planned before a local date, oldest planned date first. Use nextCursor for the next page." },
   { name: "preview_plan", path: "planning/preview", handler: "agentPlans:preview", kind: "mutation", scope: "planning:preview",
     schema: previewAgentPlanArgs, description: "Propose a day plan for selected tasks and review its placements, focus and unscheduled work." },
   { name: "apply_plan", path: "planning/apply", handler: "agentPlans:apply", kind: "mutation", scope: "planning:apply",

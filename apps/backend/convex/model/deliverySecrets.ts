@@ -1,5 +1,4 @@
 import type { Doc, Id } from "../_generated/dataModel";
-import { env } from "../_generated/server";
 
 export type WebSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Route = Pick<Doc<"pushSubscriptions">, "_id" | "workspaceId" | "userId">;
@@ -22,7 +21,8 @@ function decodeBytes(value: string | undefined) {
 }
 
 export function deliveryConfiguration() {
-  const variables: Partial<Record<string, string>> = env;
+  // Convex installs the Node sender's deployment environment for each invocation.
+  const variables = process.env;
   if (variables.KLAXON_WEB_PUSH_ENABLED !== "true") return null;
   const storage = decodeBytes(variables.KLAXON_WEB_PUSH_STORAGE_KEY);
   const publicKey = decodeBytes(variables.KLAXON_WEB_PUSH_VAPID_PUBLIC_KEY);

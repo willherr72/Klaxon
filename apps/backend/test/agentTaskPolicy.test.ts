@@ -1,6 +1,6 @@
 import { anyApi } from "convex/server";
 import { convexTest } from "convex-test";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import schema from "../convex/schema";
 import { insertWorkspace, recordVersion, taskRecord } from "./fixtures";
 
@@ -94,4 +94,49 @@ test("move, excluded step parents, rank normalization, and undo obey current pol
   await expect(undo(revised.activityEventPublicId, 2)).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
   await mode("automatic");
   await expect(undo(revised.activityEventPublicId, 2)).resolves.toMatchObject({ revision: 3 });
+});
+
+test.each(["complete", "update"] as const)("%s authorizes the generated task before committing completion", async route => {
+  const { t, task, preferences, mode, undo } = await setup();
+  await mode("automatic");
+  const childPublicId = "048c794b-c580-4507-9123-9732ead7c302";
+  const operationId = crypto.randomUUID();
+  const edit = { publicId: "task", reason, expectedRevision: 1, operationId };
+  const complete = () => route === "complete"
+    ? t.mutation(anyApi.agentTaskActions.write, { ...auth, command: { ...edit, kind: "task.complete" } })
+    : t.mutation(anyApi.agentTasks.update, { ...auth, ...edit, patch: { status: "done" } });
+  const exclude = (excludedTaskPublicIds: string[]) => t.run(async ({db}) => {
+    const row = (await db.get(preferences))!;
+    await db.patch(preferences, { autonomyPolicy: { ...row.autonomyPolicy, excludedTaskPublicIds } });
+  });
+  await t.run(({db}) => db.patch(task, { repeat: "weekly" }));
+  await exclude([childPublicId]);
+  // Control just the allocated public ID so the scoped-out row is the child.
+  const identity = vi.spyOn(crypto, "randomUUID").mockReturnValue(childPublicId);
+  try {
+    await expect(complete()).rejects.toThrow("AUTONOMY_OUT_OF_SCOPE");
+    expect(await t.run(({db}) => db.get(task))).toMatchObject({ revision: 1, status: "ready" });
+    expect(await t.run(({db}) => db.query("tasks").collect())).toHaveLength(3);
+    expect(await t.run(({db}) => db.query("activityEvents").first())).toBeNull();
+    expect(await t.run(({db}) => db.query("operationReceipts").first())).toBeNull();
+    await exclude([]);
+    const applied = await complete();
+    expect(await complete()).toEqual(applied);
+    expect(Object.keys(applied).sort()).toEqual(["activityEventPublicId", "publicId", "revision", "workspacePublicId"]);
+    const child = await t.run(({db}) => db.query("tasks").filter(q => q.eq(q.field("publicId"), childPublicId)).unique());
+    expect(child).toMatchObject({ status: "ready", plannedDate: "2030-01-08", repeat: "weekly" });
+    expect(await t.run(({db}) => db.query("activityEvents").unique())).toMatchObject({ undoEligible: false });
+    await expect(undo(applied.activityEventPublicId, 2)).rejects.toThrow("UNDO_UNAVAILABLE");
+  } finally {
+    identity.mockRestore();
+  }
+});
+
+test("agent create and update reject repeat configuration", async () => {
+  const { update, t } = await setup();
+  await expect(update({ repeat: "weekly" })).rejects.toThrow();
+  await expect(t.mutation(anyApi.agentTasks.create, { ...auth, reason, publicId: "extra", operationId: crypto.randomUUID(),
+    task: { title: "Extra", plannedDate: "2030-01-01", repeat: "daily" } })).rejects.toThrow();
+  expect(await t.run(({db}) => db.query("tasks").collect())).toHaveLength(3);
+  expect(await t.run(({db}) => db.query("operationReceipts").first())).toBeNull();
 });

@@ -12,6 +12,12 @@ const open = makeFunctionReference<"mutation", AgentAuthProof, {
   scopes: AgentScope[];
 }>("agentCredentials:openMcpRequest");
 
+// New mutations keep MCP's conservative destructive hint until reviewed as additive-only.
+type MutationName = Extract<typeof agentEndpoints[number], { kind: "mutation" }>["name"];
+const additiveMutations = new Set<MutationName>([
+  "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan",
+]);
+
 function jsonSchema(validator: GenericValidator): JsonSchemaType {
   switch (validator.kind) {
     case "literal": return { const: validator.value };
@@ -60,7 +66,12 @@ export const agentMcp = httpAction(async (ctx, request) => {
         const readOnly = tool.kind === "query";
         server.registerTool(tool.name, {
           description: tool.description,
-          annotations: { readOnlyHint: readOnly, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+          annotations: {
+            readOnlyHint: readOnly,
+            destructiveHint: !readOnly && !additiveMutations.has(tool.name),
+            idempotentHint: true,
+            openWorldHint: false,
+          },
           inputSchema: fromJsonSchema<RequestFields>(jsonSchema(tool.schema), {
             getValidator: <T>() => (data: unknown) => matches(data, tool.schema)
               ? { valid: true, data: data as T, errorMessage: undefined }

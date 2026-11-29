@@ -27,11 +27,11 @@ pub(super) fn row_to_note(row: &Row<'_>) -> rusqlite::Result<DayNote> {
 pub fn set(conn: &Connection, day: &str, body: &str) -> AppResult<DayNote> {
     let now = now_ms();
     conn.execute(
-        "INSERT INTO day_notes (day, body, created_at, updated_at)
+        super::local_edit_sql!("INSERT INTO day_notes (day, body, created_at, updated_at)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT(day) DO UPDATE SET
             body = excluded.body,
-            updated_at = excluded.updated_at",
+            updated_at = ", "excluded.updated_at", ""),
         params![day, truncate_body(body), now],
     )?;
     get(conn, day)?.ok_or_else(|| {

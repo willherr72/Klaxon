@@ -5,6 +5,7 @@ import type { autonomyPolicy } from "./autonomyValues";
 import { normalizedWindows, preferenceRow, visiblePreferences } from "./calendarStore";
 import { calendarError, localWeekday, zonedClock } from "./calendarTime";
 import { taskByPublicId } from "./reads";
+import { classifyProjectArea } from "./values";
 
 export type AutonomyPolicy = Infer<typeof autonomyPolicy>;
 
@@ -86,7 +87,7 @@ export async function enforceAutonomy(db: DatabaseReader, workspaceId: Id<"works
       calendarError("AUTONOMY_OUT_OF_SCOPE");
     }
     if ((scope.kind === "projects" && (!project || !scope.projectPublicIds.includes(project.publicId))) ||
-        ((scope.kind === "work" || scope.kind === "personal") && project?.area?.trim().toLowerCase() !== scope.kind)) {
+        ((scope.kind === "work" || scope.kind === "personal") && classifyProjectArea(project?.area) !== scope.kind)) {
       calendarError("AUTONOMY_OUT_OF_SCOPE");
     }
   }

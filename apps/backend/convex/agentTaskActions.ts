@@ -106,13 +106,15 @@ export const write = internalMutation({
             patch: command.kind === "step.complete" ? { completed: true } : { title: command.title } };
         }
       }
-      const updated = await applyTaskDomainCommand(db, workspace._id, change);
+      const { createdSuccessor, ...updated } = await applyTaskDomainCommand(db, workspace._id, change);
       if (updated.target.kind === "task" && command.kind !== "task.move") {
         const after = await db.get("tasks", updated.target.id);
         if (!after) throw new Error("Updated task is unavailable");
         await checkAgentTaskChange(db, task, after, now);
       }
-      return { ...updated, beforeRevision: expectedRevision, agentReason, orderChanges, inverse: stepInverse ?? taskInverse(task, change, updated.revision) };
+      if (createdSuccessor) await checkAgentTaskChange(db, null, createdSuccessor, now);
+      return { ...updated, beforeRevision: expectedRevision, agentReason, orderChanges,
+        inverse: createdSuccessor ? undefined : stepInverse ?? taskInverse(task, change, updated.revision) };
     });
     return portableReceipt(db, result);
   },

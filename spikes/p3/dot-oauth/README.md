@@ -11,7 +11,7 @@ npm --prefix apps/backend ci
 node spikes/p3/dot-oauth/verify.mjs
 ```
 
-The staging script accepts one absolute, nonexistent path outside the repository. It copies the backend source and manifests without local environment files, dependency directories, or deployment settings.
+The staging script accepts one absolute, nonexistent path outside the repository. Backend source, generated modules, manifests and unchanged issuer modules come from local Git commit `acb475fc1aade22909c119af5c6b0793d2254170`. The consent route is the local fixture overlay. The operator also overlays its reviewed recovery module and issuance checks. Later backend work and extra files in the fixture directory are excluded. Staging fails if the pinned objects are unavailable locally. Before linking cached dependencies, the verifier and operator compare installed npm lock metadata against the pinned lock. Run `node --test spikes/p3/dot-oauth/stage.test.mjs` to verify isolation.
 
 ```powershell
 node spikes/p3/dot-oauth/stage.mjs <absolute-new-temporary-directory>
@@ -48,6 +48,8 @@ Remove-Variable fixturePassphrase, fixturePassphraseBytes
 ```
 
 Use the operator's private input handling for the key and hash. The owner enters the passphrase on the consent screen after checking the exact client, callback, resource, and scopes. The displayed nonce is single-use and the authorization code requires the client's S256 verifier. The public client sends its configured ID with no client secret.
+
+When requesting renewable access, the tested MCP SDK sends `prompt=consent`. The local fixture accepts this exact value once and presents its usual approval form. Empty, repeated, or silent prompts are rejected. With a synthetic owner approving read-only access, the SDK exchanged its code, renewed access to the same workspace and listed tasks. Revoking the refresh token ended renewal. Revoking the bound Klaxon credential denied the next MCP read. [Offline SDK test](test/dotOAuth.test.ts)
 
 ## Endpoints and evidence
 

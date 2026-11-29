@@ -36,6 +36,10 @@ hyper-util = { version = "=0.1.20", features = ["tokio"] }
 reqwest = { version = "=0.13.3", default-features = false, features = ["json"] }
 tokio = { version = "=1.52.2", features = ["net", "rt", "time"] }
 
+[lints.rust]
+# These provider sources also compile in the standalone Android planner.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("android-pinned-provider"))'] }
+
 [features]
 p0-session = ["dep:jni", "dep:serde", "dep:serde_json", "dep:windows-sys"]
 p0-android-provider-preflight = ["p0-session", "dep:reqwest"]

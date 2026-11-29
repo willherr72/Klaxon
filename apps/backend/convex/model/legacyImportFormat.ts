@@ -62,7 +62,8 @@ export type LegacyArchive = {
 };
 
 export const MAX_LEGACY_BYTES = 512 * 1024;
-export const MAX_LEGACY_ENTRIES = 500;
+export const MAX_LEGACY_ENTRIES = 1000;
+export const MAX_LEGACY_FIELD_ITEMS = 500;
 const uuidV5 = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const lowercaseHex = /^[0-9a-f]{64}$/;
 const sourceLabel = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -158,7 +159,7 @@ function matches(shape: Shape, value: unknown): boolean {
   }
 }
 
-async function expectedPublicId(kind: LegacyKind, legacyId: string) {
+export async function expectedPublicId(kind: LegacyKind, legacyId: string) {
   // Same UUIDv5 namespace and name as tools/migration/legacy_source.py.
   const namespace = [0x52, 0x4c, 0xd2, 0xe5, 0x2d, 0x3e, 0x45, 0xa0, 0xad, 0xa3, 0xac, 0xd1, 0x5f, 0x5c, 0x24, 0xb8];
   const name = encoder.encode(`${kind}:${legacyId}`);
@@ -701,10 +702,20 @@ async function validateReview(
   return { sourceHolds, sourceCandidates };
 }
 
-export async function decodeLegacyArchive(input: { manifest: string; projection: string; report: string; timezone: string }): Promise<LegacyArchive> {
+type ArchiveInput = { manifest: string; projection: string; report: string; timezone: string };
+
+export function decodeLegacyArchive(input: ArchiveInput) {
+  return decodeArchive(input, MAX_LEGACY_BYTES, MAX_LEGACY_ENTRIES);
+}
+
+export function decodeBatchedLegacyArchive(input: ArchiveInput) {
+  return decodeArchive(input, 1024 * 1024, 2000);
+}
+
+async function decodeArchive(input: ArchiveInput, byteLimit: number, entryLimit: number): Promise<LegacyArchive> {
   const { manifest, projection, report, timezone } = input;
-  if (manifest.length + projection.length + report.length > MAX_LEGACY_BYTES ||
-      [manifest, projection, report].reduce((size, item) => size + encoder.encode(item).byteLength, 0) > MAX_LEGACY_BYTES) {
+  if (manifest.length + projection.length + report.length > byteLimit ||
+      [manifest, projection, report].reduce((size, item) => size + encoder.encode(item).byteLength, 0) > byteLimit) {
     legacyError("LEGACY_IMPORT_LIMIT");
   }
   let destinationTimezone: string;
@@ -748,7 +759,7 @@ export async function decodeLegacyArchive(input: { manifest: string; projection:
     requireConsistent(object(decision) && Array.isArray(decision.candidates));
     count += decision.candidates.length;
   }
-  if (count > MAX_LEGACY_ENTRIES) legacyError("LEGACY_IMPORT_LIMIT");
+  if (count > entryLimit) legacyError("LEGACY_IMPORT_LIMIT");
 
   for (const kind of legacyKinds) {
     const rows = await Promise.all((data.records[kind] as unknown[]).map(row => validatedRow(kind, row)));

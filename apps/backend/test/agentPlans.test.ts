@@ -89,6 +89,36 @@ test("a stale task prevents every write in an automatic plan application", async
   expect(await f.tables()).toEqual(before);
 });
 
+test("owner approval rechecks Outlook recovery in the buffer even when no meetings changed", async () => {
+  const f = await setup();
+  const healthy = await f.preview();
+  expect(healthy.placements).toHaveLength(1);
+  expect(healthy).not.toHaveProperty("outlookMayBeStale");
+  const checkpoint = await f.t.run(async ({ db }) => {
+    const connectionId = await db.insert("integrationConnections", { workspaceId: f.workspaceId, userId: f.ownerId,
+      publicId: "connection", accountId: "private-account", provider: "outlook", scopeIds: ["selected"], state: "active", ...recordVersion });
+    return db.insert("syncCheckpoints", { workspaceId: f.workspaceId, connectionId, publicId: "checkpoint",
+      stream: "calendar_events:selected", outlookRecoveryOwnerId: f.ownerId, ...recordVersion,
+      outlookWindow: { startAt: Date.parse("2035-01-07T23:52Z"), endAt: Date.parse("2035-01-08T00:00Z") } });
+  });
+  const before = await f.tables();
+  await expect(f.decide("approve", healthy.publicId)).rejects.toThrow("PLAN_CONTEXT_CHANGED");
+  expect(await f.tables()).toEqual(before);
+  expect(await f.preview()).toEqual(healthy);
+
+  const args = { operationId: crypto.randomUUID() };
+  const stale = await f.preview(args);
+  expect(stale).toMatchObject({ outlookMayBeStale: true, placements: healthy.placements });
+  expect(await f.pending()).toEqual(expect.arrayContaining([stale]));
+  const briefing = await f.preview({ operationId: crypto.randomUUID(), taskPublicIds: [], briefing: "Check the daily notes" });
+  expect(briefing).not.toHaveProperty("outlookMayBeStale");
+  await f.t.run(({ db }) => db.patch(checkpoint, { outlookRecoveryOwnerId: undefined }));
+  await expect(f.decide("approve", stale.publicId)).rejects.toThrow("PLAN_CONTEXT_CHANGED");
+  expect(await f.preview(args)).toEqual(stale);
+  expect(await f.decide("approve", briefing.publicId)).toMatchObject({ revision: 2 });
+  expect((await f.tables()).blocks).toHaveLength(0);
+});
+
 test("revoking the grant denies automatic receipt replay", async () => {
   const f = await setup("automatic");
   const preview = await f.preview();
@@ -118,12 +148,25 @@ test("a newly locked morning block cancels the whole proposed move, addition, an
       localDate: day, origin: "agent", locked: false, taskId: f.taskId, planId,
       startAt: Date.parse(day + "T11:00:00Z"), endAt: Date.parse(day + "T11:30:00Z"), ...recordVersion });
   });
-  const proposed = await f.preview({ taskPublicIds: ["sample", "new"], expectedDayPlanRevision: 1 });
+  const selection = { taskPublicIds: ["sample", "new"], expectedDayPlanRevision: 1 };
+  const proposed = await f.preview(selection);
   expect(proposed.placements).toMatchObject([
     { action: "add", taskPublicId: "new" },
     { action: "move", blockPublicId: "existing", previousStartAt: Date.parse(day + "T11:00:00Z") },
   ]);
   expect(proposed.focusTaskPublicIds).toEqual(expect.arrayContaining(["sample", "new"]));
+  // Previously saved proposals kept the source interval in the agent-only summary.
+  await f.t.run(async ({ db }) => {
+    const row = (await db.query("planRevisions").unique())!;
+    const summary = row.previewSummary!;
+    await db.patch(row._id, {
+      previewSummary: { ...summary, placements: summary.placements.map(({ previousStartAt, previousEndAt, ...rest }) => rest) },
+      agentSummary: { ...row.agentSummary!, moves: [{
+        blockPublicId: "existing", previousStartAt: Date.parse(day + "T11:00:00Z"), previousEndAt: Date.parse(day + "T11:30:00Z"),
+      }] },
+    });
+  });
+  expect((await f.preview(selection)).placements).toEqual(proposed.placements);
   await f.t.run(({ db }) => db.patch("timeBlocks", blockId, { revision: 2, locked: true }));
   const before = await f.tables();
   await expect(f.apply(proposed.publicId)).rejects.toThrow("PLAN_CONTEXT_CHANGED");

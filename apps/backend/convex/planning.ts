@@ -1,17 +1,23 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
-import { mutation, query } from "./_generated/server";
+import { internalMutation, mutation, query } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
 import { normalizePreferences, preferenceRow, preferenceValues, visiblePreferences } from "./model/calendarStore";
 import { calendarError } from "./model/calendarTime";
 import { requireExpectedRevision, runOperation } from "./model/operations";
 import { visibleDayPlan } from "./model/scheduling";
+import { backfillPlanFocus } from "./model/planFocus";
 import { applyPreview, revisionByPublicId, savePreview, validatePlanSelection } from "./model/planPreview";
 
 const scope = { workspaceId: v.id("workspaces") };
 const date = { localDate: v.string() };
 const operation = { operationId: v.string() };
+
+export const backfillFocusIndex = internalMutation({
+  args: scope,
+  handler: ({ db }, { workspaceId }) => backfillPlanFocus(db, workspaceId),
+});
 
 export const getPreferences = query({
   args: scope,
@@ -57,11 +63,13 @@ export const updatePreferences = mutation({
 });
 
 export const getDayPlan = query({
-  args: { ...scope, ...date },
-  handler: async (ctx, { workspaceId, localDate }) => {
+  args: { ...scope, ...date, envelope: v.optional(v.literal(true)) },
+  handler: async (ctx, { workspaceId, localDate, envelope }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "read");
-    return visibleDayPlan(ctx.db, workspaceId, userId, localDate);
+    const plan = await visibleDayPlan(ctx.db, workspaceId, userId, localDate);
+    // The planner compares response identities on reconnect, including for an empty day.
+    return envelope ? { plan } : plan;
   },
 });
 

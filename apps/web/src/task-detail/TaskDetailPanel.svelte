@@ -1,38 +1,44 @@
 <script lang="ts">
   import { recoverDraft } from '../draft-recovery';
+  import { nativeSession } from '../native-development';
   import { onMount, tick, untrack } from 'svelte';
-  import { conflictRevision, errorCode, taskStatuses, titleLimit } from '../contracts';
+  import { conflictRevision, errorCode, taskPlanReviewLimitMessage, taskStatuses, titleLimit } from '../contracts';
   import {
-    detailApi, detailPageSize, sourceLabel, type DetailCommand, type DetailOperation,
+    canEditRepeat, detailApi, detailPageSize, sourceLabel, type DetailCommand, type DetailOperation,
     type DetailProps, type Lifecycle, type Project, type Step, type TaskDetail,
   } from './detail-contract';
-  import { isTaskDirty, rebaseTaskDraft, reviewTaskChanges, stepMoveRank, taskDraft, taskPatch, type TaskDraft } from './draft';
+  import { isTaskDirty, rebaseTaskDraft, reviewTaskChanges, taskDraft, taskPatch, type TaskDraft } from './draft';
+  import { watchPages } from '../watch-pages';
   import ExternalLinks from './ExternalLinks.svelte';
   import TaskFields from './TaskFields.svelte';
-  import './task-detail.css';
-
-  let { client, workspaceId, publicId, disabled = false, onClose, onDirtyChange, onUnauthenticated }: DetailProps = $props();
+  let { client, workspaceId, publicId, disabled, taskLink, onClose, onDirtyChange, onUnauthenticated,
+    confirmedTask, confirmedAt, checking }: Omit<DetailProps, 'connectionCount'> & {
+      confirmedTask: TaskDetail; confirmedAt: Date; checking: boolean;
+    } = $props();
 
   type Attempt = { operation: DetailOperation; success: string };
   type Conflict = { command: DetailCommand; revision?: number; missing: boolean };
   type Confirmation = { kind: 'close' } | { kind: 'delete'; step: Step };
   const confirmationId = $props.id();
+  const taskLinkLabel = nativeSession?.platform === 'android' ? 'Android task link' : 'Windows task link';
+  let editor: HTMLDivElement;
+  let completeButton = $state<HTMLButtonElement>();
 
-  let serverTask = $state.raw<TaskDetail | null>();
+  let serverTask = $derived<TaskDetail | null>(confirmedTask);
   let base = $state.raw<TaskDetail>();
   let draft = $state<TaskDraft>();
-  let taskError = $state('');
   let waitingRevision = $state<number>();
   let confirmedMessage = $state('');
   let problem = $state('');
   let retry = $state.raw<Attempt>();
-  let pending = $state(false);
-  let inFlight: Attempt | undefined;
+  let inFlight = $state.raw<Attempt>();
+  const pending = $derived(Boolean(inFlight));
   let conflict = $state.raw<Conflict>();
   let reviewing = $state(false);
   let reviewed = $state(false);
   let reviewError = $state('');
   let latestTask = $state.raw<TaskDetail | null>();
+  let reviewedStep = $state.raw<Step>();
   let confirmation = $state.raw<Confirmation>();
   let dialog = $state<HTMLDialogElement>();
   let cancelConfirmation = $state<HTMLButtonElement>();
@@ -45,7 +51,7 @@
   let stepsCursor = $state<string | null>(null);
   let stepsLoading = $state(false);
   let stepError = $state('');
-  let stepPages = 1;
+  let stepPages: ReturnType<typeof watchPages<Step>>;
   let newStep = $state('');
   let stepEdit = $state.raw<Step>();
   let stepTitle = $state('');
@@ -53,26 +59,17 @@
   let linksDirty = $state(false);
   let linksBusy = $state(false);
   let linksUnconfirmed = $state(false);
-  let stopWatching: (() => void) | undefined;
   let active = false;
 
   const taskDirty = $derived(Boolean(base && draft && isTaskDirty(base, draft)));
   const stepDirty = $derived(Boolean(newStep.trim() || (stepEdit && stepTitle !== stepEdit.title)));
   const dirty = $derived(taskDirty || stepDirty || linksDirty || pending || Boolean(retry || conflict));
   const busy = $derived(pending || linksBusy);
-  const lockWrites = $derived(disabled || busy || Boolean(retry || conflict || waitingRevision) || linksUnconfirmed
-    || Boolean(taskError) || serverTask === null);
+  const lockWrites = $derived(disabled || busy || Boolean(retry || conflict || waitingRevision) || linksUnconfirmed || !serverTask);
   const lockSteps = $derived(lockWrites || base?.status === 'archived' || stepsLoading || Boolean(stepError));
   const taskConflict = $derived(conflict?.command.kind.startsWith('task.') === true);
-  const conflictStep = $derived(reviewed && conflict && !taskConflict
-    ? steps.find(step => step.publicId === conflict?.command.publicId && step.revision >= (conflict.revision ?? 0))
-    : undefined);
   const taskComparison = $derived(base && draft && latestTask
     ? reviewTaskChanges(base, draft, latestTask, projectName) : []);
-  const stepMovement = $derived(steps.map((_, index) => ({
-    up: stepMoveRank(steps, index, -1, Boolean(stepsCursor)),
-    down: stepMoveRank(steps, index, 1, Boolean(stepsCursor)),
-  })));
 
   const restored = recoverDraft('task-detail', () => dirty || busy ? {
     base, newStep, stepEdit, stepTitle, conflict, draft: $state.snapshot(draft), retry: retry ?? inFlight,
@@ -95,19 +92,30 @@
 
   $effect(() => {
     const latest = serverTask;
-    if (latest === undefined || !base || taskDirty || pending || retry || taskConflict || waitingRevision) return;
-    if (latest === null && (stepDirty || linksDirty)) return;
-    if (latest !== base) untrack(() => adoptTask(latest));
+    if (waitingRevision !== undefined && (!latest || latest.revision >= waitingRevision)) {
+      waitingRevision = undefined;
+      adoptTask(latest);
+    } else if (!base || (!taskDirty && !pending && !retry && !taskConflict && !waitingRevision && latest !== base)) {
+      untrack(() => adoptTask(latest));
+    }
   });
 
   onMount(() => {
     active = true;
-    watchTask();
-    if (restored?.base) void readSteps(restored.base._id);
+    const shortcutRegion = editor.closest<HTMLElement>('[data-planner-detail]') ?? editor;
+    shortcutRegion.addEventListener('keydown', completeShortcut);
+    stepPages = watchPages<Step>(detailPageSize, (paginationOpts, receive, fail) => client.onUpdate(detailApi.steps,
+      { workspaceId, taskId: confirmedTask._id, paginationOpts }, receive, fail), (rows, cursor, loading) => {
+      steps = rows;
+      stepsCursor = cursor;
+      stepsLoading = loading;
+      stepError = '';
+    }, failStepPages);
     void loadProjects();
     return () => {
       active = false;
-      stopWatching?.();
+      stepPages.stop();
+      shortcutRegion.removeEventListener('keydown', completeShortcut);
       onDirtyChange?.(false);
     };
   });
@@ -123,30 +131,6 @@
   function adoptTask(task: TaskDetail | null) {
     base = task ?? undefined;
     draft = task ? taskDraft(task) : undefined;
-  }
-
-  function receiveTask(task: TaskDetail | null) {
-    if (!active) return;
-    const firstLoad = !base;
-    serverTask = task;
-    taskError = '';
-    if (waitingRevision !== undefined && (!task || task.revision >= waitingRevision)) {
-      waitingRevision = undefined;
-      adoptTask(task);
-    } else if (firstLoad) {
-      adoptTask(task);
-    }
-    if (firstLoad && task) void readSteps(task._id);
-  }
-
-  function watchTask() {
-    stopWatching?.();
-    taskError = '';
-    stopWatching = client.onUpdate(detailApi.task, { workspaceId, publicId }, receiveTask, error => {
-      if (!active) return;
-      taskError = 'Could not load task details.';
-      reportAuth(error);
-    });
   }
 
   async function loadProjects() {
@@ -170,34 +154,25 @@
     }
   }
 
-  async function readSteps(taskId: string, append = false) {
-    if (stepsLoading) return false;
-    stepsLoading = true;
-    stepError = '';
-    try {
-      let cursor = append ? stepsCursor : null;
-      const rows = append ? [...steps] : [];
-      for (let pageIndex = 0; pageIndex < (append ? 1 : stepPages); pageIndex++) {
-        const page = await client.query(detailApi.steps, {
-          workspaceId, taskId, paginationOpts: { cursor, numItems: detailPageSize },
-        });
-        if (!active || base?._id !== taskId) return false;
-        rows.push(...page.page);
-        cursor = page.isDone ? null : page.continueCursor;
-        if (cursor === null) break;
+  function failStepPages(error: unknown) {
+    reviewedStep = undefined;
+    stepError = 'Could not load steps.';
+    const code = errorCode(error);
+    if (code === 'UNAUTHENTICATED' || code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN' || code === 'NOT_FOUND') {
+      // Session expiry captures the draft for the same authenticated owner before unmounting.
+      reportAuth(error);
+      clearStepEdit();
+      newStep = '';
+      if (confirmation?.kind === 'delete') {
+        confirmation = undefined;
+        dialog?.close();
       }
-      steps = [...new Map(rows.map(step => [step.publicId, step])).values()].sort((a, b) => a.rank - b.rank);
-      stepsCursor = cursor;
-      if (append) stepPages++;
-      return true;
-    } catch (error) {
-      if (active) {
-        stepError = 'Could not load steps.';
-        reportAuth(error);
+      if (conflict?.command.kind.startsWith('step.')) {
+        conflict = undefined;
+        reviewed = false;
       }
-      return false;
-    } finally {
-      if (active) stepsLoading = false;
+      if (retry?.operation.command.kind.startsWith('step.')) retry = undefined;
+      if (inFlight?.operation.command.kind.startsWith('step.')) inFlight = undefined;
     }
   }
 
@@ -228,35 +203,49 @@
     }
   }
 
+  function completeShortcut(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.key !== 'Enter' || event.ctrlKey === event.metaKey
+      || event.altKey || event.shiftKey || !(event.target instanceof HTMLElement)) return;
+    if (event.target.isContentEditable || event.target.closest('input, textarea, select, a[href], dialog, [role="textbox"]')) return;
+    event.preventDefault();
+    if (!event.repeat && !confirmation) completeButton?.click();
+  }
+
   function change(command: DetailCommand, success: string) {
-    void apply({ operation: { workspaceId, operationId: crypto.randomUUID(), command }, success });
+    return apply({ operation: { workspaceId, operationId: crypto.randomUUID(), command }, success });
   }
 
   async function apply(attempt: Attempt) {
     if (!active || disabled || pending || linksBusy) return;
     const { command } = attempt.operation;
-    pending = true;
+    if (command.kind.startsWith('step.') && (stepError || stepsLoading)) return;
     inFlight = attempt;
     confirmedMessage = '';
     problem = '';
     retry = undefined;
     try {
       const result = await client.mutation(detailApi.apply, attempt.operation);
-      if (!active) return;
+      if (!active || inFlight !== attempt) return;
       if (command.kind.startsWith('task.')) {
         // The SDK delivers live-query transitions before acknowledging the mutation.
-        if (serverTask === null || (serverTask && serverTask.revision >= result.revision)) adoptTask(serverTask);
+        if (!serverTask || serverTask.revision >= result.revision) adoptTask(serverTask);
         else waitingRevision = result.revision;
       } else {
         if (command.kind === 'step.create') newStep = '';
         if (command.kind === 'step.update' && command.patch.title !== undefined) clearStepEdit();
-        if (base) await readSteps(base._id);
       }
       if (active) confirmedMessage = attempt.success;
     } catch (error) {
-      if (!active) return;
+      if (!active || inFlight !== attempt) return;
       const code = errorCode(error);
-      if (code === 'REVISION_CONFLICT' || code === 'NOT_FOUND') {
+      if (command.kind === 'step.move' && code === 'ORDER_CHANGED') {
+        stepPages.restart();
+        problem = 'Step order changed. Review the steps before moving again.';
+      } else if (command.kind === 'step.move' && code === 'ORDER_RANGE_LIMIT') {
+        problem = 'Too many steps need renumbering for this move. The order was preserved.';
+      } else if (code === 'TASK_PLAN_REVIEW_LIMIT') {
+        problem = taskPlanReviewLimitMessage;
+      } else if (code === 'REVISION_CONFLICT' || code === 'NOT_FOUND') {
         conflict = { command, revision: conflictRevision(error), missing: code === 'NOT_FOUND' };
       } else if (code) {
         problem = code === 'UNAUTHENTICATED' ? 'Sign in again to save your changes.' : 'The workspace rejected this change.';
@@ -265,8 +254,7 @@
         retry = attempt;
       }
     } finally {
-      inFlight = undefined;
-      if (active) pending = false;
+      if (inFlight === attempt) inFlight = undefined;
     }
   }
 
@@ -287,7 +275,8 @@
         serverTask = latest;
         latestTask = latest;
         reviewed = true;
-      } else if (base && await readSteps(base._id)) {
+      } else if (!stepError && !stepsLoading) {
+        reviewedStep = steps.find(step => step.publicId === current.command.publicId && step.revision >= (current.revision ?? 0));
         reviewed = true;
       }
     } catch (error) {
@@ -312,11 +301,12 @@
         adoptTask(latestTask);
       }
     } else if (stepEdit) {
-      if (keepEdits && conflictStep) stepEdit = conflictStep;
+      if (keepEdits && reviewedStep) stepEdit = reviewedStep;
       else clearStepEdit();
     }
     conflict = undefined;
     latestTask = undefined;
+    reviewedStep = undefined;
     reviewed = false;
     reviewError = '';
   }
@@ -347,7 +337,20 @@
     change({ kind: 'step.create', taskId: base._id, publicId: crypto.randomUUID(), title: newStep.trim() }, 'Step added.');
   }
 
-  function updateStep(step: Step, patch: { rank: number } | { completed: boolean }, message: string) {
+  async function moveStep(step: Step, neighbor: Step | undefined, direction: 'up' | 'down', button: HTMLButtonElement) {
+    if (lockedStepActions || !base || !neighbor) return;
+    const hadFocus = document.activeElement === button;
+    await change({ kind: 'step.move', publicId: step.publicId, taskId: base._id, expectedRevision: step.revision,
+      direction, neighborPublicId: neighbor.publicId, expectedNeighborRevision: neighbor.revision }, 'Step moved.');
+    await tick();
+    if (!hadFocus || !active || !button.isConnected || lockedStepActions || problem) return;
+    if (document.activeElement !== document.body && document.activeElement !== button) return;
+    // At either end the same direction is disabled. Keep focus on a usable action for this step.
+    const next = button.disabled ? button.parentElement?.querySelector<HTMLButtonElement>('button:enabled') : button;
+    next?.focus();
+  }
+
+  function updateStep(step: Step, patch: { completed: boolean }, message: string) {
     if (lockedStepActions) return;
     change({ kind: 'step.update', publicId: step.publicId, expectedRevision: step.revision, patch }, message);
   }
@@ -357,7 +360,7 @@
   async function ask(action: Confirmation) {
     confirmation = action;
     await tick();
-    if (active && dialog && !dialog.open) {
+    if (active && confirmation === action && dialog && !dialog.open) {
       dialog.showModal();
       cancelConfirmation?.focus();
     }
@@ -379,27 +382,29 @@
   }
 </script>
 
-<div class="task-detail-editor">
+<div class="task-detail-editor" bind:this={editor}>
   <header class="task-detail-heading">
     <h2>Task details</h2>
     <button type="button" onclick={requestClose} disabled={busy}>Close task</button>
   </header>
 
-  {#if taskError}
-    <div class="task-detail-notice">
-      <p role="alert">{taskError}</p>
-      <button type="button" onclick={watchTask} {disabled}>Retry loading task</button>
-    </div>
-  {:else if serverTask === null}
-    <p role="status">This task is no longer available.</p>
-  {:else if serverTask === undefined}
-    <p role="status">Loading task…</p>
+  {#if taskLink && serverTask}
+    <details>
+      <summary>{taskLinkLabel}</summary>
+      <input aria-label={taskLinkLabel} value={taskLink} readonly onclick={event => event.currentTarget.select()} />
+    </details>
   {/if}
+
+  <p class="task-detail-source" role="status">Task last confirmed
+    <time datetime={confirmedAt.toISOString()}>{confirmedAt.toLocaleString()}</time>.
+    {checking ? 'Waiting for task updates.' : ''}
+  </p>
 
   {#if retry}
     <div class="task-detail-notice">
       <p role="alert">Could not confirm the change. It may already have been saved.</p>
-      <button type="button" onclick={() => retry && apply(retry)} {disabled}>Retry change</button>
+      <button type="button" onclick={() => retry && apply(retry)}
+        disabled={disabled || (retry.operation.command.kind.startsWith('step.') && (Boolean(stepError) || stepsLoading))}>Retry change</button>
     </div>
   {:else if conflict}
     <div class="task-detail-notice">
@@ -408,6 +413,10 @@
       {#if reviewError}<p role="alert">{reviewError}</p>{/if}
       {#if reviewed && taskConflict}
         {#if latestTask}
+          {@const lockedRepeat = draft && draft.repeat !== (base?.repeat ?? '') && !canEditRepeat(latestTask)}
+          {@const keepableEdits = lockedRepeat && base && draft
+            ? isTaskDirty(latestTask, rebaseTaskDraft(base, draft, latestTask)) : taskDirty}
+          {#if lockedRepeat}<p>Repeat is now read-only for this occurrence.</p>{/if}
           {#if !taskComparison.some(comparison => comparison.field === 'Title')}
             <p>Latest task <strong>{latestTask.title}</strong> · {taskStatuses[latestTask.status]}</p>
           {/if}
@@ -417,22 +426,22 @@
               <dt>Your {comparison.field.toLowerCase()}</dt><dd>{comparison.mine || 'Empty'}</dd>
             </dl>
           {/each}
-          {#if latestTask.status !== 'archived' && taskDirty}
-            <button type="button" onclick={() => finishReview(true)} {disabled}>Keep my edits</button>
+          {#if latestTask.status !== 'archived' && keepableEdits}
+            <button type="button" onclick={() => finishReview(true)} {disabled}>{lockedRepeat ? 'Keep other edits' : 'Keep my edits'}</button>
           {/if}
         {:else}
           <p>The latest task is unavailable.</p>
         {/if}
-      {:else if reviewed && conflictStep}
-        <p>Latest step <strong>{conflictStep.title}</strong> · {conflictStep.completed ? 'Complete' : 'Open'}</p>
+      {:else if reviewed && reviewedStep}
+        <p>Latest step <strong>{reviewedStep.title}</strong> · {reviewedStep.completed ? 'Complete' : 'Open'}</p>
         {#if stepEdit && stepDirty}
           <button type="button" onclick={() => finishReview(true)} {disabled}>Keep my edits</button>
         {/if}
-      {:else if reviewed && !taskConflict && !conflictStep}
+      {:else if reviewed && !taskConflict && !reviewedStep}
         <p>{stepsCursor ? 'Load more steps to find the current step.' : 'The latest step is unavailable.'}</p>
       {/if}
-      {#if !reviewed || (!taskConflict && !conflictStep)}
-        <button type="button" onclick={reviewLatest} disabled={disabled || reviewing}>Review latest</button>
+      {#if !reviewed || (!taskConflict && !reviewedStep)}
+        <button type="button" onclick={reviewLatest} disabled={disabled || reviewing || (!taskConflict && (stepsLoading || Boolean(stepError)))}>Review latest</button>
       {/if}
       <button type="button" onclick={() => finishReview(false)} disabled={reviewing}>
         {taskConflict && taskDirty || !taskConflict && stepEdit ? 'Discard conflicting edits' : 'Close conflict review'}
@@ -452,7 +461,8 @@
         {#if base.status === 'done'}
           <button type="button" onclick={() => lifecycle('task.reopen')} disabled={locked}>Reopen task</button>
         {:else}
-          <button type="button" onclick={() => lifecycle('complete')} disabled={locked}>Complete task</button>
+          <button type="button" bind:this={completeButton} aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="Complete task (Ctrl+Enter or ⌘+Enter)" onclick={() => lifecycle('complete')} disabled={locked}>Complete task</button>
         {/if}
         <button type="button" onclick={() => lifecycle('task.archive')} disabled={locked}>Archive task</button>
       {/if}
@@ -467,12 +477,11 @@
       {#if stepsLoading}<p role="status">Loading steps…</p>{/if}
       {#if stepError}
         <p role="alert">{stepError}</p>
-        <button type="button" onclick={() => base && readSteps(base._id)} disabled={disabled || stepsLoading}>Retry loading steps</button>
+        <button type="button" onclick={() => stepPages.restart()} disabled={disabled || stepsLoading}>Retry loading steps</button>
       {/if}
       {#if steps.length > 0}
         <ol class="task-detail-steps" aria-label="Task steps">
           {#each steps as step, index (step.publicId)}
-            {@const { up, down } = stepMovement[index]}
             <li>
               <label class="task-detail-check">
                 <input type="checkbox" checked={step.completed} disabled={lockedStepActions}
@@ -484,10 +493,10 @@
                 <span>{step.title}</span>
               </label>
               <div class="task-detail-actions" role="group" aria-label={'Actions for ' + step.title}>
-                <button type="button" aria-label="Move up" onclick={() => up !== undefined && updateStep(step, { rank: up }, 'Step moved.')}
-                  disabled={lockedStepActions || up === undefined}>↑</button>
-                <button type="button" aria-label="Move down" onclick={() => down !== undefined && updateStep(step, { rank: down }, 'Step moved.')}
-                  disabled={lockedStepActions || down === undefined}>↓</button>
+                <button type="button" aria-label="Move up" onclick={event => moveStep(step, steps[index - 1], 'up', event.currentTarget)}
+                  disabled={lockedStepActions || index === 0}>↑</button>
+                <button type="button" aria-label="Move down" onclick={event => moveStep(step, steps[index + 1], 'down', event.currentTarget)}
+                  disabled={lockedStepActions || index + 1 === steps.length}>↓</button>
                 <button type="button" aria-label="Edit step" onclick={() => editStep(step)} disabled={lockedStepActions}>Edit</button>
                 <button type="button" aria-label="Delete step" onclick={() => ask({ kind: 'delete', step })} disabled={lockedStepActions}>Delete</button>
               </div>
@@ -498,7 +507,7 @@
         <p>No steps yet.</p>
       {/if}
       {#if stepsCursor}
-        <button type="button" onclick={() => base && readSteps(base._id, true)} disabled={disabled || pending || stepsLoading}>Load more steps</button>
+        <button type="button" onclick={() => stepPages.loadMore()} disabled={disabled || pending || stepsLoading}>Load more steps</button>
       {/if}
       {#if stepEdit}
         <form onsubmit={saveStep}>
@@ -524,7 +533,8 @@
     </section>
 
     <ExternalLinks {client} {workspaceId} taskId={base._id}
-      disabled={disabled || pending || Boolean(retry || conflict || taskError) || serverTask === null}
+      disabled={Boolean(disabled || pending || retry || conflict || !serverTask)}
+      blockRefresh={taskDirty || stepDirty || Boolean(waitingRevision)}
       readOnly={base.status === 'archived'} {onUnauthenticated}
       onStateChange={(state) => {
         linksDirty = state.dirty;

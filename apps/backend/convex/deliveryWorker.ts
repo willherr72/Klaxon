@@ -3,7 +3,7 @@ import type { Doc } from "./_generated/dataModel";
 import { internalMutation, type DatabaseReader, type MutationCtx } from "./_generated/server";
 import { deliveryConfiguration, openSubscription } from "./model/deliverySecrets";
 import { activeGrant, armDelivery, armRollover, claimWaitMs, clearPrivateSubscription, deliveryWindowMs, maxAttempts,
-  effectiveTrigger, eligibleRoutes, enqueueAttempt, enqueueRecovery, reconcileRef, secretRow,
+  effectiveTrigger, eligibleRoutes, enqueueAttempt, enqueueRecovery, nativeReservation, reconcileRef, secretRow,
   type PushPayload, workspaceDeviceLimit } from "./model/deliveryStore";
 import { claimTarget, markOccurrenceFired, storedOccurrence } from "./model/reminderStore";
 
@@ -42,6 +42,7 @@ async function eligibleAttempt(db: DatabaseReader, attempt: Attempt, now: number
       occurrence.occurrenceKey !== attempt.occurrenceKey || occurrence.firedAt === undefined) return null;
   const trigger = effectiveTrigger(occurrence);
   if (now < trigger || now >= trigger + deliveryWindowMs || !await activeGrant(db, route, trigger)) return null;
+  if (await nativeReservation(db, occurrence.workspaceId, occurrence.publicId, route.deviceId)) return null;
   const reminder = await matchingReminder(db, occurrence);
   return reminder ? { occurrence, reminder, route, workspace, trigger } : null;
 }
@@ -58,8 +59,8 @@ async function refreshOccurrenceDelivery(db: MutationCtx["db"], attempt: Attempt
   if (occurrence?.state !== "fired" || occurrence.workspaceId !== attempt.workspaceId ||
       occurrence.deliveryState === "accepted_by_provider" || !await matchingReminder(db, occurrence)) return;
   const maximum = workspaceDeviceLimit * maxAttempts;
-  const rows = await db.query("deliveryAttempts").withIndex("by_workspace_occurrence_subscription", q =>
-    q.eq("workspaceId", occurrence.workspaceId).eq("occurrenceKey", occurrence.occurrenceKey)).take(maximum + 1);
+  const rows = await db.query("deliveryAttempts").withIndex("by_workspace_occurrence_channel", q =>
+    q.eq("workspaceId", occurrence.workspaceId).eq("occurrenceKey", occurrence.occurrenceKey).eq("channel", "web_push")).take(maximum + 1);
   if (!rows.length || rows.length > maximum) return;
   let deliveryState: Occurrence["deliveryState"];
   if (rows.some(row => row.acceptedAt !== undefined)) deliveryState = "accepted_by_provider";
@@ -97,6 +98,28 @@ export const reconcile = internalMutation({
   },
 });
 
+// Operator recovery for a deployment snapshot whose scheduler rows were omitted.
+// The cutover inventory identifies the rollover that was pending on the source.
+export const recoverRollover = internalMutation({
+  args: { workspaceId: v.id("workspaces"), publicId: v.string(), expectedRevision: v.number(),
+    occurrencePublicId: v.string(), expectedJobId: v.id("_scheduled_functions") },
+  handler: async (ctx, { workspaceId, publicId, expectedRevision, occurrencePublicId, expectedJobId }) => {
+    const target = await claimTarget(ctx.db, workspaceId, publicId, expectedRevision, occurrencePublicId);
+    if (target.status === "rolled_over") return { status: "already_advanced" };
+    if (target.status !== "current") return { status: target.status };
+    const { reminder, occurrence } = target;
+    if (!reminder.recurrence || occurrence.state !== "fired" || occurrence.firedAt === undefined ||
+        occurrence.rolledOverAt !== undefined || !occurrence.jobId) return { status: "ineligible" };
+    const job = await ctx.db.system.get("_scheduled_functions", occurrence.jobId);
+    if (job) return { status: "job_present", jobState: job.state.kind };
+    if (occurrence.jobId !== expectedJobId) return { status: "stale" };
+    const now = Date.now();
+    if (!deliveryConfiguration() || !(await eligibleRoutes(ctx.db, workspaceId, now)).length) return { status: "disabled" };
+    await armRollover(ctx, reminder, occurrence, now);
+    return { status: "scheduled" };
+  },
+});
+
 export const dispatch = internalMutation({
   args: { occurrenceId: v.id("reminderOccurrences") },
   handler: async (ctx, { occurrenceId }) => {
@@ -107,13 +130,17 @@ export const dispatch = internalMutation({
     if (now < trigger) return;
     const reminder = await matchingReminder(ctx.db, occurrence);
     if (!reminder) return;
-    const routes = deliveryConfiguration() && now < trigger + deliveryWindowMs
+    const candidates = deliveryConfiguration() && now < trigger + deliveryWindowMs
       ? await eligibleRoutes(ctx.db, occurrence.workspaceId, trigger) : [];
-    if (!routes.length) {
+    if (!candidates.length) {
       await ctx.db.patch("reminderOccurrences", occurrenceId, { jobId: undefined, deliveryState: "disabled" });
       return;
     }
-    await markOccurrenceFired(ctx.db, reminder, occurrence, now);
+    const reserved = await Promise.all(candidates.map(route =>
+      nativeReservation(ctx.db, occurrence.workspaceId, occurrence.publicId, route.deviceId)));
+    const routes = candidates.filter((_, i) => !reserved[i]);
+    await markOccurrenceFired(ctx.db, reminder, occurrence, now, "deliveryWorker");
+    if (!routes.length) await ctx.db.patch("reminderOccurrences", occurrenceId, { deliveryState: "disabled" });
     for (const route of routes) await enqueueAttempt(ctx, occurrence, route, now, now);
     await armRollover(ctx, reminder, { ...occurrence, firedAt: now }, now);
   },

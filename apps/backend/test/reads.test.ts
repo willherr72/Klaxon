@@ -165,16 +165,18 @@ test("paginates tasks by rank within the selected workspace and project", async 
     const betaProject = await insertProject(db, beta, "shared-project");
     await db.insert("tasks", taskRecord(alpha, "last", { projectId: project, rank: 20 }));
     await db.insert("tasks", taskRecord(alpha, "tied-z", { projectId: project, rank: 10 }));
+    await db.insert("tasks", taskRecord(alpha, "imported-later", { projectId: project, rank: 10, rankTieBreak: 4 }));
     await db.insert("tasks", taskRecord(alpha, "unassigned", { rank: 0 }));
     await db.insert("tasks", taskRecord(alpha, "another-project-task", { projectId: anotherProject, rank: 0 }));
     await db.insert("tasks", taskRecord(beta, "another-workspace-task", { projectId: betaProject, rank: 0 }));
     await db.insert("tasks", taskRecord(alpha, "tied-a", { projectId: project, rank: 10 }));
+    await db.insert("tasks", taskRecord(alpha, "imported-earlier", { projectId: project, rank: 10, rankTieBreak: 2 }));
     await db.insert("tasks", taskRecord(alpha, "first", { projectId: project, rank: 5.25 }));
     return { alpha, beta, project };
   });
 
   const filter = { kind: "project", projectId: project } as const;
-  expect(await readPages(t, alpha, filter)).toEqual(["first", "tied-z", "tied-a", "last"]);
+  expect(await readPages(t, alpha, filter)).toEqual(["first", "tied-z", "tied-a", "imported-earlier", "imported-later", "last"]);
   expect(await readPages(t, beta, filter)).toEqual([]);
 });
 

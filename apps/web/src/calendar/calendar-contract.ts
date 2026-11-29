@@ -7,8 +7,11 @@ export type CalendarProps = {
   client: ConvexClient;
   workspaceId: string;
   disabled?: boolean;
+  connected?: boolean;
+  connectionCount?: number;
   onOpenTask: (event: MouseEvent, publicId: string) => void;
   onUnauthenticated: () => void;
+  onWorkspaceUnavailable?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 };
 
@@ -18,13 +21,29 @@ export type Block = Interval & {
   publicId: string; revision: number; localDate: string; timezone: string; locked: boolean;
   title?: string; origin: 'manual' | 'agent' | 'automation'; taskPublicId?: string; taskTitle?: string; taskStatus?: TaskStatus;
 };
+export function isElapsedTaskBlock(block: Block, now: number) {
+  return Boolean(block.taskPublicId) && block.endAt <= now;
+}
+
+export function isClosedTaskBlock(block: Block) {
+  return block.taskStatus === 'done' || block.taskStatus === 'archived';
+}
+const availabilityLabels = {
+  free: 'Free', busy: 'Busy', tentative: 'Tentative', out_of_office: 'Out of office',
+  working_elsewhere: 'Working elsewhere', unknown: 'Availability unknown',
+} as const;
 export type Event = Interval & {
   publicId: string; revision: number; localDate: string; timezone: string; title?: string;
-  provider: string; allDay: boolean; availability: string; connectionState: string;
+  provider: string; allDay: boolean; availability: keyof typeof availabilityLabels; connectionState: string;
 };
-export type CalendarRange = Interval & { localDate: string; timezone: string; blocks: Block[]; events: Event[] };
+export function calendarEventLabels({ title, availability }: Pick<Event, 'title' | 'availability'>) {
+  const status = availabilityLabels[availability] ?? availabilityLabels.unknown;
+  return { label: title || status, statusLabel: title && title !== status ? status : undefined };
+}
+export type CalendarRange = Interval & { localDate: string; timezone: string; blocks: Block[]; events: Event[]; outlookMayBeStale?: boolean };
 export type CalendarTask = Task & { estimateMinutes?: number };
 export type Conflict = Interval & { kind: 'block' | 'event'; publicId: string; title?: string; locked?: boolean };
+export type PlacementCheck = { conflicts: Conflict[]; outlookMayBeStale?: boolean };
 type Scope = { workspaceId: string };
 type Write = Scope & { operationId: string };
 type Revised = { publicId: string; expectedRevision: number };
@@ -32,6 +51,7 @@ export type BlockCommand =
   | (Interval & { kind: 'block.create'; publicId: string; timezone: string; taskPublicId?: string; title?: string })
   | (Revised & { kind: 'block.update'; title: string | null })
   | (Revised & { kind: 'block.move'; startAt: number; timezone: string })
+  | (Revised & { kind: 'block.continue'; nextPublicId: string; startAt: number; timezone: string })
   | (Revised & Interval & { kind: 'block.resize'; timezone: string })
   | (Revised & { kind: 'block.lock' | 'block.unlock' | 'block.remove' });
 type Receipt = { revision: number; targetPublicId: string };
@@ -44,19 +64,25 @@ export type PreferenceValues = {
 export type Preferences = PreferenceValues & { publicId: string | null; revision: number };
 export type DayPlan = { revision: number; needsReplan: boolean };
 type Unscheduled = { taskPublicId: string; reason: 'missing_estimate' | 'capacity' | 'deadline' | 'inactive'; remainingMinutes?: number };
-type Placement = Interval & { taskPublicId: string; action: 'add' | 'move'; blockPublicId?: string };
+type Placement = Interval & {
+  taskPublicId: string; action: 'add' | 'move'; blockPublicId?: string;
+  previousStartAt?: number; previousEndAt?: number;
+};
 export type PlanPreview = {
+  outlookMayBeStale?: boolean;
+  reviewedTasks?: { publicId: string; title: string; revision: number }[];
+  confirmedTaskPublicIds?: string[];
   publicId: string; revision: number; localDate: string; timezone: string; expiresAt: number;
   baseDayPlanRevision: number | null; placements: Placement[]; unscheduled: Unscheduled[];
 };
 
 export const calendarApi = {
   list: makeFunctionReference<'query', Scope & { localDate: string; view: CalendarMode; timezone: string }, CalendarRange>('calendar:list'),
-  check: makeFunctionReference<'query', Scope & Interval & { publicId?: string }, { conflicts: Conflict[] }>('calendar:checkPlacement'),
+  check: makeFunctionReference<'query', Scope & Interval & { publicId?: string }, PlacementCheck>('calendar:checkPlacement'),
   block: makeFunctionReference<'mutation', Write & { command: BlockCommand }, Receipt>('calendar:apply'),
   preferences: makeFunctionReference<'query', Scope, Preferences>('planning:getPreferences'),
   savePreferences: makeFunctionReference<'mutation', Write & { expectedRevision: number; preferences: PreferenceValues }, Receipt>('planning:updatePreferences'),
-  dayPlan: makeFunctionReference<'query', Scope & { localDate: string }, DayPlan | null>('planning:getDayPlan'),
+  dayPlan: makeFunctionReference<'query', Scope & { localDate: string; envelope: true }, { plan: DayPlan | null }>('planning:getDayPlan'),
   preview: makeFunctionReference<'mutation', Write & { localDate: string; taskPublicIds: string[]; expectedDayPlanRevision: number | null }, PlanPreview>('planning:preview'),
   apply: makeFunctionReference<'mutation', Write & Revised, Receipt>('planning:apply'),
 };

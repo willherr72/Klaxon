@@ -20,6 +20,8 @@ export type OperationRequest = {
   targetPublicId?: string;
   expectedRevision?: number;
   input: OperationInput;
+  /** The command contains a domain-limited capture body or task description. */
+  hasLongText?: boolean;
 };
 
 export type OperationChange = {
@@ -28,9 +30,10 @@ export type OperationChange = {
   revision: number;
   beforeRevision?: number;
   inverse?: Omit<Model["taskUndoChanges"]["document"], "_id" | "_creationTime" | "workspaceId" | "eventId">;
-  reason?: "Reversed a reviewed task change";
+  reason?: "Reversed a reviewed task change" | `Continued from block ${string}`;
   agentReason?: string;
   orderChanges?: ActivityEvent["orderChanges"];
+  githubRefreshStatus?: "queued" | "coalesced";
   reminderSnapshot?: ReminderSnapshot;
 };
 
@@ -39,11 +42,14 @@ export type OperationResult = {
   targetPublicId: string;
   revision: number;
   activityEventId: ActivityEvent["_id"];
+  githubRefreshStatus?: "queued" | "coalesced";
   reminderSnapshot?: ReminderSnapshot;
 };
 
 const fingerprintVersion = 1;
-const maxInputBytes = 64 * 1024;
+const defaultInputBytes = 64 * 1024;
+// A 32,768-unit body can take six JSON bytes per unit, plus tags and command fields.
+const longTextInputBytes = 256 * 1024;
 const maxInputDepth = 32;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -60,7 +66,7 @@ function actorKey(actor: ActivityEvent["actor"]): string {
   }
 }
 
-function canonicalBytes(input: OperationInput): Uint8Array<ArrayBuffer> {
+function canonicalBytes(input: OperationInput, maxInputBytes: number): Uint8Array<ArrayBuffer> {
   const segments: string[] = [];
   let length = 0;
   function append(segment: string) {
@@ -114,7 +120,7 @@ function canonicalBytes(input: OperationInput): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
+export async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -125,6 +131,11 @@ export function requireExpectedRevision(expectedRevision: number, currentRevisio
   }
 }
 
+export function normalizeOperationId(operationId: string): string {
+  if (operationId.length !== 36 || !uuidPattern.test(operationId)) invalidArgument("Operation ID must be a UUID");
+  return operationId.toLowerCase();
+}
+
 // Reauthorize the workspace and actor before calling, including for retries. Run
 // the callback in the same mutation and let failures propagate to roll it back.
 export async function runOperation(
@@ -133,16 +144,14 @@ export async function runOperation(
   apply: (context: { db: Writer; expectedRevision: number | undefined; now: number }) => Promise<OperationChange>,
 ): Promise<OperationResult> {
   const { workspace, actor, origin, action, expectedRevision, targetPublicId, input } = request;
-  if (request.operationId.length !== 36 || !uuidPattern.test(request.operationId)) {
-    invalidArgument("Operation ID must be a UUID");
-  }
-  const operationId = request.operationId.toLowerCase();
+  const operationId = normalizeOperationId(request.operationId);
   if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1)) {
     invalidArgument("Expected revision must be a positive safe integer");
   }
 
   const principal = actorKey(actor);
-  const inputFingerprint = await sha256(canonicalBytes({ action, targetPublicId, expectedRevision, input }));
+  const inputFingerprint = await sha256(canonicalBytes({ action, targetPublicId, expectedRevision, input },
+    request.hasLongText ? longTextInputBytes : defaultInputBytes));
   // An indexed read in the same mutation as the insert makes simultaneous first
   // attempts contend on the receipt key even when the query matches no rows.
   const receipt = await db.query("operationReceipts").withIndex("by_workspace_actor_operation", q =>
@@ -153,12 +162,12 @@ export async function runOperation(
     if (receipt.fingerprintVersion !== fingerprintVersion || receipt.inputFingerprint !== inputFingerprint) {
       throw new ConvexError({ code: "OPERATION_ID_CONFLICT" });
     }
-    const { targetPublicId, revision, activityEventId, reminderSnapshot } = receipt.result;
+    const { targetPublicId, revision, activityEventId, reminderSnapshot, githubRefreshStatus } = receipt.result;
     if (targetPublicId === undefined || revision === undefined || activityEventId === undefined) {
       throw new Error("Operation receipt is missing its result");
     }
     return { workspacePublicId: workspace.publicId, targetPublicId, revision, activityEventId,
-      ...(reminderSnapshot ? { reminderSnapshot } : {}) };
+      ...(githubRefreshStatus ? { githubRefreshStatus } : {}), ...(reminderSnapshot ? { reminderSnapshot } : {}) };
   }
 
   const now = Date.now();
@@ -193,8 +202,9 @@ export async function runOperation(
     fingerprintVersion,
     inputFingerprint,
     result: { target: change.target, targetPublicId: change.targetPublicId, revision: change.revision, activityEventId,
-      reminderSnapshot: change.reminderSnapshot },
+      githubRefreshStatus: change.githubRefreshStatus, reminderSnapshot: change.reminderSnapshot },
   });
   return { workspacePublicId: workspace.publicId, targetPublicId: change.targetPublicId, revision: change.revision, activityEventId,
+    ...(change.githubRefreshStatus ? { githubRefreshStatus: change.githubRefreshStatus } : {}),
     ...(change.reminderSnapshot ? { reminderSnapshot: change.reminderSnapshot } : {}) };
 }

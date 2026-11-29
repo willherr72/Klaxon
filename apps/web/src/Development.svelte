@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { onDestroy, onMount, tick } from 'svelte';
-  import { SvelteMap } from 'svelte/reactivity';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
+  import { watchQuery } from './watch-query';
   import {
-    api, conflictRevision, editableStatuses, errorCode, pageSize, taskStatuses, titleLimit,
+    api, conflictRevision, editableStatuses, errorCode, pageSize, taskPlanReviewLimitMessage, taskStatuses, titleLimit,
     type EditableStatus, type Task, type TaskCommand, type TaskOperation, type TaskPage,
     type TaskPatch, type TaskStatus, type Workspace,
   } from './contracts';
   import Captures from './inbox/Captures.svelte';
-  import { hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
+  import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
   import PlannerOverview from './overview/PlannerOverview.svelte';
   import CommandPalette from './organization/CommandPalette.svelte';
   import ProjectsView from './projects/ProjectsView.svelte';
@@ -16,10 +17,15 @@
   import ActivityView from './activity/ActivityView.svelte';
   import PwaControls from './pwa/PwaControls.svelte';
   import RemindersView from './reminders/RemindersView.svelte';
+  import AndroidReminders from './reminders/AndroidReminders.svelte';
   import { clearReminderPushDevice, reconcileReminderPushBinding } from './reminders/push-device';
-  import { destinations, readRoute, routeHref, taskHref, type Route } from './planner-route';
+  import { nativeTaskLink, parseNativeTaskLink } from './native-task-link';
+  import { dayNoteHref, destinations, readRoute, reminderHref, routeHref, taskHref, validReminderLinkId, type Route } from './planner-route';
+  import DayNoteEditor from './day-notes/DayNoteEditor.svelte';
+  import { validDate } from './calendar/calendar-clock';
   import PlannerShell from './planner-shell/PlannerShell.svelte';
-  import { signIn, SignInError, type Session } from './session';
+  import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
+  import { openNativeSession, signIn, SignInError, type Session } from './session';
   import WorkspaceSettings from './settings/WorkspaceSettings.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
@@ -45,13 +51,14 @@
     newTitle: string;
     filter: TaskStatus;
   };
-  type HistoryPosition = { index: number; parentIndex?: number; taskView?: Route['view']['id'] };
+  type HistoryPosition = { index: number; parentIndex?: number; taskView?: Route['view']['id']; taskViewDate?: string; taskViewReminder?: string };
   type PlannerHistory = HistoryPosition & { key: number };
 
   let session = $state.raw<Session>();
   let connection = $state.raw<ConnectionState>();
   let workspace = $state.raw<Workspace>();
   let page = $state.raw<TaskPage>();
+  let pageConfirmation = $state.raw<{ at: Date; connectionCount: number }>();
   let workspaceLoading = $state(false);
   let workspaceError = $state('');
   let createFocus = $state<'task'|'capture'>();
@@ -59,19 +66,45 @@
   let username = $state('');
   let password = $state('');
   let signInMessage = $state('');
+  let resumeRetry = $state<{ launchLink: string | null }>();
+  const withdrawnDeliveryCleanup = new WeakMap<Session, Promise<boolean>>();
   let signingIn = $state(false);
   let signingOut = $state(false);
   let confirmSignOut = $state(false);
   let signOutError = $state('');
   let browserOnline = $state(navigator.onLine);
+  // ADB reverse reaches loopback even when Android reports no default network.
+  const networkAvailable = $derived(browserOnline || nativeDevelopment?.androidLoopback === true);
+  const interactiveSignIn = nativeSession?.interactiveSignIn === true;
+  const standaloneNativeSignIn = interactiveSignIn && !nativeSession?.userId;
+  const showSignInFields = !nativeSession || interactiveSignIn;
+  const entryUrl = new SvelteURL(location.href);
+  const selectedPublicId = entryUrl.searchParams.get('workspace');
+  const entryRoute = readRoute(entryUrl.hash);
+  // Older record links have no workspace query and were issued from Personal.
+  const personalEntry = entryUrl.searchParams.get('personal') === '1'
+    || (selectedPublicId === null && (entryRoute.publicId !== undefined
+      || entryRoute.reminderPublicId !== undefined || entryRoute.localDate !== undefined));
+  let startupSelection = $state.raw<{ userId: string; publicId: string | null }>();
+  const documentWorkspaceId = $derived(selectedPublicId ?? startupSelection?.publicId ?? null);
+  entryUrl.searchParams.delete('workspace');
+  entryUrl.searchParams.set('personal', '1');
+  entryUrl.hash = '#/inbox';
+  const personalHref = entryUrl.href;
   const savedPosition: PlannerHistory | undefined = history.state?.klaxonPlanner;
-  const historyKey = savedPosition?.key ?? performance.timeOrigin;
+  let historyKey = savedPosition?.key ?? performance.timeOrigin;
   let routePosition: HistoryPosition = savedPosition ?? { index: 0 };
-  let route = $state.raw(readRoute(location.hash, routePosition.taskView));
+  let route = $state.raw(readRoute(location.hash, routePosition.taskView, routePosition.taskViewDate, routePosition.taskViewReminder));
   const childRecovery = createDraftRecovery(() => routeHref(route));
   let routeWarning = $state('');
+  let shareMessage = $state('');
+  let androidIntentsMounted = $state(false);
+  let takingAndroidIntents = false;
+  let androidIntentsRequested = false;
   let detailDirty = $state(false);
   let pageDirty = $state(false);
+  let workspaceCreationUncertain = $state(false);
+  let startupWritePending = $state(false);
   let captureDraft = $state.raw<CaptureDraft>();
   let restoringHistory = false;
   let taskOpener: { publicId: string; element: HTMLElement } | undefined;
@@ -98,32 +131,40 @@
   let stopWatching: (() => void) | undefined;
   let watchGeneration = 0;
   let destroyed = false;
+  // Only an initial automatic Windows resume may carry a capture request across authentication.
+  let windowsStartupCapture: 'idle' | 'waiting' | 'requested' = 'idle';
 
-  const connected = $derived(browserOnline && connection?.isWebSocketConnected === true);
-  const offline = $derived(!browserOnline || connection?.isWebSocketConnected === false
+  const ownerWindows = nativeOwner?.platform === 'windows' ? nativeOwner : undefined;
+  const taskLinkScheme = import.meta.env.KLAXON_TASK_LINK_SCHEME as string;
+  let startupOwnerTaskLink: string | null = null;
+
+  const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
+  const offline = $derived(!networkAvailable || connection?.isWebSocketConnected === false
     && (connection.hasEverConnected || connection.connectionRetries > 0));
+  const pageCurrent = $derived(connected && pageConfirmation !== undefined
+    && pageConfirmation.connectionCount === connection?.connectionCount);
   const primaryView = $derived(route.view);
   const detailId = $derived(route.publicId);
   const accountBusy = $derived(signingOut || confirmSignOut || Boolean(signOutError));
+  // Wait for automatic session recovery before consuming a cold launch. Null disarms both slots.
+  const androidIntentScope = $derived(!androidIntentsMounted || signingIn || (session && !workspace && !workspaceError)
+    ? undefined : session && workspace && !accountBusy ? scopeKey(session, workspace) : null);
+  const nativeCaptureScope = $derived(nativeSession
+    && session && workspace && workspace.ownerId === session.userId
+    ? workspaceScope(session, workspace) : undefined);
   const captureDirty = $derived(hasCaptureDraft(captureDraft));
-  const readyToEdit = $derived(Boolean(page && connected && !readError && !pending && !recovery
+  const readyToEdit = $derived(Boolean(page && pageCurrent && !readError && !pending && !recovery
     && !accountBusy && !detailId && !captureDirty));
   const editDirty = $derived(Boolean(editing && (editTitle !== editing.title || editStatus !== editing.status)));
   const hasTaskDraft = $derived(Boolean(pending || recovery || editDirty || newTitle));
   const hasDraft = $derived(hasTaskDraft || captureDirty || detailDirty || pageDirty);
-  const uncertainWrite = $derived(Boolean(pending || recovery?.kind === 'unconfirmed' || captureDraft?.attempt));
+  const uncertainWrite = $derived(Boolean(pending || recovery?.kind === 'unconfirmed' || captureDraft?.attempt || workspaceCreationUncertain || startupWritePending));
   const navigationLocked = $derived(!connected || Boolean(pending || detailId) || editDirty || captureDirty || confirmSignOut);
   const tasks = $derived.by(() => {
     const rows = page?.page ?? [];
-    if (!pending || pending.status !== filter || pending.cursor !== cursors[pageIndex]) return rows;
+    if (!pageCurrent || !pending || pending.status !== filter || pending.cursor !== cursors[pageIndex]) return rows;
     const { command } = pending.operation;
-    if (command.kind === 'task.create') {
-      if (rows.some(row => row.publicId === command.publicId)) return rows;
-      const optimistic: Task = {
-        publicId: command.publicId, title: command.title, status: command.status, revision: 0,
-      };
-      return [optimistic, ...rows];
-    }
+    if (command.kind === 'task.create') return rows;
     return rows.flatMap(row => {
       if (row.publicId !== command.publicId) return [row];
       if (command.patch.status && command.patch.status !== filter) return [];
@@ -132,22 +173,77 @@
   });
 
   onMount(() => {
-    routePosition = { ...routePosition, taskView: detailId ? route.view.id : undefined };
-    writeHistory(route, routePosition, true);
-    const workers = navigator.serviceWorker;
-    if (!workers) return;
-    function openReminder(event: MessageEvent) {
-      if (workers.controller && event.source === workers.controller &&
-          event.data?.type === 'KLAXON_OPEN_REMINDERS' && event.data.route === '#/reminders') {
-        navigate('#/reminders');
+    const windows = nativeSession?.platform === 'windows';
+    const launchLink = nativeDevelopment?.platform === 'windows' && location.hash.startsWith('#taskLink=')
+      ? new URLSearchParams(location.hash.slice(1)).get('taskLink') : null;
+    function activateTask(event: Event) {
+      if (event instanceof CustomEvent && typeof event.detail === 'string') {
+        if (ownerWindows && windowsStartupCapture !== 'idle') {
+          if (parseNativeTaskLink(event.detail, taskLinkScheme)) startupOwnerTaskLink = event.detail;
+        } else {
+          openNativeTaskLink(event.detail, session, workspace);
+        }
       }
     }
-    workers.addEventListener('message', openReminder);
-    return () => workers.removeEventListener('message', openReminder);
+    if (windows) {
+      windowsStartupCapture = nativeDevelopment && location.hash === '#quickCapture=1' ? 'requested' : 'waiting';
+      window.addEventListener('klaxon-windows-task-link', activateTask);
+      window.addEventListener('klaxon-windows-quick-capture', requestWindowsCapture);
+    }
+    routePosition = { ...routePosition, taskView: detailId ? route.view.id : undefined };
+    writeHistory(route, routePosition, true);
+    if (nativeSession) {
+      if (nativeSession.platform === 'android') {
+        window.addEventListener('klaxon-android-intent-ready', takeAndroidIntents);
+        document.addEventListener('visibilitychange', resumeAndroidIntents);
+        androidIntentsMounted = true;
+      }
+      void openSession(true, launchLink);
+    }
+    const workers = navigator.serviceWorker;
+    function openReminder(event: MessageEvent) {
+      if (!workers?.controller || event.source !== workers.controller) return;
+      const publicId = session && workspace?.ownerId === session.userId ? workspace.publicId : null;
+      if (event.data?.type === 'KLAXON_REMINDER_WORKSPACE') {
+        event.ports[0]?.postMessage({ workspacePublicId: publicId });
+      } else if (publicId && event.data?.workspacePublicId === publicId
+          && event.data.type === 'KLAXON_OPEN_REMINDERS' && event.data.route === '#/reminders') {
+        if (!Object.hasOwn(event.data, 'reminderPublicId')) navigate('#/reminders');
+        else if (validReminderLinkId(event.data.reminderPublicId)) navigate(reminderHref(event.data.reminderPublicId));
+      }
+    }
+    workers?.addEventListener('message', openReminder);
+    return () => {
+      workers?.removeEventListener('message', openReminder);
+      if (androidIntentsMounted) {
+        window.removeEventListener('klaxon-android-intent-ready', takeAndroidIntents);
+        document.removeEventListener('visibilitychange', resumeAndroidIntents);
+        androidIntentsMounted = false;
+      }
+      if (windows) {
+        window.removeEventListener('klaxon-windows-task-link', activateTask);
+        window.removeEventListener('klaxon-windows-quick-capture', requestWindowsCapture);
+      }
+    };
   });
 
+  function requestWindowsCapture() {
+    if (windowsStartupCapture === 'idle') openWindowsCapture();
+    else windowsStartupCapture = 'requested';
+  }
+
+  function openWindowsCapture() {
+    if (!nativeCaptureScope || accountBusy
+      || destroyed || uncertainWrite || restoringHistory || document.querySelector('dialog:modal')) return;
+    if (routeHref(route) === '#/capture') {
+      createFocus = 'capture';
+    } else {
+      quickCreate('capture');
+    }
+  }
+
   $effect(() => {
-    if (!hasDraft) return;
+    if (!hasDraft && suspended.size === 0) return;
     function preventUnload(event: BeforeUnloadEvent) {
       event.preventDefault();
       event.returnValue = true;
@@ -167,18 +263,136 @@
     session?.dispose();
   });
 
+  $effect(() => {
+    if (androidIntentScope !== undefined) untrack(takeAndroidIntents);
+  });
+
+  function resumeAndroidIntents() {
+    if (document.visibilityState === 'visible') void takeAndroidIntents();
+  }
+
+  async function takeAndroidIntents() {
+    if (destroyed || androidIntentScope === undefined) return;
+    androidIntentsRequested = true;
+    if (takingAndroidIntents) return;
+    takingAndroidIntents = true;
+    try {
+      do {
+        androidIntentsRequested = false;
+        await takeAndroidShare();
+        await takeAndroidTaskLink();
+      } while (androidIntentsRequested && !destroyed && androidIntentScope !== undefined);
+    } finally {
+      takingAndroidIntents = false;
+    }
+  }
+
+  async function takeAndroidSlot(command: 'take_android_share' | 'take_android_task_link', args: {accept: boolean; scope?: string}) {
+    const active = session;
+    const personal = workspace;
+    const scope = androidIntentScope;
+    try {
+      return await nativeInvoke<string | null>(command, args);
+    } catch {
+      // A rejected IPC call can leave the one-shot native delivery in its slot.
+      if (destroyed || active !== session || personal !== workspace || scope !== androidIntentScope) return null;
+      return nativeInvoke<string | null>(command, args);
+    }
+  }
+
+  async function takeAndroidTaskLink() {
+    if (destroyed || androidIntentScope === undefined) return;
+    const active = session;
+    const personal = workspace;
+    const accept = androidIntentScope !== null;
+    try {
+      const uri = await takeAndroidSlot('take_android_task_link', { accept });
+      if (uri && accept) openNativeTaskLink(uri, active, personal);
+    } catch {
+      // Leave the current view intact if the native bridge is unavailable.
+    }
+  }
+
+  function openNativeTaskLink(uri: string, active: Session | undefined, personal: Workspace | undefined) {
+    if (destroyed || !active || active !== session || !personal || personal !== workspace || accountBusy) return;
+    const link = parseNativeTaskLink(uri, taskLinkScheme);
+    if (!link || link.workspaceId !== personal.publicId || uncertainWrite || !canNavigate()) return;
+    openTaskFrom(link.taskId);
+  }
+
+  async function takeAndroidShare() {
+    try {
+      const active = session;
+      const personal = workspace;
+      const args = androidIntentScope
+        ? { accept: true, scope: androidIntentScope }
+        : { accept: false };
+      const text = await takeAndroidSlot('take_android_share', args);
+      if (!text || text.length > captureBodyLimit || !text.trim() || !args.accept
+        || destroyed || active !== session || personal !== workspace || accountBusy) return;
+      if (hasDraft || uncertainWrite || restoringHistory) {
+        shareMessage = 'Shared text was discarded because another draft is open. Share it again after saving or discarding your draft.';
+        return;
+      }
+      navigate('#/capture');
+      if (routeHref(route) !== '#/capture') return;
+      shareMessage = '';
+      captureDraft = { body: text };
+      createFocus = 'capture';
+    } catch {
+      // A failed or missing native bridge leaves the current view and draft intact.
+    }
+  }
+
   function scopeKey(active: Session, personal: Workspace) {
     return JSON.stringify([active.userId, personal._id, personal.publicId]);
   }
 
-  function reminderPushScope(active: Session, personal: Workspace) {
+  function workspaceScope(active: Session, personal: Workspace) {
     return { userId: active.userId, workspaceId: personal._id, workspacePublicId: personal.publicId };
   }
 
+  function workspaceUnavailable(active: Session, personal: Workspace) {
+    if (session !== active || workspace !== personal) return;
+    withdrawnDeliveryCleanup.set(active, clearReminderPushDevice(active.client, workspaceScope(active, personal), false));
+    suspended.delete(scopeKey(active, personal));
+    stopTaskPage();
+    clearWorkspaceDrafts();
+    workspace = undefined;
+    workspaceError = 'This workspace is no longer available.';
+  }
+
+  async function confirmCaptureWorkspace(active: Session, personal: Workspace) {
+    const count = active.client.connectionState().connectionCount;
+    const current = () => !destroyed && !accountBusy && session === active && workspace === personal && connected
+      && active.client.connectionState().isWebSocketConnected && active.client.connectionState().connectionCount === count;
+    if (!current()) return false;
+    try {
+      const confirmed = await active.readCurrentOwnedWorkspace(personal.publicId);
+      if (!current()) return false;
+      if (confirmed.ownerId === active.userId && confirmed._id === personal._id && confirmed.publicId === personal.publicId) return true;
+    } catch (error) {
+      if (!current()) return false;
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED') active.expire();
+      if (code !== 'WORKSPACE_UNAVAILABLE' && code !== 'FORBIDDEN') return false;
+    }
+    workspaceUnavailable(active, personal);
+    return false;
+  }
+
   function writeHistory(next: Route, position: HistoryPosition, replace: boolean) {
-    const state = { ...history.state, klaxonPlanner: { key: historyKey, ...position } };
-    if (replace) history.replaceState(state, '', routeHref(next));
-    else history.pushState(state, '', routeHref(next));
+    const state = { ...history.state, klaxonPlanner: { ...position, key: historyKey } };
+    const url = new SvelteURL(location.href);
+    let href = routeHref(next);
+    if (url.searchParams.get('workspace') !== documentWorkspaceId) {
+      if (documentWorkspaceId === null) url.searchParams.delete('workspace');
+      else url.searchParams.set('workspace', documentWorkspaceId);
+      url.hash = href;
+      href = url.href;
+    }
+    if (replace) history.replaceState(state, '', href);
+    else history.pushState(state, '', href);
   }
 
   function canNavigate() {
@@ -188,11 +402,16 @@
     return false;
   }
 
+  function guardWorkspaceLink(event: MouseEvent) {
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && !canNavigate()) event.preventDefault();
+  }
+
   function commitRoute(next: Route, position: HistoryPosition) {
     const previous = route;
     routePosition = position;
     if (routeHref(next) === routeHref(previous) && next.view.id === previous.view.id) return;
     routeWarning = '';
+    shareMessage = '';
     childRecovery.restore();
     route = next;
     if (previous.view.id !== next.view.id) {
@@ -205,6 +424,8 @@
     captureDraft = undefined;
     detailDirty = false;
     pageDirty = false;
+    workspaceCreationUncertain = false;
+    startupWritePending = false;
     if (previous.publicId && previous.view.id === next.view.id && !next.publicId) {
       void restoreTaskFocus(previous.publicId);
     } else if (previous.view.id !== next.view.id) {
@@ -216,12 +437,14 @@
     return {
       index: routePosition.index + 1,
       taskView: next.publicId ? next.view.id : undefined,
+      taskViewDate: next.publicId ? next.localDate : undefined,
+      taskViewReminder: next.publicId ? next.reminderPublicId : undefined,
       parentIndex: next.publicId ? (route.publicId ? routePosition.parentIndex : routePosition.index) : undefined,
     };
   }
 
   function navigate(href: string) {
-    const next = readRoute(href, route.view.id);
+    const next = readRoute(href, route.view.id, route.localDate, route.reminderPublicId);
     if (routeHref(next) === routeHref(route) || !canNavigate()) return;
     const position = positionFor(next);
     writeHistory(next, position, false);
@@ -247,7 +470,7 @@
 
   $effect(() => {
     const kind = createFocus;
-    if (!kind || (kind === 'task' ? !readyToEdit : !connected)) return;
+    if (!kind || (kind === 'task' ? !readyToEdit : !connected && !nativeCaptureScope)) return;
     createFocus = undefined;
     void tick().then(() => {
       document.querySelector<HTMLElement>(kind === 'task' ? '#new-title' : 'textarea[data-quick-capture]')?.focus();
@@ -258,11 +481,20 @@
     const hash = location.hash;
     const state: PlannerHistory | undefined = history.state?.klaxonPlanner;
     const position: HistoryPosition | undefined = state?.key === historyKey ? state : undefined;
+    if ((state && !position) || new SvelteURL(location.href).searchParams.get('workspace') !== documentWorkspaceId) {
+      // A same-document Back can reach a previous account's pinned task, even
+      // when the current workspace contains the very same task public ID.
+      routePosition = { ...routePosition, index: state?.index ?? routePosition.index + 1, parentIndex: undefined };
+      restoringHistory = false;
+      writeHistory(route, routePosition, true);
+      return;
+    }
     if (restoringHistory) {
       if (position?.index === routePosition.index && hash === routeHref(route)) restoringHistory = false;
       return;
     }
-    const next = readRoute(hash, position?.taskView ?? route.view.id);
+    const next = readRoute(hash, position?.taskView ?? route.view.id, position ? position.taskViewDate : route.localDate,
+      position ? position.taskViewReminder : route.reminderPublicId);
     if (hash === routeHref(route) && next.view.id === route.view.id) {
       if (position) routePosition = position;
       return;
@@ -305,7 +537,7 @@
       history.go(routePosition.parentIndex - routePosition.index);
       return;
     }
-    const next = { view: route.view };
+    const next = { view: route.view, localDate: route.localDate, reminderPublicId: route.reminderPublicId };
     const position = { index: routePosition.index };
     writeHistory(next, position, true);
     commitRoute(next, position);
@@ -329,10 +561,13 @@
   }
 
   function clearSession(message = '', preserveDraft = false) {
+    windowsStartupCapture = 'idle';
+    startupOwnerTaskLink = null;
     if (preserveDraft && session && workspace) {
-      void clearReminderPushDevice(session.client, reminderPushScope(session, workspace), false);
+      void clearReminderPushDevice(session.client, workspaceScope(session, workspace), false);
     }
     const children = preserveDraft ? childRecovery.capture() : new Map();
+    if (!preserveDraft) clearStartupSelection();
     if (preserveDraft && session && workspace && (hasDraft || children.size)) {
       suspended.set(scopeKey(session, workspace), {
         recovery: pending ? { kind: 'unconfirmed', attempt: pending } : recovery,
@@ -344,7 +579,6 @@
         filter,
       });
     }
-    childRecovery.restore();
     watchGeneration++;
     stopWatching = undefined;
     session = undefined;
@@ -353,73 +587,155 @@
     workspaceError = '';
     workspaceLoading = false;
     page = undefined;
+    pageConfirmation = undefined;
     readError = '';
     filter = 'inbox';
     cursors = [null];
     pageIndex = 0;
+    clearWorkspaceDrafts();
+    signOutError = '';
+    confirmSignOut = false;
+    signInMessage = message;
+  }
+
+  function clearWorkspaceDrafts() {
+    childRecovery.restore();
+    shareMessage = '';
     clearEdit();
     newTitle = '';
     pending = undefined;
     clearRecovery();
     captureDraft = undefined;
     pageDirty = false;
+    workspaceCreationUncertain = false;
+    startupWritePending = false;
     detailDirty = false;
     taskOpener = undefined;
     routeWarning = '';
     changeError = '';
     confirmation = '';
-    signOutError = '';
-    confirmSignOut = false;
-    signInMessage = message;
   }
 
   async function submitSignIn(event: SubmitEvent) {
     event.preventDefault();
     const login = username.trim();
-    if (signingIn || signingOut || !browserOnline || !login || !password) return;
+    if (signingIn || signingOut || resumeRetry || !networkAvailable || (showSignInFields && (!login || !password))) return;
+    await openSession(false);
+  }
+
+  async function openSession(resume: boolean, launchLink: string | null = null) {
+    const login = username.trim();
     const secret = password;
     password = '';
     signingIn = true;
     signInMessage = '';
     try {
-      const opened = await signIn(origin, login, secret, {
+      if (resume && windowsStartupCapture !== 'idle') {
+        try {
+          if (await nativeInvoke<boolean>('windows_capture_ready')) windowsStartupCapture = 'requested';
+        } catch {
+          // A failed tray handoff must still allow the protected planner session to resume.
+        }
+        if (destroyed) return;
+        if (ownerWindows) {
+          try {
+            const uri = await nativeInvoke<string | null>('windows_take_task_link');
+            // A warm event can arrive after the native take but before its reply.
+            if (uri && parseNativeTaskLink(uri, taskLinkScheme)) startupOwnerTaskLink ??= uri;
+          } catch {
+            // Session recovery also works when native task-link delivery is unavailable.
+          }
+          if (destroyed) return;
+        }
+      }
+      if (!resume && nativeSession?.platform === 'android') {
+        await nativeInvoke('take_android_share', { accept: false });
+        await nativeInvoke('take_android_task_link', { accept: false });
+      }
+      const events: Parameters<typeof signIn>[3] = {
         connection: state => { connection = state; },
         authenticated: () => {
-          if (!workspace && !workspaceError) void loadWorkspace();
+          if (!workspace && !workspaceError) {
+            void loadWorkspace(launchLink);
+            launchLink = null;
+          }
         },
-        expired: message => { clearSession(message, true); },
-      });
+        expired: message => {
+          // A native revoke can require a later resume after the owner has confirmed discard.
+          clearSession(standaloneNativeSignIn ? 'The saved session could not be confirmed.' : message, !signingOut);
+          if (standaloneNativeSignIn) resumeRetry = { launchLink: null };
+        },
+      };
+      const credentials = interactiveSignIn && !resume ? { username: login, password: secret } : undefined;
+      const opened = nativeSession
+        ? await openNativeSession(events, resume, credentials)
+        : await signIn(origin, login, secret, events);
+      resumeRetry = undefined;
+      if (!opened) {
+        windowsStartupCapture = 'idle';
+        startupOwnerTaskLink = null;
+        return;
+      }
       if (destroyed) {
         opened.dispose();
         return;
       }
+      if (credentials) username = '';
       session = opened;
       opened.start();
     } catch (error) {
       if (!destroyed) {
         session?.dispose();
         clearSession(error instanceof SignInError ? error.message : 'Could not start your session. Try again.');
+        if (resume && standaloneNativeSignIn) resumeRetry = { launchLink };
       }
     } finally {
       signingIn = false;
     }
   }
 
-  async function loadWorkspace() {
+  function clearStartupSelection() {
+    if (!startupSelection) return;
+    startupSelection = undefined;
+    // Personal has a bare URL for every owner. Retire this selection's history
+    // even when only its account, and not its workspace query, changes.
+    historyKey++;
+    const next = { view: route.view };
+    const position = { index: routePosition.index };
+    writeHistory(next, position, true);
+    commitRoute(next, position);
+  }
+
+  async function loadWorkspace(launchLink: string | null = null) {
     const active = session;
     if (!active || workspaceLoading || signingOut) return;
     workspaceLoading = true;
     workspaceError = '';
     try {
-      const personal = await active.client.mutation(api.ensurePersonal, {});
+      if (startupSelection && startupSelection.userId !== active.userId) clearStartupSelection();
+      const requestedId = selectedPublicId ?? startupSelection?.publicId ?? null;
+      const useStartup = requestedId === null && !personalEntry && !startupSelection;
+      const selected = requestedId === null
+        ? await active.client.mutation(api.ensurePersonal, useStartup ? { openStartup: true } : {})
+        : await active.client.query(api.getOwned, { publicId: requestedId });
       if (active !== session || destroyed) return;
-      if (personal.ownerId !== active.userId) throw new Error('Personal workspace owner did not match the session');
-      const key = scopeKey(active, personal);
+      if (selected.ownerId !== active.userId || (requestedId !== null && selected.publicId !== requestedId)) {
+        throw new Error('Workspace did not match the session and requested public ID');
+      }
+      if (useStartup) {
+        // Keep this document in the same workspace across session renewal. A
+        // link copied from the chosen workspace must also work after a reset.
+        startupSelection = { userId: active.userId, publicId: selected.startupOverride ? selected.publicId : null };
+        if (startupSelection.publicId) writeHistory(route, routePosition, true);
+      }
+      const key = scopeKey(active, selected);
       const draft = suspended.get(key);
       if (draft) {
         suspended.delete(key);
         if (routeHref(draft.route) !== routeHref(route)) {
-          const position = { index: routePosition.index, taskView: draft.route.publicId ? draft.route.view.id : undefined };
+          const position = { index: routePosition.index, taskView: draft.route.publicId ? draft.route.view.id : undefined,
+            taskViewDate: draft.route.publicId ? draft.route.localDate : undefined,
+            taskViewReminder: draft.route.publicId ? draft.route.reminderPublicId : undefined };
           writeHistory(draft.route, position, true);
           commitRoute(draft.route, position);
         }
@@ -434,13 +750,23 @@
         }
       }
       childRecovery.restore(draft?.children);
-      workspace = personal;
-      void reconcileReminderPushBinding(active.client, reminderPushScope(active, personal));
+      workspace = selected;
+      void reconcileReminderPushBinding(active.client, workspaceScope(active, selected));
       watchPage();
+      const captureRequested = windowsStartupCapture === 'requested';
+      const taskLink = startupOwnerTaskLink ?? launchLink;
+      startupOwnerTaskLink = null;
+      windowsStartupCapture = 'idle';
+      if (captureRequested) openWindowsCapture();
+      else if (taskLink) openNativeTaskLink(taskLink, active, selected);
     } catch (error) {
       if (active !== session || destroyed) return;
+      windowsStartupCapture = 'idle';
+      startupOwnerTaskLink = null;
       if (errorCode(error) === 'UNAUTHENTICATED') active.expire();
-      else workspaceError = 'Could not open your workspace.';
+      else if (selectedPublicId === null && !personalEntry && errorCode(error) === 'WORKSPACE_UNAVAILABLE') {
+        workspaceError = 'Your startup workspace is no longer available.';
+      } else workspaceError = selectedPublicId !== null ? 'Could not open the selected workspace.' : 'Could not open your workspace.';
     } finally {
       if (active === session) workspaceLoading = false;
     }
@@ -448,26 +774,35 @@
 
   function watchPage() {
     const active = session;
-    if (!active || !workspace || route.view.id !== 'inbox') return;
+    const personal = workspace;
+    if (!active || !personal || route.view.id !== 'inbox') return;
     const generation = ++watchGeneration;
     stopWatching?.();
     page = undefined;
+    pageConfirmation = undefined;
     readError = '';
-    stopWatching = active.client.onUpdate(api.listTasks, {
-      workspaceId: workspace._id,
-      filter: { kind: 'status', status: filter },
+    stopWatching = watchQuery(active.client, api.listTasks, {
+      workspaceId: personal._id,
+      filter: { kind: 'rankedStatus', status: filter },
       paginationOpts: { cursor: cursors[pageIndex], numItems: pageSize },
     }, result => {
       if (generation !== watchGeneration) return;
       page = result;
+      pageConfirmation = { at: new Date(), connectionCount: active.client.connectionState().connectionCount };
       readError = '';
     }, error => {
       if (generation !== watchGeneration) return;
-      if (errorCode(error) === 'UNAUTHENTICATED') {
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED') {
         active.expire();
         return;
       }
+      if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') {
+        workspaceUnavailable(active, personal);
+        return;
+      }
       page = undefined;
+      pageConfirmation = undefined;
       readError = 'Could not load tasks.';
     });
   }
@@ -477,6 +812,7 @@
     stopWatching?.();
     stopWatching = undefined;
     page = undefined;
+    pageConfirmation = undefined;
     readError = '';
   }
 
@@ -511,14 +847,14 @@
   async function submitSignOut() {
     const active = session;
     if (!active || signingOut) return;
-    const key = workspace && scopeKey(active, workspace);
+    if (workspace) suspended.delete(scopeKey(active, workspace));
     confirmSignOut = false;
     signingOut = true;
     signOutError = '';
     try {
-      const cleared = !workspace || await clearReminderPushDevice(active.client, reminderPushScope(active, workspace));
-      await active.signOut();
-      if (key) suspended.delete(key);
+      const cleared = await active.signOut(async () => workspace
+        ? clearReminderPushDevice(active.client, workspaceScope(active, workspace))
+        : (withdrawnDeliveryCleanup.get(active) ?? true));
       if (active === session) clearSession(cleared ? '' :
         'Signed out. Reminder delivery cleanup could not be confirmed. You can turn off notifications for this site in browser settings.');
     } catch {
@@ -539,7 +875,7 @@
 
   async function apply(attempt: Attempt) {
     const active = session;
-    if (!active || pending || !connected || signingOut || confirmSignOut
+    if (!active || pending || !pageCurrent || signingOut || confirmSignOut
       || attempt.operation.workspaceId !== workspace?._id) return;
     pending = attempt;
     clearRecovery();
@@ -548,14 +884,16 @@
     try {
       // The live client resolves successful mutations after applying their query transition.
       await active.client.mutation(api.applyTask, attempt.operation);
-      if (active === session && !destroyed) {
+      if (active === session && pending === attempt && !destroyed) {
         confirmation = attempt.operation.command.kind === 'task.create' ? 'Task added.' : 'Task updated.';
       }
     } catch (error) {
-      if (active !== session || destroyed) return;
+      if (active !== session || pending !== attempt || destroyed) return;
       const code = errorCode(error);
       if (code === 'UNAUTHENTICATED') {
         active.expire();
+      } else if (workspace && (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN')) {
+        workspaceUnavailable(active, workspace);
       } else if ((code === 'REVISION_CONFLICT' || code === 'NOT_FOUND') && attempt.operation.command.kind === 'task.update') {
         const { operation } = attempt;
         recovery = {
@@ -563,12 +901,12 @@
           attempt: { ...attempt, operation: { ...operation, command: attempt.operation.command } },
         };
       } else if (code) {
-        changeError = 'The workspace rejected this change.';
+        changeError = code === 'TASK_PLAN_REVIEW_LIMIT' ? taskPlanReviewLimitMessage : 'The workspace rejected this change.';
       } else {
         recovery = { kind: 'unconfirmed', attempt };
       }
     } finally {
-      if (active === session) {
+      if (active === session && pending === attempt) {
         pending = undefined;
         if (attempt.operation.command.kind === 'task.update') void restoreEditFocus(attempt.operation.command.publicId);
       }
@@ -600,7 +938,9 @@
       }
     } catch (error) {
       if (active !== session || conflict !== recovery || destroyed) return;
-      if (errorCode(error) === 'UNAUTHENTICATED') active.expire();
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED') active.expire();
+      else if (workspace && (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN')) workspaceUnavailable(active, workspace);
       else reviewError = 'Could not load the latest task. Try again.';
     } finally {
       if (active === session && conflict === recovery) reviewingConflict = false;
@@ -703,7 +1043,7 @@
       <div class="notice error" role="alert">
         <p>Could not confirm the change. It may already have been applied. You can safely retry.</p>
         <div class="actions">
-          <button onclick={() => apply(attempt)} disabled={!connected || confirmSignOut}>Retry change</button>
+          <button onclick={() => apply(attempt)} disabled={!pageCurrent || confirmSignOut}>Retry change</button>
           <button onclick={clearRecovery} disabled={confirmSignOut}>Discard retry</button>
         </div>
       </div>
@@ -747,7 +1087,19 @@
       <div class="notice error" role="alert"><p>{changeError}</p></div>
     {/if}
     {#if pending || confirmation}
-      <p class="confirmation" role="status">{pending ? 'Saving…' : confirmation}</p>
+      <p class="confirmation" role="status">
+        <span>{pending ? 'Saving…' : confirmation}</span>
+        {#if pending?.operation.command.kind === 'task.create' && !tasks.some(row => row.publicId === pending?.operation.command.publicId)}
+          <span>{pending.operation.command.title}</span>
+        {/if}
+      </p>
+    {/if}
+
+    {#if pageConfirmation}
+      <p class="list-message">
+        Last confirmed <time datetime={pageConfirmation.at.toISOString()}>{pageConfirmation.at.toLocaleString()}</time>
+      </p>
+      {#if connected && !pageCurrent}<p class="list-message" role="status">Checking for task updates…</p>{/if}
     {/if}
 
     {#if editing}
@@ -783,10 +1135,14 @@
       </p>
     {:else}
       <ul aria-label={taskStatuses[filter] + ' tasks'} bind:this={taskList}>
-        {#each tasks as task (task.publicId)}
+        {#each tasks as task, i (task.publicId)}
+          {@const sourceId = task.source?.kind === 'integration' ? 'inbox-task-source-' + i : undefined}
           <li>
-            <a class="task-title" data-task-link={task.publicId} href={taskHref(task.publicId)}
-              onclick={event => openTask(event, task.publicId)}>{task.title}</a>
+            <div class="task-summary">
+              <a class="task-title" data-task-link={task.publicId} href={taskHref(task.publicId)}
+                aria-describedby={sourceId} onclick={event => openTask(event, task.publicId)}>{task.title}</a>
+              {#if sourceId}<small id={sourceId}>Imported by integration</small>{/if}
+            </div>
             {#if task.status !== 'archived'}
               <button data-task-id={task.publicId} aria-label={'Edit ' + task.title}
                 onclick={() => startEdit(task)} disabled={!readyToEdit || editDirty || task.publicId === editing?.publicId}>Edit</button>
@@ -810,25 +1166,44 @@
     <section class="sign-in" aria-labelledby="klaxon-title">
       <h1 id="klaxon-title">Klaxon</h1>
       <h2>Sign in</h2>
-      {#if !browserOnline}<p class="notice" role="status">Offline. Reconnect to sign in.</p>{/if}
+      {#if !networkAvailable}<p class="notice" role="status">Offline. Reconnect to sign in.</p>{/if}
       {#if signInMessage}<div class="notice error" role="alert"><p>{signInMessage}</p></div>{/if}
-      <form onsubmit={submitSignIn}>
-        <label for="username">Username</label>
-        <input id="username" autocomplete="username" bind:value={username} required disabled={signingIn || signingOut} />
-        <label for="password">Password</label>
-        <input id="password" type="password" autocomplete="current-password" bind:value={password} required disabled={signingIn || signingOut} />
-        <button class="primary" disabled={signingIn || signingOut || !browserOnline}>
-          {signingIn ? 'Signing in…' : 'Sign in'}
-        </button>
-      </form>
+      {#if resumeRetry}
+        <button class="primary" disabled={signingIn || !networkAvailable}
+          onclick={() => openSession(true, resumeRetry?.launchLink)}>{signingIn ? 'Checking saved session…' : 'Retry saved session'}</button>
+      {:else}
+        <form onsubmit={submitSignIn}>
+          {#if nativeOwner}
+            <p>Sign in to {nativeOwner.origin}.</p>
+          {:else if standaloneNativeSignIn}
+            <p>Use a Development account enrolled on {nativeServerLabel}.</p>
+          {/if}
+          {#if showSignInFields}
+            <label for="username">Username</label>
+            <input id="username" autocomplete={interactiveSignIn ? 'off' : 'username'} bind:value={username} required disabled={signingIn || signingOut} />
+            <label for="password">Password</label>
+            <input id="password" type="password" autocomplete={interactiveSignIn ? 'off' : 'current-password'} bind:value={password} required disabled={signingIn || signingOut} />
+          {/if}
+          <button class="primary" disabled={signingIn || signingOut || !networkAvailable}>
+            {signingIn ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      {/if}
     </section>
   </main>
 {/snippet}
 
 {#snippet captureView(mode: 'inbox' | 'capture', active: Session, personal: Workspace)}
-  <Captures {mode} client={active.client} workspaceId={personal._id} {connected}
-    disabled={accountBusy || Boolean(detailId) || hasTaskDraft} bind:draft={captureDraft}
-    onUnauthenticated={active.expire} onOpenTask={openTask} />
+  {#key active}
+    {#key personal}
+      <Captures {mode} client={active.client} workspaceId={personal._id} {connected}
+        connectionCount={connected ? connection?.connectionCount : undefined}
+        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+        offlineScope={nativeCaptureScope} confirmOfflineScope={() => confirmCaptureWorkspace(active, personal)}
+        disabled={accountBusy || Boolean(detailId) || hasTaskDraft} bind:draft={captureDraft}
+        onUnauthenticated={active.expire} onOpenTask={openTask} />
+    {/key}
+  {/key}
 {/snippet}
 
 {#snippet inboxView(active: Session, personal: Workspace)}
@@ -846,30 +1221,68 @@
 {/snippet}
 
 {#snippet projectsPage(active: Session, personal: Workspace)}
-  <ProjectsView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
+  <ProjectsView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
+    disabled={!connected || accountBusy || Boolean(detailId)}
+    onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
     onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
 {/snippet}
 
 {#snippet calendarPage(active: Session, personal: Workspace)}
-  <CalendarView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
+  <CalendarView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
+    disabled={!connected || accountBusy || Boolean(detailId)}
+    onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
     onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTask} onUnauthenticated={active.expire} />
 {/snippet}
 
 {#snippet activityPage(active: Session, personal: Workspace)}
-  <ActivityView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
-    onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
+  {#key [active.client, personal._id]}
+    <ActivityView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
+      connectionCount={connected ? connection?.connectionCount : undefined}
+      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+      onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
+  {/key}
+{/snippet}
+
+{#snippet dayNotesPage(active: Session, personal: Workspace)}
+  <section class="workspace day-notes-page" aria-label="Day notes">
+    <h1>Day notes</h1>
+    <label>Note date
+      <input type="date" value={route.localDate ?? ''} disabled={pageDirty || accountBusy || Boolean(detailId)}
+        onchange={event => {
+          const input = event.currentTarget;
+          if (validDate(input.value)) navigate(dayNoteHref(input.value));
+          input.value = route.localDate ?? '';
+        }} />
+    </label>
+    {#if route.localDate}
+      <DayNoteEditor client={active.client} workspaceId={personal._id} localDate={route.localDate}
+        connectionCount={connected ? connection?.connectionCount : undefined}
+        disabled={!connected || accountBusy || Boolean(detailId)}
+        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+    {:else}
+      <p>Choose a date to read or write its note.</p>
+    {/if}
+  </section>
 {/snippet}
 
 {#snippet remindersPage(active: Session, personal: Workspace)}
-  <RemindersView client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
-    disabled={!connected || accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
-    onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+  {#key route.reminderPublicId}
+    <RemindersView client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
+      initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
+      {connected} connectionCount={connection?.connectionCount}
+      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+      disabled={!connected || accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
+      onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+  {/key}
 {/snippet}
 
 {#snippet taskDetail()}
   {#if session && workspace && detailId}
     <div hidden={signingOut || Boolean(signOutError)}>
       <TaskDetail client={session.client} workspaceId={workspace._id} publicId={detailId}
+        connectionCount={connected ? connection?.connectionCount : undefined}
+        taskLink={nativeSession ? nativeTaskLink(workspace.publicId, detailId, taskLinkScheme) : undefined}
         disabled={!connected || accountBusy} onClose={closeTask}
         onDirtyChange={reportDetailDirty} onUnauthenticated={session.expire} />
     </div>
@@ -880,8 +1293,12 @@
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}
-      <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId}
+      <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
+        legacyImport={personal.legacyImport === true}
         disabled={!connected || accountBusy || Boolean(detailId)}
+        onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
+        onStartupWritePending={pending => startupWritePending = pending}
+        onWorkspaceLink={guardWorkspaceLink}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
     {/key}
   {/key}
@@ -892,12 +1309,19 @@
 {:else}
   {@const active = session}
   {@const views = { inbox: inboxView, capture: capturePage, projects: projectsPage, calendar: calendarPage,
-    reminders: remindersPage, activity: activityPage, settings: settingsPage }}
+    reminders: remindersPage, activity: activityPage, settings: settingsPage, dayNotes: dayNotesPage }}
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}>
     {#snippet status()}
-      {#if workspace}<span>{workspace.name}</span>{/if}
+      {#if workspace}
+        <span>{workspace.name}</span>
+        {#if selectedPublicId !== null || startupSelection?.publicId}<small class="workspace-id">Workspace ID {workspace.publicId}</small>{/if}
+      {/if}
+      {#if selectedPublicId !== null || startupSelection?.publicId || (workspaceError && !personalEntry)}
+        <a class="personal-link" href={personalHref} onclick={guardWorkspaceLink}>Return to personal workspace</a>
+      {/if}
       {#if offline}<p class="connection" role="status">Offline. Task changes are paused.</p>{/if}
+      {#if shareMessage}<p class="route-warning" role="status">{shareMessage}</p>{/if}
       {#if routeWarning}<p class="route-warning" role="alert">{routeWarning}</p>{/if}
       {#if signingOut}
         <p role="status">Signing out…</p>
@@ -906,7 +1330,9 @@
       {:else if confirmSignOut}
         <div class="account-confirm">
           <p role="alert">
-            {#if uncertainWrite}
+            {#if workspaceCreationUncertain}
+              The new workspace may already exist. Signing out discards this retry.
+            {:else if uncertainWrite}
               The save may already have been applied. Signing out discards your ability to retry this change.
             {:else if hasDraft}
               Signing out discards your draft.
@@ -916,28 +1342,46 @@
           </p>
           <div class="account-actions">
             <button onclick={() => { confirmSignOut = false; }}>Stay signed in</button>
-            <button onclick={submitSignOut} disabled={!browserOnline}>{hasDraft ? 'Sign out and discard' : 'Sign out'}</button>
+            <button onclick={submitSignOut} disabled={!networkAvailable}>{hasDraft ? 'Sign out and discard' : 'Sign out'}</button>
           </div>
         </div>
       {/if}
     {/snippet}
     {#snippet actions()}
+      {#if nativeDevelopment?.androidLoopback && workspace && connected && !accountBusy}
+        {@const personal = workspace}
+        {@const count = connection?.connectionCount}
+        {#key active}
+          {#key personal}
+            {#key count}
+              <AndroidReminders session={active} workspace={personal._id}
+                current={() => session === active && workspace === personal && !accountBusy && connected
+                  && active.client.connectionState().connectionCount === count} />
+            {/key}
+          {/key}
+        {/key}
+      {/if}
       {#if workspace}
         <CommandPalette client={active.client} workspaceId={workspace._id} {destinations} disabled={accountBusy}
           onNavigate={navigate} onOpenTask={openTaskFrom} onCreate={quickCreate} onUnauthenticated={active.expire}/>
       {/if}
-      <button onclick={requestSignOut} disabled={signingOut || confirmSignOut || !browserOnline}>Sign out</button>
+      <button onclick={requestSignOut} disabled={signingOut || confirmSignOut || !networkAvailable}>Sign out</button>
     {/snippet}
     {#if workspaceError}
       <div class="route-warning" role="alert">
         <p>{workspaceError}</p>
-        <button onclick={loadWorkspace} disabled={!connected}>Retry opening workspace</button>
+        <button onclick={() => loadWorkspace()} disabled={!connected}>Retry opening workspace</button>
       </div>
     {:else if workspace}
       <div hidden={signingOut || Boolean(signOutError)}>
         {#if primaryView.kind === 'overview'}
-          <PlannerOverview client={active.client} workspaceId={workspace._id} view={primaryView.id}
-            onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
+          {#key [active, workspace._id]}
+            {@const selectedWorkspace = workspace}
+            <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id}
+              connectionCount={connected ? connection?.connectionCount : undefined}
+              onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
+              onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
+          {/key}
         {:else}
           {@render views[primaryView.id](active, workspace)}
         {/if}
@@ -963,10 +1407,11 @@
     --error: var(--planner-error);
   }
   .workspace h2 { font-size: 1.25rem; }
+  .task-summary { display: grid; flex: 1; min-inline-size: 0; }
+  .task-summary small { color: var(--muted); }
   .task-title {
     display: inline-flex;
     min-block-size: var(--planner-target);
-    flex: 1;
     align-items: center;
     color: var(--planner-accent);
     text-underline-offset: 0.15em;
@@ -975,7 +1420,14 @@
   .inbox h1 { margin: 0 0 1rem; font-size: clamp(1.55rem, 5vw, 2rem); line-height: 1.15; }
   .inbox-columns { display: grid; gap: 1.75rem; }
   .capture-page { max-inline-size: 46rem; }
+  .day-notes-page { display: grid; gap: 1rem; }
+  .day-notes-page h1 { margin: 0; }
+  .day-notes-page > label { display: grid; justify-items: start; gap: .3rem; }
+  .day-notes-page input { font: inherit; color: var(--text); background: var(--surface);
+    min-height: var(--planner-target); border: 1px solid var(--line); border-radius: var(--planner-radius); padding-inline: .65rem; }
   .connection, .route-warning { margin-block: 0.25rem; }
+  .workspace-id { display: block; overflow-wrap: anywhere; }
+  .personal-link { color: var(--planner-accent); }
   .connection { color: var(--planner-warning); }
   .route-warning, .account-confirm p { color: var(--planner-error); }
   .account-confirm p { margin-block: 0.5rem; }

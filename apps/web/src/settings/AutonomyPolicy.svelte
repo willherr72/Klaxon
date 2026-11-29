@@ -4,6 +4,7 @@
   import { onDestroy, untrack } from 'svelte';
   import { errorCode, pageSize } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
+  import { watchQuery } from '../watch-query';
   import { projectsApi, type Page, type Project } from '../projects/contracts';
 
   type Item = { publicId: string; name: string };
@@ -70,6 +71,7 @@
   });
 
   const editingDisabled = $derived(disabled || busy || Boolean(attempt));
+  const canLookUpNames = $derived(Boolean(snapshot && draft));
   const stale = $derived(Boolean(draft && savedRevision === undefined && snapshot && snapshot.revision !== baseRevision));
   $effect(() => {
     const dirty = Boolean(draft);
@@ -82,8 +84,11 @@
 
   $effect(() => {
     void refresh;
+    snapshot = undefined;
     loadError = false;
-    return client.onUpdate(get, { workspaceId }, value => {
+    let active = true;
+    const stop = watchQuery(client, get, { workspaceId }, value => {
+      if (!active) return;
       snapshot = value;
       loadError = false;
       if (savedRevision !== undefined && value.revision >= savedRevision) {
@@ -91,13 +96,26 @@
         draft = undefined;
       }
     }, reason => {
+      if (!active) return;
+      snapshot = undefined;
       loadError = true;
+      notice = '';
+      const code = errorCode(reason);
+      if (code === 'FORBIDDEN' || code === 'WORKSPACE_UNAVAILABLE') {
+        cancelEdit();
+        busy = false;
+        savedRevision = undefined;
+        selectedTaskNames = [];
+        selectedProjectNames = [];
+        taskQuery = '';
+      }
       authFailure(reason);
     });
+    return () => { active = false; stop(); };
   });
 
   $effect(() => {
-    if (!draft) return;
+    if (!canLookUpNames) return;
     void projectRefresh;
     projects = undefined;
     projectError = false;
@@ -110,7 +128,7 @@
     const title = taskQuery.trim();
     taskResults = undefined;
     searchError = false;
-    if (!draft || title.length < 2) return;
+    if (!canLookUpNames || title.length < 2) return;
     let cancel: (() => void) | undefined;
     const timer = setTimeout(() => {
       cancel = client.onUpdate(searchTasks, { workspaceId, title },
@@ -169,28 +187,28 @@
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!draft || disabled || busy || (stale && !attempt) || savedRevision !== undefined) return;
+    if (!snapshot || !draft || disabled || busy || (stale && !attempt) || savedRevision !== undefined) return;
     busy = true;
     notice = error = '';
     attempt ??= { workspaceId, operationId: crypto.randomUUID(), expectedRevision: baseRevision, policy: $state.snapshot(draft) };
+    const submitted = attempt;
     try {
-      const result = await client.mutation(update, attempt);
-      if (!alive) return;
+      const result = await client.mutation(update, submitted);
+      if (!alive || submitted !== attempt) return;
       attempt = undefined;
       if (snapshot && snapshot.revision >= result.revision) draft = undefined;
       else savedRevision = result.revision;
       notice = 'Planning policy saved.';
     } catch (reason) {
-      if (!alive) return;
+      if (!alive || submitted !== attempt) return;
       const code = errorCode(reason);
       if (code) attempt = undefined;
       authFailure(reason);
       error = code === 'REVISION_CONFLICT' ? 'Planning settings changed. Reload the latest policy before saving.' :
         code === 'INVALID_ARGUMENT' ? 'Check your project selection, exclusions and overlapping run hours.' :
         code ? 'The workspace rejected the planning policy.' : 'Could not confirm the save. Retry to check the same update.';
-    } finally {
-      if (alive) busy = false;
     }
+    busy = false;
   }
 </script>
 
@@ -327,7 +345,7 @@
     <p>{snapshot.policy.planApplication === 'automatic' ? 'Authorized agents may apply plans automatically.' : 'Agent plans require owner approval.'}</p>
     <button type="button" disabled={disabled} onclick={edit}>Edit planning policy</button>
   {/if}
-  {#if notice}<p role="status">{notice}</p>{/if}
+  {#if snapshot && notice}<p role="status">{notice}</p>{/if}
 </section>
 
 <style>

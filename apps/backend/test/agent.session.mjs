@@ -6,7 +6,7 @@ import { ConvexHttpClient } from "convex/browser";
 import { makeFunctionReference as ref } from "convex/server";
 import { withLocalProvider } from "./provider.local.mjs";
 
-test("a scoped agent uses the versioned task API on the official local backend", { timeout: 180_000 }, async () => {
+test("a scoped agent uses the versioned task API on the official local backend", { timeout: 180_000 }, async t => {
   await withLocalProvider(async ({ url, siteUrl, adminKey }) => {
     const admin = new ConvexHttpClient(url, { logger: false });
     admin.setAdminAuth(adminKey);
@@ -82,6 +82,27 @@ test("a scoped agent uses the versioned task API on the official local backend",
           assert.ok(!context.isError);
           assert.equal(context.structuredContent.workspacePublicId, workspace.publicId);
           assert.ok(context.structuredContent.tasks.items.some(item => item.publicId === command.publicId));
+          const emptyDay = await agent.callTool({ name: "get_day_plan",
+            arguments: { date: "2026-11-26", timezone: "America/Chicago" } });
+          assert.ok(!emptyDay.isError);
+          assert.equal(emptyDay.structuredContent.dayPlan, null);
+          assert.equal(emptyDay.structuredContent.workspacePublicId, workspace.publicId);
+          if (mode === "legacy") {
+            // Compare the first uncached reads for the same date on this disposable backend.
+            const logs = await fetch(new URL("/api/stream_function_logs?cursor=0", url), {
+              headers: { Authorization: "Convex " + adminKey }, redirect: "error", signal: AbortSignal.timeout(10_000),
+            });
+            assert.equal(logs.status, 200);
+            const { entries } = await logs.json();
+            const usage = name => entries.find(entry => entry.kind === "Completion" && !entry.cachedResult &&
+              entry.identifier.replace(".js:", ":") === name)?.usageStats;
+            const dayUsage = usage("agentHistory:day");
+            const contextUsage = usage("agentPlanningContext:get");
+            assert.ok(dayUsage && contextUsage, "both local query executions reported usage");
+            assert.ok(dayUsage.databaseReadDocuments < contextUsage.databaseReadDocuments);
+            t.diagnostic("Documents read for the same unsaved day: " + dayUsage.databaseReadDocuments +
+              " by get_day_plan and " + contextUsage.databaseReadDocuments + " by get_planning_context.");
+          }
           if (mode !== "legacy") {
             const runTool = async (name, args) => {
               const result = await agent.callTool({name,arguments:args});
@@ -120,6 +141,9 @@ test("a scoped agent uses the versioned task API on the official local backend",
             assert.equal(stored.blocks.filter(block => block.taskPublicId === command.publicId).length, 1);
             const plan = await runTool("get_day_plan",{date:localDate,timezone:"UTC"});
             assert.equal(plan.dayPlan.briefing,fields.briefing);
+            const sameDay = await runTool("get_planning_context", { date: localDate, timezone: "UTC" });
+            assert.deepEqual(plan.dayPlan, sameDay.dayPlan);
+            assert.deepEqual(plan.dayPlan.focusTaskPublicIds, [command.publicId]);
             const week = await runTool("list_calendar",{date:localDate,timezone:proposal.timezone,view:"week"});
             assert.equal(week.blocks.items.filter(block=>block.taskPublicId===command.publicId).length,1);
           }
@@ -133,7 +157,55 @@ test("a scoped agent uses the versioned task API on the official local backend",
       }
       const activity = await owner.query(ref("activity:list"), { workspaceId: workspace._id, paginationOpts: { cursor: null, numItems: 20 } });
       assert.ok(activity.page.some(event => event.actor === "Agent - Disposable planner" && event.targetPublicId === command.publicId));
+      const selection = { ...scope, operationId: randomUUID(), publicId: randomUUID(), title: "Review the sketch",
+        vaultAlias: "Workshop", notePath: "Planning/Café #2.md" };
+      const captureUrl = new URL("/api/v1/obsidian/capture", siteUrl);
+      const capture = () => fetch(captureUrl, { method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+        headers: { Origin: "app://obsidian.md", Authorization: "Bearer " + bearer, "Content-Type": "application/json" },
+        body: JSON.stringify(selection) });
+      const preflight = await fetch(captureUrl, { method: "OPTIONS", headers: { Origin: "app://obsidian.md",
+        "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type" } });
+      assert.equal(preflight.status, 204);
+      const pair = await Promise.all([capture(), capture()]);
+      assert.ok(pair.every(r => r.ok && r.headers.get("access-control-allow-origin") === "*"));
+      assert.deepEqual(await pair[0].json(), await pair[1].json());
+      const task = await owner.query(ref("tasks:get"), { workspaceId: workspace._id, publicId: selection.publicId });
+      assert.equal(task.status, "inbox");
+      const notes = await owner.query(ref("links:list"), { workspaceId: workspace._id, taskId: task._id,
+        paginationOpts: { cursor: null, numItems: 10 } });
+      assert.deepEqual(notes.page.map(row => [row.provider, row.canonicalUrl]), [
+        ["obsidian", "obsidian://open?vault=Workshop&file=Planning%2FCaf%C3%A9%20%232.md"],
+      ]);
+      // Promote the last-ranked task after the agent and owner have a crowded day.
+      const queued = [];
+      for (let rank = 1; rank <= 12; rank++) {
+        const publicId = randomUUID();
+        await owner.mutation(ref("tasks:apply"), { workspaceId: workspace._id, operationId: randomUUID(),
+          command: { kind: "task.create", publicId, title: "Maintenance ticket " + rank,
+            status: "ready", plannedDate: localDate, priority: "low", rank } });
+        queued.push(publicId);
+      }
+      const priorities = async () => {
+        const dayArgs = { workspaceId: workspace._id, localDate, timezone: "UTC", asOf: Date.parse(localDate + "T12:00Z") };
+        const today = await owner.query(ref("agenda:today"), dayArgs);
+        const result = await fetch(new URL("/api/v1/planning/context", siteUrl), {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+          headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" },
+          body: JSON.stringify({ ...scope, date: localDate, timezone: "UTC" }),
+        });
+        assert.equal(result.status, 200);
+        const snapshot = await result.json();
+        assert.ok(snapshot.tasks.partial && today.planned.partial);
+        const planned = snapshot.tasks.items.filter(task => task.plannedDate === localDate);
+        assert.deepEqual(planned.map(task => task.publicId), today.planned.items.slice(0, 4).map(task => task.publicId));
+        return planned;
+      };
+      assert.equal((await priorities())[0].publicId, queued[0]);
+      await owner.mutation(ref("tasks:apply"), { workspaceId: workspace._id, operationId: randomUUID(),
+        command: { kind: "task.update", publicId: queued.at(-1), expectedRevision: 1, patch: { priority: "urgent" } } });
+      assert.partialDeepStrictEqual((await priorities())[0], { publicId: queued.at(-1), revision: 2, priority: "urgent" });
       await owner.mutation(ref("agentCredentials:revoke"), { workspaceId: workspace._id, publicId: issued.publicId });
+      assert.equal((await capture()).status, 401);
       assert.equal((await post("create", command)).status, 401);
       assert.equal((await post("list", list)).status, 401);
     } finally {

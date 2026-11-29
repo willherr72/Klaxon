@@ -113,6 +113,7 @@ for (const { name, options, invalid, message } of [
 
 for (const stagedSource of [
   "java/dev/klaxon/p0native/SessionPlugin.kt", "java/dev/klaxon/p0session/FixtureStore.java",
+  "java/dev/klaxon/p0native/SessionProviderPlugin.kt", "java/dev/klaxon/p0session/KeystoreSessionStore.java",
   "java/dev/klaxon/p0native/LocalProviderPlugin.kt", "AndroidManifest.xml",
 ]) {
   test("Android packaging stops before the frontend when " + stagedSource + " is already staged", async t => {

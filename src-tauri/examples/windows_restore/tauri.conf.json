@@ -1,0 +1,17 @@
+{
+  "productName": "Klaxon restore fixture",
+  "identifier": "dev.klaxon.restore-fixture",
+  "version": "0.0.0",
+  "build": { "frontendDist": "page" },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [{
+        "identifier": "restore-fixture",
+        "windows": ["restore"],
+        "permissions": ["core:app:allow-version", "core:event:allow-listen", "dialog:allow-open"]
+      }]
+    }
+  },
+  "bundle": { "icon": ["../../icons/icon.ico", "../../icons/icon.png"] }
+}

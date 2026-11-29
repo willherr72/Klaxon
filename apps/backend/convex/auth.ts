@@ -24,10 +24,15 @@ function passwordHandler<T>(registered: RegisteredMutation<"public", Credentials
 }
 
 export const signInWithUsernamePassword = mutation({
-  args: credentialsArgs,
-  handler: async (ctx, credentials): Promise<SignInResult> => {
-    const result = await passwordHandler(passwordAuth.signInWithUsernamePassword)(ctx, credentials);
+  args: { ...credentialsArgs, expectedOwner: v.optional(v.id("users")) },
+  handler: async (ctx, { username, password, expectedOwner }): Promise<SignInResult> => {
+    const result = await passwordHandler(passwordAuth.signInWithUsernamePassword)(ctx, { username, password });
     if (result.status === "error") return { status: "error", userError: { error: "INVALID_CREDENTIALS" } };
+    if (expectedOwner !== undefined && result.tokens.userId !== expectedOwner) {
+      // Revoke only the newly issued grant before the transaction commits.
+      await ctx.runMutation(api.auth.signOut, { refreshToken: result.tokens.refreshToken });
+      return { status: "error", userError: { error: "INVALID_CREDENTIALS" } };
+    }
     return result;
   },
 });

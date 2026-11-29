@@ -4,6 +4,7 @@ import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
 import { validateBriefingDay, validateCarryForward, writeBriefing, writeCarriedTask } from "./agentLifecycle";
 import { calendarError, zonedClock } from "./calendarTime";
 import type { carryForwardIntent } from "./planIntentValues";
+import type { AppliedSchedule } from "./planPreview";
 import { dayPlanRow } from "./scheduling";
 import { checkPublicId } from "./taskDomain";
 
@@ -56,13 +57,15 @@ export async function prepareLifecycle(db: DatabaseReader, workspaceId: Id<"work
 type PreparedLifecycle = Awaited<ReturnType<typeof prepareLifecycle>>;
 
 export async function writeLifecycle(db: DatabaseWriter, workspaceId: Id<"workspaces">, localDate: string, timezone: string,
-  prepared: PreparedLifecycle, scheduled: ReadonlySet<string>, now: number) {
+  prepared: PreparedLifecycle, schedule: AppliedSchedule | undefined, now: number) {
   const { briefing, carries } = prepared;
   const staleDates = new Set<string>();
   for (const { task, intent } of carries) {
-    await writeCarriedTask(db, task, intent.toDate);
+    const reviewedPlanId = intent.toDate === localDate && schedule?.reviewedTaskPublicIds.has(task.publicId)
+      ? schedule.planId : undefined;
+    await writeCarriedTask(db, task, intent.toDate, reviewedPlanId);
     staleDates.add(intent.fromDate);
-    if (intent.toDate !== localDate || !scheduled.has(task.publicId)) staleDates.add(intent.toDate);
+    if (!reviewedPlanId) staleDates.add(intent.toDate);
   }
 
   const touchedDates = new Set(staleDates);
@@ -79,7 +82,7 @@ export async function writeLifecycle(db: DatabaseWriter, workspaceId: Id<"worksp
     }
     const markStale = stale && plan.publishedAt === undefined;
     if (text === undefined && !markStale) continue;
-    const scheduleAlreadyRevised = date === localDate && scheduled.size > 0;
+    const scheduleAlreadyRevised = plan._id === schedule?.planId;
     await db.patch("dayPlans", plan._id, {
       revision: plan.revision + (scheduleAlreadyRevised ? 0 : 1),
       updatedAt: now,

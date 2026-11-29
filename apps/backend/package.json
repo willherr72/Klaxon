@@ -11,12 +11,13 @@
     "test:provider": "node --test test/provider.session.mjs",
     "test:agent:provider": "node --test test/agent.session.mjs",
     "verify": "npm run check && npm test",
-    "test:delivery:provider": "node --test test/delivery.session.mjs"
+    "test:delivery:provider": "node --test --test-concurrency=1 test/delivery.session.mjs test/deliveryConfiguration.session.mjs"
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
     "@modelcontextprotocol/server": "2.4.0",
     "convex": "1.51.0",
+    "convex-helpers": "0.1.136",
     "jose": "6.2.18",
     "web-push": "4.0.0"
   },

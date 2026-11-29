@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import { mutation, query } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
 import { addCapture, captureByPublicId, searchCaptures } from "./model/captureStore";
@@ -23,11 +24,36 @@ export const list = query({
   },
 });
 
+export const get = query({
+  args: { workspaceId: v.id("workspaces"), ...identity },
+  handler: async (ctx, { workspaceId, publicId }) => {
+    await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
+    checkPublicId(publicId);
+    return captureByPublicId(ctx.db, workspaceId, publicId);
+  },
+});
+
 export const search = query({
   args: { ...pageArgs, text: v.string() },
   handler: async (ctx, { workspaceId, text, paginationOpts }) => {
     await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
-    return searchCaptures(ctx.db, workspaceId, text).paginate(boundedPage(paginationOpts));
+    const result = await searchCaptures(ctx.db, workspaceId, text).paginate(boundedPage(paginationOpts));
+    const taskIds = new Set(result.page.flatMap(row => row.promotedTaskId ? [row.promotedTaskId] : []));
+    const tasks = await Promise.all([...taskIds].map(id => ctx.db.get("tasks", id)));
+    const publicIds = new Map<Id<"tasks">, string>();
+    for (const task of tasks) {
+      if (task?.workspaceId !== workspaceId) continue;
+      try {
+        checkPublicId(task.publicId);
+      } catch (error) {
+        if (error instanceof ConvexError) continue;
+        throw error;
+      }
+      publicIds.set(task._id, task.publicId);
+    }
+    return { ...result, page: result.page.map(row => ({
+      ...row, promotedTaskPublicId: row.promotedTaskId && publicIds.get(row.promotedTaskId),
+    })) };
   },
 });
 
@@ -50,6 +76,7 @@ export const apply = mutation({
     return runOperation(ctx.db, {
       workspace, actor: { kind: "user", userId }, origin: "app", action: command.kind,
       operationId, expectedRevision, targetPublicId: publicId, input: command,
+      hasLongText: "body" in command,
     }, async ({ db, now }) => {
       if (command.kind === "capture.create") {
         return addCapture(db, workspaceId, command, { kind: "manual" }, now);

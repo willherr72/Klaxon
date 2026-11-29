@@ -1,0 +1,237 @@
+name: Planner prerelease
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Prospective Planner tag (vX.Y.Z-planner.N)'
+        type: string
+        required: true
+      sign:
+        description: 'Request production Android signing through the restricted release environment'
+        type: boolean
+        default: false
+      publish:
+        description: 'Publish the verified prerelease (requires sign and dispatch from the matching pre-existing tag)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: klaxon-release-publication
+  cancel-in-progress: false
+env:
+  PLANNER_TAG: ${{ inputs.tag }}
+  PLANNER_SIGN: ${{ inputs.sign }}
+  PLANNER_PUBLISH: ${{ inputs.publish }}
+  KLAXON_PLANNER_RELEASE_ORIGIN: ${{ vars.KLAXON_PLANNER_RELEASE_ORIGIN }}
+
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      version: ${{ steps.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check dispatch and ancestry before executing source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test -n "$KLAXON_PLANNER_RELEASE_ORIGIN"
+          if [[ "$PLANNER_PUBLISH" = true ]]; then
+            test "$PLANNER_SIGN" = true
+            test "$GITHUB_REF_TYPE" = tag
+            test "$GITHUB_REF_NAME" = "$PLANNER_TAG"
+          else
+            test "$GITHUB_REF" = refs/heads/main
+          fi
+          test "$(git rev-parse HEAD)" = "$(git rev-parse --verify "$GITHUB_SHA^{commit}")"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Check version, release history, tag and dated changelog
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/native/planner-release-source.mjs source
+
+  build:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 90
+    outputs:
+      artifact_id: ${{ steps.pair.outputs.artifact-id }}
+    env:
+      PLANNER_VERSION: ${{ needs.source.outputs.version }}
+      PLANNER_COMMIT: ${{ needs.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Prepare the locked build and supported Android toolchain
+        shell: pwsh
+        run: |
+          sdkmanager.bat --install 'ndk;27.1.12297006' 'build-tools;36.0.0' 'platforms;android-36'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup target add aarch64-linux-android
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo fetch --locked --manifest-path apps/native/src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($app in 'apps/web', 'apps/native') {
+            npm.cmd ci --prefix $app --ignore-scripts --no-audit --no-fund
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          if (-not (Get-Command 7z.exe -ErrorAction SilentlyContinue)) { "$env:ProgramFiles\7-Zip" >> $env:GITHUB_PATH }
+      - name: Build and inspect both side-by-side packages with Android release lint enabled
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          node apps/native/planner-release-source-build.mjs
+      - name: Install and remove the staged Planner alongside the v1 fixture
+        shell: pwsh
+        env:
+          KLAXON_FIXTURE_RUNNER: ${{ runner.environment }}
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "planner-inputs/Klaxon Planner_$($env:PLANNER_VERSION)_x64-setup.exe"
+          ./apps/native/smoke/windows-owner-install.ps1 -SideBySide -PlannerOrigin $env:KLAXON_PLANNER_RELEASE_ORIGIN -RetainedInstaller $installer
+      - name: Retain the inspected unsigned pair from this run
+        id: pair
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: planner-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/planner-inputs/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Verify Planner signing
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign && inputs.publish == false
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: read
+    env: &signing-environment
+      KLAXON_PLANNER_APPROVED_ORIGIN: ${{ vars.KLAXON_PLANNER_APPROVED_ORIGIN }}
+      PLANNER_VERSION: ${{ needs.source.outputs.version }}
+      PLANNER_COMMIT: ${{ needs.source.outputs.commit }}
+    steps: &signing-steps
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Recheck the authorized source and the environment-approved origin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/native/planner-release-source.mjs sign
+      - name: Prepare Android build-tools using the hosted runner's SDK and JDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?Missing hosted JDK 21}"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          "${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0'
+          command -v 7z
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/planner-inputs
+          merge-multiple: true
+      - name: Verify retained unsigned inputs before loading signing credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          pair="$RUNNER_TEMP/planner-inputs"
+          node apps/native/planner-signing-inputs.mjs --source-commit "$PLANNER_COMMIT" --version "$PLANNER_VERSION" \
+            --origin "$KLAXON_PLANNER_RELEASE_ORIGIN" --pair "$pair/pair.json" \
+            --apk "$pair/klaxon-planner-aarch64-unsigned.apk" --installer "$pair/Klaxon Planner_${PLANNER_VERSION}_x64-setup.exe"
+      - name: Sign a copy with the existing production Android identity
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing release keystore}" "${ANDROID_KEYSTORE_PASSWORD:?Missing keystore password}"
+          : "${ANDROID_KEY_ALIAS:?Missing alias}" "${ANDROID_KEY_PASSWORD:?Missing key password}"
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/planner-keystore.XXXXXX")"
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
+            --out "$RUNNER_TEMP/planner-signed.apk" "$RUNNER_TEMP/planner-inputs/klaxon-planner-aarch64-unsigned.apk"
+      - name: Verify the signer, signed payload and exact three release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          pair="$RUNNER_TEMP/planner-inputs"
+          node apps/native/planner-signed-artifacts.mjs --source-commit "$PLANNER_COMMIT" --version "$PLANNER_VERSION" --tag "$PLANNER_TAG" \
+            --origin "$KLAXON_PLANNER_RELEASE_ORIGIN" --pair "$pair/pair.json" --apk "$pair/klaxon-planner-aarch64-unsigned.apk" \
+            --installer "$pair/Klaxon Planner_${PLANNER_VERSION}_x64-setup.exe" --signed-apk "$RUNNER_TEMP/planner-signed.apk" \
+            --output-dir "$RUNNER_TEMP/planner-final" > "$RUNNER_TEMP/verified-planner.json"
+      - name: Retain verified file digests for the signing rehearsal
+        if: inputs.publish == false
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: planner-signing-report-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verified-planner.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Verify the uploaded draft before publishing it as a non-latest prerelease
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node apps/native/planner-release-source-publish.mjs
+      - name: Retain publication and latest-v1 evidence
+        if: always() && inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: planner-publication-evidence-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/planner-before-publication.json
+            ${{ runner.temp }}/planner-publication.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Sign and publish the Planner prerelease
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.ref_name == inputs.tag && inputs.sign && inputs.publish
+    needs: [source, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    env: *signing-environment
+    steps: *signing-steps

@@ -3,6 +3,7 @@
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy } from 'svelte';
   import { errorCode } from '../contracts';
+  import { watchQuery } from '../watch-query';
 
   const scopeLabels = {
     'tasks:read': 'Read tasks',
@@ -70,6 +71,8 @@
   let loadError = $state(false);
   let refresh = $state(0);
   let alive = true;
+  let canManage = $state(false);
+  let accessRevision = 0;
 
   onDestroy(() => {
     alive = false;
@@ -82,16 +85,39 @@
     let subscribed = true;
     page = undefined;
     loadError = false;
-    const unsubscribe = client.onUpdate(list, { workspaceId, paginationOpts: { cursor: cursors.at(-1) ?? null, numItems: 25 } },
+    const unsubscribe = watchQuery(client, list, { workspaceId, paginationOpts: { cursor: cursors.at(-1) ?? null, numItems: 25 } },
       value => {
         if (!subscribed || !alive || retry !== refresh) return;
         page = value;
         loadError = false;
+        canManage = true;
+        const review = selection;
+        if (review?.action === 'oauth' && !pending) {
+          const row = value.page.find(item => item.publicId === review.row.publicId);
+          const candidate = row?.oauthCandidate;
+          if (row?.oauthBound || !candidate || candidate.issuer !== review.principal.issuer ||
+              candidate.subject !== review.principal.subject || candidate.clientId !== review.principal.clientId) {
+            selection = undefined;
+            notice = 'OAuth setup changed. Review the current credential details.';
+          }
+        }
       },
       reason => {
         if (!subscribed || !alive || retry !== refresh) return;
         loadError = true;
-        if (errorCode(reason) === 'UNAUTHENTICATED') onUnauthenticated();
+        const code = errorCode(reason);
+        if (code === 'UNAUTHENTICATED') onUnauthenticated();
+        if (code === 'FORBIDDEN' || code === 'WORKSPACE_UNAVAILABLE') {
+          accessRevision++;
+          canManage = false;
+          page = undefined;
+          selection = undefined;
+          attempt = undefined;
+          pending = false;
+          disclosure = notice = error = label = '';
+          lifespan = 168;
+          selectedScopes = ['tasks:read'];
+        }
       });
     return () => {
       subscribed = false;
@@ -104,9 +130,14 @@
     return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
+  function currentAccess(revision: number) {
+    return alive && revision === accessRevision;
+  }
+
   async function issueCredential(event: SubmitEvent) {
     event.preventDefault();
-    if (disabled || pending || disclosure || selection || (!attempt && (!label.trim() || !hasScope))) return;
+    if (!canManage || disabled || pending || disclosure || selection || (!attempt && (!label.trim() || !hasScope))) return;
+    const revision = accessRevision;
     pending = true;
     notice = error = '';
     try {
@@ -114,20 +145,20 @@
         const scopes = availableScopes.filter(scope => selectedScopes.includes(scope));
         const bearer = 'klx_' + hex(crypto.getRandomValues(new Uint8Array(32)));
         const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(bearer));
-        if (!alive) return;
+        if (!currentAccess(revision)) return;
         attempt = { bearer, args: { workspaceId, label: label.trim(), scopes, expiresAt: Date.now() + lifespan * hour,
           tokenHash: hex(new Uint8Array(digest)) } };
       }
       const current = attempt;
       const result = await client.mutation(issue, current.args);
-      if (!alive) return;
+      if (!currentAccess(revision)) return;
       if (result.revokedAt !== undefined || result.expiresAt <= Date.now()) {
         notice = 'This credential is no longer active. Issue a new credential for access.';
       } else disclosure = current.bearer;
       attempt = undefined;
       label = '';
     } catch (reason) {
-      if (!alive) return;
+      if (!currentAccess(revision)) return;
       const code = errorCode(reason);
       if (code === 'UNAUTHENTICATED') onUnauthenticated();
       else if (code) {
@@ -136,7 +167,7 @@
       } else error = attempt ? 'Issuance could not be confirmed. Retry to check the same credential.'
         : 'Could not generate a token. Use this page over a secure connection and retry.';
     } finally {
-      if (alive) pending = false;
+      if (currentAccess(revision)) pending = false;
     }
   }
 
@@ -147,6 +178,7 @@
   }
 
   async function copyToken() {
+    if (!canManage || !disclosure) return;
     const token = disclosure;
     try {
       await navigator.clipboard.writeText(token);
@@ -157,7 +189,8 @@
   }
 
   async function updateCredential() {
-    if (!selection || disabled || pending) return;
+    if (!canManage || !selection || disabled || pending) return;
+    const revision = accessRevision;
     const { action, row } = selection;
     const isRevoke = action === 'revoke';
     pending = true;
@@ -166,11 +199,11 @@
       const args = { workspaceId, publicId: row.publicId };
       if (action === 'revoke') await client.mutation(revoke, args);
       else await client.mutation(enableOAuth, { ...args, expectedPrincipal: selection.principal });
-      if (!alive) return;
+      if (!currentAccess(revision)) return;
       selection = undefined;
       notice = isRevoke ? 'Credential revoked.' : 'OAuth access enabled.';
     } catch (reason) {
-      if (!alive) return;
+      if (!currentAccess(revision)) return;
       const code = errorCode(reason);
       if (code === 'UNAUTHENTICATED') onUnauthenticated();
       else if (code) {
@@ -178,7 +211,7 @@
         error = isRevoke ? 'The workspace rejected this revocation.' : 'The workspace rejected this OAuth binding.';
       } else error = 'The change could not be confirmed. Retry to check the result.';
     } finally {
-      if (alive) pending = false;
+      if (currentAccess(revision)) pending = false;
     }
   }
 
@@ -199,7 +232,7 @@
     </section>
   {:else}
     <form onsubmit={issueCredential}>
-      <fieldset disabled={disabled || pending || Boolean(attempt) || Boolean(selection)}>
+      <fieldset disabled={!canManage || disabled || pending || Boolean(attempt) || Boolean(selection)}>
         <label>Credential label <input type="text" bind:value={label} required maxlength="100" /></label>
         <label>Expires in
           <select bind:value={lifespan}>
@@ -217,7 +250,7 @@
         </div>
         <small id="planning-access">Read planning includes calendar events, time blocks, reminders, and planning preferences.</small>
       </fieldset>
-      <button disabled={disabled || pending || Boolean(selection) || !label.trim() || !hasScope}>
+      <button disabled={!canManage || disabled || pending || Boolean(selection) || !label.trim() || !hasScope}>
         {attempt ? 'Retry issuance' : 'Issue credential'}
       </button>
       {#if attempt && !pending}<button type="button" onclick={discardAttempt}>Discard issuance retry</button>{/if}

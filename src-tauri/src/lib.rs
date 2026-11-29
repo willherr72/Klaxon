@@ -20,6 +20,7 @@ pub mod os_alarms;
 #[cfg(windows)]
 mod net_watch;
 mod power;
+mod profile;
 mod recurrence;
 mod scheduler;
 pub mod search;
@@ -188,18 +189,21 @@ pub fn run() {
             std::fs::create_dir_all(&app_dir)?;
 
             // A staged restore (from Settings → Restore backup…) swaps in
-            // here, before the database ever opens. Failure leaves the
-            // marker in place and boots the existing data.
-            match backup::restore::apply_staged_if_any(&app_dir) {
-                Ok(true) => log::info!("backup restore applied at boot"),
-                Ok(false) => {}
-                Err(e) => log::error!("staged restore failed, booting existing data: {e}"),
-            }
+            // here. A failed install can leave the database and identity
+            // from different devices until the next successful retry.
+            backup::restore::apply_staged_if_any(&app_dir).map_err(|e| {
+                let message = format!(
+                    "Startup stopped for backup recovery in {}: {e}",
+                    app_dir.display()
+                );
+                log::error!("{message}");
+                std::io::Error::other(message)
+            })?;
 
             let db_path = app_dir.join("klaxon.db");
             log::info!("opening db at {}", db_path.display());
 
-            let conn = db::open(&db_path)?;
+            let conn = profile::open_database(&db_path)?;
             let db = Arc::new(Mutex::new(conn));
 
             // Daily local snapshot — zero-discipline insurance against

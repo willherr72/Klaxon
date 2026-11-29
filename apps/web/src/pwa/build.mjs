@@ -9,9 +9,9 @@ const iconSources = {
 };
 const iconName = size => `pwa-icon-${size}.png`;
 
-export function plannerPwa() {
+export function plannerPwa(deploymentDirectory = null) {
   return {
-    name: 'klaxon-development-pwa',
+    name: 'klaxon-planner-pwa',
     apply: 'build',
     transformIndexHtml: () => [
       { tag: 'link', attrs: { rel: 'manifest', href: `./${manifestName}`, 'data-klaxon-pwa': '' } },
@@ -44,7 +44,7 @@ export function plannerPwa() {
         emit(manifestName, manifest);
         files.push(manifestName);
         emit(notificationName, notifications);
-        const precache = { version: hash.digest('hex').slice(0, 24), files };
+        const precache = { version: hash.digest('hex').slice(0, 24), files, deploymentDirectory };
         const extension = `\nglobalThis.importScripts('./${notificationName}');\n`;
         emit('pwa-sw.js', `globalThis.KLAXON_PWA_BUILD = ${JSON.stringify(precache)};\n${template}${extension}`);
       },

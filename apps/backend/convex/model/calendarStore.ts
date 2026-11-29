@@ -3,6 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader } from "../_generated/server";
 import { calendarError, overlaps, zonedClock, type Interval } from "./calendarTime";
 import { exteriorPivots, pivotKey } from "./calendarOverlap";
+import { canInspectOutlook } from "./connectionPolicy";
 import { weekday } from "./values";
 
 const scanLimit = 1024;
@@ -55,9 +56,60 @@ export function blocksInRange(db: DatabaseReader, workspaceId: Id<"workspaces">,
   );
 }
 
-export async function eventsInRange(db: DatabaseReader, workspaceId: Id<"workspaces">,
-  userId: Id<"users">, range: Interval) {
-  const events = await overlapRows(range,
+export function savedOutlookReadFailed(row: Doc<"syncCheckpoints">) {
+  // Older diagnostics didn't identify which week failed. Treat those reads
+  // as uncertain until Graph confirms the saved position again.
+  return row.outlookSavedReadFailed ?? (row.lastError?.code === "transient" || row.lastError?.code === "rate_limited");
+}
+
+function uncertainOutlookWindow(row: Doc<"syncCheckpoints">, ownerId: Id<"users">, range: Interval) {
+  const saved = row.outlookWindow;
+  if (row.outlookCoverageOwnerId === ownerId && (!saved || saved.startAt > range.startAt || saved.endAt < range.endAt)) return true;
+  if (row.outlookPartialOwnerId !== ownerId && row.outlookRecoveryOwnerId !== ownerId) return false;
+  return !saved || overlaps(saved, range) || (!!row.outlookNextWindow && overlaps(row.outlookNextWindow, range));
+}
+
+async function selectedOutlookCheckpoints(db: DatabaseReader, connection: Doc<"integrationConnections">) {
+  const streams = new Set(connection.scopeIds.map(id => "calendar_events:" + id));
+  const query = () => db.query("syncCheckpoints");
+  const index = "by_workspace_connection_stream";
+  if (streams.size > 1) {
+    const page = await query().withIndex(index, q => q.eq("workspaceId", connection.workspaceId)
+      .eq("connectionId", connection._id)).take(streams.size + 1);
+    if (page.length <= streams.size) return page.filter(row => streams.has(row.stream));
+  }
+  // A retired selection can precede a current one. Look up the selected streams directly if the page filled.
+  return Promise.all([...streams].map(stream => query().withIndex(index, q => q.eq("workspaceId", connection.workspaceId)
+    .eq("connectionId", connection._id).eq("stream", stream)).unique()));
+}
+
+export async function outlookMayBeStale(db: DatabaseReader, workspaceId: Id<"workspaces">,
+  ownerId: Id<"users">, range: Interval) {
+  // Count current selections. Retired checkpoints can greatly outnumber the calendars still in use.
+  const limit = 64;
+  const states = ["active", "paused", "reauthorization_required"] as const;
+  const connections = (await Promise.all(states.map(state => db.query("integrationConnections")
+    .withIndex("by_workspace_user_provider_state", q => q.eq("workspaceId", workspaceId).eq("userId", ownerId)
+      .eq("provider", "outlook").eq("state", state)).take(limit + 1)))).flat();
+  if (connections.length > limit) return true;
+  if (connections.reduce((total, connection) => total + connection.scopeIds.length, 0) > limit) return true;
+  const warnings = await Promise.all(connections.map(async connection => {
+    const rows = await selectedOutlookCheckpoints(db, connection);
+    if (rows.some(row => row && uncertainOutlookWindow(row, ownerId, range))) return true;
+    const confirmed = rows.filter((row): row is Doc<"syncCheckpoints"> => row !== null && (row.outlookCoverageOwnerId === ownerId ||
+      (!row.outlookCoverageOwnerId && row.lastSuccessAt !== undefined && !!row.cursor)));
+    if (!confirmed.length) return false;
+    // A sign-in or resume authorizes reads. Each calendar must confirm its
+    // own position. Pre-upgrade coverage and connections share generation zero.
+    return connection.state !== "active" || confirmed.some(row => savedOutlookReadFailed(row) ||
+      (row.outlookConfirmedConnectionRevision ?? 0) < (connection.outlookAuthorizationRevision ?? 0)) ||
+      !await canInspectOutlook(db, connection);
+  }));
+  return warnings.some(Boolean);
+}
+
+export function calendarRowsInRange(db: DatabaseReader, workspaceId: Id<"workspaces">, range: Interval) {
+  return overlapRows(range,
     (left, right, limit) => db.query("calendarEvents").withIndex("by_workspace_pivot_start", q =>
       q.eq("workspaceId", workspaceId).gt("overlapPivot", left).lte("overlapPivot", right)).take(limit),
     (pivot, limit) => db.query("calendarEvents").withIndex("by_workspace_pivot_end", q =>
@@ -65,6 +117,13 @@ export async function eventsInRange(db: DatabaseReader, workspaceId: Id<"workspa
     (pivot, limit) => db.query("calendarEvents").withIndex("by_workspace_pivot_start", q =>
       q.eq("workspaceId", workspaceId).eq("overlapPivot", pivot).lt("startAt", range.endAt)).take(limit),
   );
+}
+
+export async function eventsInRange(db: DatabaseReader, workspaceId: Id<"workspaces">,
+  userId: Id<"users">, range: Interval) {
+  const workspace = await db.get("workspaces", workspaceId);
+  if (workspace?.ownerId !== userId) return [];
+  const events = await calendarRowsInRange(db, workspaceId, range);
   const connectionIds = [...new Set(events.filter(event => event.deletedAt === undefined).map(event => event.connectionId))];
   const connections = new Map((await Promise.all(connectionIds.map(id => db.get("integrationConnections", id))))
     .flatMap(connection => connection && connection.workspaceId === workspaceId && connection.userId === userId &&
@@ -79,7 +138,7 @@ export async function eventsInRange(db: DatabaseReader, workspaceId: Id<"workspa
 export function visibleEvent({ event, connection }: Awaited<ReturnType<typeof eventsInRange>>[number]) {
   const { publicId, revision, startAt, endAt, localDate, endLocalDate, timezone, provider, allDay, availability, lastSeenAt } = event;
   return { publicId, revision, startAt, endAt, localDate, endLocalDate, timezone, provider, allDay, availability, lastSeenAt,
-    connectionState: connection.state, title: connection.metadataPolicy === "busy_only" ? undefined : event.title };
+    connectionState: connection.state, title: connection.metadataPolicy === "minimal" ? event.title : undefined };
 }
 
 export function isBusy(event: Doc<"calendarEvents">) {

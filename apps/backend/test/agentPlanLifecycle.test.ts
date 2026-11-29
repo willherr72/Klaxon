@@ -75,10 +75,30 @@ test("owner approves the reviewed schedule, briefing, and ordered carry-forwards
   expect(changed.tasks).toMatchObject([{ plannedDate: f.localDate, revision: 2 }, { plannedDate: f.localDate, revision: 2 }]);
   expect(changed.plans).toMatchObject([
     { localDate: f.fromDate, needsReplan: true, revision: 2 },
-    { localDate: f.localDate, briefing: proposed.briefing, focusTaskIds: [f.firstId] },
+    { localDate: f.localDate, briefing: proposed.briefing, focusTaskIds: [f.firstId], staleTaskPublicIds: ["second"] },
   ]);
   expect(changed.blocks).toMatchObject([{ taskId: f.firstId }]);
   expect(changed.receipts).toHaveLength(2);
+});
+
+test("a mixed approval preserves source and unrelated review flags and flags selected work without a placement", async () => {
+  const f = await setup();
+  await f.t.run(async ({ db }) => {
+    await db.patch("dayPlans", f.sourcePlanId, { publishedAt: Date.now() });
+    await db.patch("tasks", f.secondId, { estimateMinutes: undefined });
+    const other = await db.insert("tasks", taskRecord(f.workspaceId, "other", { plannedDate: f.localDate }));
+    await db.insert("dayPlans", { workspaceId: f.workspaceId, publicId: "destination", localDate: f.localDate,
+      timezone: "UTC", source: "manual", publishedAt: Date.now(), focusTaskIds: [other], staleTaskPublicIds: ["other"],
+      ...recordVersion });
+  });
+  const proposal = await f.preview({ taskPublicIds: ["first", "second"], expectedDayPlanRevision: 1,
+    carryForwards: f.carryForwards.map(intent => ({ ...intent, expectedTargetDayPlanRevision: 1 })) });
+  expect(proposal.placements).toMatchObject([{ taskPublicId: "first" }]);
+  expect(proposal.unscheduled).toMatchObject([{ taskPublicId: "second", reason: "missing_estimate" }]);
+  await f.approve(proposal.publicId);
+  const { plans } = await f.tables();
+  expect(plans.find(plan => plan.localDate === f.fromDate)?.staleTaskPublicIds).toEqual(["second", "first"]);
+  expect(plans.find(plan => plan.localDate === f.localDate)?.staleTaskPublicIds).toEqual(["other", "second"]);
 });
 
 test("a newly locked carry-forward task prevents every proposed effect from applying", async () => {

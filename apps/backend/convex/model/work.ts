@@ -7,8 +7,10 @@ import {
   localDate,
   mutableFields,
   priority,
+  projectAreaBucket,
   provider,
   source,
+  taskRepeat,
   taskStatus,
   unarchivedTaskStatus,
   timezone,
@@ -24,7 +26,21 @@ const workWindow = v.object({
 
 export const workTables = {
   // App-owned user ID supplied by the Convex Auth component's create callback.
-  users: defineTable({ personalWorkspaceId: v.optional(v.id("workspaces")) }),
+  users: defineTable({
+    personalWorkspaceId: v.optional(v.id("workspaces")),
+    startupPreference: v.optional(v.object({
+      revision: v.number(),
+      workspaceId: v.optional(v.id("workspaces")),
+    })),
+  }),
+
+  startupPreferenceReceipts: defineTable({
+    ownerId: v.id("users"),
+    operationId: v.string(),
+    workspaceId: v.id("workspaces"),
+    expectedRevision: v.number(),
+    isPersonal: v.boolean(),
+  }).index("by_owner_operation", ["ownerId", "operationId"]),
 
   workspaces: defineTable({
     ...mutableFields,
@@ -72,11 +88,13 @@ export const workTables = {
     ...workspaceMutableFields,
     name: v.string(),
     area: v.optional(v.string()),
+    areaBucket: v.optional(projectAreaBucket),
     rank: v.number(),
     archivedAt: v.optional(instant),
     board: v.optional(v.object({ laneIds: v.array(v.id("lanes")) })),
   })
     .index("by_workspace_rank", ["workspaceId", "rank"])
+    .index("by_workspace_area_rank", ["workspaceId", "areaBucket", "rank"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
 
   lanes: defineTable({
@@ -106,6 +124,8 @@ export const workTables = {
     projectId: v.optional(v.id("projects")),
     laneId: v.optional(v.id("lanes")),
     plannedDate: v.optional(localDate),
+    repeat: v.optional(taskRepeat),
+    repeatSuccessorPublicId: v.optional(v.string()),
     deadline: v.optional(deadline),
     estimateMinutes: v.optional(v.number()),
     source: v.optional(source),
@@ -118,15 +138,19 @@ export const workTables = {
     archivedFromStatus: v.optional(unarchivedTaskStatus),
   })
     .index("by_workspace_status", ["workspaceId", "status"])
+    .index("by_workspace_status_rank", ["workspaceId", "status", "rank", "rankTieBreak"])
+    .index("by_workspace_status_planned_date", ["workspaceId", "status", "plannedDate"])
     .index("by_workspace_status_planned_rank", ["workspaceId", "status", "plannedDate", "rank", "publicId"])
+    .index("by_workspace_status_planned_priority_rank", ["workspaceId", "status", "plannedDate", "priority", "rank", "publicId"])
     .index("by_workspace_status_deadline_date", ["workspaceId", "status", "deadline.date"])
     .index("by_workspace_status_deadline_at", ["workspaceId", "status", "deadline.at"])
     .index("by_workspace_planned_date", ["workspaceId", "plannedDate"])
     .index("by_workspace_deadline_date", ["workspaceId", "deadline.date"])
     .index("by_workspace_deadline_at", ["workspaceId", "deadline.at"])
-    .index("by_workspace_project_rank", ["workspaceId", "projectId", "rank"])
-    .index("by_workspace_project_lane_rank", ["workspaceId", "projectId", "laneId", "rank", "rankTieBreak", "publicId"])
-    .index("by_workspace_lane_rank", ["workspaceId", "laneId", "rank", "rankTieBreak", "publicId"])
+    // Board reads and relative moves must agree on ties, including Convex's final creation-time key.
+    .index("by_workspace_project_rank", ["workspaceId", "projectId", "rank", "rankTieBreak"])
+    .index("by_workspace_project_lane_rank", ["workspaceId", "projectId", "laneId", "rank", "rankTieBreak"])
+    .index("by_workspace_lane_rank", ["workspaceId", "laneId", "rank", "rankTieBreak"])
     .index("by_workspace_status_follow_up_date", ["workspaceId", "status", "followUpDate"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"])
     .searchIndex("search_title", {

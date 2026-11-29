@@ -4,9 +4,9 @@ import { agentAuthArgs, authorizeAgent } from "./model/agentCredentials";
 import { listActivityArgs, undoArgs, calendarArgs } from "./model/agentHistory";
 import { checkedReason, portableReceipt } from "./model/agentTasks";
 import { checkAgentTaskChange } from "./model/agentTaskPolicy";
-import { planningContextArgs, getAgentPlanningContext } from "./model/agentPlanningContext";
+import { planningContextArgs, getAgentDayPlan } from "./model/agentPlanningContext";
 import { calendarRange, zonedClock } from "./model/calendarTime";
-import { blocksInRange, blockTask, eventsInRange, visibleEvent } from "./model/calendarStore";
+import { blocksInRange, blockTask, eventsInRange, outlookMayBeStale, visibleEvent } from "./model/calendarStore";
 import { runOperation } from "./model/operations";
 import { readAgentPage } from "./model/agentPagination";
 import { undoTaskEvent } from "./model/taskUndo";
@@ -58,17 +58,19 @@ export const day = internalQuery({
   args:{ ...authFields, ...planningContextArgs.fields },
   handler:async ({db},{date,timezone,...proof}) => {
     const grant = await authorizeAgent(db,proof,"planning:read");
-    const {dayPlan,asOf} = await getAgentPlanningContext(db,grant,{date,timezone});
-    return {workspacePublicId:grant.workspace.publicId,date,timezone,asOf,dayPlan};
+    return getAgentDayPlan(db, grant, { date, timezone });
   },
 });
 
 export const calendar = internalQuery({
   args:{ ...authFields, ...calendarArgs.fields },
   handler:async ({db},{date,timezone,view,...proof}) => {
-    const {workspaceId,userId} = await authorizeAgent(db,proof,"planning:read");
+    const { workspaceId, userId, workspace } = await authorizeAgent(db, proof, "planning:read");
     const range = calendarRange(date,view === "week" ? 7 : 1,zonedClock(timezone));
-    const [blocks,events] = await Promise.all([blocksInRange(db,workspaceId,range),eventsInRange(db,workspaceId,userId,range)]);
+    const [blocks, events, stale] = await Promise.all([
+      blocksInRange(db, workspaceId, range), eventsInRange(db, workspaceId, userId, range),
+      workspace.ownerId === userId && outlookMayBeStale(db, workspaceId, userId, range),
+    ]);
     const limit = 100;
     const items = await Promise.all(blocks.slice(0,limit).map(async block => {
       const taskId = blockTask(block);
@@ -76,7 +78,8 @@ export const calendar = internalQuery({
       const {publicId,revision,startAt,endAt,origin,locked,title} = block;
       return {publicId,revision,startAt,endAt,origin,locked,title,taskPublicId:task?.workspaceId === workspaceId ? task.publicId : undefined};
     }));
-    return {date,timezone,...range,asOf:Date.now(),blocks:{items,partial:blocks.length>limit},
-      meetings:{items:events.slice(0,limit).map(visibleEvent),partial:events.length>limit}};
+    return { date, timezone, ...range, asOf: Date.now(), ...(stale && { outlookMayBeStale: true }),
+      blocks: { items, partial: blocks.length > limit },
+      meetings: { items: events.slice(0, limit).map(visibleEvent), partial: events.length > limit } };
   },
 });

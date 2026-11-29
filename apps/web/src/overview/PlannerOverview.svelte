@@ -1,11 +1,16 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
-  import { errorCode } from '../contracts';
-  import { addDays, localDate, queries, sectionKeys, sections, type Schedule, type Today, type Upcoming, type View, type Waiting } from './queries';
+  import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { errorCode, taskStatuses } from '../contracts';
+  import { calendarEventLabels } from '../calendar/calendar-contract';
+  import { watchQuery } from '../watch-query';
+  import { dayNoteHref } from '../planner-route';
+  import { addDays, localDate, queries, sectionKeys, sections, type Schedule, type Today, type UnplannedCommitments, type Upcoming, type View, type Waiting } from './queries';
 
-  let { client, workspaceId, view, onOpenTask, onUnauthenticated }: {
-    client: ConvexClient; workspaceId: string; view: View; onOpenTask: (id: string) => void; onUnauthenticated?: () => void;
+  let { client, workspaceId, view, connectionCount, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
+    client: ConvexClient; workspaceId: string; view: View; connectionCount?: number; onOpenTask: (id: string) => void;
+    onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
   const titles = { today: 'Today', upcoming: 'Upcoming', waiting: 'Waiting' };
   let timezone = $state('');
@@ -16,77 +21,189 @@
   let cursors = $state<(string | null)[]>([null]);
   let tab = $state<'Tasks' | 'Schedule'>('Tasks');
   let today = $state<Today>();
+  let earlierCursors = $state.raw<string[]>([]);
+  let changingEarlierPage = $state(false);
+  const visibleSections = $derived(sectionKeys.flatMap(key => {
+    const section = today?.[key];
+    const keepPage = key === 'earlierPlanned' && (changingEarlierPage || earlierCursors.length > 0);
+    return section && (section.items.length || section.partial || keepPage) ? [{ key, section }] : [];
+  }));
   let schedule = $state<Schedule>();
-  let upcoming = $state<Upcoming>();
+  let upcomingMode = $state<'week' | 'unplanned'>('week');
+  const withoutPlannedDate = $derived(view === 'upcoming' && upcomingMode === 'unplanned');
+  let upcoming = $state<Upcoming | UnplannedCommitments>();
+  let weekCursors = $state.raw<(string | null)[]>([null]);
+  let unplannedCursors = $state.raw<(string | null)[]>([null]);
+  const upcomingCursors = $derived(withoutPlannedDate ? unplannedCursors : weekCursors);
+  let cursorWorkspace: string | undefined;
+  let cursorWeek: { from: string; timezone: string } | undefined;
+  let upcomingResults = $state<HTMLDivElement>();
   let waiting = $state<Waiting>();
-  let errors = $state<Record<string, string>>({});
+  let waitingResults = $state<HTMLDivElement>();
+  type Read = 'preferences' | 'tasks' | 'schedule' | 'upcoming' | 'unplanned' | 'waiting';
+  let errors = $state<Partial<Record<Read, string>>>({});
+  let confirmations = $state<Partial<Record<Read, { at: number; connectionCount: number }>>>({});
+  let checkingTasks = $state(false);
+  let denied = false;
+  const viewReads = $derived<Read[]>(view === 'today' ? ['tasks', 'schedule'] : [withoutPlannedDate ? 'unplanned' : view]);
+  const readProblem = $derived([!withoutPlannedDate && errors.preferences, ...viewReads.map(name => errors[name])].filter(Boolean).join(' '));
+  const canReturnAfterError = $derived(
+    (view === 'waiting' && errors.waiting && cursors.length > 1) ||
+    (view === 'today' && errors.tasks && earlierCursors.length > 0) ||
+    (view === 'upcoming' && errors[withoutPlannedDate ? 'unplanned' : 'upcoming'] && upcomingCursors.length > 1)
+  );
+  const lastConfirmed = $derived.by(() => {
+    const confirmed = viewReads.flatMap(name => confirmations[name] ?? []);
+    if (!confirmed.length) return;
+    if (connectionCount !== undefined && (withoutPlannedDate || confirmations.preferences?.connectionCount === connectionCount)
+        && confirmed.every(stamp => stamp.connectionCount === connectionCount)
+        && !readProblem && !(view === 'today' && checkingTasks)) return;
+    return new Date(Math.min(...confirmed.map(stamp => stamp.at)));
+  });
   const day = $derived(timezone ? localDate(now, timezone) : '');
   const from = $derived(day ? addDays(day, weekOffset) : '');
-  const clock = $derived(new Intl.DateTimeFormat(undefined, {timeZone: timezone || 'UTC', hour: 'numeric', minute: '2-digit'}));
+  const clock = $derived(new Intl.DateTimeFormat(undefined, { timeZone: timezone || 'UTC', hour: 'numeric', minute: '2-digit',
+    timeZoneName: timezone && timezone !== 'UTC' ? 'shortOffset' : undefined }));
   const dateFormat = new Intl.DateTimeFormat(undefined, {timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric'});
+  const plannedDateFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', dateStyle: 'medium' });
   const formatDay = (date: string) => dateFormat.format(new Date(date + 'T12:00:00Z'));
   const timeline = $derived(schedule ? [
-    ...schedule.blocks.map(b => ({...b, label: b.title || b.taskTitle || 'Reserved time', allDay: false, key: 'block-' + b.publicId})),
-    ...schedule.events.map(e => ({...e, label: e.title || 'Busy', taskPublicId: undefined, key: 'event-' + e.publicId})),
+    ...schedule.blocks.map(b => ({...b, label: b.title || b.taskTitle || 'Reserved time', statusLabel: undefined, allDay: false, key: 'block-' + b.publicId})),
+    ...schedule.events.map(e => ({...e, ...calendarEventLabels(e), taskPublicId: undefined, key: 'event-' + e.publicId})),
   ].sort((a,b) => a.startAt - b.startAt || a.key.localeCompare(b.key)) : []);
 
+  function updateClock(summary: Today | undefined, cutoff: number) {
+    const at = Date.now();
+    const crossed = (deadline: number) => deadline >= cutoff && deadline < at;
+    const expiredDeadline = summary?.nextDeadlineAt !== undefined ? crossed(summary.nextDeadlineAt)
+      : summary?.dueToday.items.some(t => t.deadline?.kind === 'instant' && crossed(t.deadline.at));
+    const needsUpdate = !timezone || localDate(cutoff, timezone) !== localDate(at, timezone) || expiredDeadline;
+    if (needsUpdate) asOf = at;
+    now = at;
+    return needsUpdate;
+  }
+
   onMount(() => {
-    function tick() {
-      const at = Date.now();
-      const expiredDeadline = today?.dueToday.items.some(t => t.deadline?.kind === 'instant' && t.deadline.at < at);
-      if (!timezone || localDate(asOf, timezone) !== localDate(at, timezone) || expiredDeadline) asOf = at;
-      now = at;
-    }
+    const tick = () => updateClock(today, asOf);
     const timer = window.setInterval(tick, 30_000);
     window.addEventListener('focus', tick);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', tick); };
   });
 
-  function fail(section: string, error: unknown) {
-    if (errorCode(error) === 'UNAUTHENTICATED') onUnauthenticated?.();
-    errors[section] = 'Could not load ' + section + '.';
+  function watch<Query extends FunctionReference<'query'>>(query: Query, args: FunctionArgs<Query>, section: Read,
+    receive: (value: FunctionReturnType<Query>) => void | false) {
+    let active = true;
+    const stop = watchQuery(client, query, args, value => {
+      if (!active || denied) return;
+      if (receive(value) === false) return;
+      confirmations[section] = { at: Date.now(), connectionCount: client.connectionState().connectionCount };
+      delete errors[section];
+    }, error => {
+      if (!active || denied) return;
+      const code = errorCode(error);
+      if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN' || code === 'UNAUTHENTICATED') {
+        denied = true;
+        if (code === 'UNAUTHENTICATED') onUnauthenticated();
+        else onWorkspaceUnavailable();
+      } else errors[section] = 'Could not load ' + (section === 'unplanned' ? 'tasks without a planned date' : section) + '.';
+    });
+    return () => { active = false; stop(); };
   }
   $effect(() => {
     timezone = '';
     delete errors.preferences;
-    return client.onUpdate(queries.preferences, {workspaceId}, value => {
+    if (withoutPlannedDate) return;
+    return watch(queries.preferences, {workspaceId}, 'preferences', value => {
       timezone = value.timezone;
-      delete errors.preferences;
-    }, error => fail('preferences', error));
+      if (localDate(asOf, timezone) !== localDate(now, timezone)) asOf = now;
+    });
   });
   $effect(() => {
     today = undefined;
+    earlierCursors = [];
+    changingEarlierPage = false;
     delete errors.tasks;
-    if (view !== 'today' || !day || localDate(asOf, timezone) !== day) return;
-    return client.onUpdate(queries.today, {workspaceId, localDate: day, timezone, asOf}, value => {
-      today = value; delete errors.tasks;
-    }, error => fail('tasks', error));
+    delete confirmations.tasks;
+    if (view !== 'today' || !day) return;
+    const args = {workspaceId, localDate: day, timezone};
+    // An instant deadline changes the cutoff within the same day. Keep its confirmed
+    // summary while the replacement subscription obtains the updated sections.
+    $effect(() => {
+      if (localDate(asOf, args.timezone) !== args.localDate) return;
+      checkingTasks = true;
+      const cutoff = asOf;
+      const earlierCursor = earlierCursors.at(-1);
+      return watch(queries.today, {...args, asOf: cutoff, ...(earlierCursor ? { earlierCursor } : {})}, 'tasks', value => {
+        // A suspended tab may have missed its clock tick while the read was pending.
+        if (updateClock(value, cutoff)) return false;
+        today = value;
+        checkingTasks = false;
+        changingEarlierPage = false;
+      });
+    });
   });
   $effect(() => {
     schedule = undefined;
     delete errors.schedule;
+    delete confirmations.schedule;
     if (view !== 'today' || !day) return;
-    return client.onUpdate(queries.schedule, {workspaceId, localDate: day, timezone, view:'day'}, value => {
-      schedule = value; delete errors.schedule;
-    }, error => fail('schedule', error));
+    return watch(queries.schedule, {workspaceId, localDate: day, timezone, view:'day'}, 'schedule', value => { schedule = value; });
   });
   $effect(() => {
-    upcoming = undefined;
-    delete errors.upcoming;
-    if (view !== 'upcoming' || !from) return;
-    return client.onUpdate(queries.upcoming, {workspaceId, from, timezone}, value => {
-      upcoming = value; delete errors.upcoming;
-    }, error => fail('upcoming', error));
+    const workspace = view === 'upcoming' ? workspaceId : undefined;
+    const unplanned = withoutPlannedDate;
+    const week = workspace && !unplanned && from ? { workspaceId: workspace, from, timezone } : undefined;
+    if (cursorWorkspace !== workspace) {
+      cursorWorkspace = workspace;
+      cursorWeek = undefined;
+      weekCursors = [null];
+      unplannedCursors = [null];
+    }
+    if (week && (cursorWeek?.from !== week.from || cursorWeek.timezone !== week.timezone)) {
+      cursorWeek = week;
+      weekCursors = [null];
+    }
+    $effect(() => {
+      upcoming = undefined;
+      delete errors.upcoming;
+      delete errors.unplanned;
+      delete confirmations.upcoming;
+      delete confirmations.unplanned;
+      if (!workspace) return;
+      const cursor = upcomingCursors.at(-1) ?? null;
+      function receive(value: Upcoming | UnplannedCommitments) {
+        upcoming = value;
+      }
+      if (unplanned) return watch(queries.unplanned, { workspaceId: workspace, cursor }, 'unplanned', receive);
+      if (week) return watch(queries.upcoming, { ...week, cursor }, 'upcoming', receive);
+    });
   });
   $effect(() => {
     waiting = undefined;
     delete errors.waiting;
+    delete confirmations.waiting;
     if (view !== 'waiting') return;
-    return client.onUpdate(queries.waiting, {workspaceId, filter:{kind:'status',status:'waiting'},
-      paginationOpts:{cursor:cursors[cursors.length - 1],numItems:25}}, value => {
-      waiting = value; delete errors.waiting;
-    }, error => fail('waiting', error));
+    return watch(queries.waiting, {workspaceId, filter:{kind:'rankedStatus',status:'waiting'},
+      paginationOpts:{cursor:cursors[cursors.length - 1],numItems:25}}, 'waiting', value => { waiting = value; });
   });
+  function changeEarlierPage(history: string[]) {
+    if (!today) return;
+    today = { ...today, earlierPlanned: { items: [], partial: false } };
+    changingEarlierPage = true;
+    delete errors.tasks;
+    earlierCursors = history;
+    document.getElementById('earlier-planned-heading')?.focus();
+  }
+  function changeUpcomingPage(history: (string | null)[]) {
+    if (withoutPlannedDate) unplannedCursors = history;
+    else weekCursors = history;
+    upcomingResults?.focus();
+  }
+  function changeWaitingPage(history: (string | null)[]) {
+    cursors = history;
+    waitingResults?.focus();
+  }
+
   function useTab(event: KeyboardEvent) {
     if (!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
     event.preventDefault();
@@ -95,14 +212,40 @@
   }
 </script>
 
+{#snippet followUpDetails(task: Waiting['page'][number])}
+  {#if task.waitingPerson || task.waitingReason}
+    <small>{[task.waitingPerson, task.waitingReason].filter(Boolean).join(' · ')}</small>
+  {/if}
+  {#if task.followUpDate}
+    <small>Follow up <time datetime={task.followUpDate}>{formatDay(task.followUpDate)}</time></small>
+  {/if}
+{/snippet}
+
 <section class="overview" aria-label={titles[view]}>
   <header><h1>{titles[view]}</h1>
-    {#if day && view === 'today'}<p>{formatDay(day)} · {timezone}</p>{/if}
+    {#if day && view === 'today'}<p>{formatDay(day)} · {timezone}</p>
+      <a href={dayNoteHref(day)}>Open today’s note</a>
+    {/if}
   </header>
-  {#if errors.preferences}<p role="alert">{errors.preferences}</p>{/if}
+  {#if lastConfirmed}
+    <p role="status">Last confirmed <time datetime={lastConfirmed.toISOString()}>{lastConfirmed.toLocaleString()}</time>.
+      {#if connectionCount === undefined}Offline.{:else if !readProblem}Checking for updates…{/if}</p>
+  {/if}
+  {#if readProblem}<p role="alert">{readProblem} {canReturnAfterError ? 'Return to the previous page to try again.' : 'Reload this page to try again.'}</p>{/if}
   {#if view === 'today'}
     {#if today?.briefing}<p>{today.briefing}</p>{/if}
-    {#if today?.needsReplan}<p role="status">Your schedule needs review.</p>{/if}
+    {#if today?.needsReplan}
+      <p id="schedule-review-notice" role="status">Your schedule needs review.</p>
+      {#if today.reviewTasks?.items.length}
+        <ul class="review-tasks" aria-label="Tasks needing schedule review" aria-describedby="schedule-review-notice">
+          {#each today.reviewTasks.items as task (task.publicId)}
+            <li><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button></li>
+          {/each}
+        </ul>
+      {/if}
+      {#if today.reviewTasks?.partial}<p>There are additional schedule changes to review.</p>{/if}
+      <a class="review-calendar" href="#/calendar">Review schedule in Calendar</a>
+    {/if}
     <div class="tabs" role="tablist" aria-label="Today view">
       {#each ['Tasks','Schedule'] as name (name)}
         <button role="tab" id={'overview-tab-' + name} aria-selected={name === tab} aria-controls={'overview-' + name}
@@ -112,59 +255,113 @@
     <div class="columns">
       <section id="overview-Tasks" class:inactive={tab !== 'Tasks'} aria-label="Tasks">
         <h2>Tasks</h2>
-        {#if errors.tasks}<p role="alert">{errors.tasks}</p>
-        {:else if !today}<p role="status">Loading tasks…</p>
-        {:else if !sectionKeys.some(k => today?.[k].items.length)}<p>No tasks for today.</p>
+        {#if !today}
+          {#if !errors.tasks && !errors.preferences}<p role="status">Loading tasks…</p>{/if}
+        {:else if !visibleSections.length}<p>No tasks for today.</p>
         {:else}
-          {#each sectionKeys as key (key)}
-            {#if today[key].items.length}
-              <h3>{sections[key]}</h3>
-              <ul>{#each today[key].items as task (task.publicId)}
+          {#each visibleSections as { key, section } (key)}
+            {#if key === 'earlierPlanned'}<h3 id="earlier-planned-heading" tabindex="-1">{sections[key]}</h3>
+            {:else}<h3>{sections[key]}</h3>{/if}
+            {#if section.items.length}
+              <ul>{#each section.items as task (task.publicId)}
                 <li><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+                  {#if key === 'followUps'}{@render followUpDetails(task)}{/if}
+                  {#if key === 'earlierPlanned' && task.plannedDate}
+                    <small>Planned <time datetime={task.plannedDate}>{plannedDateFormat.format(Date.parse(task.plannedDate + 'T12:00:00Z'))}</time></small>
+                  {/if}
                   {#if task.estimateMinutes}<small>{task.estimateMinutes} min</small>{/if}</li>
               {/each}</ul>
-              {#if today[key].partial}<small>Showing {today[key].items.length} tasks</small>{/if}
+              {#if section.partial}<small>Showing {section.items.length} {section.items.length === 1 ? 'task' : 'tasks'}</small>{/if}
+            {:else if key === 'earlierPlanned' && changingEarlierPage}
+              {#if !errors.tasks}<p role="status">Loading earlier planned tasks…</p>{/if}
+            {:else if key === 'earlierPlanned' && !section.partial}
+              <p>No earlier planned tasks on this page.</p>
+            {:else}
+              <p>Only some tasks were checked.</p>
+            {/if}
+            {#if key === 'earlierPlanned' && (today.earlierPlanned?.nextCursor || earlierCursors.length || changingEarlierPage)}
+              <nav aria-label="Earlier planned task pages">
+                <button disabled={!earlierCursors.length} onclick={() => changeEarlierPage(earlierCursors.slice(0, -1))}>Previous page</button>
+                <span aria-live="polite">Page {earlierCursors.length + 1}</span>
+                <button disabled={!today.earlierPlanned?.nextCursor}
+                  onclick={() => today?.earlierPlanned?.nextCursor && changeEarlierPage([...earlierCursors, today.earlierPlanned.nextCursor])}>Next page</button>
+              </nav>
             {/if}
           {/each}
         {/if}
       </section>
       <section id="overview-Schedule" class:inactive={tab !== 'Schedule'} aria-label="Schedule">
         <h2>Schedule</h2>
-        {#if errors.schedule}<p role="alert">{errors.schedule}</p>
-        {:else if !schedule}<p role="status">Loading schedule…</p>
+        {#if schedule?.outlookMayBeStale}<p role="status">Outlook availability may be out of date. Check sync details in Settings.</p>{/if}
+        {#if !schedule}
+          {#if !errors.schedule && !errors.preferences}<p role="status">Loading schedule…</p>{/if}
         {:else if !timeline.length}<p>No scheduled blocks or events.</p>
         {:else}<ul>{#each timeline as item (item.key)}
-          <li><small>{item.allDay ? 'All day' : clock.format(item.startAt) + ' – ' + clock.format(item.endAt)}</small>
+          <li><small>{item.allDay ? 'All day' : clock.format(item.startAt) + ' – ' + clock.format(item.endAt)}{item.statusLabel ? ' · ' + item.statusLabel : ''}</small>
             {#if item.taskPublicId}<button class="open" onclick={() => item.taskPublicId && onOpenTask(item.taskPublicId)}>{item.label}</button>
             {:else}<span>{item.label}</span>{/if}</li>
         {/each}</ul>{/if}
       </section>
     </div>
   {:else if view === 'upcoming'}
-    {#if from}<p>{formatDay(from)} – {formatDay(addDays(from,6))} · {timezone}</p>{/if}
-    <nav aria-label="Upcoming weeks"><button onclick={() => weekOffset -= 7}>Previous week</button>
-      <button onclick={() => weekOffset = 0} disabled={!weekOffset}>This week</button><button onclick={() => weekOffset += 7}>Next week</button></nav>
-    {#if errors.upcoming}<p role="alert">{errors.upcoming}</p>
-    {:else if !upcoming}<p role="status">Loading upcoming items…</p>
-    {:else if !upcoming.items.length}<p>Nothing planned or due this week.</p>
-    {:else}<ul>{#each upcoming.items as item (item.kind + ':' + item.publicId)}
-      <li><small>{formatDay(item.date)}{item.at === undefined ? '' : ' · ' + clock.format(item.at)} · {item.kind}</small>
-        {#if item.kind === 'reminder'}<span>{item.title}</span>{:else}<button class="open" onclick={() => onOpenTask(item.publicId)}>{item.title}</button>{/if}</li>
-    {/each}</ul>{#if upcoming.partial}<p>Showing {upcoming.items.length} upcoming items.</p>{/if}{/if}
-  {:else}
-    {#if errors.waiting}<p role="alert">{errors.waiting}</p>
-    {:else if !waiting}<p role="status">Loading waiting tasks…</p>
+    <nav aria-label="Upcoming views">
+      <button aria-pressed={upcomingMode === 'week'} onclick={() => upcomingMode = 'week'}>By week</button>
+      <button aria-pressed={withoutPlannedDate} onclick={() => upcomingMode = 'unplanned'}>Without a planned date</button>
+    </nav>
+    {#if withoutPlannedDate}
+      <p>Ready and in-progress tasks across all weeks.</p>
     {:else}
-      {#if !waiting.page.length}<p>No waiting tasks on this page.</p>{/if}
-      <ul>{#each waiting.page as task (task.publicId)}
-        <li><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
-          {#if task.waitingPerson || task.waitingReason}<small>{[task.waitingPerson, task.waitingReason].filter(Boolean).join(' · ')}</small>{/if}
-          {#if task.followUpDate}<small>Follow up {formatDay(task.followUpDate)}</small>{/if}</li>
-      {/each}</ul>
-      {#if cursors.length > 1 || !waiting.isDone}
-        <nav aria-label="Waiting task pages"><button disabled={cursors.length === 1} onclick={() => cursors = cursors.slice(0,-1)}>Previous page</button>
-          <button disabled={waiting.isDone} onclick={() => waiting && (cursors = [...cursors,waiting.continueCursor])}>Next page</button></nav>
+      {#if from}<p>{formatDay(from)} – {formatDay(addDays(from,6))} · {timezone}</p>{/if}
+      <nav aria-label="Upcoming weeks"><button onclick={() => weekOffset -= 7}>Previous week</button>
+        <button onclick={() => weekOffset = 0} disabled={!weekOffset}>This week</button><button onclick={() => weekOffset += 7}>Next week</button></nav>
+    {/if}
+    <div bind:this={upcomingResults} tabindex="-1" role="group" aria-label="Upcoming items">
+      {#if !upcoming}
+        {#if !readProblem}<p role="status">{withoutPlannedDate ? 'Loading tasks…' : 'Loading upcoming items…'}</p>{/if}
+      {:else if !upcoming.items.length && withoutPlannedDate}<p>{upcomingCursors.length > 1 ? 'No tasks on this page.' : 'No commitments without a planned date.'}</p>
+      {:else if !upcoming.items.length}<p>{upcomingCursors.length > 1 ? 'No upcoming items on this page.' : 'Nothing planned or due this week.'}</p>
+      {:else}<ul>{#each upcoming.items as item (('kind' in item ? item.kind : 'task') + ':' + item.publicId)}
+        <li>
+          {#if 'status' in item}
+            <small>{taskStatuses[item.status]}</small>
+          {:else}
+            <small>{formatDay(item.date)}{item.at === undefined ? '' : ' · ' + clock.format(item.at)} · {item.kind === 'follow_up' ? 'Follow-up' : item.kind}</small>
+          {/if}
+          {#if 'kind' in item && item.kind === 'reminder'}
+            <span>{item.title}</span>
+            {#if item.dormant}<small>Dormant · Activate in Reminders</small>{/if}
+          {:else}
+            <button class="open" onclick={() => onOpenTask(item.publicId)}>{item.title}</button>
+          {/if}
+        </li>
+      {/each}</ul>{/if}
+    </div>
+    {#if upcomingCursors.length > 1 || upcoming?.nextCursor}
+      <nav aria-label="Upcoming item pages">
+        <button disabled={upcomingCursors.length === 1} onclick={() => changeUpcomingPage(upcomingCursors.slice(0, -1))}>Previous page</button>
+        <span aria-live="polite">Page {upcomingCursors.length}</span>
+        <button disabled={!upcoming?.nextCursor}
+          onclick={() => upcoming?.nextCursor && changeUpcomingPage([...upcomingCursors, upcoming.nextCursor])}>Next page</button>
+      </nav>
+    {/if}
+  {:else}
+    <div bind:this={waitingResults} tabindex="-1" role="group" aria-label="Waiting tasks">
+      {#if !waiting}
+        {#if !errors.waiting}<p role="status">Loading waiting tasks…</p>{/if}
+      {:else}
+        {#if !waiting.page.length}<p>No waiting tasks on this page.</p>{/if}
+        <ul>{#each waiting.page as task (task.publicId)}
+          <li><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+            {@render followUpDetails(task)}</li>
+        {/each}</ul>
       {/if}
+    </div>
+    {#if cursors.length > 1 || (waiting && !waiting.isDone)}
+      <nav aria-label="Waiting task pages">
+        <button disabled={cursors.length === 1} onclick={() => changeWaitingPage(cursors.slice(0,-1))}>Previous page</button>
+        <span aria-live="polite">Page {cursors.length}</span>
+        <button disabled={!waiting || waiting.isDone} onclick={() => waiting && changeWaitingPage([...cursors,waiting.continueCursor])}>Next page</button>
+      </nav>
     {/if}
   {/if}
 </section>
@@ -178,11 +375,14 @@
   .columns {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--planner-gutter)}
   ul {padding:0;margin:0;list-style:none}
   li {padding:.5rem 0;border-bottom:1px solid var(--planner-border);display:grid;overflow-wrap:anywhere}
+  .review-tasks li {padding:0}
+  .review-calendar {display:inline-flex;align-items:center;min-height:var(--planner-target);color:var(--planner-accent)}
   button {color:inherit;min-height:var(--planner-target);cursor:pointer}
   button:disabled {cursor:default}
   button.open {text-align:start;background:none;border:0;padding:.25rem 0;font:inherit}
   button.open:hover {text-decoration:underline}
   nav, .tabs {display:flex;gap:.5rem;flex-wrap:wrap}
+  nav button[aria-pressed="true"] {border-bottom:3px solid var(--planner-accent)}
   .tabs {display:none}
   @media (max-width: 48rem) {
     .columns {display:block}

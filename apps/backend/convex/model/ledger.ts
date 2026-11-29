@@ -90,11 +90,13 @@ export const ledgerTables = {
     operationId: v.string(),
     fingerprintVersion: v.number(),
     inputFingerprint: v.string(),
+    discardedRehearsal: v.optional(v.object({ completedBatches: v.number(), cleanupStep: v.number() })),
     result: v.object({
       target: v.optional(target),
       targetPublicId: v.optional(v.string()),
       revision: v.optional(v.number()),
       activityEventId: v.optional(v.id("activityEvents")),
+      githubRefreshStatus: v.optional(v.union(v.literal("queued"), v.literal("coalesced"))),
       reminderSnapshot: v.optional(v.object({
         publicId: v.string(),
         revision: v.number(),
@@ -184,9 +186,13 @@ export const ledgerTables = {
     dependencies: v.array(v.object({ target, revision: v.number() })),
     changes: v.array(planChange),
     previewSummary: v.optional(v.object({
+      reviewedTasks: v.optional(v.array(v.object({ publicId: v.string(), title: v.string(), revision: v.number() }))),
+      outlookMayBeStale: v.optional(v.literal(true)),
+      confirmedTaskPublicIds: v.optional(v.array(v.string())),
       placements: v.array(v.object({
         taskPublicId: v.string(), startAt: instant, endAt: instant,
         action: v.union(v.literal("add"), v.literal("move")), blockPublicId: v.optional(v.string()),
+        previousStartAt: v.optional(instant), previousEndAt: v.optional(instant),
       })),
       unscheduled: v.array(v.object({
         taskPublicId: v.string(), remainingMinutes: v.optional(v.number()),
@@ -197,7 +203,8 @@ export const ledgerTables = {
       agentLabel: v.string(),
       tasks: v.array(v.object({ taskPublicId: v.string(), taskTitle: v.string() })),
       focusTaskPublicIds: v.array(v.string()),
-      moves: v.array(v.object({ blockPublicId: v.string(), previousStartAt: instant, previousEndAt: instant })),
+      // Older agent previews stored the original block times separately.
+      moves: v.optional(v.array(v.object({ blockPublicId: v.string(), previousStartAt: instant, previousEndAt: instant }))),
       briefing: v.optional(v.string()),
       previousBriefing: v.optional(v.string()),
       carryForwards: v.optional(v.array(reviewedCarryForward)),
@@ -211,6 +218,21 @@ export const ledgerTables = {
     .index("by_workspace_state_expiry", ["workspaceId", "state", "expiresAt"])
     .index("by_workspace_actor_state_expiry", ["workspaceId", "actor.kind", "state", "expiresAt"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
+
+  legacyRehearsals: defineTable({
+    sourceWorkspaceId: v.id("workspaces"), ownerId: v.id("users"), operationId: v.string(),
+    destinationId: v.id("workspaces"), workspacePublicId: v.string(), runId: v.id("importRuns"), runPublicId: v.string(),
+    manifestHash: v.string(), reportHash: v.string(), timezone, needsReview: v.boolean(),
+    completedBatches: v.number(), totalBatches: v.number(), complete: v.boolean(),
+    cleanupStep: v.optional(v.number()),
+    issueCounts: v.array(v.object({ code: v.string(), total: v.number() })),
+  })
+    .index("by_source_owner_operation", ["sourceWorkspaceId", "ownerId", "operationId"])
+    .index("by_source_owner_complete", ["sourceWorkspaceId", "ownerId", "complete"]),
+
+  legacyRehearsalParts: defineTable({
+    runId: v.id("importRuns"), batch: v.number(), part: v.number(), contents: v.bytes(),
+  }).index("by_run_batch_part", ["runId", "batch", "part"]),
 
   importRuns: defineTable({
     ...workspaceMutableFields,

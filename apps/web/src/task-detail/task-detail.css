@@ -59,6 +59,7 @@
 }
 
 .task-detail-editor :is(input:not([type="checkbox"]), select, textarea) { inline-size: 100%; }
+.task-detail-editor input::placeholder { color: var(--planner-text-muted, #5d5a54); }
 .task-detail-editor textarea { resize: vertical; }
 .task-detail-editor :is(button, summary, input[type="checkbox"]):not(:disabled) { cursor: pointer; }
 .task-detail-editor :is(input, select, button, textarea):disabled { opacity: 0.65; }

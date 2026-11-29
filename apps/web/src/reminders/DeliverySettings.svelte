@@ -5,7 +5,7 @@
   import { errorCode, pageSize } from '../contracts';
   import { minuteMs } from '../calendar/calendar-clock';
   import { clearPushReceipts, configurePushDevice, readPushReceipts, type PushDevice } from '../pwa/push-client';
-  import { deliveryApi, deliveryLabels, type DeliveryAttempt, type DeliveryStatus, type DeliveryWrite } from './delivery-contract';
+  import { deliveryApi, deliveryLabel, type DeliveryAttempt, type DeliveryStatus, type DeliveryWrite } from './delivery-contract';
   import { applicationServerKey, disconnectLocalPush, installDeviceId, matchesPushBinding, pushDeviceEpoch, rememberPushBinding,
     savePushBinding, scopedPushRegistration, wireSubscription, withPushBinding } from './push-device';
   import { dateLabel, type Page } from './reminder-contract';
@@ -84,13 +84,12 @@
   $effect(() => {
     void statusRetry;
     statusError = false;
-    if (!identity || !deviceId) return;
     let active = true;
-    const stop = client.onUpdate(deliveryApi.status, identity, result => {
+    const stop = client.onUpdate(deliveryApi.status, identity ?? { workspaceId }, result => {
       if (!active || !current()) return;
       status = result;
       statusError = false;
-      if (result.device) rememberPushBinding(client, pushScope, deviceId, result.device.publicId);
+      if (deviceId && result.device) rememberPushBinding(client, pushScope, deviceId, result.device.publicId);
       void checkBrowser();
     }, reason => {
       if (!active || !current()) return;
@@ -121,19 +120,19 @@
     if (checking || pending || !current()) return;
     checking = true;
     try {
-      const worker = await scopedPushRegistration();
-      if (!current() || pending) return;
-      registration = worker;
       permission = 'Notification' in window ? Notification.permission : undefined;
-      if (!worker || !identity) return;
-      const device = status?.device;
+      if (!identity || !status) return;
+      const device = status.device;
       if (!disabled && !stage && !review && device?.permission === 'granted' && permission && permission !== 'granted') {
         const write: DeliveryWrite = { kind: 'setPermission', args: { ...identity, permission,
           expectedRevision: device.revision, operationId: crypto.randomUUID() } };
         void run({ kind: 'write', write });
         return;
       }
-      if (!device || permission !== 'granted') return;
+      const worker = await scopedPushRegistration();
+      if (!current() || pending) return;
+      registration = worker;
+      if (!worker || !device || permission !== 'granted' || status?.device?.publicId !== device.publicId) return;
       const batch = await readPushReceipts();
       if (!current() || pending || status?.device?.publicId !== device.publicId) return;
       enrolled = Boolean(batch && matchesPushBinding(binding(device.publicId), batch));
@@ -171,11 +170,11 @@
   }
 
   function confirmReview() {
-    if (!review || disabled || pending || !identity) return;
+    if (!review || disabled || pending) return;
     const { kind, status: viewed } = review;
     review = undefined;
     const operationId = crypto.randomUUID();
-    if (kind === 'revoke' && viewed.device) {
+    if (kind === 'revoke' && identity && viewed.device) {
       void run({ kind: 'write', write: { kind: 'revoke', args: { ...identity, expectedRevision: viewed.device.revision, operationId } } });
     } else if (kind !== 'revoke') {
       void run({ kind: 'write', write: { kind: 'setEnabled', args: { workspaceId, enabled: kind === 'enable',
@@ -311,15 +310,15 @@
   }
 </script>
 
-<section class="reminder-delivery" aria-label="Web Push delivery">
+<section class="reminder-delivery" aria-label="Reminder delivery">
   <button aria-expanded={expanded} disabled={dirty || disabled} onclick={() => { expanded = !expanded; }}>Delivery settings</button>
   {#if expanded}
     <h3>Web Push</h3>
     {#if statusError}
       <p role="alert">Could not load delivery settings.</p><button onclick={() => { statusRetry++; }}>Retry loading delivery</button>
-    {:else if !deviceId}<p>Browser storage is unavailable. Enrollment requires a persistent browser device ID.</p>
     {:else if !status}<p role="status">Loading delivery settings…</p>
     {:else}
+      {#if !deviceId}<p>Browser storage is unavailable. This browser cannot enroll for notifications.</p>{/if}
       {#if !status.available}<p>Web Push is unavailable for this workspace.</p>{/if}
       <p>{status.enabled ? 'Workspace Web Push is on.' : 'Workspace Web Push is off.'}</p>
       <div class="reminder-actions">
@@ -329,11 +328,11 @@
         {#if status.device && (status.device.active || enrolled)}
           <button disabled={disabled || dirty} onclick={() => startReview('revoke')}>Remove this browser</button>
         {/if}
-        {#if status.available && status.enabled && registration && permission && permission !== 'denied' && (!status.device?.active || !enrolled) && !boundElsewhere}
+        {#if deviceId && status.available && status.enabled && registration && permission && permission !== 'denied' && (!status.device?.active || !enrolled) && !boundElsewhere}
           <button disabled={disabled || dirty} onclick={() => void enroll()}>Enable on this browser</button>
         {/if}
       </div>
-      {#if status.enabled}
+      {#if status.enabled && deviceId}
         {#if permission === 'denied'}<p>Notifications are blocked in this browser. Allow them in browser settings to enroll.</p>
         {:else if !registration}<p>Web Push requires the Klaxon service worker and browser notification support.</p>
         {:else if boundElsewhere}<p>This browser is enrolled for another account or workspace.</p>
@@ -367,8 +366,8 @@
           {#each deliveryHistory.page as item (item.publicId)}
             <li class="reminder-row">
               <div>
-                <strong>{deliveryLabels[item.status]}</strong>
-                <div>{dateLabel(item.createdAt, timezone)} · {item.channel === 'web_push' ? 'Web Push' : 'Native'}</div>
+                <strong>{deliveryLabel(item)}</strong>
+                <div>{dateLabel(item.androidPostedAt ?? item.createdAt, timezone)} · {item.channel === 'web_push' ? 'Web Push' : 'Native'}</div>
                 {#if item.status === 'acknowledged' && item.acceptedAt !== undefined}<div>Accepted by push provider</div>{/if}
                 {#if item.acknowledgedAt !== undefined}<div>Receipt synced {dateLabel(item.acknowledgedAt, timezone)}</div>{/if}
               </div>

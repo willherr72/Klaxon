@@ -3,5 +3,11 @@
 
 pub mod commands;
 pub mod container;
+#[cfg(desktop)]
+mod desktop_export;
+mod export_snapshot;
+mod inbox;
+#[cfg(any(mobile, test))]
+mod mobile_export;
 pub mod restore;
 pub mod snapshot;

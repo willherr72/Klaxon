@@ -8,9 +8,11 @@ import { listTasks, taskByPublicId } from "./model/reads";
 import { applyTaskDomainCommand, taskDomainCommand } from "./model/taskDomain";
 import { taskStatus } from "./model/values";
 import { taskInverse } from "./model/taskUndo";
+import { adjacentStepMove, moveAdjacentStep } from "./model/stepMove";
 
 const filterValidator = v.union(
   v.object({ kind: v.literal("status"), status: taskStatus }),
+  v.object({ kind: v.literal("rankedStatus"), status: taskStatus }),
   v.object({ kind: v.literal("planned"), from: v.string(), until: v.string() }),
   v.object({ kind: v.literal("deadlineDate"), from: v.string(), until: v.string() }),
   v.object({ kind: v.literal("deadlineInstant"), from: v.number(), until: v.number() }),
@@ -34,7 +36,7 @@ export const get = query({
 });
 
 export const apply = mutation({
-  args: { workspaceId: v.id("workspaces"), operationId: v.string(), command: taskDomainCommand },
+  args: { workspaceId: v.id("workspaces"), operationId: v.string(), command: v.union(taskDomainCommand, adjacentStepMove) },
   handler: async (ctx, { workspaceId, operationId, command }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     const { workspace } = await authorize(ctx.db, workspaceId, userId, "write");
@@ -42,11 +44,15 @@ export const apply = mutation({
     return runOperation(ctx.db, {
       workspace, actor: { kind: "user", userId }, origin: "app", action: command.kind,
       operationId, targetPublicId: command.publicId, expectedRevision, input: command,
-    }, async ({db}) => {
+      hasLongText: (command.kind === "task.create" && typeof command.description === "string")
+        || (command.kind === "task.update" && typeof command.patch.description === "string"),
+    }, async ({db, now}) => {
+      if (command.kind === "step.move") return moveAdjacentStep(db, workspaceId, command, now);
       const before = expectedRevision !== undefined && command.kind.startsWith("task.")
         ? await taskByPublicId(db,workspaceId,command.publicId) : null;
-      const change = await applyTaskDomainCommand(db,workspaceId,command);
-      return {...change,beforeRevision:expectedRevision,inverse:before ? taskInverse(before,command,change.revision) : undefined};
+      const { createdSuccessor, ...change } = await applyTaskDomainCommand(db,workspaceId,command);
+      return {...change,beforeRevision:expectedRevision,
+        inverse:before && !createdSuccessor ? taskInverse(before,command,change.revision) : undefined};
     });
   },
 });

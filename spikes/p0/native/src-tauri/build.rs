@@ -16,7 +16,7 @@ fn main() {
         println!("cargo:rerun-if-env-changed=KLAXON_P0_HOSTED_ORIGIN");
         assert!(
             std::env::var("KLAXON_P0_HOSTED_ORIGIN")
-                .is_ok_and(|origin| hosted_origin::is_canonical_origin(&origin)),
+                .is_ok_and(|origin| hosted_origin::deployment_slug(&origin).is_some()),
             "p0-hosted-provider requires KLAXON_P0_HOSTED_ORIGIN to be a canonical https://slug.convex.cloud origin"
         );
         if android_provider && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {

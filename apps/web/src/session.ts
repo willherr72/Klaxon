@@ -1,4 +1,5 @@
 import { ConvexClient, ConvexHttpClient, type ConnectionState } from 'convex/browser';
+import { nativeDevelopment, nativeInvoke, nativeServerLabel, nativeSession } from './native-development';
 import { api } from './contracts';
 
 type Grant = { userId: string; accessToken: string; refreshToken: string; refreshTokenExpiresAt: number };
@@ -45,53 +46,93 @@ export async function signIn(origin: string, username: string, password: string,
   if (!hasFields(result, 'status', 'tokens') || result.status !== 'complete' || !validGrant(result.tokens)) {
     throw new SignInError('Sign-in could not be confirmed. Try again.');
   }
-  return createSession(origin, issuer, result.tokens, events);
+  let grant = result.tokens;
+  return createSession(origin, grant.userId, events, async force => {
+    if (!force) return grant.accessToken;
+    const rotated = await issuer.mutation(api.refresh, { refreshToken: grant.refreshToken });
+    if (hasFields(rotated, 'kind') && rotated.kind === 'noSession') return null;
+    if (!hasFields(rotated, 'kind', 'tokens') || rotated.kind !== 'rotated' || !validGrant(rotated.tokens)
+        || rotated.tokens.userId !== grant.userId || rotated.tokens.refreshToken === grant.refreshToken) {
+      throw new Error('Invalid refresh response');
+    }
+    grant = rotated.tokens;
+    return grant.accessToken;
+  }, async () => {
+    if (await issuer.mutation(api.signOut, { refreshToken: grant.refreshToken }) !== null) {
+      throw new Error('Invalid sign-out acknowledgment');
+    }
+  });
 }
 
-function createSession(origin: string, issuer: ConvexHttpClient, grant: Grant, events: Events) {
-  // The browser session lasts only as long as this page. P6 owns native refresh storage.
-  let tokens: Grant | undefined = grant;
+export async function openNativeSession(events: Events, resume: boolean, credentials?: { username: string; password: string }) {
+  if (!nativeSession) return undefined;
+  if (!resume && !credentials && !nativeDevelopment) {
+    throw new SignInError('Enter your username and password to sign in.');
+  }
+  let owner: unknown = nativeSession.userId;
+  try {
+    if (!resume && credentials) {
+      try {
+        await nativeInvoke(nativeSession.platform === 'android' ? 'android_sign_in' : 'windows_sign_in', credentials);
+      } catch {
+        throw new SignInError('Sign-in failed. Check your username and password, then try again.');
+      }
+    } else {
+      try {
+        if (await nativeInvoke('local_resume') === 'signed-out') throw 'signed-out';
+      } catch (error) {
+        if (error !== 'signed-out') throw error;
+        if (resume) return undefined;
+        await nativeInvoke('local_sign_in');
+      }
+    }
+    if (owner === undefined && nativeSession.interactiveSignIn) {
+      owner = await nativeInvoke(nativeSession.platform === 'android' ? 'android_session_owner' : 'windows_session_owner');
+    }
+    if (!nonblank(owner)) throw new SignInError('Could not confirm the signed-in account. Try signing in again.');
+  } catch (error) {
+    if (error instanceof SignInError) throw error;
+    throw new SignInError(`Could not open the native session. Check the connection to ${nativeServerLabel} and try again.`);
+  }
+  return createSession(nativeSession.origin, owner, events,
+    forceRefresh => nativeInvoke<string>('local_access', { forceRefresh }),
+    async () => { await nativeInvoke('local_revoke'); },
+  );
+}
+
+function createSession(
+  origin: string, userId: string, events: Events,
+  access: (forceRefresh: boolean) => Promise<string | null>, revoke: () => Promise<void>,
+) {
+  let active = true;
   let refreshing: Promise<string | null> | undefined;
   let signingOut = false;
   let unsubscribe: (() => void) | undefined;
   const client = new ConvexClient(origin, { logger: false, expectAuth: true, initialAuthTokenReuse: true });
 
   function dispose() {
-    if (!tokens) return;
-    tokens = undefined;
+    if (!active) return;
+    active = false;
     unsubscribe?.();
     void client.close();
   }
 
   function expire(message = 'Session expired. Sign in again.') {
-    if (!tokens) return;
+    // Revocation also invalidates live queries. Its acknowledgment owns the UI transition.
+    if (!active || signingOut) return;
     dispose();
     events.expired(message);
   }
 
-  async function rotate(previous: Grant) {
-    const rotated = await issuer.mutation(api.refresh, { refreshToken: previous.refreshToken });
-    if (!tokens) return null;
-    if (hasFields(rotated, 'kind') && rotated.kind === 'noSession') {
-      expire();
-      return null;
-    }
-    if (!hasFields(rotated, 'kind', 'tokens') || rotated.kind !== 'rotated' || !validGrant(rotated.tokens)
-        || rotated.tokens.userId !== previous.userId || rotated.tokens.refreshToken === previous.refreshToken) {
-      throw new Error('Invalid refresh response');
-    }
-    tokens = rotated.tokens;
-    return tokens.accessToken;
-  }
-
   async function fetchToken({ forceRefreshToken }: { forceRefreshToken: boolean }) {
-    if (signingOut || !tokens) return null;
-    if (!forceRefreshToken) return tokens.accessToken;
+    if (signingOut || !active) return null;
     try {
-      refreshing ??= rotate(tokens).finally(() => { refreshing = undefined; });
-      return await refreshing;
+      if (!forceRefreshToken) return await access(false);
+      refreshing ??= access(true).finally(() => { refreshing = undefined; });
+      const token = await refreshing;
+      if (!token && !signingOut) expire();
+      return active ? token : null;
     } catch {
-      // Convex pauses the socket while waiting for this callback to settle.
       if (!signingOut) expire('Session refresh could not be confirmed. Reconnect and sign in again.');
       return null;
     }
@@ -99,7 +140,7 @@ function createSession(origin: string, issuer: ConvexHttpClient, grant: Grant, e
 
   function authenticate() {
     client.setAuth(fetchToken, authenticated => {
-      if (signingOut || !tokens) return;
+      if (signingOut || !active) return;
       if (authenticated) events.authenticated();
       else expire();
     });
@@ -107,28 +148,44 @@ function createSession(origin: string, issuer: ConvexHttpClient, grant: Grant, e
 
   return {
     client,
-    userId: grant.userId,
+    userId,
+    async readCurrentOwnedWorkspace(publicId: string) {
+      if (!active || signingOut) throw new Error('Session unavailable');
+      // Offline capture recovery must verify current membership. A websocket
+      // subscription can replay its cached workspace while reconnecting.
+      const token = await access(false);
+      if (!token || !active || signingOut) throw new Error('Session unavailable');
+      const reader = new ConvexHttpClient(origin, {
+        logger: false,
+        fetch: (input, options) => fetch(input, { ...options, cache: 'no-store', signal: AbortSignal.timeout(10_000) }),
+      });
+      reader.setAuth(token);
+      return reader.query(api.getOwned, { publicId });
+    },
     start() {
       unsubscribe = client.subscribeToConnectionState(state => {
-        if (tokens) events.connection(state);
+        if (active) events.connection(state);
       });
       events.connection(client.connectionState());
       authenticate();
     },
     expire,
     dispose,
-    async signOut() {
+    async signOut(clearDelivery: () => Promise<boolean>) {
       signingOut = true;
       try {
+        const cleared = await clearDelivery();
         // Revoke the current refresh token even if rotation was already in flight.
         await refreshing;
-        if (tokens && await issuer.mutation(api.signOut, { refreshToken: tokens.refreshToken }) !== null) {
-          throw new Error('Invalid sign-out acknowledgment');
-        }
+        if (active) await revoke();
         dispose();
+        return cleared;
       } catch {
         signingOut = false;
-        if (tokens) authenticate();
+        if (nativeSession?.interactiveSignIn && !nativeSession.userId) {
+          // A protected sign-out can be pending. Explicit resume checks the native journal.
+          expire();
+        } else if (active) authenticate();
         throw new Error('Sign-out could not be confirmed. Reconnect and try again.');
       }
     },

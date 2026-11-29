@@ -110,7 +110,7 @@ function windowsListenerPid(port) {
   return listeners.length === 1 ? listeners[0].pid : undefined;
 }
 
-export async function withWindowsHost(exe, profile, action, capture, env) {
+export async function withWindowsHost(exe, profile, action, capture, env, args = [], { plannerRelayPort } = {}) {
   const portFiles = ["EBWebView/DevToolsActivePort", "DevToolsActivePort"];
   const removed = [];
   // Chromium can leave the debugger files after exit. Keep the profile and its
@@ -124,11 +124,16 @@ export async function withWindowsHost(exe, profile, action, capture, env) {
     }
   }
 
+  let browserArgs = "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1";
+  if (plannerRelayPort !== undefined) {
+    assert.ok(Number.isInteger(plannerRelayPort) && plannerRelayPort > 1023 && plannerRelayPort <= 65535);
+    browserArgs += ' --host-resolver-rules="MAP 127.0.0.1:3230 127.0.0.1:' + plannerRelayPort + '"';
+  }
   const started = Date.now();
-  const host = spawn(exe, [], { windowsHide: true, env: { ...process.env, ...env,
+  const host = spawn(exe, args, { windowsHide: true, env: { ...process.env, ...env,
     ...(capture.runName && { KLAXON_P0_SESSION_RUN: capture.runName }),
     WEBVIEW2_USER_DATA_FOLDER: profile,
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--remote-debugging-port=0 --remote-debugging-address=127.0.0.1",
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: browserArgs,
   } });
   host.stdout.on("data", chunk => capture.stdout?.push(chunk));
   host.stderr.on("data", chunk => capture.stderr?.push(chunk));
@@ -388,21 +393,26 @@ export async function withWebViewForward(deviceAdb, serial, target, action) {
   }
 }
 
-export async function withAndroidActivity(deviceAdb, serial, appId, action, { primaryUser = false } = {}) {
+export async function withAndroidActivity(deviceAdb, serial, appId, action, {
+  primaryUser = false,
+  launchArgs = ["-n", appId + "/.MainActivity"],
+  routedPlanner = false,
+} = {}) {
   const user = primaryUser ? ["--user", "0"] : [];
-  deviceAdb("shell", "am", "start", "-W", ...user, "-n", appId + "/.MainActivity");
+  deviceAdb("shell", "am", "start", "-W", ...user, ...launchArgs);
   const pid = deviceAdb("shell", "pidof", appId);
   assert.match(pid, /^\d+$/);
   const target = "localabstract:webview_devtools_remote_" + pid;
   return await withWebViewForward(deviceAdb, serial, target, async port => {
     let browser;
     try {
-      const url = "http://tauri.localhost/";
+      const root = "http://tauri.localhost/";
+      const isApp = url => routedPlanner ? url.startsWith(root + "#/") : url === root;
       const endpoint = "http://127.0.0.1:" + port;
       for (let attempt = 0; attempt < 100; attempt++) {
         const targets = await fetch(endpoint + "/json/list", { redirect: "error", signal: AbortSignal.timeout(1500) })
           .then(response => response.json()).catch(() => []);
-        if (targets.some(target => target.type === "page" && target.url === url)) break;
+        if (targets.some(target => target.type === "page" && isApp(target.url))) break;
         if (attempt === 99 && primaryUser) throw new Error("Expected the fixture WebView DevTools target");
         await delay(300);
       }
@@ -412,7 +422,22 @@ export async function withAndroidActivity(deviceAdb, serial, appId, action, { pr
         const context = browser.contexts()[0];
         return await action(context.pages()[0] ?? await context.waitForEvent("page", { timeout: 15000 }), pid);
       }
-      const pages = browser.contexts().flatMap(context => context.pages()).filter(page => page.url() === url);
+      const pages = browser.contexts().flatMap(context => context.pages()).filter(page => isApp(page.url()));
+      if (routedPlanner && pages.length > 1) {
+        // WebView CDP can represent one target more than once in the browser's page list.
+        const unique = new Map();
+        for (const page of pages) {
+          const cdp = await page.context().newCDPSession(page);
+          try {
+            const { targetInfo } = await cdp.send("Target.getTargetInfo");
+            unique.set(targetInfo.targetId, page);
+          } finally {
+            await cdp.detach();
+          }
+        }
+        assert.equal(unique.size, 1, "Expected one distinct fixture WebView target");
+        return await action(unique.values().next().value, pid);
+      }
       assert.equal(pages.length, 1, "Expected one fixture WebView page");
       return await action(pages[0], pid);
     } finally {

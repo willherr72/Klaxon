@@ -1,21 +1,20 @@
-pub fn is_canonical_origin(origin: &str) -> bool {
-    let Some(slug) = origin
+pub fn deployment_slug(origin: &str) -> Option<&str> {
+    let slug = origin
         .strip_prefix("https://")
-        .and_then(|host| host.strip_suffix(".convex.cloud"))
-    else {
-        return false;
-    };
-    slug.split('-').all(|segment| {
-        !segment.is_empty()
-            && segment
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-    })
+        .and_then(|host| host.strip_suffix(".convex.cloud"))?;
+    slug.split('-')
+        .all(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+        .then_some(slug)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::is_canonical_origin;
+    use super::deployment_slug;
 
     #[test]
     fn accepts_lowercase_single_label_convex_origins() {
@@ -24,7 +23,7 @@ mod tests {
             "https://123.convex.cloud",
             "https://example-dev-123.convex.cloud",
         ] {
-            assert!(is_canonical_origin(origin), "{origin}");
+            assert!(deployment_slug(origin).is_some(), "{origin}");
         }
     }
 
@@ -54,7 +53,7 @@ mod tests {
             "https://example.convex.cloud\n",
             " https://example.convex.cloud",
         ] {
-            assert!(!is_canonical_origin(origin), "{origin:?}");
+            assert!(deployment_slug(origin).is_none(), "{origin:?}");
         }
     }
 }

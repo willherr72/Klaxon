@@ -50,8 +50,11 @@ export function capture(publicId, body, source = { kind: 'manual' }) {
 function messages() {
   const queue = [];
   let receive;
+  let count = 0;
   return {
+    get count() { return count; },
     push(value) {
+      count++;
       if (!receive) queue.push(value);
       else {
         const next = receive;
@@ -80,24 +83,37 @@ function timestamp(tick) {
   return bytes.toString('base64');
 }
 
-export async function interceptDevelopment(context, t, entry) {
+export async function interceptDevelopment(context, t, entry, origin = deployment) {
   const unexpected = [];
   const sockets = new Set();
   const queryAdded = messages();
   const taskRequested = messages();
   const writes = messages();
   const captureQueries = messages();
+  const captureReads = messages();
   const captureWrites = messages();
   const agendaRequested = messages();
   const upcomingRequested = messages();
   const agentWrites = messages();
+  const connectionReads = messages();
+  const outlookCalendarReads = messages();
+  const linearTeamReads = messages();
+  const githubRepositoryReads = messages();
+  const exportReads = messages();
+  const restoreWrites = messages();
+  const rehearsalWrites = messages();
+  const connectionWrites = messages();
   const agentRows = new Map();
+  let overviewReads;
   let currentTokens = tokens;
-  let personal = workspace;
+  let personalWorkspace = workspace;
   let ownerWorkspace = workspace;
   let rotationRequested = false;
+  let tick = 0;
   const fixture = {
-    sockets, queryAdded, taskRequested, writes, captureQueries, captureWrites, agendaRequested, upcomingRequested, agentWrites,
+    nativeGrant: { userId: tokens.userId, accessToken: tokens.accessToken },
+    sockets, queryAdded, taskRequested, writes, captureQueries, captureReads, captureWrites, agendaRequested, upcomingRequested, agentWrites,
+    connectionReads, outlookCalendarReads, linearTeamReads, githubRepositoryReads, connectionWrites, exportReads, restoreWrites, rehearsalWrites,
     signOuts: 0, httpRequests: 0,
   };
   t.after(() => assert.deepEqual(unexpected, [], 'unexpected Convex traffic'));
@@ -105,7 +121,7 @@ export async function interceptDevelopment(context, t, entry) {
   await context.route('**/*', async route => {
     const request = route.request();
     if (request.url().startsWith(entry)) return route.continue();
-    if (request.url() !== deployment + '/api/mutation' || request.method() !== 'POST') {
+    if (request.url() !== origin + '/api/mutation' || request.method() !== 'POST') {
       unexpected.push('unexpected HTTP request');
       return route.abort();
     }
@@ -119,7 +135,7 @@ export async function interceptDevelopment(context, t, entry) {
         assert.equal(request.headers().authorization, undefined);
         if (args.password === 'inert-password' && ['test-owner', 'test-other'].includes(args.username)) {
           currentTokens = args.username === 'test-owner' ? tokens : otherTokens;
-          personal = args.username === 'test-owner' ? ownerWorkspace : otherWorkspace;
+          personalWorkspace = args.username === 'test-owner' ? ownerWorkspace : otherWorkspace;
           value = { status: 'complete', tokens: currentTokens };
         } else {
           value = { status: 'error', userError: { error: 'INVALID_CREDENTIALS' } };
@@ -149,36 +165,55 @@ export async function interceptDevelopment(context, t, entry) {
   });
 
   await context.routeWebSocket('**/*', socket => {
-    if (socket.url() !== 'wss://klaxon-browser-test.convex.cloud/api/1.51.0/sync') {
+    if (socket.url() !== origin.replace(/^http/, 'ws') + '/api/1.51.0/sync') {
       unexpected.push('unexpected socket destination or SDK version');
       void socket.close();
       return;
     }
     let version = { querySet: 0, identity: 0, ts: timestamp(0) };
-    let tick = 0;
     let authenticated = false;
     const queries = new Set();
     const taskQueries = new Set();
+    const observedQueries = new Map();
+    let selectedWorkspace;
     const captures = new Set();
     const agentQueries = new Set();
-    const send = message => socket.send(JSON.stringify(message));
+    let heldResponses;
+    const send = message => {
+      if (heldResponses) heldResponses.push(message);
+      else socket.send(JSON.stringify(message));
+    };
     function transition(modifications = [], changes = {}) {
       const startVersion = version;
       version = { ...version, ...changes, ts: timestamp(++tick) };
       send({ type: 'Transition', startVersion, endVersion: version, modifications });
     }
-    function publish(subscribers, page, cursor) {
+    function publish(subscribers, page, cursor, metadata) {
       transition(Array.from(subscribers, queryId => ({
-        type: 'QueryUpdated', queryId, value: { page, isDone: cursor === undefined, continueCursor: cursor ?? 'end' },
+        type: 'QueryUpdated', queryId, value: { ...metadata, page, isDone: cursor === undefined, continueCursor: cursor ?? 'end' },
         journal: null, logLines: [],
       })));
     }
     const connection = {
       queries, captures,
+      holdResponses() {
+        heldResponses = [];
+        return () => {
+          const responses = heldResponses;
+          heldResponses = undefined;
+          for (const response of responses) send(response);
+        };
+      },
+      // Drop the transport without returning an auth error or resolving pending writes.
+      disconnect() {
+        sockets.delete(connection);
+        return socket.close({ code: 1001, reason: 'Synthetic connection loss' });
+      },
       publish: (page, cursor) => publish(queries, page, cursor),
       publishCaptures: (page, cursor) => publish(captures, page, cursor),
-      failRead: () => transition(Array.from(queries, queryId => ({
+      failRead: code => transition(Array.from(queries, queryId => ({
         type: 'QueryFailed', queryId, errorMessage: 'Synthetic query failure', journal: null, logLines: [],
+        ...(code ? { errorData: code } : {}),
       }))),
       expire: () => send({ type: 'AuthError', error: 'Expired', baseVersion: version.identity, authUpdateAttempted: false }),
     };
@@ -189,6 +224,7 @@ export async function interceptDevelopment(context, t, entry) {
     });
     socket.onMessage(raw => {
       try {
+        const personal = selectedWorkspace ?? personalWorkspace;
         const message = JSON.parse(raw);
         switch (message.type) {
           case 'Connect':
@@ -208,13 +244,46 @@ export async function interceptDevelopment(context, t, entry) {
             for (const modification of message.modifications) {
               const { queryId } = modification;
               if (modification.type === 'Remove') {
-                assert.ok(queries.delete(queryId) || taskQueries.delete(queryId) || captures.delete(queryId) || agentQueries.delete(queryId));
+                observedQueries.get(queryId)?.();
+                assert.ok(queries.delete(queryId) || taskQueries.delete(queryId) || captures.delete(queryId) || agentQueries.delete(queryId) || observedQueries.delete(queryId));
                 updates.push({ type: 'QueryRemoved', queryId });
-              } else if (modification.udfPath === 'tasks:get') {
+              } else if (overviewReads?.[modification.udfPath]) {
+                const [args] = modification.args;
+                assert.equal(args.workspaceId, personal._id);
+                const removals = messages();
+                observedQueries.set(queryId, () => removals.push(queryId));
+                overviewReads[modification.udfPath].push({ args, removed: () => removals.next(),
+                  respond: value => transition([{ type: 'QueryUpdated', queryId, journal: null, logLines: [], value }]),
+                  fail: errorData => transition([{ type: 'QueryFailed', queryId, journal: null, logLines: [],
+                    errorMessage: 'Synthetic overview failure', errorData }]),
+                });
+              } else if (modification.udfPath === 'workspaces:getOwned' && modification.args[0].publicId === 'another-copy') {
+                assert.ok(authenticated);
+                assert.equal(currentTokens.userId, workspace.ownerId);
+                selectedWorkspace = { ...workspace, _id: 'another-workspace', publicId: 'another-copy', name: 'Prior copy' };
                 taskQueries.add(queryId);
-                taskRequested.push({
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
+                  value: selectedWorkspace });
+              } else if (modification.udfPath === 'workspaces:list') {
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal:null, logLines:[], value: {
+                  page:[{ _id:'another-workspace', publicId:'another-copy', name:'Prior copy', role:'owner' }],
+                  isDone:true, continueCursor:'end' } });
+              } else if (modification.udfPath === 'backups:exportWorkspace') {
+                assert.deepEqual(modification.args[0], { workspaceId: personal._id });
+                const removals = messages();
+                observedQueries.set(queryId, () => removals.push(queryId));
+                exportReads.push({ removed: () => removals.next(),
+                  respond: archive => transition([{ type: 'QueryUpdated', queryId, value: { archive }, journal: null, logLines: [] }]),
+                  fail: errorData => transition([{ type: 'QueryFailed', queryId,
+                  errorData, errorMessage: 'Synthetic export failure', journal: null, logLines: [] }]) });
+              } else if (modification.udfPath === 'tasks:get' || modification.udfPath === 'captures:get') {
+                taskQueries.add(queryId);
+                (modification.udfPath === 'tasks:get' ? taskRequested : captureReads).push({
                   args: modification.args[0],
                   respond: value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]),
+                  fail: errorData => transition([{ type: 'QueryFailed', queryId, errorData,
+                    errorMessage: 'Synthetic record read failure', journal: null, logLines: [] }]),
                 });
               } else if (['captures:list', 'captures:search'].includes(modification.udfPath)) {
                 const [args] = modification.args;
@@ -231,11 +300,31 @@ export async function interceptDevelopment(context, t, entry) {
                 }],isDone:true,continueCursor:'end'}});
               } else if (modification.udfPath === 'agentPlans:pending' || modification.udfPath === 'autonomy:get') {
                 assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
                 const value = modification.udfPath === 'agentPlans:pending' ? [] : {
                   revision: 0, timezone: 'UTC', taskNames: [], projectNames: [],
                   policy: { planApplication:'automatic', scope:{kind:'all'}, excludedTaskPublicIds:[], excludedProjectPublicIds:[], schedule:[] },
                 };
                 updates.push({ type:'QueryUpdated', queryId, journal:null, logLines:[], value });
+              } else if (['connections:outlookCalendars', 'connections:linearTeams', 'connections:githubRepositories'].includes(modification.udfPath)) {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                const removals = messages();
+                observedQueries.set(queryId, () => removals.push(queryId));
+                const reads = { 'connections:linearTeams': linearTeamReads, 'connections:outlookCalendars': outlookCalendarReads,
+                  'connections:githubRepositories': githubRepositoryReads }[modification.udfPath];
+                reads.push({ args: modification.args[0], removed: () => removals.next(),
+                  respond: value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]) });
+                updates.push({ type: 'QueryUpdated', queryId, value: [], journal: null, logLines: [] });
+              } else if (['connectionFilters:get', 'connections:consentDetails'].includes(modification.udfPath)) {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                connectionReads.push({ name: modification.udfPath, args: modification.args[0],
+                  respond: value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]) });
+              } else if (['connections:list', 'connections:checkpoints'].includes(modification.udfPath)) {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                connectionReads.push({ name: modification.udfPath, args: modification.args[0],
+                  respond: (page, cursor, metadata) => publish([queryId], page, cursor, metadata) });
               } else if (modification.udfPath === 'agentCredentials:list') {
                 assert.equal(modification.args[0].workspaceId, personal._id);
                 agentQueries.add(queryId);
@@ -265,22 +354,22 @@ export async function interceptDevelopment(context, t, entry) {
                     }]);
                   },
                 });
-              } else if (modification.udfPath === 'agenda:upcoming') {
+              } else if (modification.udfPath === 'agenda:upcomingPage') {
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);
                 taskQueries.add(queryId);
                 upcomingRequested.push({
                   args,
-                  respond(items) {
+                  respond(items, nextCursor = null) {
                     const until = new Date(`${args.from}T00:00:00Z`);
                     until.setUTCDate(until.getUTCDate() + 7);
                     transition([{
                       type: 'QueryUpdated', queryId, journal: null, logLines: [],
-                      value: { from: args.from, timezone: args.timezone, until: until.toISOString().slice(0, 10), items, partial: false },
+                      value: { from: args.from, timezone: args.timezone, until: until.toISOString().slice(0, 10), items, nextCursor },
                     }]);
                   },
                 });
-              } else if (['projects:list', 'steps:list', 'links:list', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'delivery:status'].includes(modification.udfPath)
+              } else if (['projects:list', 'steps:list', 'links:list', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status'].includes(modification.udfPath)
                   || (fixture.calendarTray && modification.udfPath === 'tasks:list')) {
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);
@@ -290,11 +379,12 @@ export async function interceptDevelopment(context, t, entry) {
                     endAt:Date.parse(args.localDate+'T00:00Z') + 86_400_000,blocks:[],events:[]},
                   'planning:getPreferences': {timezone:'UTC',revision:0,workHours:[],breaks:[],bufferMinutes:0,
                     discretionaryMinutes:0,lockManuallyMovedBlocks:true},
-                  'planning:getDayPlan': null,
+                  'planning:getDayPlan': args.envelope ? { plan: null } : null,
+                  'reminders:get': null,
                   'delivery:status': { available: false, enabled: false, grantRevision: 0, device: null },
                 };
                 const value = Object.hasOwn(emptyPages,modification.udfPath) ? emptyPages[modification.udfPath]
-                  : { page: [], isDone: true, continueCursor: 'end' };
+                  : { page: fixture.detailPages?.[modification.udfPath] ?? [], isDone: true, continueCursor: 'end' };
                 updates.push({ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] });
               } else {
                 assert.equal(modification.udfPath, 'tasks:list');
@@ -320,9 +410,39 @@ export async function interceptDevelopment(context, t, entry) {
               send({type:'MutationResponse',requestId:message.requestId,success:false,
                 result:'Task changed',errorData:{code:'REVISION_CONFLICT',currentRevision:3},logLines:[]});
             } else if (message.udfPath === 'workspaces:ensurePersonal') {
-              assert.deepEqual(args, {});
+              assert.deepEqual(args, args.openStartup === true ? { openStartup: true } : {});
               succeed(personal);
               transition();
+            } else if (message.udfPath === 'backups:restoreWorkspace') {
+              restoreWrites.push({ args, fail() { send({ ...common, success: false, result: 'Unconfirmed restore' }); }, succeed() {
+                succeed({ workspaceId: 'fresh-workspace', workspacePublicId: 'fresh-public' });
+                transition();
+              } });
+            } else if (message.udfPath === 'imports:rehearse') {
+              rehearsalWrites.push({
+                args,
+                fail() { send({ ...common, success: false, result: 'Unconfirmed rehearsal' }); },
+                succeed() {
+                  succeed({ workspacePublicId: 'rehearsal-public', runPublicId: 'run-public' });
+                  transition();
+                },
+              });
+            } else if (message.udfPath.startsWith('connections:') || message.udfPath === 'connectionFilters:update') {
+              assert.equal(args.workspaceId, personal._id);
+              connectionWrites.push({ name: message.udfPath, args,
+                fail(errorData) { send({ ...common, success: false, result: 'Synthetic response failure', errorData }); },
+                succeed() {
+                  if (message.udfPath === 'connections:consent') {
+                    succeed({ workspacePublicId: personal.publicId, targetPublicId: 'connection-consent-local', revision: 1,
+                      activityEventId: 'consent-event-local' });
+                    transition();
+                    return;
+                  }
+                  const streamChange = ['connections:refreshOutlook', 'connections:cancelOutlookWindow',
+                    'connections:setOutlookCadence', 'connections:refreshLinearTeam', 'connections:setLinearCadence', 'connections:setGithubCadence'].includes(message.udfPath);
+                  const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
+                  succeed({ targetPublicId: args.publicId, revision }); transition();
+                } });
             } else if (['agentCredentials:issue', 'agentCredentials:revoke', 'agentCredentials:bindOAuth'].includes(message.udfPath)) {
               assert.equal(args.workspaceId, personal._id);
               agentWrites.push({
@@ -346,6 +466,7 @@ export async function interceptDevelopment(context, t, entry) {
               const queue = isCapture ? captureWrites : writes;
               queue.push({
                 name: message.udfPath,
+                requestId: message.requestId,
                 args,
                 fail(errorData) {
                   send({ ...common, success: false, result: 'Synthetic mutation failure', errorData });
@@ -373,14 +494,23 @@ export async function interceptDevelopment(context, t, entry) {
   });
 
   return Object.assign(fixture, {
+    controlOverviewReads() {
+      overviewReads = Object.fromEntries(['planning:getPreferences', 'agenda:today', 'calendar:list', 'agenda:upcomingPage', 'agenda:unplannedCommitments', 'tasks:list']
+        .map(path => [path, messages()]));
+      return overviewReads;
+    },
     activeQueries: () => Array.from(sockets).reduce((sum, socket) => sum + socket.queries.size, 0),
     publish: (...args) => { for (const socket of sockets) socket.publish(...args); },
     publishCaptures: (...args) => { for (const socket of sockets) socket.publishCaptures(...args); },
-    failRead: () => { for (const socket of sockets) socket.failRead(); },
+    failRead: code => { for (const socket of sockets) socket.failRead(code); },
     changeOwnerWorkspace: () => {
       ownerWorkspace = { ...workspace, _id: 'replacement-workspace', publicId: 'replacement-public' };
     },
     restoreOwnerWorkspace: () => { ownerWorkspace = workspace; },
+    rotateNativeAccess() {
+      currentTokens = rotatedTokens;
+      return currentTokens.accessToken;
+    },
     rotate: () => {
       rotationRequested = true;
       for (const socket of sockets) socket.expire();

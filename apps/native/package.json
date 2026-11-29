@@ -1,14 +1,19 @@
 {
   "name": "klaxon-v2-native",
-  "version": "0.1.0",
+  "version": "2.0.0",
   "private": true,
   "engines": {
     "node": "24.12.0"
   },
   "scripts": {
     "build:windows": "node package.mjs windows",
+    "build:windows:planner": "node package-windows-planner.mjs",
     "build:android": "node package.mjs android",
-    "tauri": "tauri"
+    "build:android:planner": "node package-android-planner.mjs",
+    "build:android:development": "node package-android-development.mjs",
+    "tauri": "tauri",
+    "build:windows:development": "node package-development.mjs",
+    "build:windows:development:installer": "node package-development.mjs --installer"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.11.0"

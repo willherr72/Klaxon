@@ -284,8 +284,15 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migration_017.sql"),
 ];
 
+pub const LATEST_SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
 pub fn run(conn: &Connection) -> AppResult<()> {
     run_list(conn, MIGRATIONS)
+}
+
+#[cfg(test)]
+pub(crate) fn run_through_version(conn: &Connection, version: usize) -> AppResult<()> {
+    run_list(conn, &MIGRATIONS[..version])
 }
 
 /// Apply every migration newer than the recorded schema version.

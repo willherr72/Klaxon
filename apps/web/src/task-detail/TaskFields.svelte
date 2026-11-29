@@ -1,6 +1,7 @@
 <script lang="ts">
   import { editableStatuses, taskStatuses, titleLimit } from '../contracts';
-  import { priorities, type Project, type TaskDetail } from './detail-contract';
+  import { taskHref } from '../planner-route';
+  import { canEditRepeat, priorities, repeatOptions, type Project, type TaskDetail } from './detail-contract';
   import { estimateLimit, rankLimit, type TaskDraft } from './draft';
 
   let {
@@ -20,7 +21,8 @@
     onSave: (event: SubmitEvent) => void;
     onReset: () => void;
   } = $props();
-  const projectId = $props.id();
+  const fieldId = $props.id();
+  const repeatEditable = $derived(canEditRepeat(task));
   const projectMissing = $derived(Boolean(draft.projectId && !projects.some(project => project._id === draft.projectId)));
   const usesExtendedYear = $derived(/^[-+]|^0000-/.test(draft.deadlineTime));
 </script>
@@ -48,15 +50,36 @@
           {/each}
         </select>
       </label>
-      <label>Rank
-        <input type="number" step="any" min={-rankLimit} max={rankLimit} required
-          value={draft.rank} oninput={event => { draft.rank = event.currentTarget.value; }} />
-      </label>
+      <div>
+        <label>Rank
+          <input type="number" step="any" min={-rankLimit} max={rankLimit} required
+            aria-describedby={fieldId + '-rank-hint'}
+            value={draft.rank} oninput={event => { draft.rank = event.currentTarget.value; }} />
+        </label>
+        <small id={fieldId + '-rank-hint'}>Lower numbers appear first in Inbox and Waiting.</small>
+      </div>
       <label>Estimate (minutes)
         <input type="number" min="0" max={estimateLimit} step="1"
           value={draft.estimateMinutes} oninput={event => { draft.estimateMinutes = event.currentTarget.value; }} />
       </label>
-      <label>Planned date <input type="date" bind:value={draft.plannedDate} /></label>
+      <label>Planned date <input type="date" bind:value={draft.plannedDate} required={Boolean(draft.repeat)} /></label>
+      {#if repeatEditable || task.repeat || task.repeatSuccessorPublicId}
+        <div>
+          <label for={fieldId + '-repeat'}>Repeat</label>
+          <select id={fieldId + '-repeat'} bind:value={draft.repeat} disabled={!repeatEditable}
+            aria-describedby={draft.repeat && (repeatEditable || task.repeatSuccessorPublicId) ? fieldId + '-repeat-hint' : undefined}>
+            {#each Object.entries(repeatOptions) as [value, label] (value)}
+              <option {value}>{label}</option>
+            {/each}
+          </select>
+          {#if task.repeatSuccessorPublicId}
+            <small id={fieldId + '-repeat-hint'}>The next occurrence has already been created. Reopening this task keeps it.</small>
+            <a href={taskHref(task.repeatSuccessorPublicId)}>Open next occurrence</a>
+          {:else if repeatEditable && draft.repeat}
+            <small id={fieldId + '-repeat-hint'}>Completing this task creates one Ready task {draft.repeat === 'daily' ? 'one day' : 'one week'} after its planned date. This occurrence keeps its deadline and reminders. You can reopen it afterward.</small>
+          {/if}
+        </div>
+      {/if}
       <label>Deadline type
         <select bind:value={draft.deadlineType}>
           <option value="none">No deadline</option>
@@ -82,8 +105,8 @@
 
     <div class="task-detail-project">
       <div class="task-detail-project-field">
-        <label for={projectId}>Project</label>
-        <select id={projectId} bind:value={draft.projectId} disabled={Boolean(projectError) || projectsLoading}>
+        <label for={fieldId}>Project</label>
+        <select id={fieldId} bind:value={draft.projectId} disabled={Boolean(projectError) || projectsLoading}>
           <option value="">No project</option>
           {#if projectMissing}<option value={draft.projectId}>Current project</option>{/if}
           {#each projects as project (project._id)}

@@ -6,12 +6,16 @@ export interface ProjectsProps {
   client: ConvexClient;
   workspaceId: string;
   disabled?: boolean;
+  connected?: boolean;
+  connectionCount?: number;
   onOpenTask: (publicId: string) => void;
   onUnauthenticated?: () => void;
+  onWorkspaceUnavailable?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
 export type Project = { _id: string; publicId: string; name: string; area?: string; revision: number; archivedAt?: number };
+export type ProjectArea = 'work' | 'personal';
 export type ProjectTask = Task & { laneId?: string };
 export type Lane = { _id: string; publicId: string; name: string; rank: number };
 export type LanePage = { lanes: Lane[]; partial: boolean };
@@ -33,7 +37,7 @@ export type Write =
   | { kind: 'lane'; args: ProjectScope & Operation & { publicId: string; name: string } };
 
 export const projectsApi = {
-  projects: makeFunctionReference<'query', PageArgs, Page<Project>>('projects:list'),
+  projects: makeFunctionReference<'query', PageArgs & { area?: ProjectArea }, Page<Project>>('projects:list'),
   tasks: makeFunctionReference<'query', PageArgs & { filter: { kind: 'project'; projectId: string } }, Page<ProjectTask>>('tasks:list'),
   lanes: makeFunctionReference<'query', ProjectScope, LanePage>('organization:lanes'),
   change: makeFunctionReference<'mutation', Extract<Write, { kind: 'taskDomain' }>['args']>('tasks:apply'),

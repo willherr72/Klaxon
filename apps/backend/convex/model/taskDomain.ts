@@ -1,9 +1,11 @@
 import type { DataModelFromSchemaDefinition, GenericDatabaseWriter } from "convex/server";
 import { ConvexError, type GenericId } from "convex/values";
 import type schema from "../schema";
+import { addLocalDays } from "./calendarTime";
 import { taskByPublicId } from "./reads";
 import { markTaskPlansStale } from "./scheduling";
 import type { TaskDomainCommand } from "./taskDomainCommands";
+import { classifyProjectArea } from "./values";
 
 export { taskDomainCommand, type TaskDomainCommand } from "./taskDomainCommands";
 
@@ -25,6 +27,7 @@ export type TaskDomainResult = {
     | { kind: "task_step"; id: GenericId<"taskSteps"> };
   targetPublicId: string;
   revision: number;
+  createdSuccessor?: Task;
 };
 
 function invalid(field: string) {
@@ -131,7 +134,7 @@ async function requireWorkspaceRef(row: Promise<{ workspaceId: WorkspaceId } | n
   if ((await row)?.workspaceId !== workspaceId) unavailable();
 }
 
-async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatch, current?: Task) {
+async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatch, current?: Task, undo = false) {
   const patch: Partial<Pick<Task, keyof TaskPatch>> = {};
   if (fields.title !== undefined) patch.title = requiredText(fields.title, "title", 512);
   if (fields.status !== undefined) {
@@ -146,6 +149,19 @@ async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatc
   if (fields.plannedDate !== undefined) {
     patch.plannedDate = clearable(fields.plannedDate, value => checkedDate(value, "plannedDate"));
   }
+  if (fields.repeat !== undefined) {
+    patch.repeat = fields.repeat ?? undefined;
+    if (patch.repeat !== current?.repeat) {
+      if (current?.repeatSuccessorPublicId) invalidState();
+      const status = current?.status ?? fields.status;
+      if (current?.source?.kind === "integration" || (!undo && (status === "done" || status === "archived"))) {
+        invalidState();
+      }
+    }
+  }
+  const repeat = fields.repeat === undefined ? current?.repeat : fields.repeat;
+  const plannedDate = fields.plannedDate === undefined ? current?.plannedDate : fields.plannedDate;
+  if (repeat && (!plannedDate || plannedDate.startsWith("0000-"))) invalid("plannedDate");
   if (fields.deadline !== undefined) patch.deadline = clearable(fields.deadline, checkedDeadline);
   if (fields.estimateMinutes !== undefined) patch.estimateMinutes = clearable(fields.estimateMinutes, checkedEstimate);
   if (fields.tags !== undefined) patch.tags = clearable(fields.tags, checkedTags);
@@ -214,42 +230,61 @@ function checkPatch(patch: object) {
   if (Object.keys(patch).length === 0) invalid("patch");
 }
 
+async function createTask(db: Writer, workspaceId: WorkspaceId, now: number,
+  { publicId, title, ...details }: Extract<TaskDomainCommand, { kind: "task.create" }>) {
+  const core = await newFields(db, "tasks", workspaceId, publicId, now);
+  const fields = await taskFields(db, workspaceId, details);
+  const status = fields.status ?? "inbox";
+  const id = await db.insert("tasks", {
+    ...core, ...fields, status, title: requiredText(title, "title", 512),
+    priority: fields.priority ?? "none", rank: fields.rank ?? 0,
+    completedAt: status === "done" ? now : undefined,
+  });
+  if (status !== "done" && (fields.plannedDate !== undefined || fields.deadline !== undefined)) {
+    // Existing blocks and focus lists cannot reference this newly allocated row.
+    await markTaskPlansStale(db, { publicId, workspaceId }, fields, now);
+  }
+  return { target: { kind: "task" as const, id }, targetPublicId: publicId, revision: core.revision };
+}
+
+async function createRepeatSuccessor(db: Writer, task: Task, now: number) {
+  if (!task.repeat || task.repeatSuccessorPublicId) return;
+  if (!task.plannedDate || task.source?.kind === "integration") invalidState();
+  const plannedDate = addLocalDays(task.plannedDate, task.repeat === "daily" ? 1 : 7);
+  const { title, description, priority, rank, tags, projectId, laneId, estimateMinutes, repeat } = task;
+  const { target } = await createTask(db, task.workspaceId, now, { kind: "task.create",
+    publicId: crypto.randomUUID(), status: "ready", title, description, priority, rank, tags,
+    projectId, laneId, estimateMinutes, plannedDate, repeat });
+  return (await db.get("tasks", target.id))!;
+}
+
 // Run inside the caller's authorized mutation so checks and ledger writes share its transaction.
 export async function applyTaskDomainCommand(
-  db: Writer, workspaceId: WorkspaceId, command: TaskDomainCommand,
+  db: Writer, workspaceId: WorkspaceId, command: TaskDomainCommand, options?: { undo?: boolean; reviewedPlanId?: GenericId<"dayPlans"> },
 ): Promise<TaskDomainResult> {
   const { publicId } = command;
   checkPublicId(publicId);
   const now = Date.now();
 
   switch (command.kind) {
-    case "task.create": {
-      const { title, ...details } = command;
-      const core = await newFields(db, "tasks", workspaceId, publicId, now);
-      const fields = await taskFields(db, workspaceId, details);
-      const status = fields.status ?? "inbox";
-      const id = await db.insert("tasks", {
-        ...core, ...fields, status, title: requiredText(title, "title", 512),
-        priority: fields.priority ?? "none", rank: fields.rank ?? 0,
-        completedAt: status === "done" ? now : undefined,
-      });
-      if (status !== "done" && (fields.plannedDate !== undefined || fields.deadline !== undefined)) {
-        await markTaskPlansStale(db, { _id: id, publicId, workspaceId }, fields, now);
-      }
-      return { target: { kind: "task", id }, targetPublicId: publicId, revision: core.revision };
-    }
+    case "task.create": return createTask(db, workspaceId, now, command);
     case "task.update":
     case "task.archive":
     case "task.reopen":
     case "task.restore": {
       const task = await existing(find.tasks(db, workspaceId, publicId), command.expectedRevision);
       let patch: Partial<Task>;
+      let createdSuccessor: Task | undefined;
       if (command.kind === "task.update") {
-        patch = await taskFields(db, workspaceId, command.patch, task);
+        patch = await taskFields(db, workspaceId, command.patch, task, options?.undo);
         checkPatch(patch);
         if (patch.status !== undefined && patch.status !== task.status) {
           if (task.status === "archived") invalidState();
           patch.completedAt = patch.status === "done" ? now : undefined;
+          if (patch.status === "done" && !options?.undo) {
+            createdSuccessor = await createRepeatSuccessor(db, { ...task, ...patch }, now);
+            if (createdSuccessor) patch.repeatSuccessorPublicId = createdSuccessor.publicId;
+          }
         }
         if ((patch.rank !== undefined && patch.rank !== task.rank) ||
             ("laneId" in patch && patch.laneId !== task.laneId)) {
@@ -272,14 +307,16 @@ export async function applyTaskDomainCommand(
       }
       const revision = task.revision + 1;
       await db.patch("tasks", task._id, { ...patch, updatedAt: now, revision });
-      await markTaskPlansStale(db, task, patch, now);
-      return { target: { kind: "task", id: task._id }, targetPublicId: publicId, revision };
+      await markTaskPlansStale(db, task, patch, now, options?.reviewedPlanId);
+      return { target: { kind: "task", id: task._id }, targetPublicId: publicId, revision,
+        ...(createdSuccessor && { createdSuccessor }) };
     }
     case "project.create": {
       const { name, ...details } = command;
       const core = await newFields(db, "projects", workspaceId, publicId, now);
       const fields = await projectFields(db, workspaceId, details);
-      const id = await db.insert("projects", { ...core, ...fields, name: requiredText(name, "name", 512), rank: fields.rank ?? 0 });
+      const id = await db.insert("projects", { ...core, ...fields, name: requiredText(name, "name", 512),
+        rank: fields.rank ?? 0, areaBucket: classifyProjectArea(fields.area) });
       return { target: { kind: "project", id }, targetPublicId: publicId, revision: core.revision };
     }
     case "project.update":
@@ -295,7 +332,8 @@ export async function applyTaskDomainCommand(
         patch = { archivedAt: command.kind === "project.archive" ? now : undefined };
       }
       const revision = project.revision + 1;
-      await db.patch("projects", project._id, { ...patch, updatedAt: now, revision });
+      const areaBucket = classifyProjectArea("area" in patch ? patch.area : project.area);
+      await db.patch("projects", project._id, { ...patch, areaBucket, updatedAt: now, revision });
       return { target: { kind: "project", id: project._id }, targetPublicId: publicId, revision };
     }
     case "step.create": {

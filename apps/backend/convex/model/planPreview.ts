@@ -3,12 +3,14 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
 import { overlapFields } from "./calendarOverlap";
 import { calendarError, minuteMs } from "./calendarTime";
+import { replacePublishedFocus } from "./planFocus";
 import { taskByPublicId } from "./reads";
 import { buildSchedule, dayPlanRow, planningContext } from "./scheduling";
 
 type Revision = Doc<"planRevisions">;
 type Context = Awaited<ReturnType<typeof planningContext>>;
 type Task = Doc<"tasks">;
+export type AppliedSchedule = { planId: Id<"dayPlans">; reviewedTaskPublicIds: ReadonlySet<string> };
 const previewLifetime = 10 * minuteMs;
 
 export function revisionByPublicId(db: DatabaseReader, workspaceId: Id<"workspaces">, publicId: string) {
@@ -28,7 +30,7 @@ export function validatePlanSelection(taskPublicIds: string[], expectedDayPlanRe
 }
 
 function proposedSchedule(context: Context, now: number): ReturnType<typeof buildSchedule> {
-  if (!context.tasks.length) return { changes: [], summary: { placements: [], unscheduled: [] } };
+  if (!context.tasks.length) return { changes: [], summary: { placements: [], unscheduled: [] }, confirmBefore: undefined };
   return buildSchedule(context, now);
 }
 
@@ -58,8 +60,11 @@ export async function savePreview(db: DatabaseWriter, { workspaceId, userId, now
   }
   const schedule = proposedSchedule(context, now);
   const { changes, summary } = schedule;
+  const previewSummary = actor.kind === "user"
+    ? { ...summary, reviewedTasks: tasks.map(({ publicId, title, revision }) => ({ publicId, title, revision })) }
+    : summary;
   const sourceStart = new Map(context.blocks.map(block => [block._id, block.startAt]));
-  let expiresAt = Math.min(now + previewLifetime, context.day.endAt);
+  let expiresAt = Math.min(now + previewLifetime, context.day.endAt, schedule.confirmBefore ?? Infinity);
   for (const change of changes) {
     if (change.kind === "add_block") expiresAt = Math.min(expiresAt, change.startAt);
     if (change.kind === "move_block") {
@@ -72,7 +77,7 @@ export async function savePreview(db: DatabaseWriter, { workspaceId, userId, now
   const id = await db.insert("planRevisions", { workspaceId, publicId, createdAt: now, updatedAt: now, revision: 1,
     planId: plan?._id, localDate, timezone: context.clock.timezone, actor, state: "preview", baseDayPlanRevision: revision,
     expiresAt, contextFingerprint: context.contextFingerprint,
-    dependencies: context.dependencies, changes, previewSummary: summary, undoEligible: false,
+    dependencies: context.dependencies, changes, previewSummary, undoEligible: false,
     reason, agentSummary: agentSummary?.(context, schedule) });
   return { target: { kind: "plan_revision" as const, id }, targetPublicId: publicId, revision: 1 };
 }
@@ -88,7 +93,7 @@ function canonicalJson(value: unknown) {
 
 export async function applyPreview(db: DatabaseWriter, saved: Revision, userId: Id<"users">, now: number,
   source: "automation" | "agent", authorizeSelection?: (tasks: Task[]) => Promise<void>,
-  applyAdditional?: () => Promise<void>) {
+  applyAdditional?: (schedule: AppliedSchedule | undefined) => Promise<void>) {
   const { workspaceId, publicId } = saved;
   if (saved.state !== "preview") calendarError("PLAN_NOT_PENDING");
   if (saved.expiresAt === undefined || saved.expiresAt <= now) calendarError("PLAN_EXPIRED");
@@ -107,6 +112,8 @@ export async function applyPreview(db: DatabaseWriter, saved: Revision, userId: 
   await authorizeSelection?.(tasks);
   const current = proposedSchedule(context, saved.createdAt);
   if (canonicalJson(saved.changes) !== canonicalJson(current.changes)) changed();
+  const confirmed = saved.previewSummary?.confirmedTaskPublicIds;
+  if (confirmed && canonicalJson(confirmed) !== canonicalJson(current.summary.confirmedTaskPublicIds ?? [])) changed();
   const blockMap = new Map(context.blocks.map(block => [block._id, block]));
   for (const step of current.changes) {
     if (step.kind !== "move_block" && step.kind !== "add_block") continue;
@@ -118,8 +125,8 @@ export async function applyPreview(db: DatabaseWriter, saved: Revision, userId: 
     }
   }
 
-  if (current.changes.length) await writeSchedule(db, saved, context, current, now, source);
-  await applyAdditional?.();
+  const appliedSchedule = current.changes.length ? await writeSchedule(db, saved, context, current, now, source) : undefined;
+  await applyAdditional?.(appliedSchedule);
   const appliedPlan = await dayPlanRow(db, workspaceId, saved.localDate);
   const revision = saved.revision + 1;
   await db.patch("planRevisions", saved._id, { planId: appliedPlan?._id, revision, updatedAt: now, state: "applied",
@@ -133,8 +140,10 @@ async function writeSchedule(db: DatabaseWriter, saved: Revision, context: Conte
   const { workspaceId } = saved;
   const { plan } = context;
   const planRevision = (plan?.revision ?? 0) + 1;
-  const placedTasks = new Set(schedule.summary.placements.map(placement => placement.taskPublicId));
-  const staleTaskPublicIds = plan?.staleTaskPublicIds?.filter(id => !placedTasks.has(id));
+  const reviewedTaskPublicIds = new Set(schedule.summary.placements.map(placement => placement.taskPublicId));
+  for (const id of saved.previewSummary?.confirmedTaskPublicIds ?? []) reviewedTaskPublicIds.add(id);
+  const staleTaskPublicIds = plan?.staleTaskPublicIds?.filter(id => !reviewedTaskPublicIds.has(id));
+  const focusChange = schedule.changes.find(step => step.kind === "set_focus");
   const planFields = { timezone: saved.timezone, updatedAt: now, publishedAt: now, revision: planRevision,
     source, staleTaskPublicIds: staleTaskPublicIds?.length ? staleTaskPublicIds : undefined };
   let planId: Id<"dayPlans">;
@@ -142,8 +151,12 @@ async function writeSchedule(db: DatabaseWriter, saved: Revision, context: Conte
     planId = plan._id;
     await db.patch("dayPlans", planId, planFields);
   } else {
-    planId = await db.insert("dayPlans", { ...planFields, workspaceId, localDate: saved.localDate, focusTaskIds: [],
+    planId = await db.insert("dayPlans", { ...planFields, workspaceId, localDate: saved.localDate, focusTaskIds: [], focusIndexed: true,
       publicId: crypto.randomUUID(), createdAt: now });
+  }
+  if (focusChange || (plan && (!plan.focusIndexed || plan.publishedAt === undefined))) {
+    await replacePublishedFocus(db, { workspaceId, _id: planId, localDate: saved.localDate }, plan,
+      focusChange?.taskIds ?? plan?.focusTaskIds ?? []);
   }
 
   const blockMap = new Map(context.blocks.map(block => [block._id, block]));
@@ -164,10 +177,10 @@ async function writeSchedule(db: DatabaseWriter, saved: Revision, context: Conte
         break;
       }
       case "set_focus":
-        await db.patch("dayPlans", planId, { focusTaskIds: step.taskIds });
         break;
       default:
         throw new Error("Unexpected deterministic plan change");
     }
   }
+  return { planId, reviewedTaskPublicIds };
 }

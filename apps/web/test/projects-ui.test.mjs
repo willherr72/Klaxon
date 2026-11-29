@@ -25,16 +25,23 @@ before(async () => {
       writeFile(join(scratch, 'Fixture.svelte'), `<script>
         import { getFunctionName } from 'convex/server';
         import { ConvexError } from 'convex/values';
+        import { createDraftRecovery } from '../src/draft-recovery';
         import ProjectsView from '../src/projects/ProjectsView.svelte';
         const workspaceId = 'workspace';
         let disabled = $state(false);
+        let connected = $state(true);
+        let connectionCount = $state(1);
         let dirty = $state(false);
+        let signedIn = $state(true);
+        const recovery = createDraftRecovery(() => 'projects');
+        let suspended;
         const reads = [], writes = [], opened = [];
         const subscriptions = new Set();
         const operations = new Map();
         let projects = [
           { _id: 'maintenance-record', publicId: 'maintenance', workspaceId, name: 'Maintenance', area: 'Work', rank: 1, revision: 2 },
           { _id: 'home-record', publicId: 'home', workspaceId, name: 'Home upkeep', area: 'Personal', rank: 2, revision: 1 },
+          { _id: 'inspections-record', publicId: 'inspections', workspaceId, name: 'Site inspections', area: 'wOrK', rank: 3, revision: 1 },
         ];
         let tasks = [
           { _id: 'gauge-record', publicId: 'gauge', projectId: 'maintenance-record', laneId: 'prep-lane', title: 'Read gauge', status: 'ready', revision: 4, rank: 1 },
@@ -43,6 +50,9 @@ before(async () => {
         ];
         let lanes = [{ _id: 'prep-lane', publicId: 'prep', name: 'Preparation', rank: 0, projectId: 'maintenance-record' }];
         let loseNextResponse = false;
+        let replayCache = false;
+        let releaseResponse;
+        let holdResponse = false;
         function read(name, args) {
           if (args.workspaceId !== workspaceId) throw new Error('Incorrect workspace');
           if (name === 'organization:lanes') {
@@ -50,6 +60,15 @@ before(async () => {
           }
           if (args.paginationOpts.numItems !== 25) throw new Error('Incorrect page limit');
           if (name === 'projects:list') {
+            if (args.area) {
+              // Older workspaces can have a bounded page without any matching projects.
+              if (args.area === 'work' && !args.paginationOpts.cursor) {
+                return { page: [], isDone: false, continueCursor: 'firstWork' };
+              }
+              const matches = projects.filter(project => project.area?.trim().toLowerCase() === args.area);
+              const start = args.paginationOpts.cursor === 'firstWork' ? 0 : Number(args.paginationOpts.cursor ?? 0);
+              return { page: matches.slice(start, start + 1), isDone: start + 1 >= matches.length, continueCursor: String(start + 1) };
+            }
             return { page: projects, isDone: true, continueCursor: '' };
           }
           if (name === 'tasks:list' && args.filter.kind === 'project') {
@@ -63,13 +82,15 @@ before(async () => {
           for (const sub of subscriptions) if (sub.name === name) sub.receive(read(name, sub.args));
         }
         const client = {
-          onUpdate(reference, args, receive) {
+          connectionState: () => ({ isWebSocketConnected: connected, connectionCount }),
+          onUpdate(reference, args, receive, fail) {
             const name = getFunctionName(reference);
-            const sub = { name, args, receive };
+            const sub = { name, args, receive, fail };
+            const cached = replayCache ? read(name, args) : undefined;
             reads.push([name, args]);
             subscriptions.add(sub);
-            queueMicrotask(() => { if (subscriptions.has(sub)) receive(read(name, args)); });
-            return () => subscriptions.delete(sub);
+            queueMicrotask(() => { if (subscriptions.has(sub)) receive(cached ?? read(name, args)); });
+            return Object.assign(() => subscriptions.delete(sub), { getCurrentValue: () => cached });
           },
           async mutation(reference, args) {
             const name = getFunctionName(reference);
@@ -108,6 +129,10 @@ before(async () => {
             }
             const result = { workspacePublicId: 'personal', targetPublicId: command?.publicId ?? args.publicId, revision, activityEventId: 'activity' };
             operations.set(args.operationId, { args, result });
+            if (holdResponse) {
+              holdResponse = false;
+              await new Promise(resolve => { releaseResponse = resolve; });
+            }
             if (loseNextResponse) {
               loseNextResponse = false;
               throw new Error('Response lost after commit');
@@ -116,13 +141,31 @@ before(async () => {
           },
         };
         globalThis.fixture = { reads, writes, opened, setDisabled: value => disabled = value,
+          disconnect() { connected = false; },
+          reconnect() { connectionCount++; connected = true; },
+          leaveWithCachedDirectory() { signedIn = false; replayCache = true; },
+          renameTask() { tasks = tasks.map(task => task.publicId === 'gauge' ? { ...task, title: 'Calibrate gauge', revision: 5 } : task); },
           loseNextResponse: () => loseNextResponse = true,
+          holdResponse: () => holdResponse = true, releaseResponse: () => releaseResponse(),
+          publish, resume: () => { recovery.restore(suspended); signedIn = true; },
+          fail(name, code) {
+            [...subscriptions].find(sub => sub.name === name).fail(code ? new ConvexError(code) : new Error('Offline'));
+          },
+          deny(name, code) {
+            const old = [...subscriptions];
+            replayCache = true;
+            this.fail(name, code);
+            for (const sub of old) sub.receive(read(sub.name, sub.args));
+          },
           activeReads: () => [...subscriptions].map(sub => sub.name).sort() };
       </script>
       <main class="planner-shell">
         <output aria-label="Draft state">{dirty ? 'Dirty' : 'Clean'}</output>
-        <ProjectsView {client} {workspaceId} {disabled} onOpenTask={id => opened.push(id)}
-          onDirtyChange={value => dirty = value} />
+        {#if signedIn}
+          <ProjectsView {client} {workspaceId} {disabled} {connected} {connectionCount} onOpenTask={id => opened.push(id)}
+            onUnauthenticated={() => { suspended = recovery.capture(); signedIn = false; }}
+            onDirtyChange={value => dirty = value} />
+        {/if}
       </main>`),
     ]);
     const result = await build({ root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
@@ -154,6 +197,89 @@ async function visit(t, viewport) {
   await page.goto(origin + mount);
   return page;
 }
+
+test('switching project area resets the page and board and preserves a draft until discarded', async t => {
+  const page = await visit(t, { width: 320, height: 750 });
+  const area = page.getByLabel('Project area', { exact: true });
+  const project = name => page.getByRole('button', { name, exact: true });
+  await area.selectOption('work');
+  await page.getByText('No Work projects on this page.').waitFor();
+  await project('Next project page').click();
+  await project('Maintenance').click();
+  await project('Board').click();
+  await project('Read gauge').waitFor();
+  await project('Next project page').click();
+  await project('Site inspections').waitFor();
+  assert.equal(await project('Home upkeep').count(), 0);
+  assert.equal(await project('Read gauge').count(), 0);
+  await area.selectOption('personal');
+  await project('Home upkeep').click();
+  await project('Clean garage').waitFor();
+  assert.equal(await project('Previous project page').count(), 0);
+  assert.equal(await project('Maintenance').count(), 0);
+  assert.equal(await project('List').getAttribute('aria-pressed'), 'true');
+  await project('New project').click();
+  assert.equal(await page.getByLabel('Area', { exact: true }).inputValue(), 'Personal');
+  assert.equal(await page.getByLabel('Draft state').textContent(), 'Clean');
+  await page.getByLabel('Project name').fill('Home repairs');
+  assert.ok(await area.isDisabled());
+  await project('Cancel').click();
+  await area.selectOption('all');
+  await project('Maintenance').waitFor();
+  await project('Home upkeep').waitFor();
+  assert.equal(await project('Clean garage').count(), 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.fixture.activeReads()), ['projects:list']);
+  assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes), []);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
+});
+
+for (const [source, code] of [['projects:list', 'WORKSPACE_UNAVAILABLE'], ['tasks:list', 'FORBIDDEN'], ['organization:lanes', 'WORKSPACE_UNAVAILABLE']]) {
+  test(`a denied ${source} clears the board and draft until a fresh directory read`, async t => {
+    const page = await visit(t);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('Maintenance').click();
+    await button('Board').click();
+    await page.getByRole('region', { name: 'Preparation' }).getByRole('button', { name: 'Read gauge' }).waitFor();
+    await button('Edit project').click();
+    await page.getByLabel('Project name').fill('Unsaved inspection');
+    await page.evaluate(([name, code]) => globalThis.fixture.deny(name, code), [source, code]);
+    assert.equal(await page.getByLabel('Project name').count(), 0);
+    assert.equal(await page.getByText('Maintenance', { exact: true }).count(), 0);
+    assert.equal(await button('Read gauge').count(), 0);
+    assert.equal(await page.getByRole('region', { name: 'Preparation' }).count(), 0);
+    assert.equal(await page.getByLabel('Draft state').textContent(), 'Clean');
+    assert.ok(await button('New project').isDisabled());
+    await button('Retry loading projects').click();
+    assert.ok(await button('New project').isDisabled());
+    assert.equal(await button('Maintenance').count(), 0);
+    await page.evaluate(() => globalThis.fixture.publish('projects:list'));
+    await button('Maintenance').waitFor();
+    assert.ok(await button('New project').isEnabled());
+    assert.equal(await page.getByLabel('Project name').count(), 0);
+    assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes), []);
+  });
+}
+
+test('a late lane receipt after a denial leaves the new project draft intact', async t => {
+  const page = await visit(t);
+  await page.getByRole('button', { name: 'Maintenance' }).click();
+  await page.getByRole('button', { name: 'Board' }).click();
+  await page.getByRole('button', { name: 'New lane' }).click();
+  await page.getByLabel('Lane name').fill('Inspection');
+  await page.evaluate(() => globalThis.fixture.holdResponse());
+  await page.getByRole('button', { name: 'Add lane' }).click();
+  await page.getByText('Saving…').waitFor();
+  await page.evaluate(() => globalThis.fixture.deny('tasks:list', 'WORKSPACE_UNAVAILABLE'));
+  assert.equal(await page.getByLabel('Lane name').count(), 0);
+  assert.equal(await page.getByLabel('Draft state').textContent(), 'Clean');
+  await page.getByRole('button', { name: 'Retry loading projects' }).click();
+  await page.evaluate(() => globalThis.fixture.publish('projects:list'));
+  await page.getByRole('button', { name: 'New project' }).click();
+  await page.getByLabel('Project name').fill('New maintenance');
+  await page.evaluate(() => globalThis.fixture.releaseResponse());
+  assert.equal(await page.getByText('Lane added.').count(), 0);
+  assert.equal(await page.getByLabel('Project name').inputValue(), 'New maintenance');
+});
 
 test('projects are grouped by area and can be created, edited, archived and restored', async t => {
   const page = await visit(t);
@@ -188,9 +314,84 @@ test('projects are grouped by area and can be created, edited, archived and rest
   ]);
 });
 
+test('moving a project out of the selected area closes its task list', async t => {
+  const page = await visit(t);
+  const area = page.getByLabel('Project area', { exact: true });
+  await area.selectOption('personal');
+  await page.getByRole('button', { name: 'Home upkeep' }).click();
+  await page.getByRole('button', { name: 'Clean garage' }).waitFor();
+  await page.getByRole('button', { name: 'Edit project' }).click();
+  await page.getByLabel('Area', { exact: true }).fill('Workshop');
+  await page.getByRole('button', { name: 'Save project' }).click();
+  await page.getByText('No Personal projects on this page.').waitFor();
+  await page.getByText('Project updated. Choose All areas to see it.').waitFor();
+  await area.and(page.locator(':focus')).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Clean garage' }).count(), 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.fixture.activeReads()), ['projects:list']);
+  await area.selectOption('all');
+  await page.getByRole('heading', { name: 'Workshop', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Home upkeep' }).click();
+  await page.getByRole('button', { name: 'Clean garage' }).waitFor();
+});
+
+test('a warm board waits for the corresponding directory, task and lane confirmations after reconnect', async t => {
+  const page = await visit(t);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const status = page.getByRole('status').filter({ hasText: /last confirmed/i });
+  const move = page.getByLabel('Move Read gauge to lane');
+  const publish = name => page.evaluate(name => globalThis.fixture.publish(name), name);
+  await button('Maintenance').click();
+  await button('Board').click();
+  await move.and(page.locator(':enabled')).waitFor();
+  await page.evaluate(() => globalThis.fixture.disconnect());
+  assert.ok(await move.isDisabled(), 'Moving the last confirmed task must pause immediately on disconnection');
+  assert.ok(await button('Read gauge').isDisabled());
+  const at = await status.locator('time').getAttribute('datetime');
+  assert.ok(Number.isFinite(Date.parse(at)));
+  await page.evaluate(() => { globalThis.fixture.renameTask(); globalThis.fixture.reconnect(); });
+  assert.ok(await move.isDisabled());
+  assert.equal(await status.locator('time').getAttribute('datetime'), at);
+  await publish('projects:list');
+  assert.ok(await button('Edit project').isEnabled());
+  assert.ok(await button('New lane').isDisabled());
+  await publish('organization:lanes');
+  assert.ok(await button('New lane').isEnabled());
+  assert.ok(await move.isDisabled());
+  await publish('tasks:list');
+  const changed = page.getByLabel('Move Calibrate gauge to lane');
+  await changed.and(page.locator(':enabled')).waitFor();
+  await status.waitFor({ state: 'detached' });
+  assert.equal(await button('Read gauge').count(), 0);
+  await changed.selectOption('');
+  await page.getByText('Task moved.').waitFor();
+  const writes = await page.evaluate(() => globalThis.fixture.writes);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0][1].command.expectedRevision, 5);
+});
+
+test('a remounted Projects view cannot use an SDK-cached directory before fresh authorization', async t => {
+  const page = await visit(t);
+  const newProject = page.getByRole('button', { name: 'New project' });
+  await newProject.and(page.locator(':enabled')).waitFor();
+  await page.evaluate(() => { globalThis.fixture.disconnect(); globalThis.fixture.leaveWithCachedDirectory(); });
+  await newProject.waitFor({ state: 'detached' });
+  await page.evaluate(() => { globalThis.fixture.reconnect(); globalThis.fixture.resume(); });
+  await newProject.waitFor();
+  assert.ok(await newProject.isDisabled());
+  assert.equal(await page.getByRole('button', { name: 'Maintenance' }).count(), 0);
+  assert.equal(await page.getByRole('status').filter({ hasText: /last confirmed/i }).count(), 0);
+  await page.evaluate(() => globalThis.fixture.publish('projects:list'));
+  await newProject.and(page.locator(':enabled')).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Maintenance' }).isEnabled());
+});
+
 test('an accessible project board creates a lane and retries a move with the original revision', async t => {
   const page = await visit(t, { width: 320, height: 750 });
   await page.getByRole('button', { name: 'Maintenance' }).click();
+  await page.getByText('Project public ID', { exact: true }).click();
+  const projectId = page.getByRole('textbox', { name: 'Project public ID' });
+  assert.equal(await projectId.inputValue(), 'maintenance');
+  assert.equal(await projectId.isEditable(), false);
   await page.getByRole('button', { name: 'Read gauge' }).press('Enter');
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.opened), ['gauge']);
   await page.getByRole('button', { name: 'Next task page' }).click();
@@ -212,6 +413,11 @@ test('an accessible project board creates a lane and retries a move with the ori
   await page.evaluate(() => { globalThis.fixture.setDisabled(false); globalThis.fixture.loseNextResponse(); });
   await move.selectOption('created-lane');
   await inspection.getByRole('button', { name: 'Read gauge' }).waitFor();
+  await page.evaluate(() => globalThis.fixture.fail('organization:lanes'));
+  await page.getByText('Could not load lanes.').waitFor();
+  await page.evaluate(() => globalThis.fixture.fail('projects:list', 'UNAUTHENTICATED'));
+  await page.getByRole('heading', { name: 'Projects' }).waitFor({ state: 'detached' });
+  await page.evaluate(() => globalThis.fixture.resume());
   await page.getByRole('button', { name: 'Retry project change' }).click();
   await page.getByText('Task moved.').waitFor();
   await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('aria-label') === 'Move Read gauge to lane');

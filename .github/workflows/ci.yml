@@ -41,6 +41,18 @@ jobs:
       - run: npm ci
       - name: Shared local and CI verification
         run: npm run verify
+      - name: Rehearse encrypted backup recovery and compare migration exports
+        working-directory: src-tauri
+        run: cargo run --locked --example migration_recovery
+      - name: Verify reviewed deletions after a paired desktop rollback
+        working-directory: src-tauri
+        run: cargo run --offline --locked --example paired_rollback
+      - name: Check encrypted backup identity and migration readers
+        working-directory: src-tauri
+        run: cargo test --locked --example verify_backup_identity --example migration_archive_db
+      - name: Compare direct and upgraded 0.10.3 backup exports with the frozen original
+        working-directory: src-tauri
+        run: cargo test --offline --locked --lib backup::export_snapshot::schema16::encrypted_schema16_to_projector -- --exact --ignored
       - name: Extended release transport recovery
         if: inputs.extended
         working-directory: src-tauri

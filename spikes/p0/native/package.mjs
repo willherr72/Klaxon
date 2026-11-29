@@ -44,7 +44,9 @@ const gradle = join(native, "src-tauri/gen/android");
 const hostedManifest = join(gradle, "app/src/debug/AndroidManifest.xml");
 const androidFixtureSources = [
   ["packaged-session/SessionPlugin.kt", "dev/klaxon/p0native"],
+  ["android-session/src/main/java/dev/klaxon/p0session/KeystoreSessionStore.java", "dev/klaxon/p0session"],
   ["android-session/src/main/java/dev/klaxon/p0session/FixtureStore.java", "dev/klaxon/p0session"],
+  ["packaged-session/SessionProviderPlugin.kt", "dev/klaxon/p0native", true],
   ["packaged-session/LocalProviderPlugin.kt", "dev/klaxon/p0native", true],
 ].map(([source, pkg, preflightOnly = false]) => ({
   preflightOnly,

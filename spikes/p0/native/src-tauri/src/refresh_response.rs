@@ -114,10 +114,15 @@ pub(super) fn decode(body: &[u8]) -> Result<Option<Grant>, ()> {
 // Available for native fixture integration.
 #[allow(dead_code)]
 pub(super) fn decode_sign_in(body: &[u8], expected_owner: &str) -> Result<Grant, ()> {
-    let ObjectValue(SignInResult::Complete { tokens }) = decode_success(body)?;
-    if tokens.user_id != expected_owner {
+    let grant = decode_complete_sign_in(body)?;
+    if grant.user_id != expected_owner {
         return Err(());
     }
+    Ok(grant)
+}
+
+pub(super) fn decode_complete_sign_in(body: &[u8]) -> Result<Grant, ()> {
+    let ObjectValue(SignInResult::Complete { tokens }) = decode_success(body)?;
     tokens.into_grant()
 }
 

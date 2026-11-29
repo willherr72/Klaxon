@@ -89,9 +89,9 @@ export async function portableTask(db: Reader, task: Doc<"tasks">) {
     task.projectId ? db.get("projects", task.projectId) : null,
     task.laneId ? db.get("lanes", task.laneId) : null,
   ]);
-  const { publicId, title, description, status, priority, rank, plannedDate, deadline, estimateMinutes,
+  const { publicId, title, description, status, priority, rank, plannedDate, repeat, repeatSuccessorPublicId, deadline, estimateMinutes,
     tags, waitingReason, waitingPerson, followUpDate, completedAt, archivedAt, createdAt, updatedAt, revision } = task;
-  return { publicId, title, description, status, priority, rank, plannedDate, deadline, estimateMinutes,
+  return { publicId, title, description, status, priority, rank, plannedDate, repeat, repeatSuccessorPublicId, deadline, estimateMinutes,
     tags, waitingReason, waitingPerson, followUpDate, completedAt, archivedAt, createdAt, updatedAt, revision,
     projectPublicId: project?.workspaceId === task.workspaceId ? project.publicId : undefined,
     lanePublicId: lane?.workspaceId === task.workspaceId ? lane.publicId : undefined };
@@ -172,11 +172,13 @@ export async function updateAgentTask(db: Writer, { workspace, actor }: Grant,
     if (lanePublicId !== undefined) {
       command.patch.laneId = lanePublicId === null ? null : await laneId(db, workspace._id, lanePublicId);
     }
-    const change = await applyTaskDomainCommand(db, workspace._id, command);
+    const { createdSuccessor, ...change } = await applyTaskDomainCommand(db, workspace._id, command);
     const after = await db.get("tasks", before._id);
     if (!after) throw new Error("Updated task is unavailable");
     await checkAgentTaskChange(db, before, after, now);
-    return { ...change, beforeRevision: expectedRevision, inverse: taskInverse(before, command, change.revision), agentReason };
+    if (createdSuccessor) await checkAgentTaskChange(db, null, createdSuccessor, now);
+    return { ...change, beforeRevision: expectedRevision,
+      inverse: createdSuccessor ? undefined : taskInverse(before, command, change.revision), agentReason };
   });
   return portableReceipt(db, result);
 }

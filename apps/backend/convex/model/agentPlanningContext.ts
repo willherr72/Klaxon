@@ -1,20 +1,22 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { compareValues, ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader } from "../_generated/server";
-import { blocksInRange, blockTask, compareIds, eventsInRange, preferenceRow, visibleEvent, visiblePreferences } from "./calendarStore";
-import { addLocalDays, calendarError, calendarRange, zonedClock } from "./calendarTime";
-import { dayPlanRow, hasMeetingConflict, hasStoredReplan } from "./scheduling";
+import { pageArgs } from "./agentPagination";
+import { blocksInRange, blockTask, compareIds, eventsInRange, outlookMayBeStale, preferenceRow, visibleEvent, visiblePreferences } from "./calendarStore";
+import { addLocalDays, calendarError, calendarRange, zonedClock, type Interval } from "./calendarTime";
+import { activeTaskStatuses, earlierPlannedCandidates, plannedCandidates, taskPriorities } from "./reads";
+import { remindersInRange, storedOccurrence, triggerAt } from "./reminderStore";
+import { dayPlanRow, hasMeetingConflict, hasStoredReplan, planReviewTasks } from "./scheduling";
 
 export const planningContextArgs = v.object({ date: v.string(), timezone: v.string() });
-const active = ["inbox", "ready", "in_progress", "waiting"] as const;
-const priority = { urgent: 0, high: 1, normal: 2, low: 3, none: 4 } as const;
+export const earlierPlannedArgs = v.object({ beforeDate: v.string(), ...pageArgs });
 const taskLimit = 20;
 const taskSliceLimit = 4;
 const stepLimit = 8;
 const scheduleLimit = 40;
 const followUpLimit = 20;
 
-type Grant = { workspaceId: Id<"workspaces">; userId: Id<"users">; workspace: Pick<Doc<"workspaces">, "publicId"> };
+type Grant = { workspaceId: Id<"workspaces">; userId: Id<"users">; workspace: Pick<Doc<"workspaces">, "publicId" | "ownerId"> };
 
 function section<T>(rows: T[], limit: number, incomplete = false) {
   return { items: rows.slice(0, limit), partial: incomplete || rows.length > limit };
@@ -34,26 +36,27 @@ async function calendarRows<T>(read: Promise<T[]>) {
 async function taskCandidates(db: DatabaseReader, workspaceId: Id<"workspaces">, date: string, until: string,
   endAt: number, dueFollowUps: Promise<Doc<"tasks">[]>) {
   const size = taskSliceLimit + 1;
-  const byStatus = await Promise.all(active.map(async status => {
+  const statusSlices = Promise.all(activeTaskStatuses.map(async status => {
     const [dates, instants, planned, unplanned] = await Promise.all([
       db.query("tasks").withIndex("by_workspace_status_deadline_date", q => q.eq("workspaceId", workspaceId)
         .eq("status", status).gte("deadline.date", "").lt("deadline.date", until)).take(size),
       db.query("tasks").withIndex("by_workspace_status_deadline_at", q => q.eq("workspaceId", workspaceId)
         .eq("status", status).gte("deadline.at", -8.64e15).lt("deadline.at", endAt)).take(size),
-      db.query("tasks").withIndex("by_workspace_status_planned_rank", q => q.eq("workspaceId", workspaceId)
-        .eq("status", status).eq("plannedDate", date)).take(size),
-      status === "waiting" ? [] : db.query("tasks").withIndex("by_workspace_status_planned_rank", q =>
-        q.eq("workspaceId", workspaceId).eq("status", status).eq("plannedDate", undefined)).take(size),
+      plannedCandidates(db, workspaceId, status, date, size),
+      status === "waiting" ? [] : plannedCandidates(db, workspaceId, status, undefined, size),
     ]);
     return { deadlines: [dates, instants], planned, unplanned };
   }));
+  const [byStatus, followUps, earlier] = await Promise.all([statusSlices, dueFollowUps,
+    earlierPlannedCandidates(db, workspaceId, date, size)]);
   const groups = [byStatus.flatMap(result => result.deadlines), byStatus.map(result => result.planned),
-    [await dueFollowUps], byStatus.map(result => result.unplanned)];
+    [followUps], [earlier], byStatus.map(result => result.unplanned)];
   const seen = new Set<string>();
   const items = [];
   for (const group of groups) {
     const ordered = group.flatMap(rows => rows.slice(0, taskSliceLimit)).sort((a, b) =>
-      priority[a.priority] - priority[b.priority] || a.rank - b.rank || compareIds(a.publicId, b.publicId));
+      taskPriorities.indexOf(a.priority) - taskPriorities.indexOf(b.priority) ||
+      a.rank - b.rank || compareValues(a.publicId, b.publicId));
     for (const task of ordered) {
       if (seen.has(task.publicId)) continue;
       seen.add(task.publicId);
@@ -77,40 +80,76 @@ async function portableTaskId(db: DatabaseReader, workspaceId: Id<"workspaces">,
   return row?.workspaceId === workspaceId ? row.publicId : undefined;
 }
 
-export async function getAgentPlanningContext(db: DatabaseReader, { workspace, workspaceId, userId }: Grant,
-  { date, timezone }: Infer<typeof planningContextArgs>) {
+function requestedDay(date: string, timezone: string) {
   const clock = zonedClock(timezone);
   const day = calendarRange(date, 1, clock);
   if (day.startAt >= day.endAt) calendarError("INVALID_ARGUMENT", "This local date has no elapsed time");
+  return { clock, day };
+}
+
+function pendingRecovery(db: DatabaseReader, grant: Grant, range: Interval) {
+  return grant.workspace.ownerId === grant.userId && outlookMayBeStale(db, grant.workspaceId, grant.userId, range);
+}
+
+async function calendarFor(db: DatabaseReader, { workspaceId, userId }: Grant, range: Interval) {
+  const [blocks, events] = await Promise.all([
+    calendarRows(blocksInRange(db, workspaceId, range)), calendarRows(eventsInRange(db, workspaceId, userId, range)),
+  ]);
+  return { blocks, events };
+}
+
+async function dayPlanSummary(db: DatabaseReader, grant: Grant, plan: Doc<"dayPlans"> | null,
+  requested: Interval, stale: boolean, calendar?: Awaited<ReturnType<typeof calendarFor>>) {
+  if (!plan) return null;
+  const focus = section(plan.focusTaskIds, taskLimit);
+  let needsReplan: boolean | null = hasStoredReplan(plan);
+  if (!needsReplan) {
+    const range = calendarRange(plan.localDate, 1, zonedClock(plan.timezone));
+    const sameDay = range.startAt === requested.startAt && range.endAt === requested.endAt;
+    const [{ blocks, events }, planStale] = await Promise.all([
+      sameDay && calendar ? calendar : calendarFor(db, grant, range),
+      sameDay ? stale : pendingRecovery(db, grant, range),
+    ]);
+    needsReplan = hasMeetingConflict(blocks.rows, events.rows, range);
+    if (!needsReplan && (planStale || blocks.incomplete || events.incomplete)) needsReplan = null;
+  }
+  const [ids, reviewTasks] = await Promise.all([
+    Promise.all(focus.items.map(id => portableTaskId(db, grant.workspaceId, id))),
+    planReviewTasks(db, plan),
+  ]);
+  return { publicId: plan.publicId, revision: plan.revision, timezone: plan.timezone,
+    publishedAt: plan.publishedAt, focusTaskPublicIds: ids.filter(id => id !== undefined), focusPartial: focus.partial,
+    briefing: plan.briefingUpdatedAt === undefined ? undefined : plan.briefing, briefingUpdatedAt: plan.briefingUpdatedAt,
+    needsReplan, ...(reviewTasks && { reviewTasks }) };
+}
+
+export async function getAgentDayPlan(db: DatabaseReader, grant: Grant, { date, timezone }: Infer<typeof planningContextArgs>) {
+  const { day } = requestedDay(date, timezone);
+  const asOf = Date.now();
+  const [plan, stale] = await Promise.all([dayPlanRow(db, grant.workspaceId, date), pendingRecovery(db, grant, day)]);
+  return { workspacePublicId: grant.workspace.publicId, date, timezone, asOf, ...(stale && { outlookMayBeStale: true }),
+    dayPlan: await dayPlanSummary(db, grant, plan, day, stale) };
+}
+
+export async function getAgentPlanningContext(db: DatabaseReader, grant: Grant, { date, timezone }: Infer<typeof planningContextArgs>) {
+  const { workspace, workspaceId, userId } = grant;
+  const { clock, day } = requestedDay(date, timezone);
   const asOf = Date.now();
   const dueFollowUps = db.query("tasks").withIndex("by_workspace_status_follow_up_date", q => q.eq("workspaceId", workspaceId)
     .eq("status", "waiting").gte("followUpDate", "").lte("followUpDate", date)).take(followUpLimit + 1);
-  const [preferences, plan, candidates, blocks, events, reminders, followUps] = await Promise.all([
+  const [preferences, plan, candidates, calendar, reminders, followUps, stale] = await Promise.all([
     preferenceRow(db, workspaceId, userId), dayPlanRow(db, workspaceId, date),
     taskCandidates(db, workspaceId, date, addLocalDays(date, 1), day.endAt, dueFollowUps),
-    calendarRows(blocksInRange(db, workspaceId, day)), calendarRows(eventsInRange(db, workspaceId, userId, day)),
-    Promise.all((["pending", "snoozed"] as const).map(state => db.query("reminders")
-      .withIndex("by_workspace_state_trigger", q => q.eq("workspaceId", workspaceId).eq("state", state)
-        .gte("nextTriggerAt", day.startAt).lt("nextTriggerAt", day.endAt)).take(scheduleLimit + 1))),
-    dueFollowUps,
+    calendarFor(db, grant, day),
+    remindersInRange(db, workspaceId, ["pending", "snoozed"], day, scheduleLimit),
+    dueFollowUps, pendingRecovery(db, grant, day),
   ]);
+  const { blocks, events } = calendar;
   const blockSection = section(blocks.rows, scheduleLimit, blocks.incomplete);
   const meetingSection = section(events.rows, scheduleLimit, events.incomplete);
-  const reminderSection = section(reminders.flat().sort((a, b) => (a.nextTriggerAt! - b.nextTriggerAt!) ||
+  const reminderSection = section(reminders.sort((a, b) => triggerAt(a) - triggerAt(b) ||
     compareIds(a.publicId, b.publicId)), scheduleLimit);
-  const focus = section(plan?.focusTaskIds ?? [], taskLimit);
-  let needsReplan: boolean | null = plan ? hasStoredReplan(plan) : false;
-  if (plan && !needsReplan) {
-    const planDay = calendarRange(date, 1, zonedClock(plan.timezone));
-    const [planBlocks, planEvents] = planDay.startAt === day.startAt && planDay.endAt === day.endAt
-      ? [blocks, events] as const
-      : await Promise.all([calendarRows(blocksInRange(db, workspaceId, planDay)),
-        calendarRows(eventsInRange(db, workspaceId, userId, planDay))]);
-    needsReplan = planBlocks.incomplete || planEvents.incomplete
-      ? null : hasMeetingConflict(planBlocks.rows, planEvents.rows, planDay);
-  }
-
-  const [tasks, portableBlocks, portableReminders, focusTasks] = await Promise.all([
+  const [tasks, portableBlocks, portableReminders, dayPlan] = await Promise.all([
     Promise.all(candidates.items.map(task => taskSummary(db, task))),
     Promise.all(blockSection.items.map(async block => {
       const { publicId, revision, title, startAt, endAt, locked, origin } = block;
@@ -120,22 +159,22 @@ export async function getAgentPlanningContext(db: DatabaseReader, { workspace, w
     })),
     Promise.all(reminderSection.items.map(async reminder => {
       const { publicId, revision, title, state, dueAt, nextTriggerAt, timezone, taskId } = reminder;
-      return { publicId, revision, title, state, dueAt, nextTriggerAt, timezone,
-        taskPublicId: await portableTaskId(db, workspaceId, taskId) };
+      const [taskPublicId, occurrence] = await Promise.all([
+        portableTaskId(db, workspaceId, taskId), storedOccurrence(db, reminder),
+      ]);
+      return { publicId, revision, title, state, dueAt, nextTriggerAt, timezone, taskPublicId,
+        triggerAt: triggerAt(reminder), dormant: occurrence === null };
     })),
-    Promise.all(focus.items.map(taskId => portableTaskId(db, workspaceId, taskId))),
+    dayPlanSummary(db, grant, plan, day, stale, calendar),
   ]);
 
   return {
-    workspacePublicId: workspace.publicId, date, timezone: clock.timezone, ...day, asOf,
+    workspacePublicId: workspace.publicId, date, timezone: clock.timezone, ...day, asOf, ...(stale && { outlookMayBeStale: true }),
     tasks: { ...candidates, items: tasks }, blocks: { ...blockSection, items: portableBlocks },
     meetings: { ...meetingSection, items: meetingSection.items.map(visibleEvent) },
     reminders: { ...reminderSection, items: portableReminders }, preferences: visiblePreferences(preferences),
     followUps: section(followUps.map(({ publicId, title, followUpDate, revision }) =>
       ({ publicId, title, followUpDate, revision })), followUpLimit),
-    dayPlan: plan ? { publicId: plan.publicId, revision: plan.revision, timezone: plan.timezone,
-      publishedAt: plan.publishedAt, focusTaskPublicIds: focusTasks.filter(id => id !== undefined), focusPartial: focus.partial,
-      briefing: plan.briefingUpdatedAt === undefined ? undefined : plan.briefing,
-      briefingUpdatedAt: plan.briefingUpdatedAt, needsReplan } : null,
+    dayPlan,
   };
 }

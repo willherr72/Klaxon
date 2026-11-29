@@ -1,8 +1,12 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
+  import { ConvexError } from 'convex/values';
   import { errorCode, pageSize, titleLimit } from '../contracts';
   import { taskHref } from '../planner-route';
+  import { watchQuery } from '../watch-query';
+  import { nativeSession, nativeInvoke } from '../native-development';
+  import { captureCreate, confirmsCapture, type CaptureScope, type PendingCapture } from './pending-capture';
   import {
     captureApi, captureBodyLimit, captureSearchLimit, hasCaptureDraft, sourceLabel, tagsText,
     type Capture, type CaptureCommand, type CaptureDraft, type CaptureEditor, type CaptureOperation, type CapturePage,
@@ -13,27 +17,39 @@
     client: ConvexClient;
     workspaceId: string;
     connected: boolean;
+    connectionCount: number | undefined;
     disabled: boolean;
+    offlineScope?: CaptureScope;
+    confirmOfflineScope?: () => Promise<boolean>;
     draft: CaptureDraft | undefined;
     onUnauthenticated: () => void;
+    onWorkspaceUnavailable?: () => void;
     onOpenTask: (event: MouseEvent, publicId: string) => void;
   }
 
   let {
-    mode, client, workspaceId, connected, disabled, draft = $bindable(), onUnauthenticated, onOpenTask,
+    mode, client, workspaceId, connected, connectionCount, disabled, offlineScope, confirmOfflineScope,
+    draft = $bindable(), onUnauthenticated, onWorkspaceUnavailable, onOpenTask,
   }: Props = $props();
   const id = $props.id();
+  const nativeSlot = nativeSession?.platform === 'android' ? 'android_pending_capture' : 'windows_pending_capture';
 
   let searchInput = $state('');
   let searchText = $state('');
   let cursors = $state<(string | null)[]>([null]);
   let pageIndex = $state(0);
-  let page = $state.raw<CapturePage>();
+  let snapshot = $state.raw<{ page: CapturePage; search: string; cursor: string | null; at: Date; connection: number }>();
   let readError = $state(false);
-  let unsubscribe: (() => void) | undefined;
+  const cursor = $derived(cursors[pageIndex]);
+  const page = $derived(snapshot?.search === searchText && snapshot.cursor === cursor ? snapshot.page : undefined);
+  const pageCurrent = $derived(connected && page !== undefined && snapshot?.connection === connectionCount && !readError);
+  let reload = $state(0);
+  let denied = $state(false);
   let pending = $state(false);
   let writeError = $state('');
   let conflict = $state(false);
+  let conflictRecord = $state.raw<Capture | null>();
+  let conflictReadFailed = $state(false);
   let confirmation = $state('');
   let promotedPublicId = $state<string>();
   let editorInput = $state<HTMLTextAreaElement | HTMLInputElement>();
@@ -41,54 +57,226 @@
   let heading = $state<HTMLHeadingElement>();
   let list = $state<HTMLUListElement>();
   let destroyed = false;
+  let slot = $state.raw<PendingCapture | null>();
+  let slotGeneration = 0;
+  let slotReadError = $state(false);
+  let slotRefresh = $state(0);
+  let slotAction = $state<'save' | 'sync' | 'discard'>();
+  let slotMessage = $state('');
+  let discardId = $state('');
+
+  const scopeKey = $derived(offlineScope?.workspaceId === workspaceId
+    ? JSON.stringify([offlineScope.userId, workspaceId, offlineScope.workspacePublicId]) : '');
+  const currentEntry = $derived(!disabled && scopeKey ? slot : undefined);
+  const slotFree = $derived(!offlineScope || (Boolean(scopeKey) && currentEntry === null && !slotAction));
 
   const editor = $derived(draft?.editor);
-  const canChange = $derived(connected && !disabled && !pending && !draft?.attempt);
+  const canChange = $derived(connected && !denied && !disabled && !pending && !draft?.attempt && !slotAction
+    && (mode === 'capture' || pageCurrent));
+  const canCreate = $derived(canChange && slotFree && !editor);
+  const canSaveOffline = $derived(!connected && !denied && Boolean(scopeKey) && slotFree
+    && !disabled && !pending && !editor && !draft?.attempt);
+  const checkingSlot = $derived(Boolean(scopeKey) && !disabled && !slotReadError && !slotAction
+    && !pending && !draft?.attempt && currentEntry === undefined);
   const lockPages = $derived(!connected || disabled || Boolean(editor || draft?.attempt));
-  const latestCapture = $derived(editor && page?.page.find(item => item.publicId === editor.capture.publicId
-    && item.revision > editor.capture.revision && canTriage(item)));
+  const newerOnPage = $derived(pageCurrent && editor ? page?.page.find(item => item.publicId === editor.capture.publicId
+    && item.revision > editor.capture.revision) : undefined);
+  const lookupId = $derived(conflict && pageCurrent && !newerOnPage ? editor?.capture.publicId : undefined);
+  const reviewed = $derived(newerOnPage ?? (lookupId ? conflictRecord : undefined));
+  const latestCapture = $derived(editor && reviewed?.publicId === editor.capture.publicId
+    && reviewed.revision > editor.capture.revision && canTriage(reviewed) ? reviewed : undefined);
 
   onDestroy(() => { destroyed = true; });
 
-  $effect(() => {
-    if (mode !== 'inbox') return;
-    watchPage();
-    return stopWatching;
+  // Invalidate both the displayed entry and any in-flight replay when its authenticated context changes.
+  $effect.pre(() => {
+    void scopeKey;
+    void connected;
+    void disabled;
+    slotGeneration++;
+    slot = undefined;
+    discardId = '';
   });
 
-  function stopWatching() {
-    unsubscribe?.();
-    unsubscribe = undefined;
+  $effect.pre(() => {
+    const key = scopeKey;
+    const online = connected;
+    const blocked = disabled;
+    const action = slotAction;
+    void slotRefresh;
+    if (action && !blocked) return;
+    slot = undefined;
+    slotReadError = false;
+    if (!key || blocked || denied) return;
+    let active = true;
+    void untrack(async () => {
+      try {
+        const entry = await nativeInvoke<PendingCapture | null>(nativeSlot + '_read', { scope: offlineScope });
+        if (!active || !isCurrent(key) || online !== connected) return;
+        if (entry && online && !await confirmOfflineScope?.()) throw new Error('Workspace unconfirmed');
+        if (!active || !isCurrent(key) || online !== connected) return;
+        slot = entry;
+        const lastSave = draft?.localSave;
+        if (entry && lastSave?.scopeKey === key && entry.operationId === lastSave.entry.operationId
+            && entry.publicId === lastSave.entry.publicId && entry.body === lastSave.entry.body
+            && draft?.body?.trim() === entry.body && !draft.editor && !draft.attempt) {
+          draft = undefined;
+          slotMessage = '';
+        }
+      } catch {
+        if (active && isCurrent(key) && online === connected) slotReadError = true;
+      }
+    });
+    return () => { active = false; };
+  });
+
+  function isCurrent(key: string) {
+    return !destroyed && !denied && !disabled && scopeKey === key;
   }
 
-  function watchPage() {
-    stopWatching();
-    const args = { workspaceId, paginationOpts: { cursor: cursors[pageIndex], numItems: pageSize } };
-    page = undefined;
+  async function saveOffline(body: string) {
+    if (!canSaveOffline) return;
+    const key = scopeKey;
+    const lastSave = draft?.localSave;
+    const entry = lastSave?.scopeKey === key && lastSave.entry.body === body ? lastSave.entry
+      : { operationId: crypto.randomUUID(), publicId: crypto.randomUUID(), body };
+    if (entry.body.length > captureBodyLimit) {
+      writeError = 'Shorten the capture and save again. Your draft is still here.';
+      return;
+    }
+    updateDraft({ localSave: { scopeKey: key, entry } });
+    slotAction = 'save';
+    slotMessage = '';
+    confirmation = '';
+    writeError = '';
+    try {
+      await nativeInvoke(nativeSlot + '_save', { scope: offlineScope, entry });
+      if (!isCurrent(key)) return;
+      slot = undefined;
+      draft = undefined;
+    } catch (reason) {
+      if (isCurrent(key)) slotMessage = reason === 'pending-capture-exists'
+        ? 'This device already has a pending capture. Sync or discard it in its original workspace. Your draft is still here.'
+        : 'Could not confirm the save on this device. Check the pending capture and retry.';
+    } finally {
+      if (!destroyed) slotAction = undefined;
+    }
+  }
+
+  async function resolvePending(discard = false) {
+    const scope = offlineScope;
+    const key = scopeKey;
+    const online = connected;
+    const generation = slotGeneration;
+    const entry = currentEntry;
+    if (!scope || !entry || !isCurrent(key) || pending || slotAction || draft?.attempt
+        || (discard ? discardId !== entry.operationId : !online)) return;
+    slotAction = discard ? 'discard' : 'sync';
+    slotMessage = '';
+    discardId = '';
+    confirmation = '';
+    let received = false;
+    try {
+      if (online && !await confirmOfflineScope?.()) return;
+      if (!isCurrent(key) || online !== connected || generation !== slotGeneration) return;
+      if (!discard) {
+        const receipt = await client.mutation(captureApi.apply, {
+          workspaceId: scope.workspaceId, operationId: entry.operationId, command: captureCreate(entry),
+        });
+        if (!isCurrent(key) || !connected || generation !== slotGeneration) return;
+        if (!confirmsCapture(receipt, scope, entry)) throw new Error('Unexpected capture receipt');
+        received = true;
+      }
+      await nativeInvoke(nativeSlot + '_clear', { scope, operationId: entry.operationId });
+      if (!isCurrent(key)) return;
+      slot = null;
+      confirmation = discard ? 'Pending capture discarded.' : 'Capture synced.';
+    } catch (reason) {
+      if (!isCurrent(key)) return;
+      const code = errorCode(reason);
+      if (accessLost(code)) return;
+      if (code === 'INVALID_ARGUMENT' || code === 'OPERATION_ID_CONFLICT' || code === 'ALREADY_EXISTS') {
+        slotMessage = 'The workspace rejected this capture. Copy its text before discarding it.';
+      } else {
+        slotMessage = received || discard ? 'Could not confirm removal of the local copy. Retry to check.'
+          : 'Could not confirm the sync. Retry with the same capture.';
+      }
+    } finally {
+      if (!destroyed) slotAction = undefined;
+    }
+  }
+
+  function accessLost(code: string | undefined) {
+    if (code === 'UNAUTHENTICATED') {
+      onUnauthenticated();
+      return true;
+    }
+    if (code !== 'FORBIDDEN' && code !== 'WORKSPACE_UNAVAILABLE') return false;
+    denied = true;
+    snapshot = undefined;
+    conflictRecord = undefined;
+    draft = undefined;
+    slot = undefined;
+    searchInput = searchText = '';
+    confirmation = writeError = slotMessage = '';
+    promotedPublicId = undefined;
+    onWorkspaceUnavailable?.();
+    return true;
+  }
+
+  function sameSocket(generation: number) {
+    const socket = client.connectionState();
+    return socket.isWebSocketConnected && socket.connectionCount === generation;
+  }
+
+  // A concurrent edit can move this capture off the page or out of the active search.
+  $effect(() => {
+    conflictRecord = undefined;
+    conflictReadFailed = false;
+    const generation = connectionCount;
+    if (generation === undefined || !lookupId || denied) return;
+    let watching = true;
+    const stop = watchQuery(client, captureApi.get, { workspaceId, publicId: lookupId }, row => {
+      if (!watching || !sameSocket(generation)) return;
+      conflictRecord = row;
+      conflictReadFailed = false;
+    }, error => {
+      if (!watching || !sameSocket(generation)) return;
+      conflictRecord = undefined;
+      if (!accessLost(errorCode(error))) conflictReadFailed = true;
+    });
+    return () => { watching = false; stop(); };
+  });
+
+  $effect(() => {
+    void reload;
+    const generation = connectionCount;
+    if (mode !== 'inbox' || !connected || generation === undefined || denied) return;
+    const search = searchText;
+    const pageCursor = cursor;
+    const args = { workspaceId, paginationOpts: { cursor: pageCursor, numItems: pageSize } };
     readError = false;
     let watching = true;
     const success = (result: CapturePage) => {
-      if (!watching) return;
-      page = result;
+      if (!watching || !sameSocket(generation)) return;
+      snapshot = { page: result, cursor: pageCursor, search, connection: generation, at: new Date() };
       readError = false;
     };
     const failure = (error: Error) => {
-      if (!watching) return;
-      if (errorCode(error) === 'UNAUTHENTICATED') onUnauthenticated();
-      else {
-        page = undefined;
-        readError = true;
-      }
+      if (!watching || !sameSocket(generation)) return;
+      snapshot = undefined;
+      readError = true;
+      accessLost(errorCode(error));
     };
-    const stop = searchText
-      ? client.onUpdate(captureApi.search, { ...args, text: searchText }, success, failure)
-      : client.onUpdate(captureApi.list, args, success, failure);
+    const stop = search
+      ? watchQuery(client, captureApi.search, { ...args, text: search }, success, failure)
+      : watchQuery(client, captureApi.list, args, success, failure);
 
-    unsubscribe = () => {
+    return () => {
       watching = false;
       stop();
     };
-  }
+  });
 
   function updateDraft(patch: Partial<CaptureDraft>) {
     draft = { ...draft, ...patch };
@@ -96,7 +284,9 @@
 
   function changeSearch(text: string) {
     if (lockPages) return;
-    searchText = text.trim();
+    const term = text.trim();
+    if (searchText !== term || pageIndex !== 0) snapshot = undefined;
+    searchText = term;
     cursors = [null];
     pageIndex = 0;
   }
@@ -107,11 +297,17 @@
       if (!page || page.isDone) return;
       cursors = [...cursors.slice(0, pageIndex + 1), page.continueCursor];
     }
+    snapshot = undefined;
     pageIndex += direction;
   }
 
   function canTriage(capture: Capture) {
     return !capture.promotedTaskId && capture.archivedAt === undefined;
+  }
+
+  function suggestedTitle(body: string) {
+    const firstLine = body.trim().split(/[\r\n]/, 1)[0];
+    return firstLine.slice(0, titleLimit).replace(/[\uD800-\uDBFF]$/u, '');
   }
 
   function openEditor(capture: Capture, kind: CaptureEditor['kind']) {
@@ -121,7 +317,7 @@
     promotedPublicId = undefined;
     updateDraft({ editor: kind === 'edit'
       ? { kind, capture, body: capture.body, tags: tagsText(capture) }
-      : { kind, capture, title: capture.body.trim().split(/\r?\n/, 1)[0].slice(0, titleLimit) } });
+      : { kind, capture, title: suggestedTitle(capture.body) } });
     void tick().then(() => editorInput?.focus());
   }
 
@@ -135,6 +331,7 @@
   }
 
   function discard() {
+    if (disabled || pending || slotAction) return;
     const publicId = editor?.capture.publicId ?? draft?.attempt?.command.publicId;
     draft = undefined;
     writeError = '';
@@ -148,7 +345,9 @@
   }
 
   async function apply(attempt: CaptureOperation) {
-    if (!connected || disabled || pending || attempt.workspaceId !== workspaceId) return;
+    if (!connected || denied || disabled || pending || slotAction || attempt.workspaceId !== workspaceId) return;
+    if (attempt.command.kind === 'capture.create' ? !slotFree
+        : !pageCurrent || connectionCount === undefined || !sameSocket(connectionCount)) return;
     pending = true;
     updateDraft({ attempt });
     writeError = '';
@@ -163,19 +362,23 @@
     };
     try {
       await client.mutation(captureApi.apply, attempt);
-      if (destroyed) return;
+      if (destroyed || denied) return;
       draft = undefined;
       confirmation = messages[attempt.command.kind];
       if (attempt.command.kind === 'capture.promote') promotedPublicId = attempt.command.taskPublicId;
     } catch (error) {
-      if (destroyed) return;
+      if (destroyed || denied) return;
       const code = errorCode(error);
-      if (code === 'UNAUTHENTICATED') {
-        onUnauthenticated();
-      } else if (code) {
+      if (accessLost(code)) return;
+      if (code) {
         updateDraft({ attempt: undefined });
         conflict = code === 'REVISION_CONFLICT' || code === 'NOT_FOUND' || code === 'INVALID_STATE';
-        writeError = conflict ? 'This capture changed elsewhere.' : 'The workspace rejected this capture change.';
+        if (code === 'INVALID_ARGUMENT' && error instanceof ConvexError
+          && (error.data?.message === 'Operation input is too large' || error.data?.field === 'body')) {
+          writeError = 'Shorten the capture and save again. Your draft is still here.';
+        } else {
+          writeError = conflict ? 'This capture changed elsewhere.' : 'The workspace rejected this capture change.';
+        }
       }
     } finally {
       if (!destroyed) {
@@ -187,7 +390,14 @@
 
   function submitCreate() {
     const body = draft?.body?.trim();
-    if (body) startChange({ kind: 'capture.create', publicId: crypto.randomUUID(), body });
+    if (!body || editor) return;
+    if (canSaveOffline) void saveOffline(body);
+    else if (canCreate) {
+      const localSave = draft?.localSave;
+      if (localSave?.scopeKey === scopeKey && localSave.entry.body === body) {
+        void apply({ workspaceId, operationId: localSave.entry.operationId, command: captureCreate(localSave.entry) });
+      } else startChange({ kind: 'capture.create', publicId: crypto.randomUUID(), body });
+    }
   }
 
   function submitEditor(event: SubmitEvent) {
@@ -212,11 +422,15 @@
   function useLatest() {
     if (!editor || !latestCapture || !canChange) return;
     const updated = editor.kind === 'edit'
-      ? { ...editor, capture: latestCapture, tags: editor.tags === tagsText(editor.capture) ? tagsText(latestCapture) : editor.tags }
-      : { ...editor, capture: latestCapture };
+      ? { ...editor, capture: latestCapture,
+          body: editor.body === editor.capture.body ? latestCapture.body : editor.body,
+          tags: editor.tags === tagsText(editor.capture) ? tagsText(latestCapture) : editor.tags }
+      : { ...editor, capture: latestCapture,
+          title: editor.title === suggestedTitle(editor.capture.body) ? suggestedTitle(latestCapture.body) : editor.title };
     updateDraft({ editor: updated });
     conflict = false;
     writeError = '';
+    void tick().then(() => editorInput?.focus());
   }
 </script>
 
@@ -242,7 +456,8 @@
     <div class="notice">
       <p role="alert">Could not confirm the capture change. You can safely retry it.</p>
       <div class="controls">
-        <button onclick={() => apply(attempt)} disabled={!connected || disabled}>Retry capture change</button>
+        <button onclick={() => apply(attempt)} disabled={!connected || disabled || Boolean(slotAction)
+          || (attempt.command.kind === 'capture.create' ? !slotFree : !pageCurrent)}>Retry capture change</button>
         <button onclick={discard} {disabled}>Discard capture draft</button>
       </div>
     </div>
@@ -250,10 +465,51 @@
     <div class="notice">
       <p role="alert">{writeError}</p>
       {#if conflict && latestCapture}
-        <p class="capture-body">{latestCapture.body}</p>
+        <dl>
+          <dt>Latest saved text</dt>
+          <dd class="capture-body">{latestCapture.body}</dd>
+          <dt>Latest saved tags</dt>
+          <dd class="capture-body">{tagsText(latestCapture) || 'None'}</dd>
+        </dl>
         <button onclick={useLatest} disabled={!canChange}>Use latest revision</button>
+      {:else if conflict && editor}
+        {#if conflictReadFailed}<p>Could not load the latest capture.</p>
+        {:else if reviewed === null || (reviewed && !canTriage(reviewed))}<p>This capture is no longer available to edit.</p>
+        {:else if lookupId && reviewed === undefined}<p role="status">Loading the latest capture…</p>{/if}
       {/if}
     </div>
+  {/if}
+
+  {#if scopeKey && !disabled}
+    {#if slotReadError}
+      <div class="notice">
+        <p role="alert">Could not check this device for a pending capture.</p>
+        <button onclick={() => slotRefresh++}>Retry loading pending capture</button>
+      </div>
+    {:else if currentEntry}
+      {@const entry = currentEntry}
+      <div class="notice">
+        <p role="status">Pending capture on this device.</p>
+        <p class="capture-body">{entry.body}</p>
+        <div class="controls">
+          <button onclick={() => resolvePending()} disabled={!connected || Boolean(slotAction || draft?.attempt)}>
+            Sync pending capture
+          </button>
+          {#if discardId !== entry.operationId}
+            <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => discardId = entry.operationId}>Discard pending capture</button>
+          {/if}
+        </div>
+        {#if discardId === entry.operationId}
+          <p>Remove the local copy? An earlier sync may have already saved a copy in the workspace.</p>
+          <div class="controls">
+            <button onclick={() => discardId = ''}>Keep pending capture</button>
+            <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => resolvePending(true)}>Confirm discard</button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+    {#if slotAction}<p role="status">{slotAction === 'save' ? 'Saving on this device…' : slotAction === 'sync' ? 'Syncing capture…' : 'Discarding capture…'}</p>{/if}
+    {#if slotMessage}<p role="alert">{slotMessage}</p>{/if}
   {/if}
 
   {#if pending || confirmation}
@@ -268,7 +524,7 @@
     <form class="editor" onsubmit={event => { event.preventDefault(); submitCreate(); }}>
       <label for={`${id}-body`}>Capture text</label>
       <textarea id={`${id}-body`} data-quick-capture bind:this={createInput} rows="5" maxlength={captureBodyLimit} required
-        value={draft?.body ?? ''} disabled={!canChange}
+        value={draft?.body ?? ''} readonly={checkingSlot} disabled={!canCreate && !canSaveOffline && !checkingSlot}
         oninput={event => updateDraft({ body: event.currentTarget.value })}
         onkeydown={event => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
@@ -277,9 +533,11 @@
           }
         }}></textarea>
       <div class="controls">
-        <button class="primary" disabled={!canChange || !draft?.body?.trim()}>Save capture</button>
+        <button class="primary" disabled={(!canCreate && !canSaveOffline) || !draft?.body?.trim()}>
+          {scopeKey && !connected ? 'Save on this device' : 'Save capture'}
+        </button>
         {#if draft?.body && !draft.attempt}
-          <button type="button" onclick={discard}>Discard capture draft</button>
+          <button type="button" disabled={disabled || pending || Boolean(slotAction)} onclick={discard}>Discard capture draft</button>
         {/if}
       </div>
     </form>
@@ -309,10 +567,14 @@
       </form>
     {/if}
 
+    {#if page && snapshot}
+      <p>Captures last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
+        {#if !connected}Offline.{:else if !pageCurrent}Checking for updates…{/if}</p>
+    {/if}
     {#if readError}
       <div class="notice">
         <p role="alert">Could not load captures.</p>
-        <button onclick={watchPage} disabled={!connected}>Retry loading captures</button>
+        <button onclick={() => reload++} disabled={!connected || denied}>Retry loading captures</button>
       </div>
     {:else if !page}
       {#if connected}<p role="status">Loading captures…</p>{/if}
@@ -320,13 +582,17 @@
       <p role="status">{searchText ? 'No matching captures.' : 'No captures to triage.'}</p>
     {:else}
       <ul aria-label="Captures" bind:this={list}>
-        {#each page.page as capture (capture.publicId)}
+        {#each page.page as capture, rowIndex (capture.publicId)}
           <li>
-            <p class="capture-body">{capture.body}</p>
+            <p class="capture-body" id={`${id}-result-${rowIndex}`}>{capture.body}</p>
             <div class="metadata">
               <span>{sourceLabel(capture.source)}</span>
               {#each capture.tags as tag, index (index)}<span>{tag}</span>{/each}
-              {#if capture.promotedTaskId}<span>Promoted to task</span>{/if}
+              {#if capture.promotedTaskPublicId}
+                {@const publicId = capture.promotedTaskPublicId}
+                <a href={taskHref(publicId)} aria-describedby={`${id}-result-${rowIndex}`}
+                  onclick={event => onOpenTask(event, publicId)}>Open promoted task</a>
+              {:else if capture.promotedTaskId}<span>Promoted to task</span>{/if}
               {#if capture.archivedAt !== undefined}<span>Archived</span>{/if}
             </div>
             {#if canTriage(capture)}

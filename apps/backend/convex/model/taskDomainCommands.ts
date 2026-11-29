@@ -1,5 +1,5 @@
 import { v, type GenericValidator, type Infer } from "convex/values";
-import { deadline, localDate, priority, taskStatus } from "./values";
+import { deadline, localDate, priority, taskRepeat, taskStatus } from "./values";
 
 function clearable<T extends GenericValidator>(validator: T) {
   return v.optional(v.union(validator, v.null()));
@@ -30,6 +30,7 @@ export const taskDomainCommand = v.union(
     projectId: v.optional(projectId),
     laneId: v.optional(laneId),
     plannedDate: v.optional(localDate),
+    repeat: v.optional(taskRepeat),
     deadline: v.optional(deadline),
     estimateMinutes: v.optional(estimateMinutes),
     tags: v.optional(tags),
@@ -45,6 +46,7 @@ export const taskDomainCommand = v.union(
       projectId: clearable(projectId),
       laneId: clearable(laneId),
       plannedDate: clearable(localDate),
+      repeat: clearable(taskRepeat),
       deadline: clearable(deadline),
       estimateMinutes: clearable(estimateMinutes),
       tags: clearable(tags),

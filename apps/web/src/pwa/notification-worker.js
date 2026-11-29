@@ -23,7 +23,7 @@
   }
 
   function validId(value) {
-    return typeof value === 'string' && value.length > 0 && value.length <= 128 && !/\s/u.test(value)
+    return typeof value === 'string' && value.length > 0 && value.length <= 128 && !/[\s\uD800-\uDFFF]/u.test(value)
       && !Array.from(value).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
   }
 
@@ -116,7 +116,11 @@
 
     try {
       const tag = `klaxon-${await hash(JSON.stringify([endpoint, occurrencePublicId]))}`;
-      await worker.registration.showNotification(title, { tag, icon: new worker.URL('pwa-icon-192.png', scope).href, data: { kind } });
+      const { workspacePublicId, subscriptionPublicId, reminderPublicId } = reminder;
+      await worker.registration.showNotification(title, {
+        tag, icon: new worker.URL('pwa-icon-192.png', scope).href,
+        data: { kind, workspacePublicId, subscriptionPublicId, endpointHash: endpoint, reminderPublicId },
+      });
     } catch (error) {
       await changeState((state, save) => {
         if (!sameDevice(state, endpoint, reminder)) return;
@@ -199,18 +203,54 @@
     if (reminder) event.waitUntil(enqueue(() => deliver(reminder)));
   });
 
-  worker.addEventListener('notificationclick', event => {
-    if (event.notification.data?.kind !== kind) return;
-    event.notification.close();
-    event.waitUntil((async () => {
-      const windows = await worker.clients.matchAll({ type: 'window' });
-      const existing = windows.find(client => appEntry(client.url));
-      if (existing) {
-        existing.postMessage({ type: 'KLAXON_OPEN_REMINDERS', route });
-        await existing.focus();
-      } else {
-        await worker.clients.openWindow(new worker.URL(route, scope).href);
+  function loadedWorkspace(client) {
+    return new Promise(resolve => {
+      const channel = new worker.MessageChannel();
+      // A suspended tab or a previous build may never reply.
+      const timeout = worker.setTimeout(() => finish(null), 750);
+      function finish(workspacePublicId) {
+        worker.clearTimeout(timeout);
+        channel.port1.close();
+        resolve(workspacePublicId);
       }
-    })());
+      channel.port1.onmessage = event => finish(event.data?.workspacePublicId);
+      try {
+        client.postMessage({ type: 'KLAXON_REMINDER_WORKSPACE' }, [channel.port2]);
+      } catch {
+        finish(null);
+      }
+    });
+  }
+
+  async function openReminder(data) {
+    const fields = ['kind', 'workspacePublicId', 'subscriptionPublicId', 'endpointHash'];
+    const { workspacePublicId, reminderPublicId } = data;
+    if (!hasFields(data, fields) && !(hasFields(data, [...fields, 'reminderPublicId']) && validId(reminderPublicId))) return;
+    const endpoint = await endpointHash();
+    if (data.endpointHash !== endpoint || !await changeState(state => sameDevice(state, endpoint, data))) return;
+    const windows = (await worker.clients.matchAll({ type: 'window' })).filter(client => appEntry(client.url));
+    const workspaces = await Promise.all(windows.map(loadedWorkspace));
+    const existing = windows[workspaces.indexOf(workspacePublicId)];
+    if (existing) {
+      try {
+        const message = { type: 'KLAXON_OPEN_REMINDERS', route, workspacePublicId };
+        if (reminderPublicId) message.reminderPublicId = reminderPublicId;
+        existing.postMessage(message);
+        await existing.focus();
+        return;
+      } catch {
+        // The matching tab may have closed while replying.
+      }
+    }
+    const target = new worker.URL(reminderPublicId ? route + '/' + encodeURIComponent(reminderPublicId) : route, scope);
+    target.searchParams.set('workspace', workspacePublicId);
+    await worker.clients.openWindow(target.href);
+  }
+
+  worker.addEventListener('notificationclick', event => {
+    const { data } = event.notification;
+    if (data?.kind !== kind) return;
+    event.notification.close();
+    event.waitUntil(enqueue(() => openReminder(data)));
   });
 })();

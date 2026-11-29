@@ -20,9 +20,9 @@
   }
 
   const desktopRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting'] as const;
-  const desktopUtilities = ['capture', 'reminders', 'activity', 'settings'] as const;
+  const desktopUtilities = ['capture', 'dayNotes', 'reminders', 'activity', 'settings'] as const;
   const mobileRoutes = ['today', 'inbox', 'calendar', 'capture', 'projects'] as const;
-  const mobileUtilities = ['upcoming', 'waiting', 'reminders', 'activity', 'settings'] as const;
+  const mobileUtilities = ['upcoming', 'waiting', 'dayNotes', 'reminders', 'activity', 'settings'] as const;
   const themeKey = 'klaxon.planner.theme';
 
   let {
@@ -160,7 +160,7 @@
     <main class="planner-main" class:planner-has-detail={detail} id={contentId} tabindex="-1" bind:this={main}>
       <div class="planner-view">{@render children()}</div>
       {#if detail}
-        <section class="planner-detail" aria-label={detailLabel} tabindex="-1" bind:this={detailPanel}>
+        <section class="planner-detail" data-planner-detail aria-label={detailLabel} tabindex="-1" bind:this={detailPanel}>
           {@render detail()}
         </section>
       {/if}

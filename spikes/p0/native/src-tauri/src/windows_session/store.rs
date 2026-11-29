@@ -1,7 +1,10 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
+    io::{self, Read, Write},
+    os::windows::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+    },
     path::Path,
     ptr, slice,
 };
@@ -12,7 +15,9 @@ use windows_sys::Win32::{
         CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     },
     Storage::FileSystem::{
-        MoveFileExW, FILE_FLAG_DELETE_ON_CLOSE, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        MoveFileExW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_DELETE_ON_CLOSE,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, MOVEFILE_REPLACE_EXISTING,
+        MOVEFILE_WRITE_THROUGH,
     },
 };
 
@@ -41,7 +46,7 @@ pub(super) enum SignOutState {
 
 pub(super) struct Slot<'a> {
     path: &'a Path,
-    context: &'static [u8],
+    context: &'a [u8],
     _lock: File,
 }
 
@@ -51,7 +56,7 @@ impl<'a> Slot<'a> {
         Self::lock_with_context(path, CONTEXT)
     }
 
-    pub(super) fn lock_with_context(path: &'a Path, context: &'static [u8]) -> io::Result<Self> {
+    pub(super) fn lock_with_context(path: &'a Path, context: &'a [u8]) -> io::Result<Self> {
         // All fixture operations acquire this exclusive handle. Windows removes the lock
         // on close, including after process termination. Contention fails closed.
         let lock = OpenOptions::new()
@@ -70,7 +75,25 @@ impl<'a> Slot<'a> {
     }
 
     pub(super) fn read(&self) -> io::Result<Record> {
-        let bytes = dpapi(&fs::read(self.path)?, self.context, false).map_err(io::Error::other)?;
+        self.read_bounded(u64::MAX)
+    }
+
+    pub(super) fn read_bounded(&self, max_bytes: u64) -> io::Result<Record> {
+        let mut file = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || metadata.len() > max_bytes
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut ciphertext = Vec::new();
+        file.read_to_end(&mut ciphertext)?;
+        let bytes = dpapi(&ciphertext, self.context, false).map_err(io::Error::other)?;
         let Some(payload) = bytes.strip_prefix(RECORD_HEADER) else {
             // The previous fixture format protected just the inert marker.
             return Ok(Record {

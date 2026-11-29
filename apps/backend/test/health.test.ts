@@ -59,6 +59,14 @@ const privateConnection = {
   label: "synthetic-account-label",
 };
 
+test("integration health stays bound to the account that consented after workspace ownership changes", async () => {
+  const { t, owner, plannerId, workspaceId } = await healthFixture();
+  const connectionId = await t.run(({ db }) => db.insert("integrationConnections",
+    { ...privateConnection, publicId: "previous-owner-connection", workspaceId, userId: plannerId }));
+  expect(await owner.query(anyApi.health.integrations, { workspaceId })).toEqual({ rows: [], truncated: false });
+  await expect(owner.query(anyApi.health.checkpoints, { workspaceId, connectionId })).rejects.toThrow(/INTEGRATION_UNAVAILABLE/);
+});
+
 const privateImport = {
   ...recordVersion,
   archiveHash: "synthetic-archive-hash",

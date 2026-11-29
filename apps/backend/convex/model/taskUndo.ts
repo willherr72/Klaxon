@@ -70,8 +70,9 @@ export async function undoTaskEvent(db: DatabaseWriter, event: Doc<"activityEven
     requireExpectedRevision(expectedRevision,step.revision);
     const parent = await db.get(step.taskId);
     if (!parent || parent.workspaceId !== workspaceId) throw new ConvexError({code:"NOT_FOUND"});
+    if (parent.status === "archived") throw new ConvexError({code:"INVALID_STATE"});
     await checkTask?.(parent,parent,true);
-    const change = await applyTaskDomainCommand(db,workspaceId,inverse.command);
+    const change = await applyTaskDomainCommand(db,workspaceId,inverse.command,{undo:true});
     const orderChanges = await restoreNeighborRanks(db,event,checkTask);
     await db.delete(inverse._id);
     return {...change,orderChanges};
@@ -80,7 +81,7 @@ export async function undoTaskEvent(db: DatabaseWriter, event: Doc<"activityEven
   const task = await db.get(event.target.id);
   if (!task || task.workspaceId !== workspaceId || task.publicId !== event.targetPublicId) throw new ConvexError({code:"NOT_FOUND"});
   requireExpectedRevision(expectedRevision,task.revision);
-  const change = await applyTaskDomainCommand(db,workspaceId,inverse.command);
+  const change = await applyTaskDomainCommand(db,workspaceId,inverse.command,{undo:true});
   const {completedAt,archivedAt,archivedFromStatus,rankTieBreak} = inverse;
   await db.patch(task._id,{completedAt,archivedAt,archivedFromStatus,rankTieBreak});
   if (checkTask) await checkTask(task,(await db.get(task._id))!,event.action === "task.move");

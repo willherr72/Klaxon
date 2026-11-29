@@ -101,9 +101,24 @@ test("two signed-in clients observe one committed write, replay and conflict", {
       assert.equal(preview.placements.length, 1);
       assert.equal(preview.placements[0].taskPublicId, "quote");
       assert.equal((await clients[0].query(ref("calendar:list"), calendar)).blocks.length, 1);
-      const apply = {workspaceId, operationId: randomUUID(), publicId: preview.publicId, expectedRevision: preview.revision};
-      const applied = await clients[0].mutation(ref("planning:apply"), apply);
-      assert.deepEqual(await clients[1].mutation(ref("planning:apply"), apply), applied);
+      // Each session reviews a separate preview before this day has a saved plan.
+      const otherPreview = await clients[0].mutation(ref("planning:preview"), {
+        workspaceId, operationId: randomUUID(), localDate, taskPublicIds: ["quote"], expectedDayPlanRevision: null,
+      });
+      assert.notEqual(preview.publicId, otherPreview.publicId);
+      const applies = [preview, otherPreview].map(plan => ({
+        workspaceId, operationId: randomUUID(), publicId: plan.publicId, expectedRevision: plan.revision,
+      }));
+      const decisions = await Promise.allSettled(clients.map((client, index) =>
+        client.mutation(ref("planning:apply"), applies[index])));
+      const accepted = decisions.findIndex(decision => decision.status === "fulfilled");
+      assert.ok(accepted >= 0, "One reviewed plan must commit");
+      const rejected = decisions[1 - accepted];
+      assert.equal(rejected.status, "rejected");
+      assert.equal(rejected.reason.data?.code, "PLAN_CONTEXT_CHANGED");
+      assert.equal(rejected.reason.data.currentRevision, 1);
+      const replayed = await clients[1 - accepted].mutation(ref("planning:apply"), applies[accepted]);
+      assert.deepEqual(replayed, decisions[accepted].value);
       const reviewed = (await clients[1].query(ref("calendar:list"), calendar)).blocks;
       assert.equal(reviewed.length, 2);
       assert.ok(reviewed.some(b => b.publicId === "meeting" && b.locked && b.startAt === +day));

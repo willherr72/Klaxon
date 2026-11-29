@@ -1,8 +1,10 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { mutation, query, type DatabaseReader } from "./_generated/server";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { authorize, requireSessionUser } from "./model/access";
+import { canReadLinearMirror } from "./model/connectionPolicy";
+import { dayNoteSearchExcerpt } from "./model/dayNoteSearchExcerpt";
 import { checkPublicId, requiredText } from "./model/taskDomain";
 import { runOperation } from "./model/operations";
 
@@ -55,24 +57,102 @@ export const createLane = mutation({
   },
 });
 
+async function exactLinkedTasks(db: DatabaseReader, workspaceId: Id<"workspaces">, userId: Id<"users">,
+  owner: boolean, term: string, window: number) {
+  const linearKeys = (connectionId?: Id<"integrationConnections">) =>
+    db.query("externalLinks").withIndex("by_workspace_provider_relationship_label_removed", q => {
+      const range = q.eq("workspaceId", workspaceId).eq("provider", "linear").eq("relationship", "managed_mirror")
+        .eq("label", term).eq("removedAt", undefined);
+      return connectionId ? range.eq("connectionId", connectionId) : range;
+    }).take(window);
+  const byId = (relationship: "reference" | "managed_mirror") =>
+    db.query("externalLinks").withIndex("by_workspace_external_id_removed", q => q.eq("workspaceId", workspaceId)
+      .eq("externalObjectId", term).eq("removedAt", undefined).eq("relationship", relationship)).take(window);
+  const [references, mirrors, keys] = await Promise.all([byId("reference"), byId("managed_mirror"), owner ? linearKeys() : []]);
+  const taskIds = new Set(references.map(link => link.taskId));
+  const candidates = [...mirrors, ...keys];
+  const readableSources = new Map<Id<"integrationConnections">, boolean>();
+
+  if (mirrors.length === window) {
+    // Non-Linear mirrors are workspace-readable. A history of Linear reconnects can fill the first ID window.
+    const otherProviders = await Promise.all((["lt", "gt"] as const).map(bound =>
+      db.query("externalLinks").withIndex("by_workspace_external_id_removed", q =>
+        q.eq("workspaceId", workspaceId).eq("externalObjectId", term).eq("removedAt", undefined)
+          .eq("relationship", "managed_mirror")[bound]("provider", "linear")).take(window)));
+    candidates.push(...otherProviders.flat());
+  }
+  if (owner && (mirrors.length === window || keys.length === window)) {
+    // Search current sources directly when older mirrors could have displaced a readable match.
+    const states = ["active", "paused", "reauthorization_required"] as const;
+    const sources = await Promise.all(states.map(state => db.query("integrationConnections")
+      .withIndex("by_workspace_user_provider_state", q => q.eq("workspaceId", workspaceId).eq("userId", userId)
+        .eq("provider", "linear").eq("state", state)).order("desc").take(window)));
+    const recovered = await Promise.all(sources.flat().map(async source => {
+      const readable = await canReadLinearMirror(db, source, workspaceId, userId);
+      readableSources.set(source._id, readable);
+      if (!readable) return [];
+      const [id, labels] = await Promise.all([
+        mirrors.length === window ? db.query("externalLinks").withIndex("by_workspace_connection_external_id", q =>
+          q.eq("workspaceId", workspaceId).eq("connectionId", source._id).eq("externalObjectId", term)
+            .eq("relationship", "managed_mirror")).first() : null,
+        keys.length === window ? linearKeys(source._id) : [],
+      ]);
+      return id && id.removedAt === undefined ? [id, ...labels] : labels;
+    }));
+    candidates.push(...recovered.flat());
+  }
+  for (const link of candidates) {
+    if (link.provider === "linear") {
+      const { connectionId } = link;
+      if (!owner || !connectionId) continue;
+      if (!readableSources.has(connectionId)) {
+        const source = await db.get("integrationConnections", connectionId);
+        readableSources.set(connectionId, await canReadLinearMirror(db, source, workspaceId, userId));
+      }
+      if (!readableSources.get(connectionId)) continue;
+    }
+    taskIds.add(link.taskId);
+  }
+  const ids = [...taskIds];
+  const tasks = new Map<string, Doc<"tasks">>();
+  for (let start = 0; start < ids.length && tasks.size < window;) {
+    const batch = ids.slice(start, start + window - tasks.size);
+    const rows = await Promise.all(batch.map(id => db.get("tasks", id)));
+    for (const task of rows) {
+      if (task?.workspaceId === workspaceId) tasks.set(task.publicId, task);
+    }
+    start += batch.length;
+  }
+  return [...tasks.values()];
+}
+
 export const search = query({
   args: { ...scope, text: v.string() },
   handler: async (ctx, { workspaceId, text }) => {
-    await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    const { role } = await authorize(ctx.db, workspaceId, userId, "read");
     const term = requiredText(text, "text", 256);
     const limit = 12;
-    const [titles, descriptions, links, notes] = await Promise.all([
+    const [titles, descriptions, linkedTasks, notes] = await Promise.all([
       ctx.db.query("tasks").withSearchIndex("search_title", q => q.search("title", term).eq("workspaceId", workspaceId)).take(limit + 1),
       ctx.db.query("tasks").withSearchIndex("search_description", q => q.search("description", term).eq("workspaceId", workspaceId)).take(limit + 1),
-      ctx.db.query("externalLinks").withIndex("by_workspace_external_id_removed", q => q.eq("workspaceId", workspaceId)
-        .eq("externalObjectId", term).eq("removedAt", undefined)).take(limit + 1),
+      exactLinkedTasks(ctx.db, workspaceId, userId, role === "owner", term, limit + 1),
       ctx.db.query("dayNotes").withSearchIndex("search_body", q => q.search("body", term).eq("workspaceId", workspaceId)).take(limit + 1),
     ]);
-    const linkedTasks = await Promise.all([...new Set(links.map(link => link.taskId))].map(id => ctx.db.get("tasks", id)));
-    const matches = new Map([...linkedTasks, ...titles, ...descriptions].flatMap(task => task?.workspaceId === workspaceId
+    // Keep exact references first, then alternate ranked title and description-only hits.
+    const taskIds = new Set(linkedTasks.map(task => task._id));
+    const titleMatches = titles.filter(task => !taskIds.has(task._id));
+    const seenIds = new Set([...taskIds, ...titleMatches.map(task => task._id)]);
+    const descriptionOnly = descriptions.filter(task => !seenIds.has(task._id));
+    const rankedTasks = [...linkedTasks];
+    for (let i = 0; i < Math.max(titleMatches.length, descriptionOnly.length); i++) {
+      if (titleMatches[i]) rankedTasks.push(titleMatches[i]);
+      if (descriptionOnly[i]) rankedTasks.push(descriptionOnly[i]);
+    }
+    const matches = new Map(rankedTasks.flatMap(task => task?.workspaceId === workspaceId
       ? [[task.publicId, { publicId: task.publicId, title: task.title, status: task.status }] as const] : []));
     return { tasks: [...matches.values()].slice(0,limit), notes: notes.slice(0,limit).map(note => ({
-      publicId: note.publicId, localDate: note.localDate, excerpt: note.body.slice(0,320),
-    })), partial: matches.size > limit || [titles, descriptions, links, notes].some(rows => rows.length > limit) };
+      publicId: note.publicId, localDate: note.localDate, excerpt: dayNoteSearchExcerpt(note.body, term),
+    })), partial: matches.size > limit || notes.length > limit };
   },
 });

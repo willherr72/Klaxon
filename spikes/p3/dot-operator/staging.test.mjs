@@ -3,8 +3,60 @@ import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { checkDiscovery, freshSnapshot, readInitialization } from "./operator.mjs";
+import { checkDiscovery, freshSnapshot, readInitialization, checkRetiredOwner, refreshOperatorSession, verifyGrantRevocation } from "./operator.mjs";
+
+test("revocation evidence requires the same probe to be denied during its lifetime", async () => {
+  for (const expiresAt of [Date.now() + 60_000, Date.now()]) {
+    let revoked = false;
+    const result = verifyGrantRevocation(() => revoked ? 401 : 200, () => { revoked = true; }, expiresAt);
+    if (expiresAt > Date.now()) assert.equal(await result, 401);
+    else await assert.rejects(result, /Probe expired/);
+    assert.ok(revoked);
+  }
+  await assert.rejects(verifyGrantRevocation(() => 200, () => {}, Date.now() + 60_000), /still accepted/);
+});
+
+test("operator refresh installs only a complete successor for the same synthetic owner", async () => {
+  const current = { userId: "owner", accessToken: "old-access", refreshToken: "old-refresh" };
+  const next = { userId: "owner", accessToken: "new-access", refreshToken: "new-refresh" };
+  let reply;
+  const anonymous = { async mutation(path, args) {
+    assert.equal(path, "auth:refreshSession");
+    assert.deepEqual(args, { refreshToken: current.refreshToken });
+    return reply;
+  } };
+  const installed = [];
+  const owner = { setAuth: token => installed.push(token) };
+  for (reply of [{ kind: "noSession" }, { kind: "rotated", tokens: { ...next, userId: "another-owner" } },
+    { kind: "rotated", tokens: { ...next, refreshToken: "" } }, { kind: "rotated", tokens: { ...next, accessToken: "" } }]) {
+    await assert.rejects(refreshOperatorSession(anonymous, owner, current), /Synthetic owner session/);
+    assert.deepEqual(installed, []);
+  }
+  reply = { kind: "rotated", tokens: next };
+  assert.deepEqual(await refreshOperatorSession(anonymous, owner, current), next);
+  assert.deepEqual(installed, [next.accessToken]);
+});
 import { cleanup, designatedTarget, stage, stageEnvironment } from "./staging.mjs";
+
+test("retirement distinguishes a rejected owner token from a failed session check", async () => {
+  const target = "https://fixture.example";
+  async function probe(response) {
+    return checkRetiredOwner(target, "synthetic", async (url, options) => {
+      assert.equal(url, target + "/api/query");
+      assert.equal(options.redirect, "error");
+      assert.equal(options.headers.Authorization, "Bearer synthetic");
+      assert.equal(JSON.parse(options.body).path, "auth:isAuthenticated");
+      return response;
+    });
+  }
+  assert.equal(await probe(new Response(null, { status: 401 })), "denied");
+  assert.equal(await probe(Response.json({ status: "success", value: false })), "denied");
+  assert.equal(await probe(Response.json({ status: "success", value: true })), "authenticated");
+  assert.equal(await probe(Response.json({ status: "error" })), "unverified");
+  assert.equal(await probe(Response.json({ status: "success" })), "unverified");
+  assert.equal(await probe(new Response(null, { status: 503 })), "unverified");
+  assert.equal(await checkRetiredOwner(target, "synthetic", async () => { throw new Error("offline"); }), "unverified");
+});
 
 test("initialization accepts the negotiated SDK event stream and ordinary JSON", async () => {
   const rpc = { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-11-25" } };

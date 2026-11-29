@@ -110,11 +110,12 @@ export function registerDotOAuth(http: HttpRouter) {
     const url = new URL(request.url);
     const p = url.searchParams;
     const supported = new Set(["client_id", "redirect_uri", "response_type", "resource", "scope", "state",
-      "code_challenge_method", "code_challenge"]);
+      "code_challenge_method", "code_challenge", "ui_locales", "prompt"]);
     const state = p.get("state");
     const challenge = p.get("code_challenge");
     const scopes = requestedScopes(p.get("scope"), config);
     if (url.search.length > 4096 || new Set(p.keys()).size !== [...p].length || [...p.keys()].some(key => !supported.has(key)) ||
+        (p.has("prompt") && p.get("prompt") !== "consent") ||
         p.get("client_id") !== config.clientId || p.get("redirect_uri") !== config.callback ||
         p.get("response_type") !== "code" || p.get("resource") !== config.resource ||
         p.get("code_challenge_method") !== "S256" || !challenge || !opaquePattern.test(challenge) ||

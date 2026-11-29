@@ -58,10 +58,13 @@ async function debuggerEndpoint(child, endpointFile) {
 }
 
 // Call withVault sequentially with synthetic vault directories created directly under root.
-export async function withDisposableObsidian(executablePath, action) {
+export async function withDisposableObsidian(executablePath, action, { loopbackCertificatePin } = {}) {
   assert(process.platform === "win32" && path.isAbsolute(executablePath ?? ""),
     "Pass the absolute path of the installed Obsidian.exe on Windows.");
   assert.equal(path.basename(executablePath).toLowerCase(), "obsidian.exe");
+  if (loopbackCertificatePin !== undefined) {
+    assert.match(loopbackCertificatePin, /^[A-Za-z0-9+/]{43}=$/, "Expected one fixture certificate SHA-256 pin");
+  }
 
   const tempParent = await realpath(tmpdir());
   const root = await mkdtemp(path.join(tempParent, prefix));
@@ -82,6 +85,7 @@ export async function withDisposableObsidian(executablePath, action) {
     "--user-data-dir=" + profile, "--disable-background-networking",
     "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost", "--disable-gpu",
   ];
+  if (loopbackCertificatePin) flags.push("--ignore-certificate-errors-spki-list=" + loopbackCertificatePin);
   const options = { env, windowsHide: true };
   let activeVault;
   let closing = false;
@@ -110,16 +114,21 @@ export async function withDisposableObsidian(executablePath, action) {
       await page.waitForFunction(expected => window.app?.workspace?.layoutReady &&
         window.app?.vault?.adapter?.getBasePath() === expected, vaultPath, { timeout: 20000 });
 
-      async function openNote(note) {
+      async function dispatchNoteUri(action, note) {
+        assert.ok(action === "open" || action === "klaxon-open", "Unsupported note action");
         assert.ok(isRunning(child) && !page.isClosed(), "Fixture window is closed");
-        const uri = "obsidian://open?vault=" + encodeURIComponent(id) + "&file=" + encodeURIComponent(note);
+        const uri = "obsidian://" + action + "?vault=" + encodeURIComponent(id) + "&file=" + encodeURIComponent(note);
         // Deliver the URI to the running fixture with the same profile and environment.
         await run(executablePath, [...flags, uri], { ...options, timeout: 10000 });
+      }
+
+      async function openNote(note) {
+        await dispatchNoteUri("open", note);
         await page.waitForFunction(expected => window.app.workspace.getActiveFile()?.path === expected,
           note, { timeout: 10000 });
       }
 
-      return await callback(page, openNote);
+      return await callback(page, openNote, note => dispatchNoteUri("klaxon-open", note));
     } finally {
       try {
         try {

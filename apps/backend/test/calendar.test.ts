@@ -1,6 +1,6 @@
 import { anyApi } from "convex/server";
 import { convexTest } from "convex-test";
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import schema from "../convex/schema";
 import { recordVersion, taskRecord } from "./fixtures";
 
@@ -17,6 +17,7 @@ async function setup() {
     "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
     "../convex/calendar.ts": () => import("../convex/calendar"),
     "../convex/agenda.ts": () => import("../convex/agenda"),
+    "../convex/tasks.ts": () => import("../convex/tasks"),
     "../convex/planning.ts": () => import("../convex/planning"),
   } });
   const { ownerId, outsiderId, workspaceId } = await t.run(async ({ db }) => {
@@ -39,6 +40,106 @@ async function setup() {
     user.mutation(anyApi.planning.apply, { workspaceId, operationId: id, publicId, expectedRevision });
   return { t, user, ownerId, outsiderId, workspaceId, list, block, prefs, preview, applyPlan };
 }
+
+test("day-plan reads wrap empty and populated results on request under the same workspace permissions", async () => {
+  const { t, user, outsiderId, workspaceId } = await setup();
+  const args = { workspaceId, localDate: "2028-03-12" };
+  const snapshot = { ...args, envelope: true };
+  expect(await user.query(anyApi.planning.getDayPlan, args)).toBeNull();
+  expect(await user.query(anyApi.planning.getDayPlan, snapshot)).toEqual({ plan: null });
+  await t.run(({ db }) => db.insert("dayPlans", { ...args, publicId: "day", timezone: "UTC",
+    source: "manual", focusTaskIds: [], ...recordVersion }));
+  const saved = await user.query(anyApi.planning.getDayPlan, args);
+  expect(saved).toMatchObject({ publicId: "day", revision: 1 });
+  expect(await user.query(anyApi.planning.getDayPlan, snapshot)).toEqual({ plan: saved });
+  await expect(t.withIdentity({ subject: outsiderId }).query(anyApi.planning.getDayPlan, snapshot))
+    .rejects.toThrow(/WORKSPACE_UNAVAILABLE/);
+});
+
+test("an expired Outlook window warns its owner even on an empty day and stops at the window boundary", async () => {
+  const { t, ownerId, outsiderId, workspaceId, list } = await setup();
+  const connection = await t.run(async ({ db }) => {
+    const connectionId = await db.insert("integrationConnections", { workspaceId, userId: ownerId, publicId: "fixture-outlook",
+      provider: "outlook", accountId: "fixture", requestedScopes: ["Calendars.ReadBasic"], grantedScopes: ["Calendars.ReadBasic"],
+      scopeIds: ["selected"], state: "active", ...recordVersion });
+    await db.insert("syncCheckpoints", { workspaceId, connectionId, publicId: "expired", stream: "calendar_events:selected",
+      outlookRecoveryOwnerId: ownerId, outlookWindow: { startAt: ms("2028-03-12T12:00Z"), endAt: ms("2028-03-13T00:00Z") },
+      ...recordVersion });
+    await db.insert("memberships", { workspaceId, userId: outsiderId, publicId: "reader", role: "reader", ...recordVersion });
+    return connectionId;
+  });
+  expect(await list("2028-03-12")).toMatchObject({ outlookMayBeStale: true, events: [] });
+  expect((await list("2028-03-13")).outlookMayBeStale).toBeUndefined();
+  const member = await t.withIdentity({ subject: outsiderId }).query(anyApi.calendar.list, {
+    workspaceId, localDate: "2028-03-12", view: "day", timezone: "UTC" });
+  expect(member.outlookMayBeStale).toBeUndefined();
+  await t.run(({ db }) => db.patch(connection, { state: "disconnected" }));
+  expect((await list("2028-03-12")).outlookMayBeStale).toBeUndefined();
+});
+
+test("manual placement checks the requested interval for Outlook uncertainty alongside known conflicts", async () => {
+  const { t, user, ownerId, outsiderId, workspaceId, block } = await setup();
+  const startAt = ms("2028-03-12T12:00Z");
+  const endAt = ms("2028-03-12T13:00Z");
+  const halfHour = 30 * 60_000;
+  const check = (start: number, end: number) => user.query(anyApi.calendar.checkPlacement, { workspaceId, startAt: start, endAt: end });
+  const checkpointId = await t.run(async ({ db }) => {
+    const connectionId = await db.insert("integrationConnections", { ...recordVersion, workspaceId, userId: ownerId,
+      provider: "outlook", publicId: "outlook", accountId: "synthetic", state: "active", scopeIds: ["selected"] });
+    await db.insert("calendarEvents", { ...recordVersion, workspaceId, connectionId, provider: "outlook", publicId: "busy",
+      externalEventId: "busy", title: "Private title", startAt, endAt: startAt + halfHour, timezone: "UTC", localDate: "2028-03-12",
+      allDay: false, availability: "busy", lastSeenAt: 1 });
+    return db.insert("syncCheckpoints", { ...recordVersion, workspaceId, connectionId, publicId: "checkpoint",
+      stream: "calendar_events:selected", outlookWindow: { startAt, endAt } });
+  });
+  const conflicts = [{ kind: "event", publicId: "busy", startAt, endAt: startAt + halfHour }];
+  expect(await check(startAt, endAt)).toEqual({ conflicts });
+  await t.run(({ db }) => db.patch(checkpointId, { outlookRecoveryOwnerId: ownerId }));
+  expect(await check(startAt, endAt)).toEqual({ conflicts, outlookMayBeStale: true });
+  expect(await check(startAt + halfHour, endAt)).toEqual({ conflicts: [], outlookMayBeStale: true });
+  expect(await check(endAt, endAt + halfHour)).toEqual({ conflicts: [] });
+  await block({ kind: "block.create", publicId: "manual", title: "Manual", startAt: startAt + halfHour, endAt });
+
+  const args = { workspaceId, startAt, endAt: startAt + halfHour };
+  await expect(t.withIdentity({ subject: outsiderId }).query(anyApi.calendar.checkPlacement, args)).rejects.toThrow("WORKSPACE_UNAVAILABLE");
+  await t.run(async ({ db }) => {
+    const member = (await db.query("memberships").withIndex("by_workspace_user", q =>
+      q.eq("workspaceId", workspaceId).eq("userId", ownerId)).unique())!;
+    await db.patch(member._id, { role: "reader" });
+    await db.patch(workspaceId, { ownerId: outsiderId });
+    await db.insert("memberships", { ...recordVersion, workspaceId, userId: outsiderId, publicId: "new-owner", role: "owner" });
+  });
+  expect(await user.query(anyApi.calendar.checkPlacement, args)).toEqual({ conflicts: [] });
+});
+
+test("manual planning reports Outlook uncertainty only to the current owner for an overlapping search", async () => {
+  const { t, workspaceId, ownerId, outsiderId, preview, applyPlan } = await setup();
+  const date = "2028-03-13";
+  await t.run(async ({ db }) => {
+    await db.insert("tasks", taskRecord(workspaceId, "work", { estimateMinutes: 30 }));
+    const connectionId = await db.insert("integrationConnections", { workspaceId, userId: ownerId, publicId: "prior-owner-outlook",
+      provider: "outlook", accountId: "account", scopeIds: ["selected"], state: "active", ...recordVersion });
+    await db.insert("syncCheckpoints", { workspaceId, connectionId, publicId: "expired", stream: "calendar_events:selected",
+      outlookRecoveryOwnerId: ownerId, outlookWindow: { startAt: ms("2028-03-13T08:00Z"), endAt: ms("2028-03-13T10:00Z") },
+      ...recordVersion });
+  });
+  const warned = await preview(date, ["work"]);
+  expect(warned).toMatchObject({ outlookMayBeStale: true });
+  expect(await preview("2028-03-14", ["work"])).not.toHaveProperty("outlookMayBeStale");
+  expect(await applyPlan(warned.publicId)).toMatchObject({ revision: 2 });
+  const priorOwner = await preview(date, ["work"], 1);
+  await t.run(async ({ db }) => {
+    const membership = (await db.query("memberships").withIndex("by_workspace_user", q =>
+      q.eq("workspaceId", workspaceId).eq("userId", ownerId)).unique())!;
+    await db.patch(workspaceId, { ownerId: outsiderId });
+    await db.patch(membership._id, { role: "planner" });
+    await db.insert("memberships", { ...recordVersion, workspaceId, userId: outsiderId, role: "owner", publicId: "new-owner" });
+  });
+  await expect(applyPlan(priorOwner.publicId)).rejects.toThrow("PLAN_CONTEXT_CHANGED");
+  const formerOwner = await preview(date, ["work"], 1);
+  expect(formerOwner).not.toHaveProperty("outlookMayBeStale");
+  expect(await applyPlan(formerOwner.publicId)).toMatchObject({ revision: 2 });
+});
 
 test("calendar uses overlapping intervals and local DST boundaries, including old enclosing blocks", async () => {
   const { t, workspaceId, list } = await setup();
@@ -85,6 +186,33 @@ test("calendar redacts busy-only metadata and excludes unauthorized, deleted and
     .rejects.toThrow(/WORKSPACE_UNAVAILABLE/);
 });
 
+test("Outlook titles require explicit minimal metadata consent and meetings follow the current workspace owner", async () => {
+  const { t, ownerId, outsiderId, workspaceId, list } = await setup();
+  const connectionId = await t.run(async ({ db }) => {
+    const id = await db.insert("integrationConnections", { ...recordVersion, workspaceId, userId: ownerId,
+      provider: "outlook", publicId: "prior-owner-calendar", accountId: "synthetic", state: "paused", scopeIds: ["scope"] });
+    await db.insert("calendarEvents", { ...recordVersion, workspaceId, connectionId: id, provider: "outlook",
+      publicId: "meeting", externalEventId: "event", title: "Synthetic meeting", startAt: ms("2028-03-12T10:00Z"),
+      endAt: ms("2028-03-12T11:00Z"), timezone: "UTC", localDate: "2028-03-12", allDay: false, availability: "busy", lastSeenAt: 1 });
+    return id;
+  });
+  const initial = await list("2028-03-12");
+  expect(initial.events).toHaveLength(1);
+  expect(initial.events[0]).not.toHaveProperty("title");
+  await t.run(({ db }) => db.patch(connectionId, { metadataPolicy: "minimal" }));
+  expect((await list("2028-03-12")).events[0]).toMatchObject({ title: "Synthetic meeting", connectionState: "paused" });
+  await t.run(async ({ db }) => {
+    const membership = await db.query("memberships").withIndex("by_workspace_user", q =>
+      q.eq("workspaceId", workspaceId).eq("userId", ownerId)).unique();
+    await db.patch(workspaceId, { ownerId: outsiderId });
+    await db.patch(membership!._id, { role: "reader" });
+    await db.insert("memberships", { ...recordVersion, workspaceId, userId: outsiderId, role: "owner", publicId: "new-owner" });
+  });
+  expect((await list("2028-03-12")).events).toEqual([]);
+  const successor = t.withIdentity({ subject: outsiderId });
+  expect((await successor.query(anyApi.calendar.list, { workspaceId, localDate: "2028-03-12", view: "day" })).events).toEqual([]);
+});
+
 test("time-block editing uses revisions and default move locks, without changing tasks or reminders", async () => {
   const { t, workspaceId, block, list } = await setup();
   const seeded = await t.run(async ({ db }) => {
@@ -124,6 +252,114 @@ test("removal retires the public block ID so stale edits cannot target a replace
   await block(create);
   await block({ kind: "block.remove", publicId: create.publicId, expectedRevision: 1 });
   await expect(block(create)).rejects.toThrow(/ALREADY_EXISTS/);
+});
+
+const elapsedAt = ms("2028-03-12T13:00Z");
+const nextStart = ms("2028-03-13T01:00Z");
+const continuation = { kind: "block.continue", publicId: "elapsed", expectedRevision: 1,
+  nextPublicId: "next", startAt: nextStart };
+
+async function setupElapsed() {
+  vi.useFakeTimers({ toFake: ["Date"], now: elapsedAt - 3_600_000 });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const calendar = await setup();
+  const { t, workspaceId } = calendar;
+  const ids = await t.run(async ({ db }) => {
+    const taskId = await db.insert("tasks", taskRecord(workspaceId, "work", { deadline: { kind: "date", date: "2028-03-12" } }));
+    const reminderId = await db.insert("reminders", { workspaceId, taskId, publicId: "reminder", title: "Read",
+      dueAt: elapsedAt, timezone: "UTC", priority: "none", state: "pending", ...recordVersion });
+    const planId = await db.insert("dayPlans", { workspaceId, publicId: "plan", localDate: "2028-03-12", timezone: "UTC",
+      focusTaskIds: [taskId], source: "automation", ...recordVersion });
+    const sourceId = await db.insert("timeBlocks", { workspaceId, taskId, planId, publicId: "elapsed", title: "Read chapter",
+      startAt: ms("2028-03-12T12:30Z"), endAt: elapsedAt, timezone: "UTC", localDate: "2028-03-12",
+      origin: "automation", locked: true, ...recordVersion });
+    return { taskId, reminderId, planId, sourceId };
+  });
+  const history = () => t.run(async ({ db }) => Promise.all([
+    db.get(ids.sourceId), db.get(ids.planId), db.get(ids.taskId), db.get(ids.reminderId),
+  ]));
+  vi.setSystemTime(elapsedAt);
+  return { ...calendar, ...ids, history };
+}
+
+test("continuing an elapsed locked block preserves its history and records each requested placement once", async () => {
+  const { t, taskId, block, list, history } = await setupElapsed();
+  const before = await history();
+  const command = { ...continuation, timezone: "America/Chicago" };
+  const id = operationId();
+  const receipt = await block(command, id);
+  expect(receipt).toMatchObject({ targetPublicId: "next", revision: 1 });
+  expect(await block(command, id)).toEqual(receipt);
+  await expect(block({ ...command, nextPublicId: "other" }, id)).rejects.toThrow(/OPERATION_ID_CONFLICT/);
+  await block({ ...continuation, nextPublicId: "second", startAt: elapsedAt + 60_000, lock: false });
+  expect(await history()).toEqual(before);
+  const { blocks } = await list("2028-03-12", "day", "America/Chicago");
+  expect(blocks).toMatchObject([{ publicId: "elapsed" }, { publicId: "second", locked: false, timezone: "UTC" },
+    { publicId: "next", taskId, taskPublicId: "work", title: "Read chapter", origin: "manual", locked: true,
+      revision: 1, startAt: nextStart, endAt: ms("2028-03-13T01:30Z"), localDate: "2028-03-12", timezone: "America/Chicago" }]);
+  await t.run(async ({ db }) => {
+    const next = await db.query("timeBlocks").filter(q => q.eq(q.field("publicId"), "next")).unique();
+    expect(next?.planId).toBeUndefined();
+    expect(await db.get("activityEvents", receipt.activityEventId)).toMatchObject({ action: "block.continue",
+      target: { kind: "time_block", id: next!._id }, targetPublicId: "next",
+      reason: "Continued from block elapsed (2028-03-12T12:30:00.000Z) to 2028-03-13T01:00:00.000Z" });
+    expect(await db.query("activityEvents").collect()).toHaveLength(2);
+    expect(await db.query("operationReceipts").collect()).toHaveLength(2);
+  });
+});
+
+test("continuation rejects stale revisions, unavailable slots, and live or retired target IDs atomically", async () => {
+  const { t, block, history } = await setupElapsed();
+  const before = await history();
+  await block({ kind: "block.create", publicId: "reserved", title: "Meeting", startAt: nextStart, endAt: nextStart + 10_000 });
+  await expect(block(continuation)).rejects.toThrow(/CALENDAR_CONFLICT/);
+  await expect(block({ ...continuation, expectedRevision: 9 })).rejects.toThrow(/REVISION_CONFLICT/);
+  await expect(block({ ...continuation, startAt: elapsedAt - 1 })).rejects.toThrow(/INVALID_ARGUMENT/);
+  await expect(block({ ...continuation, nextPublicId: " " })).rejects.toThrow(/INVALID_ARGUMENT/);
+  await expect(block({ ...continuation, nextPublicId: "elapsed" })).rejects.toThrow(/ALREADY_EXISTS/);
+  await expect(block({ ...continuation, nextPublicId: "reserved" })).rejects.toThrow(/ALREADY_EXISTS/);
+  await block({ kind: "block.remove", publicId: "reserved", expectedRevision: 1 });
+  await expect(block({ ...continuation, nextPublicId: "reserved" })).rejects.toThrow(/ALREADY_EXISTS/);
+  expect(await history()).toEqual(before);
+  await t.run(async ({ db }) => {
+    expect(await db.query("timeBlocks").collect()).toHaveLength(1);
+    expect(await db.query("activityEvents").collect()).toHaveLength(2);
+    expect(await db.query("operationReceipts").collect()).toHaveLength(2);
+  });
+});
+
+test("continuation requires an ended source and an extant unfinished task in its workspace", async () => {
+  const { t, workspaceId, ownerId, taskId, block } = await setupElapsed();
+  vi.setSystemTime(elapsedAt - 1);
+  await expect(block(continuation)).rejects.toThrow(/BLOCK_NOT_ELAPSED/);
+  vi.setSystemTime(elapsedAt);
+  await block({ kind: "block.create", publicId: "solo", title: "Solo", startAt: elapsedAt - 1_900_000, endAt: elapsedAt - 1_800_000 });
+  await expect(block({ ...continuation, publicId: "solo" })).rejects.toThrow(/TASK_UNAVAILABLE/);
+  for (const status of ["done", "archived"] as const) {
+    await t.run(({ db }) => db.patch(taskId, { status }));
+    await expect(block(continuation)).rejects.toThrow(/TASK_CLOSED/);
+  }
+  await t.run(async ({ db }) => {
+    const other = await db.insert("workspaces", { ownerId, publicId: "other", name: "Other", ...recordVersion });
+    await db.patch(taskId, { status: "ready", workspaceId: other });
+  });
+  await expect(block(continuation)).rejects.toThrow(/TASK_UNAVAILABLE/);
+  await t.run(({ db }) => db.delete(taskId));
+  await expect(block(continuation)).rejects.toThrow(/TASK_UNAVAILABLE/);
+  const events = await t.run(({ db }) => db.query("activityEvents").collect());
+  expect(events).toMatchObject([{ workspaceId, action: "block.create" }]);
+});
+
+test("elapsed task blocks reject moves and resizes, while explicit corrections and standalone moves still work", async () => {
+  const { block } = await setupElapsed();
+  const edits = { publicId: "elapsed", expectedRevision: 1, startAt: nextStart };
+  await expect(block({ ...edits, kind: "block.move" })).rejects.toThrow(/BLOCK_ELAPSED/);
+  await block({ kind: "block.unlock", publicId: "elapsed", expectedRevision: 1 });
+  await expect(block({ ...edits, expectedRevision: 2, kind: "block.resize", endAt: nextStart + 10_000 })).rejects.toThrow(/BLOCK_ELAPSED/);
+  await block({ kind: "block.update", publicId: "elapsed", expectedRevision: 2, title: "Correction" });
+  await block({ kind: "block.remove", publicId: "elapsed", expectedRevision: 3 });
+  await block({ kind: "block.create", publicId: "solo", title: "Solo", startAt: elapsedAt - 10_000, endAt: elapsedAt });
+  expect(await block({ ...edits, publicId: "solo", kind: "block.move" })).toMatchObject({ targetPublicId: "solo", revision: 2 });
 });
 
 const east = {
@@ -232,8 +468,33 @@ test("preview explains past deadlines, inactive tasks and missing estimates and 
     { taskPublicId: "archived", reason: "inactive", remainingMinutes: 20 },
     { taskPublicId: "unknown", reason: "missing_estimate" },
   ]);
-  await t.run(({ db }) => db.patch("tasks", archived, { status: "ready", estimateMinutes: 40, revision: 2 }));
+  expect(draft.reviewedTasks).toEqual(args.taskPublicIds.map(publicId => ({ publicId, title: publicId, revision: 1 })));
+  await t.run(({ db }) => db.patch("tasks", archived, {
+    title: "Updated estimate", status: "ready", estimateMinutes: 40, revision: 2,
+  }));
   expect(await user.mutation(anyApi.planning.preview, args)).toEqual(draft);
+  const refreshed = await user.mutation(anyApi.planning.preview, { ...args, operationId: operationId() });
+  expect(refreshed.reviewedTasks[0]).toEqual({ publicId: "archived", title: "Updated estimate", revision: 2 });
+});
+
+test("replaying an older preview without reviewed task versions preserves its original response", async () => {
+  const { t, workspaceId, user, prefs } = await setup();
+  await prefs(east);
+  const task = await t.run(({ db }) => db.insert("tasks", taskRecord(workspaceId, "report")));
+  const args = { workspaceId, operationId: operationId(), localDate: "2028-03-12",
+    taskPublicIds: ["report"], expectedDayPlanRevision: null };
+  const draft = await user.mutation(anyApi.planning.preview, args);
+  const legacySummary = { placements: draft.placements, unscheduled: draft.unscheduled };
+  await t.run(async ({ db }) => {
+    const saved = await db.query("planRevisions").withIndex("by_workspace_public_id", q =>
+      q.eq("workspaceId", workspaceId).eq("publicId", draft.publicId)).unique();
+    if (!saved) throw new Error("Missing test preview");
+    await db.patch("planRevisions", saved._id, { previewSummary: legacySummary });
+    await db.patch("tasks", task, { title: "Later title", revision: 2 });
+  });
+  const replay = await user.mutation(anyApi.planning.preview, args);
+  expect(replay).toMatchObject({ publicId: draft.publicId, ...legacySummary });
+  expect(replay).not.toHaveProperty("reviewedTasks");
 });
 
 test("a spring-forward gap contributes zero work minutes", async () => {
@@ -258,6 +519,156 @@ test("a fall-back work window includes both occurrences of the repeated hour", a
   const draft = await preview("2028-11-05", ["long"]);
   expect(draft.placements).toMatchObject([{ startAt: ms("2028-11-05T05:00:00Z"), endAt: ms("2028-11-05T06:40:00Z") }]);
 });
+
+async function dayWithRoutineReservation(options: { manual?: boolean; endHour?: number } = {}) {
+  const f = await setup();
+  const date = "2028-03-12";
+  const hour = (n: number) => ms(date + "T00:00Z") + n * 3_600_000;
+  await f.prefs({ timezone: "UTC", workHours: [{ weekday: 6, startMinute: 540, endMinute: (options.endHour ?? 11) * 60 }],
+    breaks: [], bufferMinutes: 0, discretionaryMinutes: 0, lockManuallyMovedBlocks: true });
+  const { routine, urgent, reminder } = await f.t.run(async ({ db }) => {
+    const routine = await db.insert("tasks", taskRecord(f.workspaceId, "routine", {
+      estimateMinutes: 60, priority: "low", deadline: { kind: "date", date } }));
+    const urgent = await db.insert("tasks", taskRecord(f.workspaceId, "urgent", {
+      estimateMinutes: 60, priority: "urgent", deadline: { kind: "instant", at: hour(10) } }));
+    const reminder = await db.insert("reminders", { ...recordVersion, workspaceId: f.workspaceId, publicId: "routine-alarm",
+      taskId: routine, title: "Independent reminder", priority: "normal", state: "pending", timezone: "UTC",
+      dueAt: hour(9) + 15 * 60_000, nextTriggerAt: hour(9) + 15 * 60_000 });
+    return { routine, urgent, reminder };
+  });
+  if (options.manual) await f.block({ kind: "block.create", publicId: "hand-placed", taskPublicId: "routine",
+    startAt: hour(9), endAt: hour(10), locked: false });
+  const original = await f.preview(date, ["routine"]);
+  await f.applyPlan(original.publicId);
+  const rows = async () => (await f.list(date)).blocks;
+  const [saved] = await rows();
+  expect(saved).toMatchObject({ taskPublicId: "routine", startAt: hour(9), endAt: hour(10), locked: false });
+  const commitments = () => f.t.run(({ db }) => Promise.all([
+    db.get("tasks", routine), db.get("tasks", urgent), db.get("reminders", reminder),
+  ]));
+  return { ...f, date, hour, saved, rows, commitments };
+}
+
+test("replanning previews and applies a simultaneous move and add to meet an urgent deadline", async () => {
+  const { t, preview, applyPlan, date, hour, saved, rows, commitments } = await dayWithRoutineReservation();
+  const originalCommitments = await commitments();
+  const originalBlock = await t.run(({ db }) => db.query("timeBlocks").unique());
+  const draft = await preview(date, ["routine", "urgent"], 1);
+  expect(await rows()).toEqual([saved]);
+  expect(draft.unscheduled).toEqual([]);
+  expect(draft.placements).toEqual(expect.arrayContaining([
+    { taskPublicId: "urgent", action: "add", startAt: hour(9), endAt: hour(10) },
+    { taskPublicId: "routine", action: "move", blockPublicId: saved.publicId, previousStartAt: hour(9),
+      previousEndAt: hour(10), startAt: hour(10), endAt: hour(11) },
+  ]));
+  expect(draft.placements).toHaveLength(2);
+  await applyPlan(draft.publicId);
+  expect(await rows()).toMatchObject([
+    { taskPublicId: "urgent", revision: 1, startAt: hour(9), endAt: hour(10) },
+    { taskPublicId: "routine", publicId: saved.publicId, revision: 2, startAt: hour(10), endAt: hour(11) },
+  ]);
+  expect(await t.run(({ db }) => db.get("timeBlocks", originalBlock!._id))).toMatchObject({
+    publicId: saved.publicId, startAt: hour(10), endAt: hour(11),
+  });
+  expect(await commitments()).toEqual(originalCommitments);
+});
+
+test("retrying an owner preview keeps the reviewed source time after the block is moved", async () => {
+  const { user, workspaceId, block, date, hour, saved, applyPlan } = await dayWithRoutineReservation();
+  const args = { workspaceId, operationId: operationId(), localDate: date, taskPublicIds: ["routine", "urgent"],
+    expectedDayPlanRevision: 1 };
+  const draft = await user.mutation(anyApi.planning.preview, args);
+  await block({ kind: "block.move", publicId: saved.publicId, expectedRevision: saved.revision, startAt: hour(12) });
+  const replay = await user.mutation(anyApi.planning.preview, args);
+  expect(replay).toEqual(draft);
+  expect(replay.placements).toContainEqual({ taskPublicId: "routine", action: "move", blockPublicId: saved.publicId,
+    previousStartAt: hour(9), previousEndAt: hour(10), startAt: hour(10), endAt: hour(11) });
+  await expect(applyPlan(replay.publicId)).rejects.toThrow("PLAN_CONTEXT_CHANGED");
+});
+
+test.each(["fits", "deadline", "reserve", "buffer", "break"] as const)(
+  "an increased estimate keeps its saved hour and checks the remaining half hour: %s", async constraint => {
+    const { user, workspaceId, date, hour, saved, rows, commitments, prefs, preview, applyPlan } = await dayWithRoutineReservation();
+    await prefs({ timezone: "UTC", workHours: [
+      { weekday: 6, startMinute: 540, endMinute: 600 },
+      { weekday: 6, startMinute: 605, endMinute: 635 },
+    ], breaks: constraint === "break" ? [{ weekday: 6, startMinute: 570, endMinute: 580 }] : [],
+    bufferMinutes: constraint === "buffer" ? 10 : 0, discretionaryMinutes: constraint === "reserve" ? 10 : 0,
+    lockManuallyMovedBlocks: true }, 1);
+    await user.mutation(anyApi.tasks.apply, { workspaceId, operationId: operationId(), command: {
+      kind: "task.update", publicId: "routine", expectedRevision: 1, patch: { estimateMinutes: 90,
+        ...(constraint === "deadline" && { deadline: { kind: "instant", at: hour(10.5) } }) },
+    } });
+    const before = await commitments();
+    const draft = await preview(date, ["routine"], 2);
+    expect(await rows()).toEqual([saved]);
+    if (constraint === "fits") {
+      expect(draft.unscheduled).toEqual([]);
+      expect(draft.placements).toEqual([{ action: "add", taskPublicId: "routine",
+        startAt: hour(10) + 5 * 60_000, endAt: hour(10) + 35 * 60_000 }]);
+      await applyPlan(draft.publicId);
+      const after = await rows();
+      expect(after).toHaveLength(2);
+      expect(after[0]).toEqual(saved);
+      expect(after[1]).toMatchObject({ taskPublicId: "routine", revision: 1,
+        startAt: draft.placements[0].startAt, endAt: draft.placements[0].endAt });
+      const repeat = await preview(date, ["routine"], 3);
+      expect(repeat).toMatchObject({ placements: [], unscheduled: [] });
+    } else {
+      expect(draft.placements).toEqual([]);
+      expect(draft.unscheduled).toEqual([{ taskPublicId: "routine",
+        reason: constraint === "deadline" ? "deadline" : "capacity", remainingMinutes: 30 }]);
+    }
+    expect(await commitments()).toEqual(before);
+  },
+);
+
+test("replanning preserves a partial reservation without suppressing an independent move", async () => {
+  const { t, workspaceId, date, hour, preview, applyPlan, prefs, rows, saved } = await dayWithRoutineReservation();
+  const splitHours = (morningEnd: number) => ({
+    timezone: "UTC",
+    workHours: [{ weekday: 6, startMinute: 540, endMinute: morningEnd * 60 },
+      { weekday: 6, startMinute: 840, endMinute: 900 }],
+    breaks: [], bufferMinutes: 0, discretionaryMinutes: 0, lockManuallyMovedBlocks: true,
+  });
+  await prefs(splitHours(10), 1);
+  const partialId = await t.run(({ db }) => db.insert("tasks", taskRecord(workspaceId, "partial", { estimateMinutes: 60 })));
+  const initial = await preview(date, ["partial"], 1);
+  await applyPlan(initial.publicId);
+  const before = await rows();
+  const afternoon = before[1];
+  expect(afternoon).toMatchObject({ taskPublicId: "partial", startAt: hour(14), endAt: hour(15) });
+  // The afternoon task grows beyond the available slot. Its saved hour still counts.
+  await t.run(({ db }) => db.patch(partialId, { estimateMinutes: 120, revision: 2 }));
+  await prefs(splitHours(11), 2);
+  const draft = await preview(date, ["partial", "routine", "urgent"], 2);
+  expect(draft.unscheduled).toEqual([{ taskPublicId: "partial", reason: "capacity", remainingMinutes: 60 }]);
+  expect(await rows()).toEqual(before);
+  await applyPlan(draft.publicId);
+  const after = await rows();
+  expect(after).toMatchObject([
+    { taskPublicId: "urgent", startAt: hour(9), endAt: hour(10) },
+    { taskPublicId: "routine", publicId: saved.publicId, startAt: hour(10), endAt: hour(11) },
+    afternoon,
+  ]);
+  expect(after[2]).toEqual(afternoon);
+});
+
+test.each(["locked", "manual", "unselected", "no room to move"] as const)(
+  "replanning preserves an existing reservation when it is %s", async kind => {
+    const { preview, applyPlan, block, saved, date, rows } = await dayWithRoutineReservation({
+      manual: kind === "manual", endHour: kind === "no room to move" ? 10 : 11,
+    });
+    if (kind === "locked") await block({ kind: "block.lock", publicId: saved.publicId, expectedRevision: saved.revision });
+    const before = await rows();
+    const selected = kind === "unselected" ? ["urgent"] : ["urgent", "routine"];
+    const draft = await preview(date, selected, kind === "locked" ? 2 : 1);
+    expect(draft.placements).toEqual([]);
+    expect(draft.unscheduled).toMatchObject([{ taskPublicId: "urgent", remainingMinutes: 60 }]);
+    await applyPlan(draft.publicId);
+    expect(await rows()).toEqual(before);
+  },
+);
 
 test("replanning leaves a manually locked reservation in place and moves it after explicit unlock", async () => {
   const { t, ownerId, workspaceId, user, prefs, preview, applyPlan, list, block } = await setup();

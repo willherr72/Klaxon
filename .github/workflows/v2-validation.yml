@@ -29,6 +29,9 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       - run: npm run verify
+      - name: Verify migration exports and rehearsal backup comparisons
+        working-directory: .
+        run: python3 -B -m unittest discover -s tools/migration -v
 
   validate:
     name: Frontend and migration rehearsal
@@ -50,10 +53,8 @@ jobs:
           npm run verify -- --frontend
       - name: Test Android verification harness
         run: python3 -m unittest discover -s scripts/tests -v
-      - name: Rehearse migration with synthetic data
-        run: |
-          python3 spikes/migration/probe.py
-          python3 -B -m unittest discover -s tools/migration -v
+      - name: Exercise the synthetic SQLite migration
+        run: python3 spikes/migration/probe.py
       - name: Check synthetic reminder evidence and one-time push fixture
         run: |
           npm ci --prefix spikes/p0/reminder-push --ignore-scripts --no-audit --no-fund
@@ -98,12 +99,23 @@ jobs:
         run: |
           npm ci
           npx --no-install playwright-core install --with-deps --only-shell chromium
-      - name: Verify the v2 web application and its native asset manifest
+      - name: Verify the v2 web application, native assets and Android backend pinning
         run: |
           npm --prefix apps/web run verify
           npm --prefix apps/web run test:browser
-          node --test apps/native/asset-manifest.test.mjs
+          npm --prefix apps/web run test:browser-planner
+          node --test apps/native/asset-manifest.test.mjs apps/native/package-android-development.test.mjs apps/native/package-android-planner.test.mjs apps/native/inspect-candidate-pair.test.mjs apps/native/rehearse-candidate-commit.test.mjs apps/native/planner-prerelease-check.test.mjs apps/native/planner-signing-inputs.test.mjs apps/native/planner-signed-artifacts.test.mjs apps/native/planner-release-source.test.mjs
+          python -B apps/native/smoke/test_check_arm64_apk.py
+          python -B apps/native/smoke/test_planner_signed_payload.py
           node apps/native/asset-manifest.mjs record
+      - name: Build the Obsidian plugin and exercise its registered commands and views
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix apps/backend --no-audit --no-fund
+          node apps/web/node_modules/typescript/bin/tsc --noEmit --strict --skipLibCheck --target es2022 --module esnext --moduleResolution bundler --lib es2022,dom apps/obsidian/today.ts
+          node apps/obsidian/build.mjs
+          node --test apps/obsidian/*.test.mjs scripts/t3-thread.test.mjs scripts/obsidian-note.test.mjs
+          node apps/obsidian/host-ui.test.mjs --integration
       - name: Upload the browser-tested v2 assets
         id: web
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -151,6 +163,9 @@ jobs:
         if: matrix.platform == 'windows'
         run: ./spikes/p0/ci/webview2-runtime.ps1
       - run: npm --prefix apps/native run build:${{ matrix.platform }}
+      - name: Verify the Android reminder schedule decoder and cancellation rules
+        if: matrix.platform == 'android'
+        run: python3 -B apps/native/smoke/reminder_schedule_host.py
       - if: matrix.platform == 'windows'
         run: node apps/native/smoke/check.mjs windows apps/native/src-tauri/target/debug/klaxon-v2.exe
       - name: Enable Android emulator acceleration
@@ -172,6 +187,174 @@ jobs:
             adb -s emulator-5554 shell cmd connectivity airplane-mode enable
             adb -s emulator-5554 shell svc wifi disable
             AAPT="$ANDROID_HOME/build-tools/36.0.0/aapt" node apps/native/smoke/check.mjs android apps/native/src-tauri/gen/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk emulator-5554
+
+  android-owner:
+    name: Unsigned arm64 owner planner with Android release lint
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      KLAXON_PLANNER_ORIGIN: https://offline-proof-v2.convex.cloud
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Prepare the Android SDK and pinned Rust target
+        run: |
+          sdkmanager.bat --install 'ndk;27.1.12297006' 'build-tools;36.0.0' 'platforms;android-36'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup target add aarch64-linux-android
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo fetch --locked --manifest-path apps/native/src-tauri/Cargo.toml
+      - name: Install locked planner and Tauri CLI dependencies
+        run: |
+          npm.cmd ci --prefix apps/web --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm.cmd ci --prefix apps/native --no-audit --no-fund
+      - name: Assemble the unsigned side-by-side arm64 planner with Gradle release checks
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          node apps/native/package-android-planner.mjs --target aarch64 --side-by-side --allow-gradle-downloads
+      - name: Verify package identity, compiled backend pin and 16 KiB alignment
+        run: node apps/native/inspect-candidate-pair.mjs --android-only --side-by-side --origin $env:KLAXON_PLANNER_ORIGIN
+      - name: Verify signed APK payload comparison using a disposable certificate
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          node --test apps/native/smoke/planner-apk-signing.mjs
+
+  windows-owner:
+    name: Windows planner sync and side-by-side installer WebView2 smoke
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      KLAXON_PLANNER_ORIGIN: https://offline-proof-v2.convex.cloud
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Verify the Evergreen WebView2 Runtime
+        run: ./spikes/p0/ci/webview2-runtime.ps1
+      - name: Install locked planner, backend, Tauri CLI and WebView2 smoke dependencies
+        run: |
+          foreach ($package in 'apps/web', 'apps/backend', 'apps/native', 'spikes/p0') {
+            npm.cmd ci --prefix $package --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Prepare the pinned Windows Convex backend and Chromium
+        run: |
+          python apps/backend/test/prepare_windows_provider.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node apps/web/node_modules/playwright-core/cli.js install --only-shell chromium
+      - name: Verify two signed-in planners against disposable loopback Convex
+        run: |
+          $case = 'two browser planners sync tasks, undo, reconcile a concurrent edit and advance a weekly reminder on local Convex'
+          $pattern = '^' + [regex]::Escape($case) + '$'
+          node --test --test-reporter=tap --test-name-pattern="$pattern" apps/web/test/planner.loopback.mjs | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($result -notcontains "ok 1 - $case" -or $result -notcontains '# pass 1') { throw 'Expected the named two-browser planner test to pass once' }
+      - name: Verify owner consent, MCP update replay and credential revocation
+        run: |
+          $case = 'owner consent binds a signed MCP principal and revocation stops the connected client'
+          node --test --test-reporter=tap apps/web/test/agent-oauth.loopback.mjs | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($result -notcontains "ok 1 - $case" -or $result -notcontains '# skipped 0') { throw 'Expected the loopback OAuth walkthrough to pass without skips' }
+      - name: Verify reminder fallback and browser permission withdrawal
+        run: |
+          node --test --test-reporter=tap apps/web/test/reminder-denial.loopback.mjs | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($result -notcontains '# pass 2' -or $result -notcontains '# skipped 0') { throw 'Expected both local reminder permission checks to pass' }
+      - name: Verify legacy import, reconciliation, startup selection and reminder cutover
+        run: |
+          $files = @(
+            'apps/web/test/legacy-rehearsal.loopback.mjs'
+            'apps/web/test/large-rehearsal.loopback.mjs'
+            'apps/web/test/discard-rehearsal.loopback.mjs'
+            'apps/web/test/startup-workspace.loopback.mjs'
+            'apps/web/test/legacy-reminder-activation.loopback.mjs'
+          )
+          node --test --test-concurrency=1 --test-reporter=tap @files | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $cases = @(
+            'the owner rehearses two legacy snapshots in Settings and reviews a held identity in the isolated workspace'
+            'a reviewed v1 Thought clears its hold in a new rehearsal and preserves the first run'
+            'a fresh planner resumes a committed batch and the full workspace matches its SQLite source'
+            'Settings resumes an interrupted discard and preserves the source and completed rehearsal'
+            'Settings saves an account startup workspace across sign-ins and keeps explicit links usable'
+            'Browser Back keeps the signed-in workspace and its draft after an account switch'
+            'an imported day-31 reminder shows the UTC day used by its next occurrence'
+            'renaming a snoozed v1 reminder preserves the second Chicago hour and its UTC repeat'
+            'activating one v1 reminder from the startup workspace delivers only that copy'
+            'the owner can stop scheduled workspace push from a browser that cannot store an installation ID'
+          )
+          foreach ($case in $cases) {
+            $pattern = '^ok \d+ - ' + [regex]::Escape($case) + '$'
+            if (@($result -cmatch $pattern).Count -ne 1) { throw "Missing migration case: $case" }
+          }
+          if ($result -notcontains '# skipped 0') { throw 'Expected the migration cases to run without skips' }
+      - name: Verify portable workspace restore through Settings and the registered APIs
+        run: |
+          $files = @(
+            'apps/web/test/planner.loopback.mjs'
+            'apps/backend/test/planner-backup.session.mjs'
+            'apps/backend/test/earlier-restore.session.mjs'
+          )
+          $cases = @(
+            'Settings downloads a workspace archive and restores it into a separate owner workspace'
+            'project order, an applied day plan, a locked task block and a snoozed recurring reminder restore together'
+            'a planning-only reader pages past a long task ID from a restored portable archive'
+          )
+          $names = $cases | ForEach-Object { [regex]::Escape($_) }
+          $pattern = '^(' + ($names -join '|') + ')$'
+          node --test --test-concurrency=1 --test-reporter=tap --test-name-pattern="$pattern" @files | Tee-Object -Variable result
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($case in $cases) {
+            $passed = '^ok \d+ - ' + [regex]::Escape($case) + '$'
+            if (@($result -cmatch $passed).Count -ne 1) { throw "Missing portable restore case: $case" }
+          }
+          if ($result -notcontains '# pass 3' -or $result -notcontains '# skipped 0') { throw 'Expected three passing portable restore cases' }
+      - name: Fetch locked Cargo dependencies before the offline build
+        run: cargo fetch --locked --manifest-path apps/native/src-tauri/Cargo.toml
+      - name: Build the unsigned side-by-side NSIS installer
+        run: node apps/native/package-windows-planner.mjs --installer --side-by-side --allow-nsis-download
+      - name: Check Windows installer inspection and package replacement detection
+        run: python -B apps/native/smoke/test_windows_installer_protocol.py -v
+      - name: Check current-user session and offline Capture storage
+        run: |
+          $planner = Resolve-Path apps/native/src-tauri/target/windows-side-by-side/for-offline-proof-v2
+          $env:KLAXON_PLANNER_SIDE_BY_SIDE = '1'
+          $env:TAURI_CONFIG = Get-Content -Raw (Join-Path $planner 'tauri.installer.conf.json')
+          $env:CARGO_TARGET_DIR = Join-Path $planner 'cargo'
+          cargo test --release --locked --offline --manifest-path apps/native/src-tauri/Cargo.toml --features windows-owner-session --lib
+      - name: Inspect the NSIS archive and open its signed-out planner in WebView2
+        run: |
+          if (-not (Get-Command 7z.exe -ErrorAction SilentlyContinue)) {
+            $env:PATH += ";$env:ProgramFiles\7-Zip"
+            "$env:ProgramFiles\7-Zip" >> $env:GITHUB_PATH
+          }
+          python -B apps/native/smoke/windows-development-installer.py --owner-origin $env:KLAXON_PLANNER_ORIGIN --side-by-side
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B apps/native/smoke/windows-installer-version.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node apps/native/smoke/windows-owner-session.mjs --installer-payload --side-by-side
+      - name: Verify side-by-side install and uninstall alongside a synthetic v1 profile
+        if: github.event.repository.private == false
+        env:
+          KLAXON_FIXTURE_RUNNER: ${{ runner.environment }}
+        run: ./apps/native/smoke/windows-owner-install.ps1 -SideBySide
 
   windows:
     name: Unsigned Windows WebView2 rehearsal

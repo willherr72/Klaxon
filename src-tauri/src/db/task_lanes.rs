@@ -12,7 +12,7 @@
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 
 /// Deterministic UUID for the seed `Todo` lane — see migration 008.
 /// Hardcoded so two freshly-upgraded devices converge on a single
@@ -121,11 +121,11 @@ pub fn update(
     updated_at: i64,
 ) -> AppResult<()> {
     conn.execute(
-        "UPDATE task_lanes
-            SET name = ?2,
-                order_index = ?3,
-                updated_at = ?4
-          WHERE id = ?1",
+        super::local_edit_sql!(
+            "UPDATE task_lanes SET name = ?2, order_index = ?3, updated_at = ",
+            "?4",
+            " WHERE id = ?1"
+        ),
         params![id, name, order_index, updated_at],
     )?;
     Ok(())
@@ -179,9 +179,28 @@ pub fn apply_remote(conn: &Connection, lane: &Lane) -> AppResult<bool> {
     Ok(true)
 }
 
-pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
-    conn.execute("DELETE FROM task_lanes WHERE id = ?1", params![id])?;
-    Ok(())
+pub fn delete(conn: &mut Connection, id: &str) -> AppResult<usize> {
+    let tx = conn.savepoint()?;
+    let lane = get_by_id(&tx, id)?.ok_or_else(|| AppError::NotFound(format!("lane {id}")))?;
+    if lane.is_default {
+        return Err(AppError::Invalid(
+            "cannot delete the default lane — rename it or move tasks to it instead".into(),
+        ));
+    }
+    let default_id = default_lane(&tx)?.id;
+    let now = crate::models::now_ms();
+    let moved = tx.execute(
+        super::local_edit_sql!(
+            "UPDATE reminders SET task_lane_id = ?2, updated_at = ",
+            "?3",
+            " WHERE task_lane_id = ?1"
+        ),
+        params![id, default_id, now],
+    )?;
+    tx.execute("DELETE FROM task_lanes WHERE id = ?1", params![id])?;
+    super::tombstones::create(&tx, id, now.max(lane.updated_at))?;
+    tx.commit()?;
+    Ok(moved)
 }
 
 /// Lanes to push to a peer, by the per-peer high-water mark.
@@ -216,7 +235,6 @@ pub fn updated_since(conn: &Connection, since: i64) -> AppResult<Vec<Lane>> {
 
 /// Mark a lane clean — called after a successful push.
 #[allow(dead_code)]
-
 #[cfg(test)]
 mod tests {
     use super::{apply_remote, updated_since, Lane};
@@ -225,6 +243,59 @@ mod tests {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn failed_lane_deletion_keeps_the_board_and_its_sync_revision() {
+        use crate::db::{reminders, sync_log, tombstones};
+        let mut conn = test_conn();
+        let lane = Lane {
+            id: "estimate-lane".into(),
+            name: "Estimate".into(),
+            order_index: 1,
+            is_default: false,
+            created_at: 1,
+            updated_at: crate::models::now_ms() + 3_600_000,
+        };
+        super::insert(&conn, &lane).unwrap();
+        let task = reminders::create(
+            &conn,
+            serde_json::from_value(serde_json::json!({
+                "title": "Prepare quote", "silent": true, "due_at": 0,
+                "priority": "normal", "task_lane_id": lane.id
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(task.task_lane_id.as_deref(), Some(lane.id.as_str()));
+        let before = sync_log::current(&conn).unwrap();
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER reject_lane_marker BEFORE INSERT ON tombstones
+            BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+        )
+        .unwrap();
+        assert!(super::delete(&mut conn, &lane.id).is_err());
+        assert!(super::get_by_id(&conn, &lane.id).unwrap().is_some());
+        let saved = reminders::get_by_id(&conn, &task.id).unwrap();
+        assert_eq!(saved.task_lane_id, task.task_lane_id);
+        assert_eq!(saved.updated_at, task.updated_at);
+        assert_eq!(sync_log::current(&conn).unwrap(), before);
+        assert!(tombstones::deleted_since(&conn, 0).unwrap().is_empty());
+        conn.execute_batch("DROP TRIGGER reject_lane_marker")
+            .unwrap();
+        assert!(super::delete(&mut conn, super::DEFAULT_LANE_ID).is_err());
+        assert_eq!(super::delete(&mut conn, &lane.id).unwrap(), 1);
+        assert_eq!(
+            reminders::get_by_id(&conn, &task.id)
+                .unwrap()
+                .task_lane_id
+                .as_deref(),
+            Some(super::DEFAULT_LANE_ID)
+        );
+        assert_eq!(
+            tombstones::deleted_since(&conn, 0).unwrap()[0].deleted_at,
+            lane.updated_at
+        );
     }
 
     /// Issue #1 regression: a lane received from peer A lands clean

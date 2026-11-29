@@ -34,6 +34,7 @@ const errorStatuses = {
   AUTONOMY_OUTSIDE_SCHEDULE: 403,
   AUTONOMY_OUT_OF_SCOPE: 403,
   CALENDAR_RANGE_LIMIT: 409,
+  TASK_PLAN_REVIEW_LIMIT: 409,
   ORDER_RANGE_LIMIT: 409,
   UNDO_UNAVAILABLE: 409,
   REMINDER_UNAVAILABLE: 404,
@@ -97,6 +98,13 @@ export async function readJson(request: Request): Promise<unknown> {
 }
 
 export async function readBoundedJson(input: Request | Response, limit: number): Promise<unknown> {
+  const bytes = await readBoundedBytes(input, limit);
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch { fail("INVALID_ARGUMENT"); }
+}
+
+export async function readBoundedBytes(input: Request | Response, limit: number) {
   if (Number(input.headers.get("content-length")) > limit) fail("PAYLOAD_TOO_LARGE");
   const reader = input.body?.getReader();
   if (!reader) fail("INVALID_ARGUMENT");
@@ -107,11 +115,14 @@ export async function readBoundedJson(input: Request | Response, limit: number):
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (length + value.byteLength > limit) fail("PAYLOAD_TOO_LARGE");
+      if (length + value.byteLength > limit) {
+        void reader.cancel().catch(() => undefined);
+        fail("PAYLOAD_TOO_LARGE");
+      }
       bytes.set(value, length);
       length += value.byteLength;
     }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
+    return bytes.subarray(0, length);
   } catch (error) {
     if (error instanceof ConvexError) throw error;
     fail("INVALID_ARGUMENT");

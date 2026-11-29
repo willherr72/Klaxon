@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, randomBytes, randomUUID, sign } from "node:crypto";
 import { createRequire } from "node:module";
+import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { pathToFileURL } from "node:url";
@@ -73,11 +74,12 @@ function readFixtureConfig(target) {
 function tokenFor(target, config) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
+  const exp = Math.min(now + 300, Math.floor(config.expiresAt / 1000));
   const data = [encode({ alg: "RS256", typ: "at+jwt", kid: config.kid }), encode({
     iss: target.site, aud: config.resource, sub: fixtureSubject, client_id: config.clientId,
-    scope: scopes.join(" "), iat: now, exp: Math.min(now + 300, Math.floor(config.expiresAt / 1000)),
+    scope: scopes.join(" "), iat: now, exp,
   })].join(".");
-  return data + "." + sign("RSA-SHA256", Buffer.from(data), config.privateKey).toString("base64url");
+  return { token: data + "." + sign("RSA-SHA256", Buffer.from(data), config.privateKey).toString("base64url"), expiresAt: exp * 1000 };
 }
 
 export async function readInitialization(response) {
@@ -116,6 +118,15 @@ async function mcpStatus(resource, token) {
   return response.status;
 }
 
+export async function verifyGrantRevocation(probe, revoke, expiresAt) {
+  check(await probe() === 200, "Active OAuth grant verification failed");
+  await revoke();
+  const denied = await probe();
+  check(Date.now() < expiresAt, "Probe expired before revocation could be verified");
+  check(denied === 401, "Previously valid OAuth grant was still accepted");
+  return denied;
+}
+
 export async function checkDiscovery(site, resource, fetcher = fetch) {
   const get = path => fetcher(site + path, { redirect: "error", signal: AbortSignal.timeout(10_000) });
   const protectedResourcePath = "/.well-known/oauth-protected-resource/mcp";
@@ -136,6 +147,34 @@ export async function checkDiscovery(site, resource, fetcher = fetch) {
   check(issuer.issuer === site && issuer.authorization_endpoint === site + "/dot-oauth/authorize" &&
     issuer.token_endpoint === site + "/dot-oauth/token" && issuer.code_challenge_methods_supported?.includes("S256"),
     "Unexpected OAuth issuer metadata");
+}
+
+export async function refreshOperatorSession(anonymous, owner, current) {
+  const reply = await anonymous.mutation("auth:refreshSession", { refreshToken: current.refreshToken });
+  const next = reply?.tokens;
+  check(reply?.kind === "rotated" && next?.userId === current.userId &&
+    typeof next.accessToken === "string" && next.accessToken.length > 0 &&
+    typeof next.refreshToken === "string" && next.refreshToken.length > 0,
+    "Synthetic owner session could not be refreshed");
+  owner.setAuth(next.accessToken);
+  return next;
+}
+
+export async function checkRetiredOwner(url, accessToken, fetcher = fetch) {
+  try {
+    const response = await fetcher(url + "/api/query", {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ path: "auth:isAuthenticated", format: "convex_encoded_json", args: [{}] }),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return response.status === 401 ? "denied" : "unverified";
+    }
+    const reply = await response.json();
+    if (reply?.status !== "success" || typeof reply.value !== "boolean") return "unverified";
+    return reply.value ? "authenticated" : "denied";
+  } catch { return "unverified"; }
 }
 
 function disable(project, target) {
@@ -171,21 +210,22 @@ async function operate(mode) {
   admin.setAdminAuth(target.key);
   let phase = "fresh-deployment preflight";
   let deployed = false;
-  let owner, grant, credential, workspace;
+  let owner, ownerTokens, credential, workspace;
   async function teardown() {
     const checks = { grantRevoked: false, ownerSessionsRevoked: false, fixtureConfigurationRemoved: false };
     try {
       const retired = await admin.function("dotOperator:retire", undefined, {});
       checks.grantRevoked = retired.grantRevoked === true;
       checks.ownerSessionsRevoked = retired.ownerSessionsRevoked === true;
-      if (owner) checks.ownerSessionsRevoked &&= !(await owner.query(ref("auth:isAuthenticated"), {}));
     } catch { checks.ownerSessionsRevoked = false; }
+    const ownerTokenCheck = owner ? await checkRetiredOwner(target.url, ownerTokens.accessToken) : undefined;
     try {
       disable(project, target);
       checks.fixtureConfigurationRemoved = true;
     } catch { /* Report the redacted status and continue local cleanup. */ }
-    console.log(JSON.stringify(checks));
-    check(Object.values(checks).every(Boolean), "Fixture retirement was incomplete; use the documented recovery command");
+    console.log(JSON.stringify({ ...checks, ownerTokenCheck }));
+    check(Object.values(checks).every(Boolean) && (!owner || ownerTokenCheck === "denied"),
+      "Fixture retirement was incomplete; use the documented recovery command");
   }
   try {
     if (mode === "retire") {
@@ -235,26 +275,29 @@ async function operate(mode) {
       console.log(JSON.stringify({ staged: true, issuerEnabled: false, tasks: 0, serverUrl: target.site + "/mcp" }));
       return;
     }
-    deployed = true;
-
     phase = "synthetic owner and scoped grant setup";
     const account = { username: "dot-owner-" + randomUUID(), password: randomBytes(32).toString("hex") };
+    const tokenHash = createHash("sha256").update(randomBytes(32)).digest("hex");
     let userId;
     if (mode === "retry") {
-      const recovered = await admin.function("dotOperator:recoverBeforeConsent", undefined, { password: account.password });
+      const recovered = await admin.function("dotOperator:recoverBeforeConsent", undefined, { password: account.password, tokenHash });
+      // A refused recovery owns no reservation and must not tear down another run.
+      deployed = true;
       account.username = recovered.username;
       userId = recovered.userId;
     } else {
+      deployed = true;
       userId = await admin.function("dotOperator:enroll", undefined, account);
     }
     const anonymous = new ConvexHttpClient(target.url, { logger: false });
-    grant = await anonymous.mutation(ref("auth:signInWithUsernamePassword"), account);
+    const grant = await anonymous.mutation(ref("auth:signInWithUsernamePassword"), account);
     check(grant.status === "complete" && grant.tokens.userId === userId, "Synthetic owner session verification failed");
-    owner = new ConvexHttpClient(target.url, { auth: grant.tokens.accessToken, logger: false });
+    ownerTokens = grant.tokens;
+    owner = new ConvexHttpClient(target.url, { auth: ownerTokens.accessToken, logger: false });
     workspace = await owner.mutation(ref("workspaces:ensurePersonal"), {});
     check(workspace.ownerId === userId, "Synthetic owner workspace verification failed");
     credential = await owner.mutation(ref("agentCredentials:issue"), { workspaceId: workspace._id, scopes,
-      tokenHash: createHash("sha256").update(randomBytes(32)).digest("hex"), label: "Dot disposable task fixture",
+      tokenHash, label: "Dot disposable task fixture",
       expiresAt: config.expiresAt });
     const taskPublicId = randomUUID();
     const createOperationId = randomUUID();
@@ -267,6 +310,7 @@ async function operate(mode) {
       ...expectedPrincipal, workspacePublicId: workspace.publicId, credentialPublicId: credential.publicId,
     }]) };
     for (const [name, value] of Object.entries(values)) if (value !== undefined) cli(project, target, ["env", "set", name], value);
+    ownerTokens = await refreshOperatorSession(anonymous, owner, ownerTokens);
     const result = await owner.mutation(ref("agentCredentials:bindOAuth"), {
       workspaceId: workspace._id, publicId: credential.publicId, expectedPrincipal,
     });
@@ -281,18 +325,18 @@ async function operate(mode) {
     cli(project, target, ["env", "set", "DOT_OAUTH_ENABLED"], "true");
     await checkDiscovery(target.site, config.resource);
     phase = "authenticated MCP initialization";
-    check(await mcpStatus(config.resource, tokenFor(target, config)) === 200, "Independent OAuth MCP verification failed");
+    check(await mcpStatus(config.resource, tokenFor(target, config).token) === 200, "Independent OAuth MCP verification failed");
     console.log(JSON.stringify({ ...baseline, serverUrl: config.resource, title: originalTitle, updatedTitle, reason,
       createOperationId, updateOperationId }));
     phase = "one-task audit and retirement";
     const response = await prompt("Enter VERIFY after the one-task check, or press Enter to retire: ", config.expiresAt);
     if (response !== "VERIFY") return;
     const observed = await inspect(true, false);
-    const token = tokenFor(target, config);
-    check(await mcpStatus(config.resource, token) === 200, "Active OAuth grant verification failed");
-    await owner.mutation(ref("agentCredentials:revoke"), { workspaceId: workspace._id, publicId: credential.publicId });
-    const denied = await mcpStatus(config.resource, token);
-    check(denied === 401, "Previously valid OAuth grant was still accepted");
+    const { token, expiresAt } = tokenFor(target, config);
+    const denied = await verifyGrantRevocation(() => mcpStatus(config.resource, token), async () => {
+      ownerTokens = await refreshOperatorSession(anonymous, owner, ownerTokens);
+      await owner.mutation(ref("agentCredentials:revoke"), { workspaceId: workspace._id, publicId: credential.publicId });
+    }, expiresAt);
     console.log(JSON.stringify({ ...observed, ...(await inspect(true, true)), revokedMcpStatus: denied }));
     await prompt("Have Dot retry its MCP read with the revoked grant. Press Enter afterward to remove the fixture configuration: ", config.expiresAt);
   } catch {
@@ -313,6 +357,12 @@ async function checkStage() {
       cwd: project, env: stageEnvironment(), stdio: "inherit", windowsHide: true, timeout: 120_000,
     });
     check(result.status === 0, "The offline staged type check failed");
+    await copyFile(new URL("./recovery.vitest.mjs", import.meta.url), join(project, "recovery.test.mjs"));
+    const tests = spawnSync(process.execPath, [join(backend, "node_modules/vitest/vitest.mjs"), "run",
+      "--environment", "edge-runtime", "recovery.test.mjs"], {
+      cwd: project, env: stageEnvironment(), stdio: "inherit", windowsHide: true, timeout: 120_000,
+    });
+    check(tests.status === 0, "The offline staged recovery tests failed");
   } finally {
     await cleanup(directory);
   }
@@ -327,7 +377,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     else await operate(mode);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    console.error(/^(Operator check failed during|An explicitly designated|Valid synthetic OAuth|Synthetic OAuth|Expected check-stage|The offline staged type check failed|Fixture retirement was incomplete)/.test(message)
+    console.error(/^(Operator check failed during|An explicitly designated|Valid synthetic OAuth|Synthetic OAuth|Expected check-stage|The offline staged (?:type check|recovery tests) failed|Fixture retirement was incomplete)/.test(message)
       ? message : "Operator setup or cleanup failed; use the documented fixture retirement procedure");
     process.exitCode = 1;
   }

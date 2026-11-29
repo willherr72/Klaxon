@@ -16,26 +16,30 @@ const SIGNED_OUT: &str = "signed-out";
 const UNAVAILABLE: &str = "unavailable";
 const MAX_INPUT_BYTES: usize = 4096;
 
-struct LocalProviderPlugin(PluginHandle<Wry>);
+pub(crate) struct LocalProviderPlugin(PluginHandle<Wry>);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SignInInput {
     username: String,
     password: String,
-    owner: String,
+    owner: Option<String>,
 }
 
-fn sign_in_input(bytes: &[u8]) -> Result<SignInInput, &'static str> {
+fn sign_in_input(bytes: &[u8], standalone: bool) -> Result<SignInInput, &'static str> {
     if bytes.len() > MAX_INPUT_BYTES
         || bytes.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{')
     {
         return Err(UNAVAILABLE);
     }
     let input: SignInInput = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
-    if [&input.username, &input.password, &input.owner]
-        .iter()
-        .any(|field| field.trim().is_empty())
+    if input.username.trim().is_empty()
+        || input.password.trim().is_empty()
+        || input.owner.is_none() != standalone
+        || input
+            .owner
+            .as_ref()
+            .is_some_and(|owner| owner.trim().is_empty())
     {
         return Err(UNAVAILABLE);
     }
@@ -70,10 +74,11 @@ pub extern "system" fn Java_dev_klaxon_p0native_LocalProviderPlugin_providerSign
     mut env: JNIEnv<'_>,
     _plugin: JObject<'_>,
     input: JByteArray<'_>,
+    standalone: jboolean,
 ) -> jobjectArray {
     let result = (|| {
         let mut bytes = env.convert_byte_array(input).map_err(|_| UNAVAILABLE)?;
-        let input = sign_in_input(&bytes);
+        let input = sign_in_input(&bytes, standalone != 0);
         bytes.fill(0);
         let SignInInput {
             username,
@@ -84,9 +89,12 @@ pub extern "system" fn Java_dev_klaxon_p0native_LocalProviderPlugin_providerSign
             "auth:signInWithUsernamePassword",
             json!({"username": username, "password": password}),
         )?)?;
-        refresh_response::decode_sign_in(&body, &owner)
-            .map(Some)
-            .map_err(|_| UNAVAILABLE)
+        match owner {
+            Some(owner) => refresh_response::decode_sign_in(&body, &owner),
+            None => refresh_response::decode_complete_sign_in(&body),
+        }
+        .map(Some)
+        .map_err(|_| UNAVAILABLE)
     })();
     reply_array(&mut env, result)
 }
@@ -149,17 +157,18 @@ fn reply_array(env: &mut JNIEnv<'_>, result: Result<Option<Grant>, &'static str>
     reply.map_or(std::ptr::null_mut(), JObjectArray::into_raw)
 }
 
-async fn call(
+pub(crate) async fn call(
     window: WebviewWindow,
     plugin: State<'_, LocalProviderPlugin>,
     command: &'static str,
+    payload: impl serde::Serialize,
 ) -> Result<Vec<String>, &'static str> {
     if !crate::is_fixture_window(&window) {
         return Err(UNAVAILABLE);
     }
     let result: Vec<String> = plugin
         .0
-        .run_mobile_plugin_async(command, ())
+        .run_mobile_plugin_async(command, payload)
         .await
         .map_err(|_| UNAVAILABLE)?;
     match result.as_slice() {
@@ -170,22 +179,22 @@ async fn call(
 }
 
 #[tauri::command]
-async fn local_sign_in(
+pub(crate) async fn local_sign_in(
     window: WebviewWindow,
     plugin: State<'_, LocalProviderPlugin>,
 ) -> Result<&'static str, &'static str> {
-    match call(window, plugin, "signIn").await?.as_slice() {
+    match call(window, plugin, "signIn", ()).await?.as_slice() {
         [status] if status == "fixture-ready" => Ok("fixture-ready"),
         _ => Err(UNAVAILABLE),
     }
 }
 
 #[tauri::command]
-async fn local_resume(
+pub(crate) async fn local_resume(
     window: WebviewWindow,
     plugin: State<'_, LocalProviderPlugin>,
 ) -> Result<&'static str, &'static str> {
-    match call(window, plugin, "resume").await?.as_slice() {
+    match call(window, plugin, "resume", ()).await?.as_slice() {
         [status] if status == "authenticated" => Ok("authenticated"),
         [status] if status == SIGNED_OUT => Ok(SIGNED_OUT),
         _ => Err(UNAVAILABLE),
@@ -193,7 +202,7 @@ async fn local_resume(
 }
 
 #[tauri::command]
-async fn local_access(
+pub(crate) async fn local_access(
     window: WebviewWindow,
     plugin: State<'_, LocalProviderPlugin>,
     force_refresh: bool,
@@ -203,7 +212,7 @@ async fn local_access(
     } else {
         "access"
     };
-    match call(window, plugin, command).await?.as_mut_slice() {
+    match call(window, plugin, command, ()).await?.as_mut_slice() {
         [status, access] if status == "access" => Ok(std::mem::take(access)),
         [status] if status == SIGNED_OUT => Err(SIGNED_OUT),
         _ => Err(UNAVAILABLE),
@@ -211,42 +220,35 @@ async fn local_access(
 }
 
 #[tauri::command]
-async fn local_revoke(
+pub(crate) async fn local_revoke(
     window: WebviewWindow,
     plugin: State<'_, LocalProviderPlugin>,
 ) -> Result<&'static str, &'static str> {
-    match call(window, plugin, "revoke").await?.as_slice() {
+    match call(window, plugin, "revoke", ()).await?.as_slice() {
         [status] if status == "revoked" => Ok("revoked"),
         [status] if status == SIGNED_OUT => Err(SIGNED_OUT),
         _ => Err(UNAVAILABLE),
     }
 }
 
-pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
-    builder
-        .plugin(
-            tauri::plugin::Builder::<Wry>::new("local-provider-fixture")
-                // Handle direct WebView calls here so Tauri cannot fall back to Kotlin.
-                .invoke_handler(|invoke| {
-                    invoke.resolver.reject(UNAVAILABLE);
-                    true
-                })
-                .setup(|app, api| {
-                    app.manage(LocalProviderPlugin(api.register_android_plugin(
-                        "dev.klaxon.p0native",
-                        "LocalProviderPlugin",
-                    )?));
-                    Ok(())
-                })
-                .build(),
-        )
-        .invoke_handler(tauri::generate_handler![
-            local_sign_in,
-            local_resume,
-            local_access,
-            local_revoke,
-            crate::android_provider_preflight,
-            #[cfg(feature = "p0-hosted-provider")]
-            crate::provider_endpoint::local_provider_origin,
-        ])
+pub(crate) fn install_plugin(
+    builder: Builder<Wry>,
+    package: &'static str,
+    class_name: &'static str,
+) -> Builder<Wry> {
+    builder.plugin(
+        tauri::plugin::Builder::<Wry>::new("local-provider-fixture")
+            // Handle direct WebView calls here so Tauri cannot fall back to Kotlin.
+            .invoke_handler(|invoke| {
+                invoke.resolver.reject(UNAVAILABLE);
+                true
+            })
+            .setup(move |app, api| {
+                app.manage(LocalProviderPlugin(
+                    api.register_android_plugin(package, class_name)?,
+                ));
+                Ok(())
+            })
+            .build(),
+    )
 }

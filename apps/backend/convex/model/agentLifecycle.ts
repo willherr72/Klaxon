@@ -102,7 +102,7 @@ export async function writeBriefing(db: DatabaseWriter, workspaceId: Id<"workspa
       revision, beforeRevision: plan.revision };
   }
   const id = await db.insert("dayPlans", { ...values, workspaceId, publicId, localDate, timezone, source: "agent",
-    focusTaskIds: [], createdAt: now });
+    focusTaskIds: [], focusIndexed: true, createdAt: now });
   return { target: { kind: "day_plan" as const, id }, targetPublicId: publicId, revision };
 }
 
@@ -131,9 +131,9 @@ export async function validateCarryForward(db: DatabaseReader, workspaceId: Id<"
   return task;
 }
 
-export async function writeCarriedTask(db: DatabaseWriter, task: Doc<"tasks">, toDate: string) {
+export async function writeCarriedTask(db: DatabaseWriter, task: Doc<"tasks">, toDate: string, reviewedPlanId?: Id<"dayPlans">) {
   const command = { kind: "task.update" as const, publicId: task.publicId, expectedRevision: task.revision,
     patch: { plannedDate: toDate } };
-  const change = await applyTaskDomainCommand(db, task.workspaceId, command);
+  const change = await applyTaskDomainCommand(db, task.workspaceId, command, { reviewedPlanId });
   return { ...change, beforeRevision: task.revision, inverse: taskInverse(task, command, change.revision) };
 }

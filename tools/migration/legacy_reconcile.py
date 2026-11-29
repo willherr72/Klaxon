@@ -1,6 +1,9 @@
 """Reconcile explicitly named schema 17 projections and keep review evidence."""
 
 from collections import Counter, defaultdict
+from dataclasses import replace
+from graphlib import CycleError, TopologicalSorter
+from heapq import heappop, heappush
 from itertools import groupby
 
 from legacy_source import (
@@ -129,6 +132,33 @@ def live_children(children, kind, parent_field, parents, issues):
     return live
 
 
+def merge_lane_sequences(sequences, fallback):
+    """Preserve each device's observed order when their constraints agree."""
+    precedence = TopologicalSorter()
+    for sequence in sequences:
+        for before, after in zip(sequence, sequence[1:]):
+            precedence.add(after, before)
+    priority = {lane: i for i, lane in enumerate(fallback)}
+    for lane in fallback:
+        precedence.add(lane)
+    try:
+        precedence.prepare()
+    except CycleError:
+        return fallback, True
+
+    ordered, ready = [], []
+    unresolved = False
+    while precedence.is_active():
+        for lane in precedence.get_ready():
+            heappush(ready, priority[lane])
+        if len(ready) > 1:
+            unresolved = True
+        lane = fallback[heappop(ready)]
+        ordered.append(lane)
+        precedence.done(lane)
+    return ordered, unresolved
+
+
 def order_lanes(lanes, snapshots, issues):
     positions = {s.origin: {public_id: index for index, public_id in enumerate(s.order["lanes"])}
                  for s in snapshots}
@@ -148,22 +178,15 @@ def order_lanes(lanes, snapshots, issues):
             for origin, index in positions.items()
         }
         origin = min(sequences, key=lambda name: (-len(sequences[name]), name))
-        chosen = sequences[origin]
-        # Report contradictory relative order even when an origin saw only
-        # part of the tie group.
-        chosen_set = set(chosen)
-        unresolved = len(chosen) != len(tied)
-        for sequence in sequences.values():
-            seen = set(sequence)
-            if [key for key in sequence if key in chosen_set] != [key for key in chosen if key in seen]:
-                unresolved = True
-                break
+        preferred = sequences[origin]
+        preferred_ids = set(preferred)
+        remainder = sorted((lane for lane in tied if lane["publicId"] not in preferred_ids),
+                           key=lambda lane: lane["legacyId"])
+        fallback = preferred + [lane["publicId"] for lane in remainder]
+        chosen, unresolved = merge_lane_sequences(sequences.values(), fallback)
         issue(issues, "lane_order_tie", kind="lanes", publicIds=list(by_id),
               preferredOrigin=origin, unresolved=unresolved)
-        remainder = sorted((lane for lane in tied if lane["publicId"] not in chosen_set),
-                           key=lambda lane: lane["legacyId"])
         ordered.extend(by_id[key] for key in chosen)
-        ordered.extend(remainder)
     return ordered
 
 
@@ -200,8 +223,33 @@ def ordered_records(records, snapshots, issues):
     return {**records, "lanes": lanes, "tasks": tasks, "steps": steps}
 
 
+def check_source_parents(snapshots):
+    # A step or task can arrive on a peer before its parent. Check the typed ID
+    # across the frozen inputs first. live_children checks the winning parent later.
+    ids = {kind: set() for kind in ("tasks", "lanes")}
+    for snapshot in snapshots:
+        for candidate in snapshot.candidates:
+            if candidate.kind in ids:
+                ids[candidate.kind].add(candidate.legacy_id)
+    parent_kind = {"tasks": "lanes", "steps": "tasks"}
+    checked = []
+    for snapshot in snapshots:
+        candidates, recovered = [], set()
+        for child in snapshot.candidates:
+            missing = child.missing_parent
+            if missing is not None:
+                if missing["raw"] in ids[parent_kind[child.kind]]:
+                    recovered.add((missing["code"], child.legacy_id))
+                else:
+                    child = replace(child, record=None)
+            candidates.append(child)
+        issues = [item for item in snapshot.issues if (item["code"], item.get("legacyId")) not in recovered]
+        checked.append(replace(snapshot, candidates=candidates, issues=issues))
+    return checked
+
+
 def reconcile(snapshots):
-    snapshots = sorted(snapshots, key=lambda snapshot: snapshot.origin)
+    snapshots = check_source_parents(sorted(snapshots, key=lambda snapshot: snapshot.origin))
     issues = [item for snapshot in snapshots for item in snapshot.issues]
     records, tombstones, divergences = reconcile_entities(snapshots, issues)
     records = ordered_records(records, snapshots, issues)

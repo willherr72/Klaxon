@@ -62,14 +62,17 @@ async function deviceOperation(ctx: MutationCtx, args: WriteDeviceArgs, action: 
 }
 
 export const status = query({
-  args: device,
+  args: { ...scope, deviceId: v.optional(v.string()) },
   handler: async (ctx, { workspaceId, deviceId }) => {
     const { db } = ctx;
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(db, workspaceId, userId, "read");
-    checkDeviceId(deviceId);
+    if (deviceId !== undefined) checkDeviceId(deviceId);
     const config = deliveryConfiguration();
-    const [grant, row] = await Promise.all([grantRow(db, workspaceId, userId), deviceRow(db, workspaceId, userId, deviceId)]);
+    const [grant, row] = await Promise.all([
+      grantRow(db, workspaceId, userId),
+      deviceId === undefined ? null : deviceRow(db, workspaceId, userId, deviceId),
+    ]);
     const enabled = grant?.enabled === true;
     const device = row && { publicId: row.publicId, revision: row.revision, permission: row.permission ?? "default" as const,
       active: !!(config && enabled && activeDevice(row, Date.now()) && await secretRow(db, row._id)) };
@@ -174,7 +177,7 @@ export const history = query({
         acknowledgedAt, createdAt, finishedAt } = row;
       const occurrence = await ctx.db.get("reminderOccurrences", row.occurrenceId);
       return { publicId, deviceId, channel, attempt, status, providerStatus, attemptedAt, acceptedAt, acknowledgedAt,
-        createdAt, finishedAt, errorCode: row.error?.code,
+        createdAt, finishedAt, androidPostedAt: row.androidPostedAt, errorCode: row.error?.code,
         occurrencePublicId: occurrence?.workspaceId === workspaceId ? occurrence.publicId : undefined };
     }));
     return { ...rows, page };
@@ -189,7 +192,7 @@ export const acknowledge = mutation({
     checkDeviceId(deviceId);
     const row = await ctx.db.query("deliveryAttempts").withIndex("by_workspace_public_id", q =>
       q.eq("workspaceId", workspaceId).eq("publicId", attemptPublicId)).unique();
-    if (!row || row.userId !== userId || row.deviceId !== deviceId) calendarError("ATTEMPT_UNAVAILABLE");
+    if (!row || row.channel !== "web_push" || row.userId !== userId || row.deviceId !== deviceId) calendarError("ATTEMPT_UNAVAILABLE");
     if (row.acknowledgedAt !== undefined) return { acknowledgedAt: row.acknowledgedAt };
     if (row.attemptedAt === undefined || !["attempted", "accepted_by_provider", "uncertain"].includes(row.status)) {
       calendarError("ATTEMPT_UNAVAILABLE");

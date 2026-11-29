@@ -190,7 +190,10 @@
   overflow-wrap: anywhere;
 }
 .calendar-editor-region { min-inline-size: 0; }
-.calendar-view .calendar-task-list { list-style: none; padding: 0; max-block-size: 28rem; overflow-y: auto; }
+.calendar-task-groups { max-block-size: 28rem; overflow-y: auto; }
+.calendar-task-groups h4 { font-size: 0.95rem; }
+.calendar-task-groups ul + h4 { margin-block-start: .85rem; }
+.calendar-view .calendar-task-list { list-style: none; padding: 0; }
 .calendar-task-list li {
   display: flex;
   flex-wrap: wrap;

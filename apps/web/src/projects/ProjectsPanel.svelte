@@ -1,21 +1,23 @@
 <script lang="ts">
   import { recoverDraft } from '../draft-recovery';
+  import { watchQuery } from '../watch-query';
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { errorCode, pageSize, taskStatuses, titleLimit } from '../contracts';
   import {
-    projectsApi, type Command, type LanePage, type Page, type Project, type ProjectPatch,
+    projectsApi, type Command, type LanePage, type Page, type Project, type ProjectArea, type ProjectPatch,
     type ProjectsProps, type ProjectTask, type Write,
   } from './contracts';
 
-  let { client, workspaceId, disabled = false, onOpenTask, onUnauthenticated, onDirtyChange }: ProjectsProps = $props();
+  let { client, workspaceId, disabled = false, connected = true, connectionCount, onOpenTask, onUnauthenticated, onWorkspaceUnavailable, onDirtyChange }: ProjectsProps = $props();
   const id = $props.id();
   type Read = 'projects' | 'tasks' | 'lanes';
   type Draft = { original?: Project; name: string; area: string };
   let projects = $state.raw<Page<Project>>();
   let tasks = $state.raw<Page<ProjectTask>>();
   let lanes = $state.raw<LanePage>();
+  let directoryArea = $state<'all' | ProjectArea>('all');
   let projectCursors = $state<(string | null)[]>([null]);
   let taskCursors = $state<(string | null)[]>([null]);
   let projectId = $state<string>();
@@ -25,6 +27,9 @@
   let laneName = $state('');
   let readErrors = $state<Partial<Record<Read, boolean>>>({});
   let readAttempts = $state({ projects: 0, tasks: 0, lanes: 0 });
+  let accessDenied = $state(false);
+  let accessRevision = 0;
+  let confirmations = $state<Partial<Record<Read, { at: number; connection: number }>>>({});
   let pending = $state(false);
   let attempt = $state.raw<Write>();
   let writeError = $state('');
@@ -34,19 +39,37 @@
   let laneInput = $state<HTMLInputElement>();
   let projectPanel = $state<HTMLElement>();
   let projectHeading = $state<HTMLHeadingElement>();
+  let areaSelect: HTMLSelectElement;
   let createButton = $state<HTMLButtonElement>();
   let destroyed = false;
 
   const selected = $derived(projects?.page.find(project => project._id === projectId));
-  const projectDirty = $derived(Boolean(draft && (draft.name !== (draft.original?.name ?? '') || draft.area !== (draft.original?.area ?? ''))));
+  const visibleProjectId = $derived(selected?._id);
+  const areaLabels = { all: '', work: 'Work', personal: 'Personal' };
+  const newProjectArea = $derived(areaLabels[directoryArea]);
+  const projectDirty = $derived(Boolean(draft && (draft.name !== (draft.original?.name ?? '')
+    || draft.area !== (draft.original ? draft.original.area ?? '' : newProjectArea))));
   const dirty = $derived(projectDirty || Boolean(laneName || attempt));
-  const canWrite = $derived(!disabled && !pending && !attempt);
+  function current(name: Read) {
+    const stamp = confirmations[name];
+    return Boolean(connected && stamp && (connectionCount === undefined || stamp.connection === connectionCount) && !readErrors[name]);
+  }
+  const writeBlocked = $derived(disabled || accessDenied || !current('projects') || pending);
+  const canWrite = $derived(!writeBlocked && !attempt);
+  const lanesReady = $derived(current('lanes'));
+  const tasksReady = $derived(current('tasks'));
+  const staleAt = $derived.by(() => {
+    const reads: Read[] = ['projects'];
+    if (visibleProjectId) reads.push('tasks');
+    if (visibleProjectId && board) reads.push('lanes');
+    const stale = reads.filter(name => confirmations[name] && !current(name));
+    if (stale.length) return new Date(Math.min(...stale.map(name => confirmations[name]!.at)));
+  });
   const rows = $derived(tasks?.page ?? []);
   const groups = $derived.by(() => {
     const byArea = new SvelteMap<string, Project[]>();
     for (const project of projects?.page ?? []) {
-      const area = project.area?.trim() || 'No area';
-      const label = area.toLowerCase() === 'work' ? 'Work' : area.toLowerCase() === 'personal' ? 'Personal' : area;
+      const label = areaLabels[areaView(project.area)] || project.area?.trim() || 'No area';
       const items = byArea.get(label) ?? [];
       items.push(project);
       byArea.set(label, items);
@@ -57,9 +80,10 @@
   const otherLaneRows = $derived(board ? rows.filter(task => task.laneId && !lanes?.lanes.some(lane => lane._id === task.laneId)) : []);
 
   const restored = recoverDraft('projects', () => dirty ? {
-    projectId, board, showLaneEditor, laneName, attempt, reviewRequired, projectCursors, taskCursors, draft: $state.snapshot(draft),
+    directoryArea, projectId, board, showLaneEditor, laneName, attempt, reviewRequired, projectCursors, taskCursors, draft: $state.snapshot(draft),
   } : undefined);
   if (restored) {
+    directoryArea = restored.directoryArea ?? 'all';
     projectId = restored.projectId;
     board = restored.board;
     showLaneEditor = restored.showLaneEditor;
@@ -82,20 +106,46 @@
     onDirtyChange?.(false);
   });
 
+  function denyWorkspaceRead() {
+    accessRevision++;
+    accessDenied = true;
+    confirmations = {};
+    projects = undefined;
+    tasks = undefined;
+    lanes = undefined;
+    attempt = undefined;
+    pending = false;
+    laneName = '';
+    reviewRequired = false;
+    directoryArea = 'all';
+    showDirectoryPage([null]);
+    readErrors = { projects: true };
+    onWorkspaceUnavailable?.();
+  }
+
   function watch<Query extends FunctionReference<'query'>>(
     reference: Query, args: FunctionArgs<Query>, name: Read, receive: (value: FunctionReturnType<Query>) => void,
   ) {
+    delete confirmations[name];
     readErrors[name] = false;
     let active = true;
-    const stop = client.onUpdate(reference, args, result => {
-      if (!active) return;
+    const revision = accessRevision;
+    function update(result: FunctionReturnType<Query>) {
+      if (!active || destroyed || revision !== accessRevision) return;
+      const socket = client.connectionState();
+      if (!socket.isWebSocketConnected) return;
       receive(result);
+      confirmations[name] = { at: Date.now(), connection: socket.connectionCount };
       readErrors[name] = false;
-    }, error => {
-      if (!active) return;
-      if (errorCode(error) === 'UNAUTHENTICATED') onUnauthenticated?.();
+    }
+    function fail(error: Error) {
+      if (!active || destroyed || revision !== accessRevision) return;
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED') onUnauthenticated?.();
+      else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') denyWorkspaceRead();
       else readErrors[name] = true;
-    });
+    }
+    const stop = watchQuery(client, reference, args, update, fail);
     return () => {
       active = false;
       stop();
@@ -105,27 +155,29 @@
   $effect(() => {
     void readAttempts.projects;
     projects = undefined;
-    return watch(projectsApi.projects, { workspaceId, paginationOpts: { cursor: projectCursors.at(-1) ?? null, numItems: pageSize } },
+    if (accessDenied) return;
+    return watch(projectsApi.projects, { workspaceId, ...(directoryArea === 'all' ? {} : { area: directoryArea }),
+      paginationOpts: { cursor: projectCursors.at(-1) ?? null, numItems: pageSize } },
       'projects', result => { projects = result; });
   });
 
   $effect(() => {
     void readAttempts.tasks;
     tasks = undefined;
-    if (!projectId) return;
-    return watch(projectsApi.tasks, { workspaceId, filter: { kind: 'project', projectId },
+    if (!visibleProjectId) return;
+    return watch(projectsApi.tasks, { workspaceId, filter: { kind: 'project', projectId: visibleProjectId },
       paginationOpts: { cursor: taskCursors.at(-1) ?? null, numItems: pageSize } }, 'tasks', result => { tasks = result; });
   });
 
   $effect(() => {
     void readAttempts.lanes;
     lanes = undefined;
-    if (!projectId || !board) return;
-    return watch(projectsApi.lanes, { workspaceId, projectId }, 'lanes', result => { lanes = result; });
+    if (!visibleProjectId || !board) return;
+    return watch(projectsApi.lanes, { workspaceId, projectId: visibleProjectId }, 'lanes', result => { lanes = result; });
   });
 
   function chooseProject(project: Project) {
-    if (dirty || project._id === projectId) return;
+    if (disabled || !current('projects') || dirty || project._id === projectId) return;
     draft = undefined;
     showLaneEditor = false;
     board = false;
@@ -136,6 +188,28 @@
     void tick().then(() => projectHeading?.focus());
   }
 
+  function showDirectoryPage(cursors: (string | null)[]) {
+    projectId = undefined;
+    draft = undefined;
+    showLaneEditor = false;
+    board = false;
+    projectCursors = cursors;
+    taskCursors = [null];
+    writeError = '';
+    confirmation = '';
+  }
+
+  function areaView(label: string | null | undefined): 'all' | ProjectArea {
+    const normalized = label?.trim().toLowerCase();
+    return normalized === 'work' || normalized === 'personal' ? normalized : 'all';
+  }
+
+  function changeArea(value: string) {
+    if (disabled || dirty || value === directoryArea || (value !== 'all' && value !== 'work' && value !== 'personal')) return;
+    directoryArea = value;
+    showDirectoryPage([null]);
+  }
+
   function changePage(kind: 'projects' | 'tasks', direction: -1 | 1) {
     if (dirty || disabled) return;
     const cursors = kind === 'projects' ? projectCursors : taskCursors;
@@ -143,11 +217,7 @@
     if (direction < 0 && cursors.length === 1 || direction > 0 && (!result || result.isDone)) return;
     const next = direction < 0 ? cursors.slice(0, -1) : [...cursors, result?.continueCursor ?? null];
     if (kind === 'projects') {
-      projectId = undefined;
-      draft = undefined;
-      showLaneEditor = false;
-      board = false;
-      projectCursors = next;
+      showDirectoryPage(next);
     } else {
       taskCursors = next;
     }
@@ -155,7 +225,7 @@
 
   function openProjectEditor(original: Project | undefined) {
     if (!canWrite || dirty) return;
-    draft = { original, name: original?.name ?? '', area: original?.area ?? '' };
+    draft = { original, name: original?.name ?? '', area: original ? original.area ?? '' : newProjectArea };
     showLaneEditor = false;
     writeError = '';
     reviewRequired = false;
@@ -201,7 +271,7 @@
   }
 
   function newLane() {
-    if (!canWrite || dirty || !selected || selected.archivedAt !== undefined) return;
+    if (!canWrite || !lanesReady || dirty || !selected || selected.archivedAt !== undefined) return;
     draft = undefined;
     showLaneEditor = true;
     confirmation = '';
@@ -211,7 +281,7 @@
   function saveLane(event: SubmitEvent) {
     event.preventDefault();
     const name = laneName.trim();
-    if (!canWrite || !selected || selected.archivedAt !== undefined || !name) return;
+    if (!canWrite || !lanesReady || !selected || selected.archivedAt !== undefined || !name) return;
     void apply({ kind: 'lane', args: { workspaceId, projectId: selected._id, name,
       operationId: crypto.randomUUID(), publicId: crypto.randomUUID() } });
   }
@@ -220,7 +290,7 @@
     const laneId = event.currentTarget.value;
     const previous = task.laneId ?? '';
     event.currentTarget.value = previous;
-    if (!canWrite || dirty || laneId === previous || task.status === 'archived' || selected?.archivedAt !== undefined) return;
+    if (!canWrite || !lanesReady || !tasksReady || dirty || laneId === previous || task.status === 'archived' || selected?.archivedAt !== undefined) return;
     change({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { laneId: laneId || null } });
   }
 
@@ -229,8 +299,17 @@
     void apply({ kind: 'taskDomain', args: { workspaceId, operationId: crypto.randomUUID(), command } });
   }
 
+  function readyFor(write: Write) {
+    const socket = client.connectionState();
+    const confirmed = (name: Read) => current(name) && confirmations[name]?.connection === socket.connectionCount;
+    if (!socket.isWebSocketConnected || !confirmed('projects')) return false;
+    if (write.kind === 'lane') return confirmed('lanes');
+    return write.args.command.kind !== 'task.update' || (confirmed('tasks') && confirmed('lanes'));
+  }
+
   async function apply(write: Write) {
-    if (disabled || pending || write.args.workspaceId !== workspaceId) return;
+    if (writeBlocked || !readyFor(write) || write.args.workspaceId !== workspaceId) return;
+    const revision = accessRevision;
     pending = true;
     attempt = write;
     writeError = '';
@@ -239,7 +318,7 @@
     try {
       if (write.kind === 'lane') await client.mutation(projectsApi.createLane, write.args);
       else await client.mutation(projectsApi.change, write.args);
-      if (destroyed) return;
+      if (destroyed || revision !== accessRevision) return;
       const messages = {
         'project.create': 'Project created.', 'project.update': 'Project updated.', 'project.archive': 'Project archived.',
         'project.restore': 'Project restored.', 'task.update': 'Task moved.',
@@ -250,12 +329,19 @@
         laneName = '';
         showLaneEditor = false;
       } else {
-        confirmation = messages[write.args.command.kind];
+        const { command } = write.args;
+        confirmation = messages[command.kind];
         draft = undefined;
-        if (write.args.command.kind === 'task.update') void restoreMoveFocus(write.args.command.publicId);
+        if (command.kind === 'task.update') void restoreMoveFocus(command.publicId);
+        const savedArea = command.kind === 'project.create' ? command.area ?? null
+          : command.kind === 'project.update' ? command.patch.area : undefined;
+        if (savedArea !== undefined && directoryArea !== 'all' && areaView(savedArea) !== directoryArea) {
+          confirmation += ` Choose ${areaLabels[areaView(savedArea)] || 'All areas'} to see it.`;
+          void tick().then(() => { if (!destroyed && document.activeElement === document.body) areaSelect.focus(); });
+        }
       }
     } catch (error) {
-      if (destroyed) return;
+      if (destroyed || revision !== accessRevision) return;
       const code = errorCode(error);
       if (code === 'UNAUTHENTICATED') onUnauthenticated?.();
       else if (code) {
@@ -265,7 +351,7 @@
         writeError = changed ? 'This item changed elsewhere. Review its latest state.' : 'The workspace rejected the change.';
       }
     } finally {
-      if (!destroyed) pending = false;
+      if (!destroyed && revision === accessRevision) pending = false;
     }
   }
 
@@ -279,10 +365,10 @@
 
 {#snippet taskRow(task: ProjectTask)}
   <li class="task-row">
-    <button class="item" onclick={() => onOpenTask(task.publicId)} disabled={dirty}>{task.title}</button>
+    <button class="item" onclick={() => onOpenTask(task.publicId)} disabled={disabled || dirty || !current('projects') || !tasksReady}>{task.title}</button>
     <small>{taskStatuses[task.status]}</small>
     {#if board && lanes && task.status !== 'archived' && selected?.archivedAt === undefined}
-      <select data-move-task={task.publicId} aria-label={`Move ${task.title} to lane`} value={task.laneId ?? ''} disabled={!canWrite || dirty}
+      <select data-move-task={task.publicId} aria-label={`Move ${task.title} to lane`} value={task.laneId ?? ''} disabled={!canWrite || !lanesReady || !tasksReady || dirty}
         onchange={event => moveTask(event, task)}>
         <option value="">No lane</option>
         {#if task.laneId && !lanes.lanes.some(lane => lane._id === task.laneId)}
@@ -310,13 +396,17 @@
     <h1 id={`${id}-title`}>Projects</h1>
     <button bind:this={createButton} onclick={() => openProjectEditor(undefined)} disabled={!canWrite || dirty}>New project</button>
   </header>
+  {#if staleAt}
+    <p role="status">Last confirmed <time datetime={staleAt.toISOString()}>{staleAt.toLocaleString()}</time>.
+      {#if !connected}Offline.{:else}Checking project updates…{/if}</p>
+  {/if}
 
   {#if attempt && !pending}
     {@const retry = attempt}
     <div class="notice">
       <p role="alert">Could not confirm the project change. You can safely retry it.</p>
       <div class="controls">
-        <button onclick={() => apply(retry)} {disabled}>Retry project change</button>
+        <button onclick={() => apply(retry)} disabled={writeBlocked || !readyFor(retry)}>Retry project change</button>
         <button onclick={() => { attempt = undefined; }}>Discard retry</button>
       </div>
     </div>
@@ -349,13 +439,21 @@
 
   <div class="layout">
     <aside aria-label="Project directory" class="directory">
+      <div class="controls">
+        <label for={`${id}-directory-area`}>Project area</label>
+        <select id={`${id}-directory-area`} bind:this={areaSelect} value={directoryArea} onchange={event => changeArea(event.currentTarget.value)} disabled={disabled || dirty || accessDenied}>
+          <option value="all">All areas</option>
+          <option value="work">Work</option>
+          <option value="personal">Personal</option>
+        </select>
+      </div>
       {#if readErrors.projects}
         <p role="alert">Could not load projects.</p>
-        <button onclick={() => { readAttempts.projects++; }} {disabled}>Retry loading projects</button>
+        <button onclick={() => { accessDenied = false; readAttempts.projects++; }} {disabled}>Retry loading projects</button>
       {:else if !projects}
         <p role="status">Loading projects…</p>
       {:else if !groups.length}
-        <p>No projects on this page.</p>
+        <p>{directoryArea === 'all' ? 'No projects on this page.' : `No ${newProjectArea} projects on this page.`}</p>
       {:else}
         {#each groups as [area, items] (area)}
           <section>
@@ -363,7 +461,7 @@
             <ul>
               {#each items as project (project.publicId)}
                 <li class="project-row">
-                  <button class="item" aria-pressed={project._id === projectId} onclick={() => chooseProject(project)} disabled={dirty}>{project.name}</button>
+                  <button class="item" aria-pressed={project._id === projectId} onclick={() => chooseProject(project)} disabled={disabled || !current('projects') || dirty}>{project.name}</button>
                   {#if project.archivedAt !== undefined}<small>Archived</small>{/if}
                 </li>
               {/each}
@@ -382,6 +480,10 @@
     {#if selected}
       <section class="project" aria-labelledby={`${id}-project`} bind:this={projectPanel}>
         <h2 id={`${id}-project`} tabindex="-1" bind:this={projectHeading}>{selected.name}</h2>
+        <details>
+          <summary>Project public ID</summary>
+          <input aria-label="Project public ID" value={selected.publicId} readonly />
+        </details>
         <div class="controls">
           <button aria-pressed={!board} onclick={() => { board = false; showLaneEditor = false; }} disabled={dirty}>List</button>
           <button aria-pressed={board} onclick={() => { board = true; }} disabled={dirty}>Board</button>
@@ -389,7 +491,7 @@
             <button onclick={() => openProjectEditor(selected)} disabled={!canWrite || dirty}>Edit project</button>
             <button onclick={() => selected && change({ kind: 'project.archive', publicId: selected.publicId, expectedRevision: selected.revision })}
               disabled={!canWrite || dirty}>Archive project</button>
-            {#if board}<button onclick={newLane} disabled={!canWrite || dirty}>New lane</button>{/if}
+            {#if board}<button onclick={newLane} disabled={!canWrite || !lanesReady || dirty}>New lane</button>{/if}
           {:else}
             <button onclick={() => selected && change({ kind: 'project.restore', publicId: selected.publicId, expectedRevision: selected.revision })}
               disabled={!canWrite || dirty}>Restore project</button>
@@ -399,9 +501,9 @@
         {#if board && showLaneEditor}
           <form class="editor" onsubmit={saveLane}>
             <label for={`${id}-lane`}>Lane name</label>
-            <input id={`${id}-lane`} bind:this={laneInput} bind:value={laneName} maxlength={titleLimit} required disabled={!canWrite} />
+            <input id={`${id}-lane`} bind:this={laneInput} bind:value={laneName} maxlength={titleLimit} required disabled={!canWrite || !lanesReady} />
             <div class="controls">
-              <button class="primary" disabled={!canWrite || !laneName.trim() || selected.archivedAt !== undefined}>Add lane</button>
+              <button class="primary" disabled={!canWrite || !lanesReady || !laneName.trim() || selected.archivedAt !== undefined}>Add lane</button>
               <button type="button" onclick={() => { laneName = ''; showLaneEditor = false; }} disabled={Boolean(attempt)}>Cancel</button>
             </div>
           </form>
@@ -457,7 +559,7 @@
   .layout { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
   .directory { display: grid; gap: 0.75rem; align-content: start; }
   .project { min-inline-size: 0; }
-  .project h2 + .controls { margin-block-start: 0.75rem; }
+  .project > details { margin-block: 0.5rem 0.75rem; }
   .editor { max-inline-size: 40rem; margin-block-end: 1rem; }
   .board { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
   .lane { padding: 0.75rem; background: var(--planner-surface); border: 1px solid var(--planner-border); border-radius: var(--planner-radius); }

@@ -2,12 +2,12 @@
   import { tick } from 'svelte';
   import { taskHref } from '../planner-route';
   import { addDays, height, hourHeight, hourMs, labelDate, overlaps, type CalendarClock } from './calendar-clock';
-  import type { Block, CalendarMode, CalendarRange, Event, Interval } from './calendar-contract';
+  import { calendarEventLabels, isClosedTaskBlock, isElapsedTaskBlock, type Block, type CalendarMode, type CalendarRange, type Event, type Interval } from './calendar-contract';
 
   type Item = { kind: 'block'; value: Block } | { kind: 'event'; value: Event };
   type Positioned = Item & { top: number; size: number; lane: number; laneCount: number };
-  let { range, mode, clock, selectedDate, disabled, onSelectDate, onOpenTask, onEdit, onDrag, onEndDrag, onDrop }: {
-    range: CalendarRange; mode: CalendarMode; clock: CalendarClock; selectedDate: string; disabled: boolean;
+  let { range, mode, clock, now, selectedDate, disabled, onSelectDate, onOpenTask, onEdit, onDrag, onEndDrag, onDrop }: {
+    range: CalendarRange; mode: CalendarMode; clock: CalendarClock; now: number; selectedDate: string; disabled: boolean;
     onSelectDate: (date: string) => void; onOpenTask: (event: MouseEvent, publicId: string) => void;
     onEdit: (block: Block, event: MouseEvent) => void;
     onDrag: (event: DragEvent, block: Block, mode: 'move' | 'resize') => void;
@@ -80,13 +80,6 @@
   }
 
   function blockTitle(block: Block) { return block.title ?? block.taskTitle ?? 'Time block'; }
-  function isHistorical(block: Block) { return block.taskStatus === 'done' || block.taskStatus === 'archived'; }
-  function eventTitle(event: Event) {
-    if (event.title) return event.title;
-    if (event.availability === 'free') return 'Free';
-    if (event.availability === 'working_elsewhere') return 'Working elsewhere';
-    return 'Busy';
-  }
 
   function acceptDrag(event: DragEvent) {
     if (!disabled && event.dataTransfer?.types.includes('application/x-klaxon-calendar')) event.preventDefault();
@@ -105,8 +98,9 @@
               aria-label={'Plan ' + labelDate(day.date)} onclick={() => onSelectDate(day.date)}>{day.date === selectedDate ? 'Selected' : 'Select day'}</button>
           {/if}
           {#each day.allDay as event (event.publicId)}
+            {@const display = calendarEventLabels(event)}
             <div class="calendar-all-day" class:calendar-event-muted={event.availability === 'free' || event.availability === 'working_elsewhere'}>
-              <strong>{eventTitle(event)}</strong> <small>All day · {event.provider === 'outlook' ? 'Outlook' : event.provider}</small>
+              <strong>{display.label}</strong> <small>All day · {event.provider === 'outlook' ? 'Outlook' : event.provider}{display.statusLabel ? ' · ' + display.statusLabel : ''}</small>
             </div>
           {/each}
         </header>
@@ -127,7 +121,7 @@
               {#if item.kind === 'block'}
                 {@const block = item.value}
                 {@const title = blockTitle(block)}
-                {@const draggable = !disabled && !block.locked && !isHistorical(block) && block.startAt >= day.interval.startAt}
+                {@const draggable = !disabled && !block.locked && !isClosedTaskBlock(block) && !isElapsedTaskBlock(block, now) && block.startAt >= day.interval.startAt}
                 <div class="calendar-item-content" role="group" aria-label={title} class:calendar-draggable={draggable} {draggable}
                   ondragstart={event => draggable ? onDrag(event, block, 'move') : event.preventDefault()} ondragend={onEndDrag}>
                   <div class="calendar-item-title">
@@ -140,9 +134,9 @@
                     {#if block.locked}<small>Locked</small>{/if}
                     {#if block.origin !== 'manual'}<small>Planned</small>{/if}
                   </div>
-                  <small>{clock.label(block.startAt)}–{clock.label(block.endAt)}</small>
+                  <small>{clock.intervalLabel(block)}</small>
                 </div>
-                {#if !isHistorical(block)}
+                {#if !isClosedTaskBlock(block)}
                   <button class="calendar-edit" type="button" disabled={disabled} aria-label={'Edit block: ' + title}
                     onclick={event => onEdit(block, event)}>Edit</button>
                   {#if draggable}
@@ -151,9 +145,10 @@
                   {/if}
                 {/if}
               {:else}
+                {@const display = calendarEventLabels(item.value)}
                 <div class="calendar-item-content">
-                  <strong>{eventTitle(item.value)}</strong>
-                  <small>{clock.label(item.value.startAt)}–{clock.label(item.value.endAt)} · {item.value.provider === 'outlook' ? 'Outlook' : item.value.provider}</small>
+                  <strong>{display.label}</strong>
+                  <small>{clock.intervalLabel(item.value)} · {item.value.provider === 'outlook' ? 'Outlook' : item.value.provider}{display.statusLabel ? ' · ' + display.statusLabel : ''}</small>
                 </div>
               {/if}
             </div>

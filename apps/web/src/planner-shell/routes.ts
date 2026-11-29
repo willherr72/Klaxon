@@ -6,6 +6,7 @@ export const routeLabels = {
   projects: 'Projects',
   waiting: 'Waiting',
   capture: 'Capture',
+  dayNotes: 'Day notes',
   activity: 'Activity',
   reminders: 'Reminders',
   settings: 'Settings',

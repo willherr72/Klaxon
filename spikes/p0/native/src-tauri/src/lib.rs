@@ -29,7 +29,7 @@ mod android_local_provider;
     )
 ))]
 mod fixture_http;
-#[cfg(test)]
+#[cfg(any(test, all(windows, feature = "p0-local-provider")))]
 mod hosted_origin;
 #[cfg(any(
     all(windows, feature = "p0-local-provider"),
@@ -120,7 +120,17 @@ pub fn run() {
     ))]
     let builder = session::install(builder);
     #[cfg(all(target_os = "android", feature = "p0-android-provider-preflight"))]
-    let builder = android_local_provider::install(builder);
+    let builder =
+        android_local_provider::install_plugin(builder, "dev.klaxon.p0native", "LocalProviderPlugin")
+            .invoke_handler(tauri::generate_handler![
+                android_local_provider::local_sign_in,
+                android_local_provider::local_resume,
+                android_local_provider::local_access,
+                android_local_provider::local_revoke,
+                android_provider_preflight,
+                #[cfg(feature = "p0-hosted-provider")]
+                provider_endpoint::local_provider_origin,
+            ]);
     #[cfg(all(windows, feature = "p0-session"))]
     let builder = windows_session::install(builder);
     builder
@@ -130,7 +140,8 @@ pub fn run() {
 
 #[cfg(all(windows, feature = "p0-local-provider", feature = "custom-protocol"))]
 pub fn run_windows_local_provider() {
-    windows_local_provider::install(tauri::Builder::default())
+    windows_local_provider::with_provider_state(tauri::Builder::default())
+        .invoke_handler(windows_local_provider::handle_invoke)
         .run(tauri::generate_context!())
         .expect("P0 Windows local provider host failed to start");
 }

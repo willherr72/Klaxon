@@ -7,8 +7,13 @@ export type ReminderProps = {
   userId: string;
   workspaceId: string;
   workspacePublicId: string;
+  initialReminderPublicId?: string;
+  onCloseLinkedReminder?: () => void;
   onOpenTask: (publicId: string) => void;
   onUnauthenticated: () => void;
+  onWorkspaceUnavailable?: () => void;
+  connected?: boolean;
+  connectionCount?: number;
   disabled?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
 };
@@ -70,8 +75,26 @@ export const occurrenceStates = {
 
 export const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+export function recurrenceLabel(rule: Recurrence, basis: Reminder['recurrenceBasis']) {
+  if (rule.kind === 'interval') return `Every ${rule.everySeconds} seconds`;
+  if (rule.kind === 'monthly' && rule.day > 28) {
+    return basis === 'legacy_utc'
+      ? `Monthly on day 28 UTC (v1 rule saved as day ${rule.day})`
+      : `Monthly on day ${rule.day}, or the last day of a shorter month`;
+  }
+  const cadence = rule.kind === 'monthly' ? `Monthly on day ${rule.day}`
+    : rule.kind === 'weekly' ? `Weekly on ${rule.weekdays.map(day => weekdays[day]).join(', ')}` : 'Daily';
+  return basis === 'legacy_utc' ? cadence + ' · legacy UTC cadence' : cadence;
+}
+
 export function dateLabel(instant: number, zone: string) {
-  const options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' };
-  try { return `${new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone }).format(instant)} · ${zone}`; }
+  const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+  if (instant % 60_000) options.second = '2-digit';
+  if (instant % 1000) options.fractionalSecondDigits = 3;
+  try {
+    const formatted = new Intl.DateTimeFormat(undefined, { ...options, timeZone: zone,
+      timeZoneName: zone === 'UTC' ? undefined : 'shortOffset' }).format(instant);
+    return `${formatted} · ${zone}`;
+  }
   catch { return `${new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' }).format(instant)} · UTC`; }
 }

@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { linkCachedDependencies } from "../dot-oauth/stage.mjs";
 
 const prefix = "klaxon-p3-dot-";
 const marker = "dot-operator-stage-v1";
@@ -24,7 +25,13 @@ export async function stage({ recovery = false, stageFixture = async project => 
   const fixture = fileURLToPath(new URL("../dot-oauth/stage.mjs", import.meta.url));
   const result = spawnSync(process.execPath, [fixture, project], { env: stageEnvironment(), stdio: "ignore", windowsHide: true });
   if (result.status !== 0) throw new Error("The offline OAuth fixture stage failed");
-  await symlink(join(backend, "node_modules"), join(project, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+  const issuancePath = join(project, "convex", "agentCredentials.ts");
+  const issuance = await readFile(issuancePath, "utf8");
+  const insert = '    const id = await ctx.db.insert("agentCredentials", {';
+  if (issuance.split(insert).length !== 2) throw new Error("Staged grant issuance entrypoint changed");
+  await writeFile(issuancePath, 'import { requireFixtureIssuance } from "./dotOperator";\n' + issuance.replace(insert,
+    '    await requireFixtureIssuance(ctx.db, userId, workspaceId, name, scopes, tokenHash);\n' + insert));
+  await linkCachedDependencies(project, join(backend, "node_modules"));
 } } = {}) {
   const root = await realpath(tmpdir());
   const directory = await mkdtemp(join(root, prefix));
@@ -32,6 +39,7 @@ export async function stage({ recovery = false, stageFixture = async project => 
     await writeFile(join(directory, marker), marker, { flag: "wx" });
     const project = join(directory, "project");
     if (recovery) {
+      // Retirement runs only CLI environment cleanup. It needs no deployable source or historical Git objects.
       await mkdir(project);
       await cp(join(backend, "package.json"), join(project, "package.json"));
       return { directory, project };
@@ -43,7 +51,10 @@ export async function stage({ recovery = false, stageFixture = async project => 
     await cp(new URL("./convex-operator.ts", import.meta.url), join(project, "convex", "dotOperator.ts"));
     const schemaPath = join(project, "convex", "schema.ts");
     const schema = await readFile(schemaPath, "utf8");
-    const markerDefinition = 'dotOperatorState: defineTable({ userId: v.id("users") }),';
+    const markerDefinition = `dotOperatorState: defineTable({
+    userId: v.id("users"), pendingGrantHash: v.optional(v.string()),
+    retainedGrants: v.optional(v.array(v.object({ id: v.id("agentCredentials"), revokedAt: v.number(), revision: v.number() }))),
+  }),`;
     if (!schema.includes("export default defineSchema({")) throw new Error("Staged schema entrypoint changed");
     await writeFile(schemaPath, 'import { defineTable } from "convex/server";\nimport { v } from "convex/values";\n' +
       schema.replace("export default defineSchema({", `export default defineSchema({\n  ${markerDefinition}`));

@@ -1,5 +1,5 @@
 import { taskStatuses } from '../contracts';
-import { priorities, type Deadline, type DetailPatch, type Step, type TaskDetail } from './detail-contract';
+import { canEditRepeat, priorities, repeatOptions, type Deadline, type DetailPatch, type TaskDetail } from './detail-contract';
 
 export const estimateLimit = 525_600;
 export const rankLimit = Number.MAX_SAFE_INTEGER;
@@ -8,7 +8,7 @@ export function taskDraft(task: TaskDetail) {
   const { deadline } = task;
   return {
     title: task.title, status: task.status, description: task.description ?? '', priority: task.priority,
-    rank: String(task.rank), plannedDate: task.plannedDate ?? '', deadlineType: deadline?.kind ?? 'none',
+    rank: String(task.rank), plannedDate: task.plannedDate ?? '', repeat: task.repeat ?? '', deadlineType: deadline?.kind ?? 'none',
     deadlineDate: deadline?.kind === 'date' ? deadline.date : '',
     deadlineTime: deadline?.kind === 'instant' ? new Date(deadline.at).toISOString().slice(0, -1) : '',
     deadlineTimezone: deadline?.kind === 'instant' ? deadline.timezone ?? '' : '',
@@ -22,7 +22,7 @@ export type TaskDraft = { -readonly [Key in keyof ReturnType<typeof taskDraft>]:
 const deadlineFields = ['deadlineType', 'deadlineDate', 'deadlineTime', 'deadlineTimezone'] as const;
 const descriptions = {
   title: 'Title', status: 'Status', description: 'Description / notes', priority: 'Priority', rank: 'Rank',
-  plannedDate: 'Planned date', deadlineType: 'Deadline', estimateMinutes: 'Estimate (minutes)',
+  plannedDate: 'Planned date', repeat: 'Repeat', deadlineType: 'Deadline', estimateMinutes: 'Estimate (minutes)',
   waitingPerson: 'Waiting for', waitingReason: 'Waiting reason', followUpDate: 'Follow-up date', projectId: 'Project',
 } as const;
 type DraftField = keyof typeof descriptions;
@@ -120,6 +120,9 @@ export function taskPatch(task: TaskDetail, draft: TaskDraft): DetailPatch {
       case 'followUpDate':
         patch[field] = calendarDate(draft[field], descriptions[field]);
         break;
+      case 'repeat':
+        patch.repeat = draft.repeat || null;
+        break;
       case 'projectId':
         patch.projectId = draft.projectId || null;
         // Assignments to project-specific lanes are invalid under a different project.
@@ -147,6 +150,7 @@ function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string
       return draft.deadlineType === 'date' ? draft.deadlineDate : '';
     case 'status': return taskStatuses[draft.status];
     case 'priority': return priorities[draft.priority];
+    case 'repeat': return repeatOptions[draft.repeat];
     case 'projectId': return draft.projectId ? projectName(draft.projectId) : '';
     default: return draft[field];
   }
@@ -165,20 +169,8 @@ export function reviewTaskChanges(
 }
 
 export function rebaseTaskDraft(base: TaskDetail, draft: TaskDraft, latest: TaskDetail): TaskDraft {
-  const carried = changedFields(base, draft).flatMap(field => field === 'deadlineType' ? deadlineFields : [field]);
+  const carried = changedFields(base, draft)
+    .filter(field => field !== 'repeat' || canEditRepeat(latest))
+    .flatMap(field => field === 'deadlineType' ? deadlineFields : [field]);
   return Object.assign(taskDraft(latest), Object.fromEntries(carried.map(field => [field, draft[field]])));
-}
-
-export function stepMoveRank(rows: Step[], index: number, direction: -1 | 1, hasMore: boolean) {
-  const initial = rows[index]?.rank;
-  for (let neighbor = index + direction; rows[neighbor]; neighbor += direction) {
-    const near = rows[neighbor].rank;
-    const far = rows[neighbor + direction]?.rank;
-    if (far === undefined && direction === 1 && hasMore) return undefined;
-    const candidate = far === undefined
-      ? Math.max(-rankLimit, Math.min(rankLimit, near + direction))
-      : near + (far - near) / 2;
-    if ((candidate - near) * direction > 0 && (candidate - initial) * direction > 0
-      && (far === undefined || (far - candidate) * direction > 0)) return candidate;
-  }
 }

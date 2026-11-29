@@ -3,8 +3,10 @@ import { errorCode } from '../contracts';
 import { readPushReceipts, resetPushDevice, type PushDevice } from '../pwa/push-client';
 import { deliveryApi, type WireSubscription } from './delivery-contract';
 
-const deviceKey = 'klaxon:web-push-device:v1';
-const bindingKey = 'klaxon:web-push-binding:v1:';
+const storageScope = import.meta.env.KLAXON_NATIVE_STORAGE_SCOPE;
+const scopeSuffix = storageScope ? ':' + storageScope : '';
+const deviceKey = 'klaxon:web-push-device:v1' + scopeSuffix;
+const bindingKey = 'klaxon:web-push-binding:v1' + scopeSuffix + ':';
 const devicePattern = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const cleanupTimeoutMs = 8_000;
 let epoch = 0;

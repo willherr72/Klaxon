@@ -51,6 +51,7 @@ export const planningTables = {
     .index("by_workspace_pivot_end", ["workspaceId", "overlapPivot", "endAt"])
     .index("by_workspace_task", ["workspaceId", "taskId", "startAt"])
     .index("by_workspace_task_end", ["workspaceId", "taskId", "endAt"])
+    .index("by_workspace_task_plan_end", ["workspaceId", "taskId", "planId", "endAt"])
     .index("by_workspace_task_lock_end", ["workspaceId", "taskId", "locked", "endAt"])
     .index("by_workspace_plan", ["workspaceId", "planId", "startAt"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
@@ -63,12 +64,23 @@ export const planningTables = {
     briefingUpdatedAt: v.optional(instant),
     source: planSource,
     focusTaskIds: v.array(v.id("tasks")),
+    focusIndexed: v.optional(v.literal(true)),
+    focusIndexCount: v.optional(v.number()),
     publishedAt: v.optional(instant),
     needsReplan: v.optional(v.boolean()),
     staleTaskPublicIds: v.optional(v.array(v.string())),
   })
     .index("by_workspace_local_date", ["workspaceId", "localDate"])
+    .index("by_workspace_published", ["workspaceId", "publishedAt"])
+    .index("by_workspace_focus_indexed_date", ["workspaceId", "focusIndexed", "localDate"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
+
+  dayPlanFocusTasks: defineTable({
+    workspaceId: v.id("workspaces"),
+    planId: v.id("dayPlans"),
+    taskId: v.id("tasks"),
+    localDate,
+  }).index("by_workspace_task_date_plan", ["workspaceId", "taskId", "localDate", "planId"]),
 
   reminders: defineTable({
     ...workspaceMutableFields,
@@ -89,6 +101,7 @@ export const planningTables = {
     tags: v.optional(v.array(v.string())),
   })
     .index("by_workspace_state_trigger", ["workspaceId", "state", "nextTriggerAt"])
+    .index("by_workspace_state_snooze_due", ["workspaceId", "state", "snoozeUntil", "dueAt"])
     .index("by_workspace_due_at", ["workspaceId", "dueAt"])
     .index("by_workspace_task", ["workspaceId", "taskId", "dueAt"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
@@ -114,6 +127,7 @@ export const planningTables = {
     ),
     acknowledgedAt: v.optional(instant),
     firedAt: v.optional(instant),
+    firedBy: v.optional(v.literal("deliveryWorker")),
     rolledOverAt: v.optional(instant),
     jobId: v.optional(v.id("_scheduled_functions")),
   })

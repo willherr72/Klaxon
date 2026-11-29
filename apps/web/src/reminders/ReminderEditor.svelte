@@ -5,9 +5,9 @@
   import { priorities, remindersApi, weekdays } from './reminder-contract';
   import { zoneClock, type ReminderDraft } from './reminder-draft';
 
-  let { client, workspaceId, draft = $bindable(), editing, blocked, reviewRequired, canSave, onSave, onCancel,
+  let { client, workspaceId, draft = $bindable(), editing, legacyUtc, blocked, reviewRequired, canSave, onSave, onCancel,
     onUnauthenticated }: {
-    client: ConvexClient; workspaceId: string; draft: ReminderDraft; editing: boolean; blocked: boolean;
+    client: ConvexClient; workspaceId: string; draft: ReminderDraft; editing: boolean; legacyUtc: boolean; blocked: boolean;
     reviewRequired: boolean; canSave: boolean; onSave: () => void; onCancel: () => void; onUnauthenticated: () => void;
   } = $props();
   const id = $props.id();
@@ -90,14 +90,18 @@
         <option value="monthly">Monthly</option><option value="interval">Fixed interval</option>
       </select></label>
       {#if draft.kind === 'monthly'}
-        <label>Day of month<input type="number" min="1" max="31" step="1" bind:value={draft.day} required /></label>
+        <label>Day of month<input type="number" min="1" max="31" step="1" bind:value={draft.day} required
+          aria-describedby={legacyUtc ? id + '-monthly-rule' : undefined} /></label>
+        {#if legacyUtc}
+          <p id={id + '-monthly-rule'}>This v1 schedule repeats on day 28 UTC when the saved day is 29, 30, or 31.</p>
+        {/if}
       {:else if draft.kind === 'interval'}
         <label>Interval in seconds<input type="number" min="1" step="1" bind:value={draft.everySeconds} required /></label>
       {/if}
     </div>
     {#if draft.kind === 'weekly'}
       <fieldset class="reminder-weekdays">
-        <legend>Repeat on</legend>
+        <legend>{legacyUtc ? 'Repeat on (UTC)' : 'Repeat on'}</legend>
         {#each weekdays as weekday, day (weekday)}
           <label><input type="checkbox" value={day} bind:group={draft.weekdays} /> {weekday}</label>
         {/each}

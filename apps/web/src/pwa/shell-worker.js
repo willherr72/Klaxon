@@ -1,7 +1,10 @@
 (() => {
   const worker = globalThis;
-  const { version, files } = worker.KLAXON_PWA_BUILD;
+  const { version, files, deploymentDirectory } = worker.KLAXON_PWA_BUILD;
   const scope = new worker.URL(worker.registration.scope);
+  if (deploymentDirectory && !scope.pathname.endsWith(`/${deploymentDirectory}/`)) {
+    throw new Error('Planner service worker scope does not match its deployment path');
+  }
   const prefix = `klaxon-shell:${scope.href}:`;
   const cacheName = `${prefix}${version}`;
   const indexUrl = new worker.URL('index.html', scope);
@@ -34,11 +37,12 @@
   worker.addEventListener('fetch', event => {
     const { request } = event;
     const url = new worker.URL(request.url);
-    if (request.method !== 'GET' || url.origin !== scope.origin || url.search
+    if (request.method !== 'GET' || url.origin !== scope.origin
       || request.headers.has('authorization') || request.headers.has('range')) return;
+    if (url.search && (request.mode !== 'navigate' || url.searchParams.size !== 1 || !url.searchParams.get('workspace'))) return;
 
     if (request.mode === 'navigate') {
-      if (url.pathname !== scope.pathname && url.href !== index) return;
+      if (url.pathname !== scope.pathname && url.pathname !== indexUrl.pathname) return;
       // A fresh navigation can load the current deployment. An offline navigation can use only our prebuilt HTML.
       event.respondWith(worker.fetch(request).catch(async () => await worker.caches.match(index, { cacheName }) ?? worker.Response.error()));
     } else if (url.href !== index && assets.has(url.href)) {

@@ -34,13 +34,20 @@ before(async () => {
         const at = Date.parse;
         let plans = [{ publicId: 'proposal-1', revision: 3, localDate: '2026-11-26', timezone: 'America/Chicago',
           expiresAt: at('2026-11-26T16:30:00Z'), baseDayPlanRevision: 2, agentLabel: 'Operations agent',
-          briefing: 'Inspect the pump before testing.', previousBriefing: 'Prepare for maintenance.',
+          briefing: 'Inspect the pump before testing.', previousBriefing: 'Prepare for maintenance.', outlookMayBeStale: true,
           carryForwards: [{ taskPublicId:'carry', taskTitle:'Service log', expectedRevision:2, fromDate:'2026-11-25', toDate:'2026-11-26' }],
           reason: 'Reserve uninterrupted time for maintenance', focusTasks: [{ taskPublicId: 'pump', taskTitle: 'Inspect pump' }],
           placements: [{ taskPublicId: 'pump', taskTitle: 'Inspect pump', action: 'move', blockPublicId: 'block-1',
             previousStartAt: at('2026-11-26T17:00:00Z'), previousEndAt: at('2026-11-26T18:00:00Z'),
             startAt: at('2026-11-26T19:00:00Z'), endAt: at('2026-11-26T20:00:00Z') }],
           unscheduled: [{ taskPublicId: 'report', taskTitle: 'Write report', reason: 'capacity', remainingMinutes: 30 }] }];
+        if (mode === 'confirmed') plans[0] = { ...plans[0], placements: [], unscheduled: [],
+          outlookMayBeStale: false, confirmedTasks: [{ taskPublicId: 'pump', taskTitle: 'Inspect pump' }] };
+        if (mode === 'clock-change') plans[0] = { ...plans[0], localDate: '2028-11-05', placements: [{
+          action: 'move', taskPublicId: 'pump', taskTitle: 'Inspect pump',
+          previousStartAt: at('2028-11-05T06:15Z'), previousEndAt: at('2028-11-05T07:15Z'),
+          startAt: at('2028-11-05T08:00Z'), endAt: at('2028-11-05T09:00Z'),
+        }] };
         const publish = () => subscriptions.get('original')?.(plans);
         const client = {
           onUpdate(ref, { workspaceId }, callback) {
@@ -102,9 +109,16 @@ async function open(t, mode = '') {
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const writes = page => page.evaluate(() => globalThis.fixture.writes);
 
+test('agent review shows both ends of a block spanning the repeated local hour', async t => {
+  const page = await open(t, 'clock-change');
+  const move = page.getByRole('listitem').filter({ hasText: 'Move Inspect pump' });
+  assert.match(await move.innerText(), /from 1:15\s*AM CDT.*1:15\s*AM CST to 2:00\s*AM CST.*3:00\s*AM CST/);
+});
+
 test('shows proposal effects and requires confirmation of the currently displayed revision', async t => {
   const page = await open(t);
   await page.getByText('Operations agent', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('article').getByText(/Outlook availability may be out of date/).count(), 1);
   await page.getByText('Inspect the pump before testing.', {exact:true}).waitFor();
   await page.getByText('Prepare for maintenance.', {exact:true}).waitFor();
   await page.getByText(/Service log.*2026-11-25.*2026-11-26/).waitFor();
@@ -140,6 +154,14 @@ test('retries an ambiguous approval with the original payload after the proposal
   assert.equal(attempts[0].name, 'agentPlans:approve');
   assert.deepEqual(attempts[1], attempts[0]);
   assert.match(attempts[0].args.operationId, /^[\da-f-]{36}$/);
+});
+
+test('Settings identifies the review flags an agent proposal will clear before approval', async t => {
+  const page = await open(t, 'confirmed');
+  const proposal = page.getByRole('article');
+  await proposal.getByRole('list', { name: 'Tasks keeping their scheduled time' }).getByText('Inspect pump', { exact: true }).waitFor();
+  await proposal.getByText('Applying the plan clears the review flag for each task listed here.').waitFor();
+  assert.deepEqual(await writes(page), []);
 });
 
 test('leaves rejection available when the planner can no longer apply a proposal', async t => {

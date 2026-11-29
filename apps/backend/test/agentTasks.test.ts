@@ -58,7 +58,8 @@ test("returns a bounded workspace page containing only portable references", asy
   const { t, workspace, otherWorkspace } = await setup();
   await t.run(async ({ db }) => {
     const projectId = await insertProject(db, workspace._id, "project-public");
-    await db.insert("tasks", taskRecord(workspace._id, "first", { projectId }));
+    await db.insert("tasks", taskRecord(workspace._id, "first", { projectId, plannedDate: "2027-03-07",
+      repeat: "weekly", repeatSuccessorPublicId: "second" }));
     await db.insert("tasks", taskRecord(workspace._id, "second", { projectId }));
     await db.insert("tasks", taskRecord(otherWorkspace, "third"));
   });
@@ -71,6 +72,7 @@ test("returns a bounded workspace page containing only portable references", asy
   expect(first.items[0]).not.toHaveProperty("_id");
   expect(first.items[0]).not.toHaveProperty("projectId");
   expect(first.items[0]).not.toHaveProperty("workspaceId");
+  expect(first.items[0]).toMatchObject({ repeat: "weekly", repeatSuccessorPublicId: "second" });
   expect(first.nextCursor).toBeTruthy();
   expect((await list(1, first.nextCursor!)).items.map(task => task.publicId)).toEqual(["second"]);
   await expect(list(51)).rejects.toThrow("INVALID_ARGUMENT");

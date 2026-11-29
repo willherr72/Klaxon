@@ -1,7 +1,9 @@
 import { convexTest } from "convex-test";
+import { anyApi } from "convex/server";
 import { expect, test, vi } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { hashAgentToken } from "../convex/model/agentCredentials";
+import { agentScopeNames } from "../convex/model/agentScopes";
 import schema from "../convex/schema";
 import { insertWorkspace, recordVersion, taskRecord } from "./fixtures";
 
@@ -11,6 +13,8 @@ async function fixture(scopes: string[] = ["tasks:read"]) {
   const t = convexTest({ schema, modules: {
     "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
     "../convex/http.ts": () => import("../convex/http"),
+    "../convex/integrationSync.ts": () => import("../convex/integrationSync"),
+    "../convex/outlookSync.ts": () => import("../convex/outlookSync"),
     "../convex/agentCredentials.ts": () => import("../convex/agentCredentials"),
     "../convex/agentPlanningContext.ts": () => import("../convex/agentPlanningContext"),
     "../convex/agentReferences.ts": () => import("../convex/agentReferences"),
@@ -87,6 +91,33 @@ test("lists only tools allowed by the current grant", async () => {
     required: ["publicId"], additionalProperties: false });
 });
 
+test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects on %s", async version => {
+  const { post } = await fixture(agentScopeNames);
+  const params = version === "2026-07-28" ? { _meta: {
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  } } : {};
+  const { result } = await message(await post("tools/list", params, {
+    "mcp-protocol-version": version, "mcp-method": "tools/list",
+  }));
+  type ListedTool = { name: string; annotations: { readOnlyHint: boolean; destructiveHint: boolean } };
+  const tools: ListedTool[] = result.tools;
+  const names = (readOnly: boolean, destructive: boolean) => tools.filter(({ annotations }) =>
+    annotations.readOnlyHint === readOnly && annotations.destructiveHint === destructive).map(tool => tool.name).sort();
+  expect(names(true, false)).toEqual([
+    "get_day_plan", "get_planning_context", "get_task", "list_activity", "list_calendar", "list_earlier_planned_tasks", "list_steps",
+    "list_task_links", "list_tasks", "list_waiting", "search_captures", "search_tasks",
+  ]);
+  expect(names(false, false)).toEqual([
+    "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan",
+  ]);
+  expect(names(false, true)).toEqual([
+    "apply_plan", "carry_forward_task", "complete_step", "complete_task", "move_step", "move_task",
+    "publish_briefing", "reopen_task", "snooze_reminder", "undo_change", "update_reminder", "update_step", "update_task",
+  ]);
+  expect(tools).toHaveLength(31);
+});
+
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
   const { post } = await fixture();
   const invoke = (args: Record<string, string>) => post("tools/call", { name: "get_task", arguments: args });
@@ -125,7 +156,10 @@ test("an MCP write and its HTTPS retry share a receipt and audit the original tr
 test("planning context is separately scoped on both HTTPS and MCP", async () => {
   const { t, post } = await fixture(["planning:read"]);
   const { result: discovery } = await message(await post("tools/list", {}));
-  expect(discovery.tools.map(({ name }: { name: string }) => name)).toEqual(["get_planning_context","get_day_plan","list_calendar"]);
+  expect(discovery.tools.map(({ name }: { name: string }) => name)).toEqual([
+    "get_planning_context", "list_earlier_planned_tasks", "get_day_plan", "list_calendar",
+  ]);
+  expect(discovery.tools[0].description).toContain("list_earlier_planned_tasks");
   const args = { date: "2028-03-12", timezone: "America/Chicago" };
   const { result } = await message(await post("tools/call", { name: "get_planning_context", arguments: args }));
   expect(result.structuredContent).toMatchObject({ ...args, workspacePublicId: "mcp-workspace",
@@ -137,6 +171,207 @@ test("planning context is separately scoped on both HTTPS and MCP", async () => 
   expect(await (await https()).json()).toMatchObject({ ...args, startAt: result.structuredContent.startAt, timezone: args.timezone });
   expect((await https(t, "foreign")).status).toBe(401);
   expect((await https((await fixture(["tasks:read"])).t)).status).toBe(403);
+});
+
+test("a planning reader pages through earlier unfinished tasks across both agent transports", async () => {
+  const { t, credentialId, post } = await fixture(["planning:read"]);
+  const beforeDate = "2028-03-12";
+  await t.run(async ({ db }) => {
+    const { workspaceId } = (await db.get(credentialId))!;
+    const other = await insertWorkspace(db, "other-workspace");
+    await db.insert("tasks", taskRecord(other, "private", { plannedDate: "2028-03-05" }));
+    for (const [publicId, plannedDate, status] of [
+      ["older", "2028-03-06", "waiting"], ["tied-a", "2028-03-07", "in_progress"],
+      ["tied-b", "2028-03-07", "ready"], ["closed", "2028-03-03", "done"],
+      ["archived", "2028-03-04", "archived"], ["today", beforeDate, "inbox"],
+    ] as const) {
+      await db.insert("tasks", taskRecord(workspaceId, publicId, {
+        title: publicId, description: "private details", rank: 1, plannedDate, status,
+      }));
+    }
+  });
+  const args = { beforeDate, limit: 2 };
+  const first = await message(await post("tools/call", { name: "list_earlier_planned_tasks", arguments: args }));
+  const page = first.result?.structuredContent;
+  expect(page?.items).toEqual([
+    { publicId: "older", title: "older", plannedDate: "2028-03-06", status: "waiting", revision: 1 },
+    { publicId: "tied-a", title: "tied-a", plannedDate: "2028-03-07", status: "in_progress", revision: 1 },
+  ]);
+  expect(page.nextCursor).toEqual(expect.any(String));
+  const next = (overrides: Record<string, unknown> = {}, backend = t) =>
+    backend.fetch("/api/v1/planning/earlier-tasks", { method: "POST",
+      headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+      body: JSON.stringify({ workspacePublicId: "mcp-workspace", ...args, cursor: page.nextCursor, ...overrides }),
+    });
+  const second = await next();
+  expect(second.status).toBe(200);
+  expect(await second.json()).toEqual({ items: [
+    { publicId: "tied-b", title: "tied-b", plannedDate: "2028-03-07", status: "ready", revision: 1 },
+  ], nextCursor: null });
+  expect((await next({ beforeDate: "2028-03-13" })).status).toBe(400);
+  expect((await next({ limit: 51 })).status).toBe(400);
+  expect((await next({ workspacePublicId: "other-workspace" })).status).toBe(401);
+  expect((await next({}, (await fixture(["tasks:read"])).t)).status).toBe(403);
+  await t.run(({ db }) => db.patch(credentialId, { revokedAt: Date.now() }));
+  expect((await next()).status).toBe(401);
+});
+
+test("earlier-task pages stay within the transport limit at a long restored ID tie", async () => {
+  const { t, credentialId, post } = await fixture(["planning:read"]);
+  const prefix = "長".repeat(13_000);
+  const anchor = await t.run(async ({ db }) => {
+    const { workspaceId } = (await db.get(credentialId))!;
+    const fields = { plannedDate: "2028-03-07", rank: 1, title: "Imported item" };
+    const id = await db.insert("tasks", taskRecord(workspaceId, prefix + "a", fields));
+    await db.insert("tasks", taskRecord(workspaceId, prefix + "b", { ...fields, status: "waiting" }));
+    return id;
+  });
+  const args = { beforeDate: "2028-03-12", limit: 1 };
+  const first = await message(await post("tools/call", { name: "list_earlier_planned_tasks", arguments: args }));
+  const { items, nextCursor } = first.result.structuredContent;
+  expect(items[0].publicId === prefix + "a").toBe(true);
+  // Keep the original sort position if the owner moves or archives the anchor between requests.
+  await t.run(({ db }) => db.patch(anchor, { plannedDate: undefined, rank: 8, status: "archived" }));
+  const continuePage = (cursor: string) => t.fetch("/api/v1/planning/earlier-tasks", { method: "POST",
+    headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+    body: JSON.stringify({ workspacePublicId: "mcp-workspace", ...args, cursor }),
+  });
+  const second = await continuePage(nextCursor);
+  expect(second.status).toBe(200);
+  expect(new TextEncoder().encode(nextCursor).length).toBeLessThan(1024);
+  const result = await second.json();
+  expect(result.items[0].publicId === prefix + "b").toBe(true);
+  expect(result.nextCursor).toBeNull();
+  const damaged = JSON.parse(nextCursor);
+  damaged[5][1] = "0".repeat(64);
+  expect((await continuePage(JSON.stringify(damaged))).status).toBe(400);
+  await t.run(({ db }) => db.delete(anchor));
+  expect((await continuePage(nextCursor)).status).toBe(400);
+});
+
+test("planning context marks an empty calendar uncertain after Outlook withdraws access", async () => {
+  const { t, credentialId, post } = await fixture(["planning:read"]);
+  const calendarId = "private-calendar";
+  const accountId = "private-mailbox";
+  const scope = await t.run(async ({ db }) => {
+    const { workspaceId, userId } = (await db.get(credentialId))!;
+    const connectionId = await db.insert("integrationConnections", { ...recordVersion, workspaceId, userId,
+      provider: "outlook", publicId: "private-connection", state: "active", accountId, scopeIds: [calendarId],
+      requestedScopes: ["Calendars.ReadBasic"], grantedScopes: ["Calendars.ReadBasic"], metadataPolicy: "busy_only" });
+    const secretRef = await db.insert("integrationSecrets", { connectionId, revision: 1, iv: "fixture", sealed: "fixture" });
+    await db.patch(connectionId, { secretRef });
+    return { workspaceId, connectionId, expectedConnectionRevision: 1 };
+  });
+  const viewWindow = { startAt: Date.parse("2028-03-10T00:00Z"), endAt: Date.parse("2028-03-17T00:00Z") };
+  await t.mutation(anyApi.outlookSync.applyGraphPage, { ...scope, expectedCheckpointRevision: 0, calendarId, accountId,
+    requestCursor: null, viewWindow, graphPage: { value: [], "@odata.deltaLink":
+      "https://graph.microsoft.com/v1.0/me/calendars/private-calendar/calendarView/delta?$deltatoken=private-position" } });
+  async function context() {
+    const { result } = await message(await post("tools/call", {
+      name: "get_planning_context", arguments: { date: "2028-03-12", timezone: "UTC" },
+    }));
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result)).not.toContain("private-");
+    expect(result.structuredContent.meetings).toEqual({ items: [], partial: false });
+    return result.structuredContent;
+  }
+  expect(await context()).not.toHaveProperty("outlookMayBeStale");
+  await t.mutation(anyApi.integrationSync.record, { ...scope, expectedCheckpointRevision: 1,
+    stream: "calendar_events", scopeId: calendarId, outcome: { kind: "unauthorized" } });
+  expect(await context()).toHaveProperty("outlookMayBeStale", true);
+});
+
+test.each(["outlookRecoveryOwnerId", "outlookPartialOwnerId"] as const)(
+  "planning reads report uncertain Outlook availability for %s even with no cached meetings", async coverageOwner => {
+  const { t, credentialId, post } = await fixture(["planning:read"]);
+  const date = "2028-03-12", timezone = "America/Chicago";
+  // The spring-forward day ends at 05:00Z on Monday.
+  const startAt = Date.parse("2028-03-13T04:59:00Z"), endAt = startAt + 60_000;
+  const { checkpoint, connection } = await t.run(async ({ db }) => {
+    const { workspaceId, userId } = (await db.get(credentialId))!;
+    const connection = await db.insert("integrationConnections", { workspaceId, userId,
+      publicId: "private-connection", accountId: "private-account", provider: "outlook", state: "active",
+      scopeIds: ["private-calendar"], metadataPolicy: "busy_only", ...recordVersion });
+    const checkpoint = await db.insert("syncCheckpoints", { workspaceId, connectionId: connection, publicId: "private-checkpoint",
+      stream: "calendar_events:private-calendar", cursor: "private-cursor", [coverageOwner]: userId,
+      outlookWindow: { startAt, endAt }, ...recordVersion });
+    await db.insert("dayPlans", { workspaceId, publicId: "day", localDate: date, timezone, source: "manual",
+      focusTaskIds: [], ...recordVersion });
+    return { checkpoint, connection };
+  });
+  const read = async (name: string, args: Record<string, string>) => {
+    const { result } = await message(await post("tools/call", { name, arguments: args }));
+    expect(result.isError).not.toBe(true);
+    expect(JSON.stringify(result)).not.toContain("private-");
+    return result.structuredContent;
+  };
+  const day = { date, timezone };
+  const context = await read("get_planning_context", day);
+  expect(context).toMatchObject({ outlookMayBeStale: true, meetings: { items: [], partial: false }, dayPlan: { needsReplan: null } });
+  expect(await read("get_day_plan", day)).toMatchObject({ outlookMayBeStale: true, dayPlan: { needsReplan: null } });
+  // UTC's March 12 ends before the affected minute. The saved plan still uses Chicago.
+  const shifted = await read("get_planning_context", { date, timezone: "UTC" });
+  expect(shifted).not.toHaveProperty("outlookMayBeStale");
+  expect(shifted.dayPlan.needsReplan).toBeNull();
+  const shiftedDay = await read("get_day_plan", { date, timezone: "UTC" });
+  expect(shiftedDay.dayPlan).toEqual(shifted.dayPlan);
+  expect(shiftedDay).not.toHaveProperty("outlookMayBeStale");
+  expect(await read("list_calendar", { date: "2028-03-06", timezone, view: "week" })).toMatchObject({ outlookMayBeStale: true });
+  expect(await read("list_calendar", { date: "2028-03-13", timezone, view: "day" })).not.toHaveProperty("outlookMayBeStale");
+  await t.run(async ({ db }) => {
+    await db.patch(connection, { state: "disconnected" });
+  });
+  expect(await read("get_day_plan", day)).toMatchObject({ dayPlan: { needsReplan: false } });
+  expect(await read("get_planning_context", day)).not.toHaveProperty("outlookMayBeStale");
+  await t.run(async ({ db }) => {
+    await db.patch(connection, { state: "active" });
+    await db.patch(checkpoint, { [coverageOwner]: undefined });
+  });
+  expect(await read("list_calendar", { ...day, view: "day" })).not.toHaveProperty("outlookMayBeStale");
+  // A former owner's read credential can still read the workspace after transfer.
+  // Their old connection must no longer expose calendar recovery to that credential.
+  await t.run(async ({ db }) => {
+    const { workspaceId, userId } = (await db.get(credentialId))!;
+    const successor = await db.insert("users", {});
+    const previous = await db.query("memberships").withIndex("by_workspace_user", q =>
+      q.eq("workspaceId", workspaceId).eq("userId", userId)).unique();
+    await db.patch(previous!._id, { role: "reader" });
+    await db.patch(workspaceId, { ownerId: successor });
+    await db.insert("memberships", { workspaceId, userId: successor, publicId: "successor", role: "owner", ...recordVersion });
+    await db.patch(checkpoint, { [coverageOwner]: userId });
+  });
+  expect(await read("get_planning_context", day)).not.toHaveProperty("outlookMayBeStale");
+  expect(await read("list_calendar", { ...day, view: "week" })).not.toHaveProperty("outlookMayBeStale");
+});
+
+test("a day-plan read spends no calendar scan on an absent or already flagged plan", async () => {
+  const { t, credentialId } = await fixture(["planning:read"]);
+  const args = { workspacePublicId: "mcp-workspace", date: "2028-03-12", timezone: "America/Chicago",
+    tokenHash: await hashAgentToken(bearer) };
+  const taskIds = await t.run(async ({ db }) => {
+    const { workspaceId } = (await db.get(credentialId))!;
+    return Promise.all(Array.from({ length: 24 }, (_, n) => db.insert("tasks",
+      taskRecord(workspaceId, "focus-" + n, { description: "x".repeat(1000), rank: n }))));
+  });
+  const measured = () => t.query(async ctx => {
+    const result = await ctx.runQuery(anyApi.agentHistory.day, args);
+    const { databaseQueries, documentsRead } = await ctx.meta.getTransactionMetrics();
+    return { result, queries: databaseQueries.used, documents: documentsRead.used };
+  });
+  const missing = await measured();
+  expect(missing.result.dayPlan).toBeNull();
+  expect(missing.queries).toBeLessThanOrEqual(8);
+  expect(missing.documents).toBeLessThanOrEqual(5);
+  await t.run(async ({ db }) => {
+    const { workspaceId } = (await db.get(credentialId))!;
+    await db.insert("dayPlans", { workspaceId, publicId: "flagged", timezone: "UTC", localDate: args.date,
+      source: "manual", focusTaskIds: taskIds, briefing: "Reviewed", briefingUpdatedAt: 5, needsReplan: true, ...recordVersion });
+  });
+  const flagged = await measured();
+  expect(flagged.result.dayPlan).toMatchObject({ publicId: "flagged", timezone: "UTC", needsReplan: true,
+    focusPartial: true, briefing: "Reviewed", focusTaskPublicIds: taskIds.slice(0, 20).map((_, i) => "focus-" + i) });
+  expect(flagged.queries).toBeLessThanOrEqual(missing.queries + 20);
+  expect(flagged.documents).toBeLessThanOrEqual(missing.documents + 21);
 });
 
 test("charges discovery, rejected tool input and a successful read once each", async () => {

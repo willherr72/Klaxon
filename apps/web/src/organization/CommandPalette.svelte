@@ -3,6 +3,7 @@
   import { makeFunctionReference } from 'convex/server';
   import { tick } from 'svelte';
   import { errorCode } from '../contracts';
+  import { dayNoteHref } from '../planner-route';
   import { routeLabels, type PlannerDestination } from '../planner-shell/routes';
 
   type Matches = {tasks:{publicId:string;title:string;status:string}[];notes:{publicId:string;localDate:string;excerpt:string}[];partial:boolean};
@@ -44,8 +45,8 @@
   }
   function shortcut(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey
-      || event.key.toLowerCase() !== 'k' || disabled || open || (event.target instanceof Element &&
-        event.target.closest('input,textarea,select,[contenteditable="true"]'))) return;
+      || event.key.toLowerCase() !== 'k' || disabled || modal.open || (event.target instanceof Element &&
+        event.target.closest('dialog:modal,input,textarea,select,[contenteditable="true"]'))) return;
     event.preventDefault();
     void show();
   }
@@ -57,7 +58,9 @@
 
 <svelte:window onkeydown={shortcut}/>
 <button {disabled} onclick={show} aria-label="Search and commands" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">Search</button>
-<dialog bind:this={modal} aria-label="Search and commands" onclose={() => { open = false; text = ''; }}>
+<dialog bind:this={modal} aria-label="Search and commands" onclose={() => {
+  if (!modal.open) { open = false; text = ''; }
+}}>
   <header><h2>Search and commands</h2><button onclick={() => modal.close()}>Close</button></header>
   <label>Search workspace<input bind:this={input} type="search" bind:value={text} maxlength="256" autocomplete="off" /></label>
   {#if !term}
@@ -78,7 +81,10 @@
           <li><button onclick={() => choose(() => onOpenTask(task.publicId))}>{task.title}</button></li>
         {/each}</ul>{/if}
       {#if result.notes.length}<h3>Day notes</h3>
-        <ul>{#each result.notes as note (note.publicId)}<li><strong>{note.localDate}</strong><p>{note.excerpt}</p></li>{/each}</ul>{/if}
+        <ul>{#each result.notes as note (note.publicId)}
+          <li><button onclick={() => choose(() => onNavigate(dayNoteHref(note.localDate)))}>{note.localDate}</button>
+            <p>{note.excerpt}</p></li>
+        {/each}</ul>{/if}
       {#if !result.notes.length && !result.tasks.length}<p>No matching tasks or day notes.</p>{/if}
       {#if result.partial}<p>Refine your search to see more matches.</p>{/if}
     {/if}

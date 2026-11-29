@@ -115,9 +115,15 @@ export async function enqueueReconciliation(ctx: MutationCtx, workspaceId: Works
 }
 
 export async function armDelivery(ctx: MutationCtx, occurrence: Occurrence, now: number, alreadyEligible = false) {
-  if (occurrence.jobId || (occurrence.state !== "pending" && occurrence.state !== "snoozed")) return;
+  if (occurrence.state !== "pending" && occurrence.state !== "snoozed") return;
   const trigger = effectiveTrigger(occurrence);
   if (trigger + deliveryWindowMs <= now || !deliveryConfiguration()) return;
+  if (occurrence.jobId) {
+    // Deployment snapshots keep this reference but omit the scheduler row.
+    // Reconciliation may repair a future dispatch. A job with any known outcome stays untouched.
+    if (!alreadyEligible || occurrence.deliveryState !== "scheduled" || trigger <= now ||
+        await ctx.db.system.get("_scheduled_functions", occurrence.jobId)) return;
+  }
   if (!alreadyEligible && !(await eligibleRoutes(ctx.db, occurrence.workspaceId, trigger)).length) return;
   const jobId = await ctx.scheduler.runAt(Math.max(trigger, now), dispatchRef, { occurrenceId: occurrence._id });
   await ctx.db.patch("reminderOccurrences", occurrence._id, { jobId, deliveryState: "scheduled",
@@ -137,6 +143,12 @@ export function latestAttempt(db: DatabaseReader, occurrence: Occurrence, subscr
   return db.query("deliveryAttempts").withIndex("by_workspace_occurrence_subscription", q =>
     q.eq("workspaceId", occurrence.workspaceId).eq("occurrenceKey", occurrence.occurrenceKey)
       .eq("subscriptionId", subscriptionId)).order("desc").first();
+}
+
+// A released reservation is still a veto. An offline device may hold an earlier schedule.
+export function nativeReservation(db: DatabaseReader, workspaceId: WorkspaceId, occurrencePublicId: string, deviceId: string) {
+  return db.query("nativeReminderRoutes").withIndex("by_workspace_occurrence_device", q =>
+    q.eq("workspaceId", workspaceId).eq("occurrencePublicId", occurrencePublicId).eq("deviceId", deviceId)).unique();
 }
 
 export async function enqueueAttempt(ctx: MutationCtx, occurrence: Occurrence, route: Route,

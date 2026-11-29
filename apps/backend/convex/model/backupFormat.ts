@@ -1,10 +1,13 @@
 import { ConvexError, v, type Infer, type Validator } from "convex/values";
 import { storedAutonomyPolicy } from "./autonomyValues";
 import { normalizedWindows } from "./calendarStore";
-import { deadline, mutableFields, priority, provider, taskStatus, unarchivedTaskStatus, weekday } from "./values";
+import { hasReferenceCredential } from "./referenceUrl";
+import { deadline, mutableFields, priority, provider, taskRepeat, taskStatus, unarchivedTaskStatus, weekday } from "./values";
 
-export const MAX_BACKUP_BYTES = 512 * 1024;
-export const MAX_BACKUP_RECORDS = 500;
+// Portable records include revision, source and scheduling fields added by the v1 importer.
+export const MAX_BACKUP_BYTES = 1280 * 1024;
+export const MAX_BACKUP_RECORDS = 2000;
+const MAX_FIELD_ITEMS = 500;
 const format = "klaxon.workspace";
 const version = 1;
 const encoder = new TextEncoder();
@@ -43,6 +46,7 @@ const collections = {
   tasks: v.array(v.object({
     ...mutableFields, title: text, description: optionalText, status: taskStatus, priority, rank: number,
     rankTieBreak: optionalNumber, projectId: optionalText, laneId: optionalText, plannedDate: optionalText,
+    repeat: v.optional(taskRepeat), repeatSuccessorPublicId: optionalText,
     deadline: v.optional(deadline), estimateMinutes: optionalNumber, source: optionalSource, tags: optionalTexts,
     waitingReason: optionalText, waitingPerson: optionalText, followUpDate: optionalText,
     completedAt: optionalNumber, archivedAt: optionalNumber, archivedFromStatus: v.optional(unarchivedTaskStatus),
@@ -98,6 +102,12 @@ const collections = {
 const payloadValidator = v.object({ workspaceName: text, ...collections });
 export type BackupPayload = Infer<typeof payloadValidator>;
 
+// Restore inserts rows in archive order. These collections serve planner
+// queries in which database creation order can break a tie.
+export const creationOrderedCollections: ReadonlySet<string> = new Set([
+  "projects", "lanes", "tasks", "captures", "dayNotes", "reminders", "externalLinks",
+] satisfies (keyof typeof collections)[]);
+
 export function backupError(code: "BACKUP_INVALID" | "BACKUP_VERSION" | "BACKUP_CHECKSUM" | "BACKUP_LIMIT" | "BACKUP_RELATIONSHIP"): never {
   throw new ConvexError(code);
 }
@@ -121,7 +131,7 @@ function matches(shape: Shape, value: unknown): boolean {
     case "float64": return typeof value === "number" && Number.isFinite(value);
     case "boolean": return typeof value === "boolean";
     case "literal": return shape.value === value;
-    case "array": return Array.isArray(value) && value.length <= MAX_BACKUP_RECORDS &&
+    case "array": return Array.isArray(value) && value.length <= MAX_FIELD_ITEMS &&
       value.every(item => matches(shape.element, item));
     case "union": return shape.members.some(member => matches(member, value));
     case "object": return object(value) && Object.keys(value).every(key => Object.hasOwn(shape.fields, key)) &&
@@ -143,7 +153,8 @@ async function checksum(canonical: string) {
 }
 
 function validateShape(payload: unknown): asserts payload is BackupPayload {
-  if (!object(payload)) backupError("BACKUP_INVALID");
+  if (!object(payload) || typeof payload.workspaceName !== "string" ||
+      Object.keys(payload).some(key => !Object.hasOwn(payloadValidator.fields, key))) backupError("BACKUP_INVALID");
   let count = 0;
   for (const name of Object.keys(collections)) {
     const records = payload[name];
@@ -152,13 +163,21 @@ function validateShape(payload: unknown): asserts payload is BackupPayload {
     count += records.length;
     if (count > MAX_BACKUP_RECORDS) backupError("BACKUP_LIMIT");
   }
-  if (!matches(payloadValidator, payload)) backupError("BACKUP_INVALID");
+  for (const [name, collection] of Object.entries(collections)) {
+    if (!(payload[name] as unknown[]).every(row => matches(collection.element, row))) backupError("BACKUP_INVALID");
+  }
+}
+
+function omitCredentialReferences(payload: BackupPayload): BackupPayload {
+  const externalLinks = payload.externalLinks.filter(link =>
+    link.provider !== "url" || !link.canonicalUrl || !hasReferenceCredential(link.canonicalUrl));
+  return { ...payload, externalLinks };
 }
 
 export async function encodeBackup(payload: BackupPayload) {
   validateShape(payload);
   validateRecords(payload);
-  const canonical = canonicalJson(payload);
+  const canonical = canonicalJson(omitCredentialReferences(payload));
   const archive = `{"format":"${format}","version":${version},"checksum":"${await checksum(canonical)}","payload":${canonical}}`;
   if (byteLength(archive) > MAX_BACKUP_BYTES) backupError("BACKUP_LIMIT");
   return archive;
@@ -180,7 +199,7 @@ export async function decodeBackup(archive: string) {
   validateShape(payload);
   if (await checksum(canonicalJson(payload)) !== parsed.checksum) backupError("BACKUP_CHECKSUM");
   validateRecords(payload);
-  return { payload, checksum: parsed.checksum, version };
+  return { payload: omitCredentialReferences(payload), checksum: parsed.checksum, version };
 }
 
 function index<R extends { publicId: string }>(rows: R[]) {
@@ -223,6 +242,31 @@ function checkZone(timezone: string) {
   }
 }
 
+function validateTaskSeries(tasks: ReadonlyMap<string, BackupPayload["tasks"][number]>) {
+  const childIds = new Set<string>();
+  const successors = new Map<string, string>();
+  for (const task of tasks.values()) {
+    if (task.repeat && (!task.plannedDate || task.plannedDate.startsWith("0000-"))) backupError("BACKUP_INVALID");
+    const next = task.repeatSuccessorPublicId;
+    if (next === undefined) continue;
+    if (!task.repeat || !tasks.has(next) || childIds.has(next)) backupError("BACKUP_RELATIONSHIP");
+    childIds.add(next);
+    successors.set(task.publicId, next);
+  }
+  // Each occurrence has at most one predecessor. A cycle has no first occurrence.
+  for (const id of tasks.keys()) {
+    if (childIds.has(id)) continue;
+    let current = id;
+    let next = successors.get(current);
+    while (next !== undefined) {
+      successors.delete(current);
+      current = next;
+      next = successors.get(current);
+    }
+  }
+  if (successors.size) backupError("BACKUP_RELATIONSHIP");
+}
+
 function validateRecords(payload: BackupPayload) {
   const { workspaceName, ...records } = payload;
   if (!workspaceName.trim()) backupError("BACKUP_INVALID");
@@ -243,6 +287,7 @@ function validateRecords(payload: BackupPayload) {
   const projects = index(payload.projects);
   const lanes = index(payload.lanes);
   const tasks = index(payload.tasks);
+  validateTaskSeries(tasks);
   const captures = index(payload.captures);
   const plans = index(payload.dayPlans);
   for (const { board, publicId } of payload.projects) {

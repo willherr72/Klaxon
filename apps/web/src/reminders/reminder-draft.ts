@@ -17,8 +17,8 @@ function equalRecurrence(left?: Recurrence, right?: Recurrence) {
   return true;
 }
 
-export function createDraft(original?: Reminder) {
-  const timezone = original?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+export function createDraft(original?: Reminder, preferredTimezone?: string) {
+  const timezone = original?.timezone ?? preferredTimezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const clock = zoneClock(timezone) ?? calendarClock('UTC');
   const dueAt = original?.dueAt ?? Math.ceil(Date.now() / minuteMs + 30) * minuteMs;
   const due = clock.input(dueAt);
@@ -35,8 +35,19 @@ export function createDraft(original?: Reminder) {
 
 export type ReminderDraft = ReturnType<typeof createDraft>;
 
-export function mergeDraft(draft: ReminderDraft, original: ReminderDraft, latest: ReminderDraft) {
-  const sameSchedule = draft.timezone === original.timezone && draft.due === original.due && draft.fold === original.fold;
+export function draftInstant(draft: ReminderDraft, clock = zoneClock(draft.timezone.trim())) {
+  const candidates = clock?.candidates(draft.due);
+  return candidates?.[draft.fold] ?? candidates?.[0];
+}
+
+export function sameDraftTime(a: ReminderDraft, b: ReminderDraft) {
+  if (a.timezone.trim() !== b.timezone.trim()) return false;
+  if (a.due === b.due && a.fold === b.fold) return true;
+  const instant = draftInstant(a);
+  return instant !== undefined && instant === draftInstant(b);
+}
+
+export function mergeDraft(draft: ReminderDraft, original: ReminderDraft, latest: ReminderDraft, useSavedTime = false) {
   const sameRule = draft.kind === original.kind && draft.day === original.day && draft.everySeconds === original.everySeconds &&
     draft.weekdays.join(',') === original.weekdays.join(',');
   return {
@@ -45,7 +56,7 @@ export function mergeDraft(draft: ReminderDraft, original: ReminderDraft, latest
     description: draft.description === original.description ? latest.description : draft.description,
     priority: draft.priority === original.priority ? latest.priority : draft.priority,
     taskPublicId: draft.taskPublicId === original.taskPublicId ? latest.taskPublicId : draft.taskPublicId,
-    ...(sameSchedule ? { timezone: latest.timezone, due: latest.due, fold: latest.fold } : {}),
+    ...(useSavedTime || sameDraftTime(draft, original) ? { timezone: latest.timezone, due: latest.due, fold: latest.fold } : {}),
     ...(sameRule ? { kind: latest.kind, day: latest.day, everySeconds: latest.everySeconds, weekdays: latest.weekdays } : {}),
   };
 }
@@ -56,8 +67,7 @@ export function readDraft(draft: ReminderDraft) {
   const clock = timezone ? zoneClock(timezone) : undefined;
   if (!title) throw new Error('Enter a title.');
   if (!clock) throw new Error('Enter a valid time zone, such as America/Chicago or UTC.');
-  const candidates = clock.candidates(draft.due);
-  const dueAt = candidates[draft.fold] ?? candidates[0];
+  const dueAt = draftInstant(draft, clock);
   if (dueAt === undefined) throw new Error('Choose an existing local time. Clocks can skip times during daylight saving changes.');
   let recurrence: Recurrence | undefined;
   switch (draft.kind) {

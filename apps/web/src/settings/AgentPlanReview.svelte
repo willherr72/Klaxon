@@ -3,18 +3,18 @@
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy } from 'svelte';
   import { unscheduledReasons, type PlanPreview } from '../calendar/calendar-contract';
-  import { errorCode } from '../contracts';
+  import ConfirmedPlanTasks from '../calendar/ConfirmedPlanTasks.svelte';
+  import { errorCode, taskPlanReviewLimitMessage } from '../contracts';
 
   type NamedTask = { taskPublicId: string; taskTitle: string };
-  type Placement = PlanPreview['placements'][number] & NamedTask & {
-    previousStartAt?: number; previousEndAt?: number;
-  };
+  type Placement = PlanPreview['placements'][number] & NamedTask;
   type Proposal = Omit<PlanPreview, 'placements' | 'unscheduled'> & {
     agentLabel: string;
     reason: string;
     placements: Placement[];
     unscheduled: (PlanPreview['unscheduled'][number] & NamedTask)[];
     focusTasks: NamedTask[];
+    confirmedTasks?: NamedTask[];
     briefing?: string;
     previousBriefing?: string;
     carryForwards?: (NamedTask & { expectedRevision: number; fromDate: string; toDate: string })[];
@@ -149,7 +149,7 @@
         error = code === 'PLAN_EXPIRED' ? 'The proposal expired.' : 'The proposal changed or is no longer available.';
       } else if (code) {
         attempt = undefined;
-        error = 'The workspace could not accept this decision.';
+        error = code === 'TASK_PLAN_REVIEW_LIMIT' ? taskPlanReviewLimitMessage : 'The workspace could not accept this decision.';
       } else {
         error = 'The decision could not be confirmed. Retry the same decision.';
       }
@@ -159,8 +159,8 @@
   }
 
   function formatRange(startAt: number, endAt: number, timezone: string) {
-    return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: timezone })
-      .formatRange(startAt, endAt);
+    const formatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: timezone });
+    return `${formatter.format(startAt)}–${formatter.format(endAt)}`;
   }
 </script>
 
@@ -204,6 +204,7 @@
             </ol>
           {/if}
           <h4>Calendar changes</h4>
+          {#if row.outlookMayBeStale}<p>Outlook availability may be out of date for this plan.</p>{/if}
           {#if row.placements.length}
             <ul>
               {#each row.placements as placement (placement.taskPublicId)}
@@ -225,6 +226,9 @@
                 <li>{item.taskTitle} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
               {/each}
             </ul>
+          {/if}
+          {#if row.confirmedTasks?.length}
+            <ConfirmedPlanTasks tasks={row.confirmedTasks} />
           {/if}
           {#if row.focusTasks.length}
             <p>Add {row.focusTasks.map(task => task.taskTitle).join(', ')} to day focus.</p>

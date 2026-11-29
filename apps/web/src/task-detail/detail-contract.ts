@@ -1,13 +1,16 @@
 import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
-import type { Task, TaskStatus } from '../contracts';
+import type { Task, TaskSource, TaskStatus } from '../contracts';
+import type { Page } from '../watch-pages';
 
 export type DetailProps = {
   client: ConvexClient;
   workspaceId: string;
   publicId: string;
+  connectionCount: number | undefined;
   disabled?: boolean;
   onClose: () => void;
+  taskLink?: string;
   onDirtyChange?: (dirty: boolean) => void;
   onUnauthenticated?: () => void;
 };
@@ -16,12 +19,10 @@ export const priorities = {
   none: 'None', low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent',
 } as const;
 export type Priority = keyof typeof priorities;
+export const repeatOptions = { '': 'No repeat', daily: 'Daily', weekly: 'Weekly' } as const;
 export type Deadline =
   | { kind: 'date'; date: string }
   | { kind: 'instant'; at: number; timezone?: string };
-type Source =
-  | { kind: 'manual' | 'capture' | 'integration' | 'agent' }
-  | { kind: 'legacy'; source: string; externalId?: string };
 
 export type TaskDetail = Task & {
   _id: string;
@@ -29,6 +30,8 @@ export type TaskDetail = Task & {
   rank: number;
   description?: string;
   plannedDate?: string;
+  repeat?: 'daily' | 'weekly';
+  repeatSuccessorPublicId?: string;
   deadline?: Deadline;
   estimateMinutes?: number;
   waitingReason?: string;
@@ -36,13 +39,12 @@ export type TaskDetail = Task & {
   followUpDate?: string;
   projectId?: string;
   laneId?: string;
-  source?: Source;
 };
 export type Step = { publicId: string; title: string; rank: number; completed: boolean; revision: number };
 export type Project = { _id: string; name: string; archivedAt?: number };
 
 type TaskCorePatch = Partial<Pick<TaskDetail, 'title' | 'priority' | 'rank'>>;
-type TaskOptionalKey = 'description' | 'plannedDate' | 'deadline' | 'estimateMinutes'
+type TaskOptionalKey = 'description' | 'plannedDate' | 'repeat' | 'deadline' | 'estimateMinutes'
   | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId';
 export type DetailPatch = TaskCorePatch & {
   [Key in TaskOptionalKey]?: NonNullable<TaskDetail[Key]> | null;
@@ -54,24 +56,31 @@ export type DetailCommand =
   | (RevisedTarget & { kind: 'task.update'; patch: DetailPatch })
   | (RevisedTarget & { kind: Lifecycle })
   | { kind: 'step.create'; publicId: string; taskId: string; title: string }
+  | (RevisedTarget & { kind: 'step.move'; taskId: string; direction: 'up' | 'down';
+    neighborPublicId: string; expectedNeighborRevision: number })
   | (RevisedTarget & { kind: 'step.update'; patch: Partial<Pick<Step, 'title' | 'rank' | 'completed'>> })
   | (RevisedTarget & { kind: 'step.delete' });
 export type DetailOperation = { workspaceId: string; operationId: string; command: DetailCommand };
-export type Page<T> = { page: T[]; isDone: boolean; continueCursor: string };
 type WorkspaceArgs = { workspaceId: string };
-type PageArgs = WorkspaceArgs & { paginationOpts: { cursor: string | null; numItems: number } };
+type PageArgs = WorkspaceArgs & { paginationOpts: { cursor: string | null; numItems: number; id?: number } };
 
 export const detailPageSize = 25;
+export function canEditRepeat(task: TaskDetail) {
+  return task.source?.kind !== 'integration' && task.status !== 'done' && task.status !== 'archived'
+    && !task.repeatSuccessorPublicId;
+}
+
 export const detailApi = {
   task: makeFunctionReference<'query', WorkspaceArgs & { publicId: string }, TaskDetail | null>('tasks:get'),
-  steps: makeFunctionReference<'query', PageArgs & { taskId: string }, Page<Step>>('steps:list'),
+  steps: makeFunctionReference<'query', PageArgs & { taskId: string },
+    Page<Step> & { pageStatus?: 'SplitRecommended' | 'SplitRequired' | null }>('steps:list'),
   projects: makeFunctionReference<'query', PageArgs, Page<Project>>('projects:list'),
   apply: makeFunctionReference<'mutation', DetailOperation, {
     workspacePublicId: string; targetPublicId: string; revision: number; activityEventId: string;
   }>('tasks:apply'),
 };
 
-export function sourceLabel(source: Source | undefined) {
+export function sourceLabel(source: TaskSource | undefined) {
   if (!source) return 'Source unavailable';
   switch (source.kind) {
     case 'manual': return 'Manual entry';
