@@ -137,9 +137,11 @@ After restarting the app, reconnect and open the original workspace. When the pl
 
 The first rollout installs **Klaxon Planner** beside v1 on Windows and Android. Its package identity is `com.klaxon.planner`. Task links use `klaxon-planner-<deployment>`. Keep v1 as the source of truth until the owner has compared the imported data. The [migration runbook](../../docs/migration.md#owner-approved-cutover-and-rollback) covers reminders, rollback and the separate prerelease download.
 
+Open **Create account** on the sign-in screen, choose a username and password, and save the recovery code in your password manager. After creation, sign in on each device with the same account. **Recover account** uses your saved code to set a new password. Save the replacement code before confirming recovery, then sign in again on your devices.
+
 On Windows, select a separate installation directory for Planner. The installer refuses a directory containing the v1 application (`klaxon.exe`), even if its uninstaller is missing. It also checks ownership before replacing an existing `uninstall.exe`. The [compiled hook test](smoke/windows-installer-version.py) exercises both cases in temporary directories.
 
-The local candidate version is **2.0.0** with Android install code **2000000**. The root package declares `klaxonReleaseChannel: "planner-prerelease"`. The Planner and v1 preflights each check that field before accessing release history. A source revision prepared for the legacy stable publisher must declare `v1-stable`.
+The local candidate version is **2.0.1** with Android install code **2000001**. The root package declares `klaxonReleaseChannel: "planner-prerelease"`. The Planner and v1 preflights each check that field before accessing release history. A source revision prepared for the legacy stable publisher must declare `v1-stable`.
 
 Once the owner accepts the comparison, **Use this workspace at startup** in Planner Settings makes future launches open the verified workspace. Each launch checks access for the signed-in account.
 

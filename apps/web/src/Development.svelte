@@ -26,6 +26,7 @@
   import PlannerShell from './planner-shell/PlannerShell.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
+  import PublicAccountForm from './PublicAccountForm.svelte';
   import WorkspaceSettings from './settings/WorkspaceSettings.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
@@ -66,9 +67,12 @@
   let username = $state('');
   let password = $state('');
   let signInMessage = $state('');
+  let accountMode = $state<'register' | 'recover'>();
+  let accountNotice = $state('');
+  const publicAccountOrigin = import.meta.env.KLAXON_PLANNER_ORIGIN as string | null;
   let resumeRetry = $state<{ launchLink: string | null }>();
   const withdrawnDeliveryCleanup = new WeakMap<Session, Promise<boolean>>();
-  let signingIn = $state(false);
+  let signingIn = $state(Boolean(nativeSession));
   let signingOut = $state(false);
   let confirmSignOut = $state(false);
   let signOutError = $state('');
@@ -78,6 +82,8 @@
   const interactiveSignIn = nativeSession?.interactiveSignIn === true;
   const standaloneNativeSignIn = interactiveSignIn && !nativeSession?.userId;
   const showSignInFields = !nativeSession || interactiveSignIn;
+  const publicAccountsAvailable = $derived(publicAccountOrigin && publicAccountOrigin === origin
+    && !session && !resumeRetry && !signingIn && !signingOut);
   const entryUrl = new SvelteURL(location.href);
   const selectedPublicId = entryUrl.searchParams.get('workspace');
   const entryRoute = readRoute(entryUrl.hash);
@@ -619,8 +625,25 @@
   async function submitSignIn(event: SubmitEvent) {
     event.preventDefault();
     const login = username.trim();
-    if (signingIn || signingOut || resumeRetry || !networkAvailable || (showSignInFields && (!login || !password))) return;
+    if (signingIn || signingOut || resumeRetry || accountMode || !networkAvailable || (showSignInFields && (!login || !password))) return;
     await openSession(false);
+  }
+
+  function enterAccountForm(mode: 'register' | 'recover') {
+    if (!publicAccountsAvailable || !networkAvailable) return;
+    password = '';
+    signInMessage = '';
+    accountNotice = '';
+    accountMode = mode;
+  }
+
+  async function returnToSignIn(login: string, notice = '') {
+    accountMode = undefined;
+    accountNotice = notice;
+    username = login;
+    password = '';
+    await tick();
+    document.getElementById(login ? 'password' : 'username')?.focus();
   }
 
   async function openSession(resume: boolean, launchLink: string | null = null) {
@@ -629,6 +652,7 @@
     password = '';
     signingIn = true;
     signInMessage = '';
+    accountNotice = '';
     try {
       if (resume && windowsStartupCapture !== 'idle') {
         try {
@@ -1165,8 +1189,13 @@
   <main class="development account">
     <section class="sign-in" aria-labelledby="klaxon-title">
       <h1 id="klaxon-title">Klaxon</h1>
+      {#if accountMode && publicAccountsAvailable && publicAccountOrigin}
+        <PublicAccountForm mode={accountMode} origin={publicAccountOrigin} initialUsername={username} available={networkAvailable}
+          onReturn={returnToSignIn} />
+      {:else}
       <h2>Sign in</h2>
       {#if !networkAvailable}<p class="notice" role="status">Offline. Reconnect to sign in.</p>{/if}
+      {#if accountNotice}<p class="notice" role="status">{accountNotice}</p>{/if}
       {#if signInMessage}<div class="notice error" role="alert"><p>{signInMessage}</p></div>{/if}
       {#if resumeRetry}
         <button class="primary" disabled={signingIn || !networkAvailable}
@@ -1188,6 +1217,13 @@
             {signingIn ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        {#if publicAccountsAvailable}
+          <nav class="account-options" aria-label="Account options">
+            <button disabled={!networkAvailable} onclick={() => enterAccountForm('register')}>Create account</button>
+            <button disabled={!networkAvailable} onclick={() => enterAccountForm('recover')}>Recover account</button>
+          </nav>
+        {/if}
+      {/if}
       {/if}
     </section>
   </main>
@@ -1289,7 +1325,7 @@
   {/if}
 {/snippet}
 
-<PwaControls blocked={hasDraft || suspended.size > 0 || signingIn || accountBusy} />
+<PwaControls blocked={hasDraft || suspended.size > 0 || signingIn || Boolean(accountMode) || accountBusy} />
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}

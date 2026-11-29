@@ -42,6 +42,8 @@ type OperationResult = {
 };
 
 export const api = {
+  registerAccount: makeFunctionReference<'mutation', { username: string; password: string; recoveryCode: string }, unknown>('auth:registerAccount'),
+  recoverAccount: makeFunctionReference<'mutation', { username: string; password: string; recoveryCode: string; newRecoveryCode: string }, unknown>('auth:recoverAccount'),
   signIn: makeFunctionReference<'mutation', { username: string; password: string }, unknown>(
     'auth:signInWithUsernamePassword',
   ),

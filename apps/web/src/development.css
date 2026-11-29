@@ -125,6 +125,13 @@ html {
   margin-top: 0.45rem;
 }
 
+.development .account-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.6rem;
+}
+
 .development .sign-in label:last-of-type {
   margin-top: 0.35rem;
 }

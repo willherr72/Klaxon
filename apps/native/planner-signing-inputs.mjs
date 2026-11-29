@@ -41,7 +41,7 @@ if (report.tag != "issues" or not re.fullmatch(r"[1-9][0-9]*", report.get("forma
 for issue in report:
     severity = issue.get("severity")
     if (issue.tag != "issue" or not issue.get("id", "").strip() or not issue.get("message", "").strip()
-            or severity not in {"Fatal", "Error", "Warning", "Information", "Ignore"}
+            or severity not in {"Fatal", "Error", "Warning", "Hint", "Information", "Ignore"}
             or issue.find(".//issue") is not None or (issue.tail or "").strip()):
         sys.exit("Incomplete lint issue")
     if severity in {"Fatal", "Error"}:

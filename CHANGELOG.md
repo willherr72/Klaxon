@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] — 2026-11-29
+
+### Klaxon Planner prerelease candidate
+
+- Create a private planner account in the app with a username and password. Save the recovery code to reset a forgotten password without email.
+
 ## [2.0.0] — 2026-11-28
 
 ### Klaxon Planner prerelease candidate

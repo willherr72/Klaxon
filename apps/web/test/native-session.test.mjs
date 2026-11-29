@@ -40,7 +40,7 @@ async function serveBundle(context, url, bundle) {
   });
 }
 
-async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false } = {}) {
+async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate } = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
@@ -49,10 +49,11 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   const slot = { available: true, saved: true, commands: new Set() };
   const unexpected = [];
   t.after(() => assert.deepEqual(unexpected, []));
-  await context.exposeFunction('invokeNative', (command, args) => {
+  await context.exposeFunction('invokeNative', async (command, args) => {
     slot.commands.add(command);
     switch (command) {
       case 'local_resume':
+        if (resumeGate) await resumeGate;
         if (!slot.available) throw new Error('retry-required');
         if (slot.pendingRevoke) {
           slot.saved = false;
@@ -69,6 +70,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         if (!slot.available) throw new Error('retry-required');
         return transport.nativeGrant.accessToken;
       case platform + '_pending_capture_read':
+      case 'windows_take_task_link':
       case 'take_android_task_link':
         return null;
       case 'take_android_share':
@@ -94,7 +96,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await page.goto(entry + '#/inbox');
-  return { page, transport, slot };
+  return { page, context, transport, slot };
 }
 
 test('Android Settings reports a document saved only after the picker confirms the write', async t => {
@@ -821,5 +823,59 @@ for (const platform of ['android', 'windows']) {
     assert.equal(await password.inputValue(), '');
     assert.equal(await visibleTask.count(), 0);
     assert.equal(await retry.count(), 0);
+  });
+}
+
+for (const platform of ['android', 'windows']) {
+  test(platform + ' owner protects pending resume and revocation before public account registration', { timeout: 90_000 }, async t => {
+    const origin = 'https://offline-proof-v2.convex.cloud';
+    const bundle = await buildOwnerAssets(platform, origin);
+    const resume = Promise.withResolvers();
+    const { page, context, transport, slot } = await openPlanner(t, platform, { origin, bundle, owner: true, resumeGate: resume.promise });
+    const create = page.getByRole('button', { name: 'Create account', exact: true });
+    const recover = page.getByRole('button', { name: 'Recover account', exact: true });
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+    await t.waitFor(() => assert.ok(slot.commands.has('local_resume')));
+    assert.equal(await create.count(), 0);
+    assert.equal(await recover.count(), 0);
+    slot.available = false;
+    slot.pendingRevoke = true;
+    resume.resolve();
+    const retry = page.getByRole('button', { name: 'Retry saved session', exact: true });
+    await retry.waitFor();
+    assert.equal(await create.count(), 0);
+    assert.equal(await recover.count(), 0);
+    slot.available = true;
+    await retry.click();
+    await signIn.waitFor();
+    assert.equal(slot.saved, false);
+    assert.equal(slot.pendingRevoke, false);
+    assert.equal(await create.count(), 1);
+    assert.equal(await recover.count(), 1);
+    let request;
+    await context.route(origin + '/api/mutation', route => {
+      request = route.request().postDataJSON();
+      assert.equal(route.request().headers().authorization, undefined);
+      return route.fulfill({ json: { status: 'success', value: { status: 'ok' }, logLines: [] } });
+    });
+    await create.click();
+    await page.getByLabel('Username', { exact: true }).fill('test-owner');
+    await page.getByLabel('New password', { exact: true }).fill('inert-password');
+    const recoveryCode = await page.getByLabel('New recovery code', { exact: true }).inputValue();
+    await page.getByRole('checkbox', { name: /saved/i }).check();
+    await create.click();
+    await signIn.waitFor();
+    assert.equal(request.path, 'auth:registerAccount');
+    assert.deepEqual(request.args, [{ username: 'test-owner', password: 'inert-password', recoveryCode }]);
+    assert.equal(slot.saved, false);
+    slot.signIn = args => {
+      assert.deepEqual(args, { username: 'test-owner', password: 'inert-password' });
+      slot.saved = true;
+      return 'authenticated';
+    };
+    await page.getByLabel('Password', { exact: true }).fill('inert-password');
+    await signIn.click();
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    assert.ok(slot.commands.has(platform + '_sign_in'));
   });
 }

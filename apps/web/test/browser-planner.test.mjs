@@ -40,7 +40,7 @@ test('browser planner requires its own canonical HTTPS deployment pin', async t 
   }
 });
 
-test('static browser planner signs in and reads the owner Inbox from its built-in deployment', { timeout: 120_000 }, async t => {
+async function openPinnedPlanner(t) {
   const output = await outputDirectory(t);
   const result = build(output, pinned);
   assert.equal(result.status, 0, result.stderr);
@@ -73,6 +73,11 @@ test('static browser planner signs in and reads the owner Inbox from its built-i
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await page.goto(entry + '?origin=' + encodeURIComponent(alternate) + '#/inbox');
+  return { page, context, transport };
+}
+
+test('static browser planner signs in and reads the owner Inbox from its built-in deployment', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openPinnedPlanner(t);
   const policy = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
   const directives = policy.split(';').map(value => value.trim());
   assert.ok(directives.includes(`connect-src ${pinned} ${pinned.replace('https:', 'wss:')}`));
@@ -89,4 +94,95 @@ test('static browser planner signs in and reads the owner Inbox from its built-i
   await page.reload();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   assert.equal(await link.count(), 0);
+});
+
+test('public signup and recovery confirm a private replacement code and use the pinned anonymous service', { timeout: 120_000 }, async t => {
+  const { page, context, transport } = await openPinnedPlanner(t);
+  const calls = [];
+  let status = 'unavailable';
+  await context.route(pinned + '/api/mutation', async route => {
+    const request = route.request();
+    const body = request.postDataJSON();
+    if (!['auth:registerAccount', 'auth:recoverAccount'].includes(body.path)) return route.fallback();
+    assert.equal(request.headers().authorization, undefined);
+    calls.push({ path: body.path, ...body.args[0] });
+    if (status === 'lost') return route.abort();
+    return route.fulfill({ json: { status: 'success', value: { status }, logLines: [] } });
+  });
+  const register = page.getByRole('button', { name: 'Create account', exact: true });
+  const recover = page.getByRole('button', { name: 'Recover account', exact: true });
+  const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+  await signIn.waitFor();
+  assert.equal(await register.count(), 1);
+  assert.equal(await recover.count(), 1);
+  await context.setOffline(true);
+  await t.waitFor(async () => assert.ok(await register.isDisabled()));
+  assert.ok(await recover.isDisabled());
+  await context.setOffline(false);
+  await register.click();
+
+  const username = page.getByLabel('Username', { exact: true });
+  const password = page.getByLabel('New password', { exact: true });
+  const generated = page.getByLabel('New recovery code', { exact: true });
+  const saved = page.getByRole('checkbox', { name: /saved/i });
+  await username.fill('test-owner');
+  await password.fill('inert-password');
+  const firstCode = await generated.inputValue();
+  assert.match(firstCode, /^[0-9a-f]{64}$/);
+  assert.ok(await register.isDisabled());
+  await saved.check();
+  await register.click();
+  await page.getByRole('alert').filter({ hasText: /unavailable/i }).waitFor();
+  assert.equal(await generated.inputValue(), firstCode);
+  status = 'ok';
+  await register.click();
+  await signIn.waitFor();
+  assert.equal(await username.inputValue(), 'test-owner');
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '');
+  assert.deepEqual(calls[1], { path: 'auth:registerAccount', username: 'test-owner', password: 'inert-password', recoveryCode: firstCode });
+  await recover.click();
+  await username.fill('test-owner');
+  await password.fill('inert-password');
+  await page.getByLabel('Saved recovery code', { exact: true }).fill(firstCode);
+  const replacement = await generated.inputValue();
+  assert.match(replacement, /^[0-9a-f]{64}$/);
+  assert.notEqual(replacement, firstCode);
+  assert.ok(await recover.isDisabled());
+  await saved.check();
+  await context.setOffline(true);
+  await t.waitFor(async () => assert.ok(await recover.isDisabled()));
+  await context.setOffline(false);
+  status = 'rate_limited';
+  await recover.click();
+  await page.getByRole('alert').filter({ hasText: /try again later/i }).waitFor();
+  status = 'invalid';
+  await recover.click();
+  await page.getByRole('alert').filter({ hasText: /check/i }).waitFor();
+  status = 'lost';
+  await recover.click();
+  await signIn.waitFor();
+  await page.getByRole('status').filter({ hasText: /could not confirm.*both recovery codes/i }).waitFor();
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '');
+  assert.deepEqual(calls[4], { path: 'auth:recoverAccount', username: 'test-owner', password: 'inert-password',
+    recoveryCode: firstCode, newRecoveryCode: replacement });
+  assert.equal(calls.length, 5);
+  await recover.click();
+  await password.fill('inert-password');
+  await page.getByLabel('Saved recovery code', { exact: true }).fill(firstCode);
+  const finalCode = await generated.inputValue();
+  assert.notEqual(finalCode, replacement);
+  await saved.check();
+  status = 'ok';
+  await recover.click();
+  await signIn.waitFor();
+  await page.getByRole('status').filter({ hasText: /password changed/i }).waitFor();
+  assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '');
+  assert.deepEqual(calls[5], { path: 'auth:recoverAccount', username: 'test-owner', password: 'inert-password',
+    recoveryCode: firstCode, newRecoveryCode: finalCode });
+  assert.equal(transport.httpRequests, 0, 'account management does not open a web session');
+  const storage = JSON.stringify(await context.storageState({ indexedDB: true })) + await page.evaluate(() => JSON.stringify(globalThis.sessionStorage));
+  for (const secret of [firstCode, replacement, finalCode, 'inert-password']) assert.ok(!storage.includes(secret));
+  await page.getByLabel('Password', { exact: true }).fill('inert-password');
+  await signIn.click();
+  assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
 });

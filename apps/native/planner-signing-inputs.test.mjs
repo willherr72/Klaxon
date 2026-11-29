@@ -135,9 +135,10 @@ test('requires the retained lint XML bytes to match the pair report', async t =>
   await assert.rejects(verifyPlannerSigningInputs(input), /release lint XML does not match/i);
 });
 
-test('accepts a complete lint report with warnings and proceeds to the APK check', async t => {
-  const { pair, input, setPair } = await fixture(t);
-  await setPair(pair);
+test('accepts a complete lint report with warnings and hints and proceeds to the APK check', async t => {
+  const { pair, input, setPair, setLint } = await fixture(t);
+  const hint = '<issue id="TrimLambda" severity="Hint" message="The lambda argument is unnecessary" />';
+  await setPair({ ...pair, releaseLint: await setLint(lintXml(lintWarning + hint)) });
   await assert.rejects(verifyPlannerSigningInputs(input), /Unsigned APK check failed: File is not a zip file/);
 });
 
@@ -149,6 +150,7 @@ test('rejects malformed, incomplete and failing lint XML even with matching fing
     ['<issues/>', /incomplete lint report/i],
     [lintXml('<issue id="UnusedResources" message="Undeclared severity" />'), /incomplete lint issue/i],
     [lintXml('<issue id="UnusedResources" severity="Warning" />'), /incomplete lint issue/i],
+    [lintXml('<issue id="Synthetic" severity="Unknown" message="Unexpected severity" />'), /incomplete lint issue/i],
     [lintXml('<issue id="Synthetic" severity="Fatal" message="Synthetic failure" />'), /lint report contains Fatal or Error/i],
     [lintXml('<issue id="Synthetic" severity="Error" message="Synthetic failure" />'), /lint report contains Fatal or Error/i],
   ]) {
