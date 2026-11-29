@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { androidOwnerPackage, ownerAndroidManifest } from "./package-android-planner.mjs";
-import { readFileSync } from "node:fs";
 
 test("the owner planner keeps the phone launcher and omits the template's Android TV registration", () => {
-  const template = readFileSync(new URL("./src-tauri/gen/android/app/src/main/AndroidManifest.xml", import.meta.url), "utf8");
+  const template = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <application android:usesCleartextTraffic="true">
+      <activity android:name=".MainActivity" android:launchMode="singleTask">
+        <intent-filter>
+          <action android:name="android.intent.action.MAIN" />
+          <category android:name="android.intent.category.LAUNCHER" />
+          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+        </intent-filter>
+      </activity>
+    </application>
+  </manifest>`;
   const profile = androidOwnerPackage("https://offline-proof-v2.convex.cloud", { sideBySide: true });
   const xml = ownerAndroidManifest(template, profile);
   assert.match(xml, /android\.intent\.category\.LAUNCHER"/);
