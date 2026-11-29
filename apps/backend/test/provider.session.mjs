@@ -52,6 +52,90 @@ function expectGrant(tokens, userId) {
   return tokens;
 }
 
+test("public signup and single-use account recovery on local Convex", { timeout: 240_000 }, async () => {
+  await withLocalProvider(async ({ url, adminKey }) => {
+    const admin = clientFor(url);
+    admin.setAdminAuth(adminKey);
+    const anonymous = clientFor(url);
+    const mutate = (path, args) => anonymous.mutation(makeFunctionReference(path), args);
+    const register = args => mutate("auth:registerAccount", args);
+    const recover = args => mutate("auth:recoverAccount", args);
+    const code = () => randomBytes(32).toString("hex");
+    const owner = account();
+    const original = { ...owner, recoveryCode: code() };
+    const reset = { ...original, username: original.username.toUpperCase(), password: account().password, newRecoveryCode: code() };
+    const operator = account();
+    const operatorId = await admin.function(enroll, undefined, operator);
+    assert.deepEqual(await register({ ...original, recoveryCode: "short" }), { status: "invalid" });
+    assert.deepEqual(await register({ ...original, password: "short" }), { status: "invalid" });
+    assert.deepEqual(await register({ ...original, username: operator.username }), { status: "unavailable" });
+    assert.deepEqual(await recover({ ...reset, username: operator.username }), { status: "invalid" });
+    const operatorLogin = await mutate(signIn, operator);
+    assert.equal(operatorLogin.tokens.userId, operatorId);
+
+    assert.deepEqual(await register(original), { status: "ok" });
+    assert.deepEqual(await register({ ...original, username: reset.username, password: reset.password, recoveryCode: code() }),
+      { status: "unavailable" });
+    const first = await mutate(signIn, owner);
+    const sessions = await admin.function("public:listSessions", "auth", { userId: first.tokens.userId });
+    assert.equal(sessions.length, 1, "Only the explicit sign-in should have created a live session");
+    const second = await mutate(signIn, owner);
+    const oldSession = clientFor(url, first.tokens.accessToken);
+    const workspace = await oldSession.mutation(makeFunctionReference(ensurePersonal), {});
+    await denied("Public account cannot access operator enrollment", () =>
+      oldSession.mutation(makeFunctionReference(enroll), account()));
+    const operatorClient = clientFor(url, operatorLogin.tokens.accessToken);
+    const otherWorkspace = await operatorClient.mutation(makeFunctionReference(ensurePersonal), {});
+    await denied("Public account cannot read another owner's workspace", () =>
+      oldSession.query(makeFunctionReference("workspaces:getOwned"), { publicId: otherWorkspace.publicId }), "WORKSPACE_UNAVAILABLE");
+
+    for (const invalid of [{ recoveryCode: code() }, { newRecoveryCode: original.recoveryCode },
+      { password: "short" }, { username: account().username }]) {
+      assert.deepEqual(await recover({ ...reset, ...invalid }), { status: "invalid" });
+    }
+    assert.equal(await oldSession.query(makeFunctionReference(authenticated), {}), true);
+
+    // Exhaust the expensive registration quota and try incorrect codes against
+    // this exact username. Its saved recovery proof must still work immediately.
+    let registration;
+    for (let i = 0; i < 32 && registration?.status !== "rate_limited"; i++) {
+      registration = await register({ ...original, username: " invalid username " });
+    }
+    assert.deepEqual(registration, { status: "rate_limited" });
+    for (let i = 0; i < 32; i++) {
+      assert.deepEqual(await recover({ ...reset, recoveryCode: code() }), { status: "invalid" });
+    }
+    assert.deepEqual(await recover(reset), { status: "ok" });
+    assert.equal(await oldSession.query(makeFunctionReference(authenticated), {}), false);
+    for (const grant of [first, second]) {
+      assert.equal((await mutate(refresh, { refreshToken: grant.tokens.refreshToken })).kind, "noSession");
+    }
+    assert.equal((await mutate(signIn, owner)).status, "error");
+    const recovered = await mutate(signIn, { username: owner.username, password: reset.password });
+    assert.equal(recovered.tokens.userId, first.tokens.userId);
+    const recoveredClient = clientFor(url, recovered.tokens.accessToken);
+    assert.equal((await recoveredClient.mutation(makeFunctionReference(ensurePersonal), {}))._id, workspace._id);
+    assert.deepEqual(await recover(reset), { status: "ok" });
+    assert.equal(await recoveredClient.query(makeFunctionReference(authenticated), {}), true);
+    assert.deepEqual(await recover({ ...reset, newRecoveryCode: code() }), { status: "invalid" });
+    assert.deepEqual(await recover({ ...reset, password: account().password }), { status: "invalid" });
+    const contenders = [code(), code()].map(newRecoveryCode => ({ ...reset, recoveryCode: reset.newRecoveryCode, newRecoveryCode }));
+    const raced = await Promise.all(contenders.map(request => clientFor(url).mutation(makeFunctionReference("auth:recoverAccount"), request)));
+    assert.deepEqual(raced.map(result => result.status).sort(), ["invalid", "ok"]);
+    assert.deepEqual(await recover(reset), { status: "invalid" });
+    assert.equal(await operatorClient.query(makeFunctionReference(authenticated), {}), true);
+
+    let currentCode = contenders[raced.findIndex(result => result.status === "ok")].newRecoveryCode;
+    let ownLimit;
+    for (let i = 0; i < 8 && ownLimit?.status !== "rate_limited"; i++) {
+      const newRecoveryCode = code();
+      ownLimit = await recover({ ...reset, recoveryCode: currentCode, newRecoveryCode });
+      if (ownLimit.status === "ok") currentCode = newRecoveryCode;
+    }
+    assert.deepEqual(ownLimit, { status: "rate_limited" });
+  }, 4316);
+});
+
 test("operator enrollment, rotating sessions, revocation, and workspace reads on local Convex", { timeout: 240_000 }, async () => {
   await withLocalProvider(async ({ url, adminKey }) => {
     const admin = clientFor(url);
@@ -70,7 +154,7 @@ test("operator enrollment, rotating sessions, revocation, and workspace reads on
 
     assert.equal(await isAuthenticated(anonymous), false);
     await denied("Anonymous enrollment", () => mutate(anonymous, enroll, first));
-    await denied("Public signup", () => mutate(anonymous, "auth:signUpWithUsernamePassword", first));
+    await denied("Raw provider signup", () => mutate(anonymous, "auth:signUpWithUsernamePassword", first));
     await denied("Public user creation", () => mutate(anonymous, "users:create", {
       method: { name: "usernamePassword", profile: {} },
     }));

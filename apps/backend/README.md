@@ -9,7 +9,11 @@ npm --prefix apps/backend run verify
 
 ## Identity and revisions
 
-Convex Auth 2.1 verifies a live session for each workspace request. Operators enroll a user with the internal `auth:enrollWithUsernamePassword` mutation. It returns the app user ID and revokes the signup session. The pinned integration uses Convex 1.51's internal handler interface for this registration. Rerun the provider test before upgrading either dependency.
+Convex Auth 2.1 verifies a live session for each workspace request. A client can register a username and password with `auth:registerAccount` after generating and saving a 32-byte random recovery code encoded as 64 lowercase hex digits. Registration leaves the account signed out. Operators can also enroll a user with the internal `auth:enrollWithUsernamePassword` mutation, which returns the app user ID. The pinned integration uses Convex 1.51's internal handler interface for enrollment. Rerun the provider test before upgrading either dependency.
+
+`auth:recoverAccount` requires the username, saved recovery code, new password and a newly generated recovery code. The mutation replaces the password and code together and revokes all of the account's sessions. An identical retry of the last successful reset acknowledges a lost reply. Both public mutations return only a status. The backend stores recovery digests. Registration allows 24 attempts per 60-second window across the deployment. Recovery allows five password-setting attempts per account per 60-second window, charged after proof of the current recovery code.
+
+Owners of operator-enrolled accounts, including accounts created before self-registration, should sign in with their existing username and password. If they lose that password, they must contact their deployment operator for assistance with the existing account. New registrations create separate identities and private workspaces. Self-service recovery requires a code saved during self-registration.
 
 An authenticated user calls `workspaces:ensurePersonal` to open their first owned workspace. The workspace and its owner membership are created together. Readers may read tasks, projects and ordered steps. Planners and owners may edit them. Operations marked `manage`, including export and health reads, require both the owner membership and the workspace's owner ID.
 
