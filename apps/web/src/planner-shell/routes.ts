@@ -1,6 +1,6 @@
 export const routeLabels = {
   today: 'Today',
-  inbox: 'Tasks',
+  inbox: 'Inbox',
   upcoming: 'Upcoming',
   calendar: 'Calendar',
   projects: 'Projects',

@@ -11,6 +11,8 @@
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
   import PlannerOverview from './overview/PlannerOverview.svelte';
+  import { queries as overviewQueries, type NavCounts } from './overview/queries';
+  import Icon from './ui/Icon.svelte';
   import CommandPalette from './organization/CommandPalette.svelte';
   import ProjectsView from './projects/ProjectsView.svelte';
   import CalendarView from './calendar/CalendarView.svelte';
@@ -154,6 +156,19 @@
   let startupOwnerTaskLink: string | null = null;
 
   const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
+  let navCounts = $state.raw<NavCounts>();
+  const shellCounts = $derived(navCounts ? {
+    inbox: navCounts.inbox.count + (navCounts.inbox.partial ? '+' : ''),
+    waiting: navCounts.waiting.count + (navCounts.waiting.partial ? '+' : ''),
+  } : {});
+  $effect(() => {
+    navCounts = undefined;
+    const active = session;
+    const current = workspace;
+    if (!active || !current) return;
+    // Badge counts are a convenience; a failed read only hides them.
+    return watchQuery(active.client, overviewQueries.navCounts, { workspaceId: current._id }, value => { navCounts = value; }, () => {});
+  });
   const offline = $derived(!networkAvailable || connection?.isWebSocketConnected === false
     && (connection.hasEverConnected || connection.connectionRetries > 0));
   const pageCurrent = $derived(connected && pageConfirmation !== undefined
@@ -1333,6 +1348,14 @@
   {/key}
 {/snippet}
 
+{#snippet workspaceCard()}
+  {#if workspace}
+    <span class="workspace-avatar" aria-hidden="true">{workspace.name.trim().charAt(0).toUpperCase() || 'K'}</span>
+    <div class="workspace-name"><span>{workspace.name}</span>
+      <small>{selectedPublicId !== null || startupSelection?.publicId ? 'Workspace ID ' + workspace.publicId : 'Work & personal'}</small></div>
+  {/if}
+{/snippet}
+
 {#snippet taskDetail()}
   {#if session && workspace && detailId}
     <div hidden={signingOut || Boolean(signOutError)}>
@@ -1367,12 +1390,18 @@
   {@const views = { inbox: inboxView, capture: capturePage, projects: projectsPage, calendar: calendarPage,
     reminders: remindersPage, activity: activityPage, settings: settingsPage, dayNotes: dayNotesPage }}
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id} routeKey={routeHref(route)}
-    onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}>
+    onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
+    counts={shellCounts} workspace={workspace ? workspaceCard : undefined}
+    sync={!workspace ? undefined : offline ? { label: 'Offline', tone: 'offline' }
+      : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
+    {#snippet assistant()}
+      <a class="k-assistant-card" href="#/settings"><b><span class="assistant-dot" aria-hidden="true"></span>Dot · Chief of staff</b>
+        <span>Planning, briefings and automation settings</span></a>
+    {/snippet}
+    {#snippet primaryAction()}
+      {#if workspace}<button onclick={() => quickCreate('task')} disabled={accountBusy}><Icon name="plus" />New task</button>{/if}
+    {/snippet}
     {#snippet status()}
-      {#if workspace}
-        <span>{workspace.name}</span>
-        {#if selectedPublicId !== null || startupSelection?.publicId}<small class="workspace-id">Workspace ID {workspace.publicId}</small>{/if}
-      {/if}
       {#if selectedPublicId !== null || startupSelection?.publicId || (workspaceError && !personalEntry)}
         <a class="personal-link" href={personalHref} onclick={guardWorkspaceLink}>Return to personal workspace</a>
       {/if}
@@ -1436,7 +1465,7 @@
         {#if primaryView.kind === 'overview'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
-            <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id}
+            <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}
               connectionCount={connected ? connection?.connectionCount : undefined}
               onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
@@ -1620,7 +1649,6 @@
   .day-notes-page input { font: inherit; color: var(--text); background: var(--surface);
     min-height: var(--planner-target); border: 1px solid var(--line); border-radius: var(--planner-radius); padding-inline: .65rem; }
   .connection, .route-warning { margin-block: 0.25rem; }
-  .workspace-id { display: block; overflow-wrap: anywhere; }
   .personal-link { color: var(--planner-accent); }
   .connection { color: var(--planner-warning); }
   .route-warning, .account-confirm p { color: var(--planner-error); }

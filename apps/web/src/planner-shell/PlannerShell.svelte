@@ -1,9 +1,12 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
   import { routeLabels, type PlannerDestination, type PlannerRoute } from './routes';
   import './planner-shell.css';
 
   type Theme = 'system' | 'light' | 'dark';
+  export type SyncState = { label: string; tone: 'online' | 'offline' | 'checking' };
 
   interface Props {
     destinations: readonly PlannerDestination[];
@@ -13,40 +16,41 @@
     /** The parent commits navigation by updating active or routeKey after its guards pass. */
     onNavigate?: (destination: PlannerDestination) => void;
     children: Snippet;
+    /** Notices that need attention, such as offline or route warnings. Shown in a strip under the top bar. */
     status?: Snippet;
-    /** Controls that stay in the header at every width, such as search. */
+    /** Controls that stay in the top bar at every width, such as search. */
     actions?: Snippet;
-    /** Account controls. Desktop shows them in the header; phones show them in the More sheet. */
+    /** The primary top-bar action, such as New task. Hidden on phones, where Capture is in the bottom bar. */
+    primaryAction?: Snippet;
+    /** Account controls. Desktop shows them in the sidebar footer; phones show them in the More sheet. */
     account?: Snippet;
+    /** Workspace identity in the sidebar card. */
+    workspace?: Snippet;
+    /** Assistant (Dot) status card in the sidebar footer. */
+    assistant?: Snippet;
     detail?: Snippet;
     detailLabel?: string;
+    /** Badge counts beside navigation items. */
+    counts?: Partial<Record<PlannerRoute, number | string>>;
+    sync?: SyncState;
   }
 
-  const desktopRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting'] as const;
-  const desktopUtilities = ['capture', 'dayNotes', 'reminders', 'activity', 'settings'] as const;
-  const mobileRoutes = ['today', 'inbox', 'capture', 'calendar'] as const;
-  const mobileUtilities = ['projects', 'upcoming', 'waiting', 'dayNotes', 'reminders', 'activity', 'settings'] as const;
+  const workspaceRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting', 'activity'] as const;
+  const toolRoutes = ['capture', 'reminders', 'dayNotes'] as const;
+  const preferenceRoutes = ['settings'] as const;
+  const mobileRoutes = ['today', 'inbox', 'capture', 'calendar', 'projects'] as const;
+  const mobileUtilities = ['upcoming', 'waiting', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
   const themeKey = 'klaxon.planner.theme';
-  const phoneQuery = '(max-width: 39.99rem)';
+  const phoneQuery = '(max-width: 50rem)';
 
-  // 24px stroke icons. Each one is decorative; the visible label names the destination.
-  const icons: Record<PlannerRoute | 'more', string> = {
-    today: 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z',
-    inbox: 'M9 6.5h11M9 12h11M9 17.5h11M4 5.5l1 1 2-2M4 11l1 1 2-2M4.5 17.5h1',
-    upcoming: 'M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4M10 15h6M13 12.5l2.5 2.5-2.5 2.5',
-    calendar: 'M4 6.5h16v13H4zM4 10.5h16M8 4v4M16 4v4M8 14h2M14 14h2M8 17h2',
-    projects: 'M3.5 7.5V18a1.5 1.5 0 0 0 1.5 1.5h14a1.5 1.5 0 0 0 1.5-1.5V9.5A1.5 1.5 0 0 0 19 8h-7l-2-2.5H5A1.5 1.5 0 0 0 3.5 7v.5',
-    waiting: 'M7 3.5h10M7 20.5h10M8 3.5v3l4 5 4-5v-3M8 20.5v-3l4-5 4 5v3',
-    capture: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 8v8M8 12h8',
-    dayNotes: 'M6 3.5h10.5L19 6v14.5H6zM9 9h7M9 12.5h7M9 16h4',
-    reminders: 'M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15zM10 20.5a2 2 0 0 0 4 0',
-    activity: 'M3 12h4l2.5-6 5 12 2.5-6h4',
-    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
-    more: 'M5.5 12h.01M12 12h.01M18.5 12h.01',
+  const icons: Record<PlannerRoute, IconName> = {
+    today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass',
+    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
   };
 
   let {
-    destinations, active, routeKey, onNavigate, children, status, actions, account, detail, detailLabel = 'Task details',
+    destinations, active, routeKey, onNavigate, children, status, actions, primaryAction, account, workspace, assistant,
+    detail, detailLabel = 'Task details', counts = {}, sync,
   }: Props = $props();
 
   const id = $props.id();
@@ -59,25 +63,43 @@
   let moreOpen = $state(false);
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
   let theme = $state<Theme>(readTheme());
+  let systemDark = $state(typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   let previousRoute: { active?: PlannerRoute; key?: string; hasDetail: boolean } | undefined;
 
   const routes = $derived(new Map(destinations.map(destination => [destination.id, destination])));
-  const primary = $derived(orderedRoutes(desktopRoutes, routes));
-  const utilities = $derived(orderedRoutes(desktopUtilities, routes));
+  const primary = $derived(orderedRoutes(workspaceRoutes, routes));
+  const tools = $derived(orderedRoutes(toolRoutes, routes));
+  const preferences = $derived(orderedRoutes(preferenceRoutes, routes));
   const bottom = $derived(orderedRoutes(mobileRoutes, routes));
   const moreRoutes = $derived(orderedRoutes(mobileUtilities, routes));
   const moreActive = $derived(moreRoutes.some(destination => destination.id === active));
   const hasSheet = $derived(bottom.length > 0);
+  const effectiveDark = $derived(theme === 'dark' || (theme === 'system' && systemDark));
 
   onMount(() => {
     const media = window.matchMedia(phoneQuery);
+    const scheme = window.matchMedia('(prefers-color-scheme: dark)');
     const update = () => {
       phone = media.matches;
       if (!phone) moreOpen = false;
     };
+    const updateScheme = () => { systemDark = scheme.matches; };
     update();
+    updateScheme();
     media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    scheme.addEventListener('change', updateScheme);
+    return () => {
+      media.removeEventListener('change', update);
+      scheme.removeEventListener('change', updateScheme);
+    };
+  });
+
+  $effect(() => {
+    // Paint the page behind the shell (overscroll, native window chrome) in the active theme.
+    const root = document.documentElement;
+    root.style.colorScheme = effectiveDark ? 'dark' : 'light';
+    root.style.background = effectiveDark ? '#141519' : '#f7f8fa';
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', effectiveDark ? '#141519' : '#f7f8fa');
   });
 
   $effect(() => {
@@ -101,20 +123,25 @@
   function readTheme(): Theme {
     try {
       const saved = typeof window === 'undefined' ? null : window.localStorage.getItem(themeKey);
-      return saved === 'light' || saved === 'dark' ? saved : 'system';
+      // The approved Klaxon 2.0 reference is dark-first; System and Light stay one choice away.
+      return saved === 'light' || saved === 'system' ? saved : 'dark';
     } catch {
-      return 'system';
+      return 'dark';
     }
   }
 
-  function changeTheme(event: Event & { currentTarget: HTMLSelectElement }) {
-    const selected = event.currentTarget.value;
-    theme = selected === 'light' || selected === 'dark' ? selected : 'system';
+  function setTheme(next: Theme) {
+    theme = next;
     try {
       window.localStorage.setItem(themeKey, theme);
     } catch {
       // The current page can still use the selected theme when storage is unavailable.
     }
+  }
+
+  function changeTheme(event: Event & { currentTarget: HTMLSelectElement }) {
+    const selected = event.currentTarget.value;
+    setTheme(selected === 'light' || selected === 'system' ? selected : 'dark');
   }
 
   function navigate(event: MouseEvent, destination: PlannerDestination) {
@@ -143,18 +170,21 @@
     moreOpen = false;
     moreButton?.focus();
   }
+
+  function countLabel(value: number | string) {
+    return typeof value === 'number' ? (value === 1 ? '1 item' : `${value} items`) : `${value} items`;
+  }
 </script>
 
-{#snippet icon(name: PlannerRoute | 'more')}
-  <svg class="planner-icon" data-icon={name} viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={icons[name]} /></svg>
-{/snippet}
-
-{#snippet links(items: PlannerDestination[])}
+{#snippet links(items: PlannerDestination[], showCounts = true)}
   <ul class="planner-links">
     {#each items as destination (destination.id)}
+      {@const count = showCounts ? counts[destination.id] : undefined}
       <li>
         <a href={destination.href} aria-current={destination.id === active ? 'page' : undefined}
-          onclick={(event) => navigate(event, destination)}>{@render icon(destination.id)}<span>{routeLabels[destination.id]}</span></a>
+          onclick={(event) => navigate(event, destination)}><Icon name={icons[destination.id]} class="planner-icon" /><span
+            class="planner-link-label">{routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
+            class="planner-count"><span aria-hidden="true">{count}</span><span class="planner-sr">, {countLabel(count)}</span></span>{/if}</a>
       </li>
     {/each}
   </ul>
@@ -164,9 +194,9 @@
   <label class="planner-theme">
     <span class="planner-theme-label">Theme</span>
     <select value={theme} onchange={changeTheme}>
-      <option value="system">System</option>
-      <option value="light">Light</option>
       <option value="dark">Dark</option>
+      <option value="light">Light</option>
+      <option value="system">System</option>
     </select>
   </label>
 {/snippet}
@@ -177,18 +207,27 @@
 
   {#if destinations.length > 0}
     <aside class="planner-rail" aria-label="Klaxon">
-      <span class="planner-brand"><span class="planner-mark" aria-hidden="true"></span>Klaxon</span>
+      <span class="planner-brand"><span class="planner-logo" aria-hidden="true"><Icon name="bell" /></span>Klaxon</span>
+      {#if workspace}<div class="planner-workspace-card">{@render workspace()}</div>{/if}
       {#if primary.length}
+        <div class="planner-navlabel" aria-hidden="true">Workspace</div>
         <nav aria-label="Planner">{@render links(primary)}</nav>
       {/if}
-      {#if utilities.length}
-        <nav aria-label="Workspace">{@render links(utilities)}</nav>
+      {#if tools.length}
+        <div class="planner-navlabel" aria-hidden="true">Tools</div>
+        <nav aria-label="Tools">{@render links(tools)}</nav>
       {/if}
       {#if !phone}
-        <!-- Desktop keeps theme and account controls in the quiet sidebar footer, out of the list's way. -->
-        <div class="planner-rail-account">
-          {@render themeControl()}
-          {@render account?.()}
+        <div class="planner-rail-footer">
+          {#if preferences.length}
+            <div class="planner-navlabel" aria-hidden="true">Preferences</div>
+            <nav aria-label="Preferences">{@render links(preferences)}</nav>
+          {/if}
+          <div class="planner-rail-account">
+            {@render themeControl()}
+            {@render account?.()}
+          </div>
+          {@render assistant?.()}
         </div>
       {/if}
     </aside>
@@ -196,19 +235,27 @@
 
   <div class="planner-workspace">
     <header class="planner-header">
-      <span class="planner-brand planner-header-brand"><span class="planner-mark" aria-hidden="true"></span><span
-        class="planner-brand-name">Klaxon</span></span>
-      {#if status}
-        <div class="planner-status">{@render status()}</div>
+      <span class="planner-brand planner-header-brand"><span class="planner-logo" aria-hidden="true"><Icon
+        name="bell" /></span><span class="planner-brand-name">Klaxon</span></span>
+      {#if active && destinations.length}
+        <div class="planner-crumb"><span>Workspace</span><span aria-hidden="true">/</span><b>{routeLabels[active]}</b></div>
       {/if}
       <div class="planner-header-controls">
+        {#if sync}
+          <output class="planner-sync" data-tone={sync.tone} aria-label="Sync">
+            <span class="planner-dot" aria-hidden="true"></span>{sync.label}</output>
+        {/if}
         {@render actions?.()}
+        <button class="planner-iconbtn" aria-label={effectiveDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          title={effectiveDark ? 'Switch to light theme' : 'Switch to dark theme'}
+          onclick={() => setTheme(effectiveDark ? 'light' : 'dark')}><Icon name={effectiveDark ? 'sun' : 'moon'} /></button>
+        {#if primaryAction}<div class="planner-primary-action">{@render primaryAction()}</div>{/if}
         {#if destinations.length === 0}
-          {@render themeControl()}
           {@render account?.()}
         {/if}
       </div>
     </header>
+    {#if status}<div class="planner-status">{@render status()}</div>{/if}
 
     <main class="planner-main" class:planner-has-detail={detail} id={contentId} tabindex="-1" bind:this={main}>
       <div class="planner-view">{@render children()}</div>
@@ -233,12 +280,14 @@
           {@render themeControl()}
           {@render account?.()}
         </div>
+        {@render assistant?.()}
       </section>
     {/if}
     <nav class="planner-bottom" aria-label="Planner">
-      {@render links(bottom)}
+      {@render links(bottom, false)}
       <button class="planner-more" bind:this={moreButton} aria-expanded={moreOpen} aria-controls={moreOpen ? sheetId : undefined}
-        data-active={moreActive || undefined} onclick={toggleMore} onkeydown={closeMore}>{@render icon('more')}<span>More</span></button>
+        data-active={moreActive || undefined} onclick={toggleMore} onkeydown={closeMore}><Icon name="more" class="planner-icon" /><span
+          class="planner-link-label">More</span></button>
     </nav>
   {/if}
 </div>

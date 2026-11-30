@@ -1,11 +1,13 @@
 import { makeFunctionReference } from 'convex/server';
 import type { Task, TaskPage } from '../contracts';
 import type { Event as CalendarEvent } from '../calendar/calendar-contract';
+import type { TaskOrigin } from '../ui/task-origin';
 
 export type View = 'today' | 'upcoming' | 'waiting';
 type AgendaTask = Task & {
   estimateMinutes?: number; priority?: 'none' | 'low' | 'normal' | 'high' | 'urgent'; waitingPerson?: string; waitingReason?: string; followUpDate?: string; plannedDate?: string;
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
+  projectId?: string; origin?: TaskOrigin; originProvider?: string;
 };
 type Section = { items: AgendaTask[]; partial: boolean };
 export const sections = {
@@ -19,6 +21,8 @@ export type Today = Record<Exclude<keyof typeof sections, 'earlierPlanned'>, Sec
   needsReplan: boolean;
   reviewTasks?: { items: Pick<Task, 'publicId' | 'title'>[]; partial: boolean };
   nextDeadlineAt?: number;
+  /** Tasks finished from this day's plan. Older backends omit it. */
+  completed?: Section;
 };
 type UpcomingItem = { date: string; at?: number; publicId: string; title: string } & (
   { kind: 'deadline' | 'planned' | 'follow_up' } | { kind: 'reminder'; dormant?: boolean }
@@ -33,12 +37,23 @@ export type Schedule = { blocks: (Interval & { taskPublicId?: string; taskTitle?
 export type Waiting = Omit<TaskPage, 'page'> & { page: AgendaTask[] };
 type Workspace = { workspaceId: string };
 type Day = Workspace & { localDate: string; timezone: string };
+export type NavCounts = { inbox: { count: number; partial: boolean }; waiting: { count: number; partial: boolean } };
+export type ProjectSummary = { _id: string; publicId: string; name: string };
+export type ActivityEntry = { eventId: string; actor: string; origin: string; action: string; createdAt: number; reason?: string;
+  targetKind: string; targetPublicId: string };
 export const queries = {
   preferences: makeFunctionReference<'query', Workspace, {timezone: string}>('planning:getPreferences'),
   today: makeFunctionReference<'query', Day & { asOf: number; earlierCursor?: string }, Today>('agenda:today'),
   schedule: makeFunctionReference<'query', Day & {view: 'day'}, Schedule>('calendar:list'),
   upcoming: makeFunctionReference<'query', Workspace & {from: string; timezone: string; cursor: string | null}, Upcoming>('agenda:upcomingPage'),
   unplanned: makeFunctionReference<'query', Workspace & {cursor: string | null}, UnplannedCommitments>('agenda:unplannedCommitments'),
+  navCounts: makeFunctionReference<'query', Workspace, NavCounts>('agenda:navCounts'),
+  projects: makeFunctionReference<'query', Workspace & {paginationOpts: {cursor: string | null; numItems: number}},
+    {page: ProjectSummary[]; isDone: boolean; continueCursor: string}>('projects:list'),
+  activity: makeFunctionReference<'query', Workspace & {paginationOpts: {cursor: string | null; numItems: number}},
+    {page: ActivityEntry[]; isDone: boolean; continueCursor: string}>('activity:list'),
+  undo: makeFunctionReference<'mutation', Workspace & {eventId: string; expectedRevision: number; operationId: string},
+    {revision: number}>('activity:undo'),
   waiting: makeFunctionReference<'query', Workspace & {filter: {kind: 'rankedStatus'; status: 'waiting'}; paginationOpts: {cursor: string | null; numItems: number}}, Waiting>('tasks:list'),
 };
 
