@@ -1,12 +1,39 @@
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
+use crate::models::now_ms;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tombstone {
     pub id: String,
     pub deleted_at: i64,
+}
+
+/// Delete the row and publish its last-write-wins marker as one change.
+/// A savepoint also keeps the operation atomic inside a caller's transaction.
+pub(super) fn delete_local(
+    conn: &Connection,
+    id: &str,
+    kind: &str,
+    delete_returning_updated_at: &str,
+) -> AppResult<()> {
+    conn.execute_batch("SAVEPOINT klaxon_local_delete")?;
+    let result = (|| -> AppResult<()> {
+        let updated_at = conn
+            .query_row(delete_returning_updated_at, [id], |row| {
+                row.get::<_, i64>(0)
+            })
+            .optional()?
+            .ok_or_else(|| AppError::NotFound(format!("{kind} {id}")))?;
+        create(conn, id, now_ms().max(updated_at))?;
+        conn.execute_batch("RELEASE klaxon_local_delete")?;
+        Ok(())
+    })();
+    if result.is_err() && !conn.is_autocommit() {
+        conn.execute_batch("ROLLBACK TO klaxon_local_delete; RELEASE klaxon_local_delete")?;
+    }
+    result
 }
 
 pub fn create(conn: &Connection, id: &str, deleted_at: i64) -> AppResult<()> {
@@ -77,6 +104,61 @@ mod tests {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         crate::db::migrations::run(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn rejected_local_tombstone_preserves_rows_and_steps_for_retry() {
+        use crate::db::{reminders, task_steps, thoughts};
+        let conn = test_conn();
+        let task = reminders::create(
+            &conn,
+            serde_json::from_value(serde_json::json!({
+                "title": "Keep until confirmed", "silent": true, "due_at": 0, "priority": "normal"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let step = task_steps::add(&conn, &task.id, "Reviewed work").unwrap();
+        let thought = thoughts::create(
+            &conn,
+            crate::models::ThoughtCreate {
+                body: "Retain".into(),
+                tags: vec![],
+            },
+        )
+        .unwrap();
+        conn.execute_batch("CREATE TEMP TRIGGER reject_marker BEFORE INSERT ON tombstones BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        assert!(reminders::delete(&conn, &task.id).is_err());
+        assert!(thoughts::delete(&conn, &thought.id).is_err());
+        assert!(reminders::get_by_id(&conn, &task.id).is_ok());
+        assert_eq!(task_steps::get(&conn, &step.id).unwrap().task_id, task.id);
+        assert!(thoughts::get_by_id(&conn, &thought.id).is_ok());
+        assert!(conn.is_autocommit());
+        conn.execute_batch("DROP TRIGGER reject_marker").unwrap();
+        let reviewed_at = crate::models::now_ms() + 3_600_000;
+        conn.execute(
+            "UPDATE thoughts SET updated_at=?1 WHERE id=?2",
+            rusqlite::params![reviewed_at, thought.id],
+        )
+        .unwrap();
+        conn.execute_batch("BEGIN").unwrap();
+        thoughts::delete(&conn, &thought.id).unwrap();
+        assert_eq!(deleted_since(&conn, 0).unwrap()[0].deleted_at, reviewed_at);
+        assert!(matches!(
+            thoughts::delete(&conn, &thought.id),
+            Err(crate::error::AppError::NotFound(_))
+        ));
+        assert!(!conn.is_autocommit());
+        conn.execute_batch("ROLLBACK").unwrap();
+        assert!(deleted_since(&conn, 0).unwrap().is_empty());
+        assert_eq!(
+            thoughts::get_by_id(&conn, &thought.id).unwrap().updated_at,
+            reviewed_at
+        );
+        reminders::delete(&conn, &task.id).unwrap();
+        thoughts::delete(&conn, &thought.id).unwrap();
+        assert_eq!(deleted_since(&conn, 0).unwrap().len(), 2);
+        assert!(task_steps::list(&conn, &task.id).unwrap().is_empty());
     }
 
     /// Issue #1 regression: a tombstone received from peer A lands clean

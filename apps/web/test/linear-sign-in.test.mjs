@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const web = fileURLToPath(new URL('..', import.meta.url));
+const planner = 'https://planner.test';
+const provider = 'https://linear.app/oauth/authorize?state=synthetic';
+const microsoft = 'https://login.microsoftonline.com/12345678-abcd-1234-abcd-123456789abc/oauth2/v2.0/authorize?' +
+  new URLSearchParams({state:'synthetic',scope:'openid profile https://graph.microsoft.com/Calendars.ReadBasic'});
+const github = 'https://github.com/login/oauth/authorize?' + new URLSearchParams({
+  state:'synthetic', client_id:'fixture-client', redirect_uri:'https://planner.test/callback',
+  code_challenge:'A'.repeat(43), code_challenge_method:'S256',
+});
+let assets, browser;
+
+before(async () => {
+  const scratch = await mkdtemp(join(web, '.verification-linear-sign-in-'));
+  try {
+    await writeFile(join(scratch, 'index.html'), '<main></main><script type="module" src="./main.js"></script>');
+    await writeFile(join(scratch, 'main.js'), `import { mount } from 'svelte';
+      import { ConvexError } from 'convex/values';
+      import { getFunctionName } from 'convex/server';
+      import Integrations from '../src/settings/IntegrationSettings.svelte';
+      const row = { publicId:'linear-test', provider:'linear', revision:3, state:'reauthorization_required',
+        requestedScopes:['read'], grantedScopes:[], resourceCount:1, metadataPolicy:'minimal', purgeComplete:false };
+      if (location.hash === '#outlook') Object.assign(row, {publicId:'outlook-test',provider:'outlook',
+        requestedScopes:['Calendars.ReadBasic'],metadataPolicy:'busy_only'});
+      if (location.hash === '#github') Object.assign(row, {publicId:'github-test',provider:'github',
+        requestedScopes:['pull_requests:read','checks:read']});
+      const writes = [];
+      let publish;
+      const client = { onUpdate(ref, args, receive) {
+        publish = changes => receive({page:[{...row,...changes}],isDone:true,continueCursor:''});
+        queueMicrotask(() => publish({}));
+        return () => {};
+      }, mutation(ref, args) {
+        return new Promise((resolve,reject) => writes.push({name:getFunctionName(ref),args,
+          url:authorizationUrl => resolve({authorizationUrl}), fail:code => reject(code ? new ConvexError(code) : new Error())}));
+      }};
+      globalThis.fixture = {writes, publish: changes => publish(changes)};
+      mount(Integrations, {target:document.querySelector('main'), props:{client,workspaceId:'workspace-a',
+        workspaceName:'Test owner',workspacePublicId:'owner-a',disabled:false,onDirtyChange:()=>{},onUnauthenticated:()=>{}}});`);
+    const result = await build({ root:scratch, base:'./', configFile:false, plugins:[svelte()], logLevel:'silent',
+      build:{write:false, modulePreload:false} });
+    assets = new Map(result.output.map(file => ['/' + file.fileName, file.source ?? file.code]));
+  } finally {
+    await rm(scratch, { recursive:true, force:true });
+  }
+  browser = await chromium.launch({ channel:process.env.KLAXON_BROWSER_CHANNEL });
+});
+after(() => browser?.close());
+
+async function open(t, connection = 'linear') {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const outside = [];
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname === '/' ? '/index.html' : url.pathname;
+    if ([provider, microsoft, github].includes(url.href)) return route.fulfill({ contentType:'text/html', body:'<h1>Fixture consent</h1>' });
+    if (url.origin !== planner || !assets.has(path)) {
+      outside.push(url.origin + path);
+      return route.abort();
+    }
+    return route.fulfill({ body:assets.get(path), contentType:
+      path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html' });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(3000);
+  await page.goto(planner + '/#' + connection);
+  const names = {linear:'Linear', outlook:'Microsoft', github:'GitHub'};
+  const button = page.getByRole('button', { name:'Sign in with ' + names[connection], exact:true });
+  await button.waitFor();
+  async function start(index) {
+    const [tab] = await Promise.all([context.waitForEvent('page', { timeout:3000 }), button.click()]);
+    await page.waitForFunction(i => globalThis.fixture.writes.length === i + 1, index);
+    return tab;
+  }
+  return { page, button, start, outside };
+}
+
+test('saved Linear consent opens a separate tab and waits for the live grant', async t => {
+  const { page, button, start, outside } = await open(t);
+  const tab = await start(0);
+  const write = await page.evaluate(() => {
+    const {name, args} = globalThis.fixture.writes[0];
+    return {name,args};
+  });
+  assert.match(write.args.operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(write, {name:'linearAuthorization:start',args:{workspaceId:'workspace-a',publicId:'linear-test',
+    expectedRevision:3,operationId:write.args.operationId}});
+  await page.evaluate(url => globalThis.fixture.writes[0].url(url), provider);
+  await tab.getByRole('heading', {name:'Fixture consent'}).waitFor();
+  assert.equal(await tab.evaluate(() => globalThis.opener === null), true);
+  assert.equal(new URL(page.url()).origin, planner);
+  assert.equal(await page.getByText('Granted scopes · read').count(), 0);
+  await page.evaluate(() => globalThis.fixture.publish({state:'active', revision:4, grantedScopes:['read']}));
+  await page.getByText('Granted scopes · read').waitFor();
+  await button.waitFor({ state:'detached' });
+  assert.deepEqual(outside, []);
+});
+
+test('authorization errors and unexpected destinations close the waiting tab; a withdrawn row fences a late result', async t => {
+  const { page, button, start, outside } = await open(t);
+  const first = await start(0);
+  const firstClosed = first.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('LINEAR_AUTHORIZATION_UNAVAILABLE'));
+  await firstClosed;
+  await page.getByRole('alert').filter({ hasText:/sign-in is unavailable/i }).waitFor();
+  const second = await start(1);
+  const secondClosed = second.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.writes[1].url('https://example.test/oauth/authorize'));
+  await secondClosed;
+  const third = await start(2);
+  const thirdClosed = third.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.publish({state:'disconnected', revision:4}));
+  await thirdClosed;
+  await page.evaluate(url => globalThis.fixture.writes[2].url(url), provider);
+  await button.waitFor({state:'detached'});
+  assert.equal(page.context().pages().length, 1);
+  assert.deepEqual(outside, []);
+});
+
+test('a blocked popup sends no request and a retry after an ambiguous start reuses its operation', async t => {
+  const { page, button, start } = await open(t);
+  await page.evaluate(() => {
+    globalThis.fixture.originalOpen = globalThis.open;
+    globalThis.open = () => null;
+  });
+  await button.click();
+  await page.getByRole('alert').filter({hasText:'Allow pop-ups'}).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+  await page.evaluate(() => { globalThis.open = globalThis.fixture.originalOpen; });
+  const first = await start(0);
+  const closed = first.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.writes[0].fail());
+  await closed;
+  const second = await start(1);
+  const [original, retry] = await page.evaluate(() => globalThis.fixture.writes.map(write => write.args));
+  assert.deepEqual(retry, original);
+  const againClosed = second.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.writes[1].fail('FORBIDDEN'));
+  await againClosed;
+  await page.getByRole('alert').filter({hasText:'workspace owner'}).waitFor();
+});
+
+test('an active Linear row without a confirmed scope still identifies the pending sign-in', async t => {
+  const { page, button } = await open(t);
+  await page.evaluate(() => globalThis.fixture.publish({state:'active', revision:4}));
+  const row = page.getByRole('article');
+  await row.getByText('Requested scopes · read').waitFor();
+  await row.getByText('Sign-in required', {exact:true}).waitFor();
+  assert.ok(await button.isEnabled());
+  await page.evaluate(() => globalThis.fixture.publish({state:'paused',revision:5}));
+  await row.getByText('Paused', {exact:true}).waitFor();
+  assert.equal(await button.count(), 0);
+});
+
+test('Outlook sign-in explains identity and calendar permissions before opening the Microsoft tenant tab', async t => {
+  const { page, button, start, outside } = await open(t, 'outlook');
+  const row = page.getByRole('article');
+  await row.getByText(/openid.*profile.*mailbox/i).waitFor();
+  await row.getByText(/Calendars\.ReadBasic.*only.*Graph/i).waitFor();
+  await row.getByText('1 selected resource · Busy time only').waitFor();
+  const tab = await start(0);
+  const write = await page.evaluate(() => {
+    const {name, args} = globalThis.fixture.writes[0];
+    return {name, args};
+  });
+  assert.match(write.args.operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(write, {name:'outlookAuthorization:start',args:{workspaceId:'workspace-a',publicId:'outlook-test',
+    expectedRevision:3,operationId:write.args.operationId}});
+  await page.evaluate(url => globalThis.fixture.writes[0].url(url), microsoft);
+  await tab.getByRole('heading', {name:'Fixture consent'}).waitFor();
+  assert.equal(await tab.evaluate(() => globalThis.opener === null), true);
+  await row.getByText('Sign-in required', {exact:true}).waitFor();
+  await page.evaluate(() => globalThis.fixture.publish({state:'active',revision:4,grantedScopes:['Calendars.ReadBasic']}));
+  await row.getByText('Granted scopes · Calendars.ReadBasic').waitFor();
+  await button.waitFor({state:'detached'});
+  assert.deepEqual(outside, []);
+});
+
+test('Outlook uses the tenant authorization endpoint and closes an unstarted tab on consent withdrawal', async t => {
+  const { page, button, start, outside } = await open(t, 'outlook');
+  const rejected = [
+    microsoft.replace('login.microsoftonline.com', 'login.microsoftonline.com.example.test'),
+    microsoft.replace('https://', 'https://owner@'), microsoft.replace('https://', 'http://'),
+    microsoft.replace('12345678-abcd-1234-abcd-123456789abc', 'common'),
+    microsoft.replace('/authorize?', '/token?'), microsoft + '#external',
+    microsoft + '+offline_access', microsoft + '&scope=Mail.Read',
+  ];
+  for (const [index,url] of rejected.entries()) {
+    const tab = await start(index);
+    const closed = tab.waitForEvent('close');
+    await page.evaluate(({index,url}) => globalThis.fixture.writes[index].url(url), {index,url});
+    await closed;
+    await page.getByRole('alert').filter({hasText:'could not verify'}).waitFor();
+  }
+  const waiting = await start(rejected.length);
+  const closed = waiting.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.publish({state:'disconnected',revision:4}));
+  await closed;
+  await page.evaluate(url => globalThis.fixture.writes.at(-1).url(url), microsoft);
+  await button.waitFor({state:'detached'});
+  assert.deepEqual(outside, []);
+});
+
+test('Outlook asks for fresh consent in the intended tenant when the saved consent cannot be used', async t => {
+  const { page, start, outside } = await open(t, 'outlook');
+  const tab = await start(0);
+  const closed = tab.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('OUTLOOK_CONSENT_REQUIRED'));
+  await closed;
+  const row = page.getByRole('article');
+  const message = await row.getByRole('alert').innerText();
+  assert.match(message, /disconnect this Outlook connection/i);
+  assert.match(message, /save (fresh|new) consent.*intended Microsoft tenant/i);
+  assert.ok(await row.getByRole('button', {name:'Disconnect', exact:true}).isEnabled());
+  assert.deepEqual(outside, []);
+});
+
+test('GitHub sign-in opens the app authorization tab for saved consent and waits for confirmed repository permissions', async t => {
+  const { page, button, start, outside } = await open(t, 'github');
+  const description = await button.getAttribute('aria-describedby');
+  const explanation = await page.locator('#' + description).innerText();
+  assert.match(explanation, /repository administrator/i);
+  assert.match(explanation, /existing GitHub App installation/i);
+  assert.match(explanation, /renew.*read access/i);
+  assert.match(explanation, /disconnect.*stop/i);
+  assert.match(explanation, /selected repositories/i);
+  assert.match(explanation, /pull requests/i);
+  assert.match(explanation, /checks/i);
+  const tab = await start(0);
+  const {name, args} = await page.evaluate(() => {
+    const {name, args} = globalThis.fixture.writes[0];
+    return {name, args};
+  });
+  assert.match(args.operationId, /^[0-9a-f-]{36}$/);
+  assert.equal(name, 'githubAuthorization:start');
+  assert.deepEqual(args, {workspaceId:'workspace-a', publicId:'github-test', expectedRevision:3, operationId:args.operationId});
+  await page.evaluate(url => globalThis.fixture.writes[0].url(url), github);
+  await tab.getByRole('heading', {name:'Fixture consent'}).waitFor();
+  assert.equal(await tab.evaluate(() => globalThis.opener === null), true);
+  const row = page.getByRole('article');
+  await row.getByText('Sign-in required', {exact:true}).waitFor();
+  await page.evaluate(() => globalThis.fixture.publish({state:'active',revision:4,grantedScopes:['pull_requests:read','checks:read']}));
+  await row.getByText('Granted scopes · pull_requests:read, checks:read').waitFor();
+  await button.waitFor({state:'detached'});
+  assert.deepEqual(outside, []);
+});
+
+test('GitHub sign-in rejects altered endpoints, scopes and incomplete or ambiguous S256 challenges', async t => {
+  const { page, start, outside } = await open(t, 'github');
+  const rejected = [
+    github.replace('github.com', 'github.com.example.test'), github.replace('https://', 'https://owner@'),
+    github.replace('https://', 'http://'), github.replace('/authorize?', '/access_token?'), github + '#unexpected',
+    github + '&scope=repo', github + '&scope=', github.replace('S256', 'plain'), github + '&code_challenge_method=plain',
+    github.replace('code_challenge_method=S256', ''), github.replace('A'.repeat(43), 'short'),
+    github.replace('code_challenge=', 'other='), github + '&code_challenge=' + 'B'.repeat(43),
+  ];
+  for (const [index,url] of rejected.entries()) {
+    const tab = await start(index);
+    const closed = tab.waitForEvent('close');
+    await page.evaluate(({index,url}) => globalThis.fixture.writes[index].url(url), {index,url});
+    await closed;
+    await page.getByRole('alert').filter({hasText:'could not verify'}).waitFor();
+  }
+  assert.deepEqual(outside, []);
+});
+
+test('GitHub sign-in explains how to replace legacy saved consent and closes pending sign-in when editing', async t => {
+  const { page, button, start, outside } = await open(t, 'github');
+  const tab = await start(0);
+  const closed = tab.waitForEvent('close');
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('GITHUB_CONSENT_REQUIRED'));
+  await closed;
+  const alert = page.getByRole('alert');
+  assert.match(await alert.innerText(), /disconnect.*save.*positive integer GitHub App installation ID/i);
+  const pending = await start(1);
+  const cancelled = pending.waitForEvent('close');
+  await page.getByRole('button', {name:'Add connection'}).click();
+  await cancelled;
+  await page.getByLabel('Provider', {exact:true}).selectOption('github');
+  const accountHint = await page.getByLabel('Account ID', {exact:true}).getAttribute('aria-describedby');
+  assert.match(await page.locator('#' + accountHint).innerText(), /positive integer/i);
+  await page.evaluate(url => globalThis.fixture.writes[1].url(url), github);
+  assert.equal(await button.isDisabled(), true);
+  assert.equal(page.context().pages().length, 1);
+  assert.deepEqual(outside, []);
+});

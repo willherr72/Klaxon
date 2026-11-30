@@ -1,7 +1,7 @@
 name: Release
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v*-planner.*']
   workflow_dispatch:
     inputs:
       publish:
@@ -87,17 +87,11 @@ jobs:
           github-token: ${{ github.token }}
       - name: Verify unsigned input belongs to the selected build
         run: |
-          node --input-type=module <<'JS'
-          import { readFileSync } from 'node:fs';
-          import { createHash } from 'node:crypto';
-          const report = JSON.parse(readFileSync('release-artifacts/android-report.json'));
-          const name = `klaxon-${process.env.RELEASE_VERSION}-arm64.apk`;
-          const bytes = readFileSync(`release-artifacts/${name}`);
-          if (report.commit !== process.env.RELEASE_COMMIT || report.file !== name ||
-              report.size !== bytes.length || report.sha256 !== createHash('sha256').update(bytes).digest('hex')) {
-            throw Error('Downloaded APK does not match its source-bound build report');
-          }
-          JS
+          node scripts/release-check.mjs pre-sign-android \
+            --file "release-artifacts/klaxon-$RELEASE_VERSION-arm64.apk" \
+            --android-report release-artifacts/android-report.json \
+            --aapt "$ANDROID_HOME/build-tools/36.0.0/aapt" \
+            --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT"
       - name: Sign with the existing Android release identity
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -156,18 +150,16 @@ jobs:
             "release-artifacts/Klaxon_${RELEASE_VERSION}_x64-setup.exe" \
             "release-artifacts/klaxon-$RELEASE_VERSION-arm64.apk" \
             release-artifacts/release-manifest.json
+          PUBLISH_RELEASE=true node scripts/prepare-release.mjs --final-check
           draft_url=$(gh release view "$RELEASE_TAG" --json apiUrl --jq .apiUrl)
           gh api "$draft_url" > uploaded-release.json
           node --input-type=module <<'JS'
           import { readFileSync } from 'node:fs';
-          const expected = JSON.parse(readFileSync('release-artifacts/release-manifest.json'));
+          import { verifyUploadedDraft } from './scripts/release-check.mjs';
+          const manifestBytes = readFileSync('release-artifacts/release-manifest.json');
           const uploaded = JSON.parse(readFileSync('uploaded-release.json'));
-          for (const file of expected.assets) {
-            const actual = uploaded.assets.find(asset => asset.name === file.file);
-            if (!actual || actual.size !== file.size || actual.digest !== `sha256:${file.sha256}`) {
-              throw Error(`Uploaded release digest mismatch: ${file.file}`);
-            }
-          }
+          verifyUploadedDraft(manifestBytes, uploaded, {
+            version: process.env.RELEASE_VERSION, tag: process.env.RELEASE_TAG, commit: process.env.RELEASE_COMMIT,
+          });
           JS
-          PUBLISH_RELEASE=true node scripts/prepare-release.mjs --final-check
           gh release edit "$RELEASE_TAG" --draft=false --latest

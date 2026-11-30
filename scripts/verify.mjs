@@ -8,15 +8,15 @@ export const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '
 
 // These files use plain quoted strings in package tables, not inherited versions.
 // Reject unsupported/missing values rather than silently accepting a partial check.
-function tomlPackageVersion(text, array = false) {
+function tomlPackageVersion(text, crateName, array = false) {
   const header = array ? /^\[\[package\]\]\s*$/m : /^\[package\]\s*$/m;
   const packages = text.split(header).slice(1).map(block => block.split(/^\[/m)[0]);
-  const matches = packages.filter(block => /^name\s*=\s*["']klaxon["']\s*$/m.test(block));
-  if (matches.length !== 1) throw new Error('Expected exactly one klaxon package version in Cargo metadata');
+  const matches = packages.filter(block => block.match(/^name\s*=\s*["']([^"']+)["']\s*$/m)?.[1] === crateName);
+  if (matches.length !== 1) throw new Error(`Expected exactly one ${crateName} package version in Cargo metadata`);
   return matches[0].match(/^version\s*=\s*["']([^"']+)["']\s*$/m)?.[1];
 }
 
-export async function checkVersions(root = repositoryRoot, tag) {
+export async function checkVersions(root = repositoryRoot, tag, crateName = 'klaxon') {
   const read = path => readFile(join(root, path), 'utf8');
   const [pkg, lock, cargo, cargoLock, tauri] = await Promise.all([
     read('package.json').then(JSON.parse), read('package-lock.json').then(JSON.parse),
@@ -29,8 +29,8 @@ export async function checkVersions(root = repositoryRoot, tag) {
   for (const [name, actual] of Object.entries({
     'package-lock.json': lock.version,
     'package-lock.json packages[""]': lock.packages?.['']?.version,
-    'src-tauri/Cargo.toml': tomlPackageVersion(cargo),
-    'src-tauri/Cargo.lock': tomlPackageVersion(cargoLock, true),
+    'src-tauri/Cargo.toml': tomlPackageVersion(cargo, crateName),
+    'src-tauri/Cargo.lock': tomlPackageVersion(cargoLock, crateName, true),
     'src-tauri/tauri.conf.json': tauri.version,
   })) if (actual !== version) throw new Error(`${name} version ${actual} does not match ${version}`);
   if (tag !== undefined && tag !== `v${version}`) throw new Error(`Release tag ${tag} must equal v${version}`);

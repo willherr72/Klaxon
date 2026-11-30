@@ -1,5 +1,7 @@
 # Klaxon
 
+The downloads and instructions below are for **Klaxon v1**, the released Windows and Android app. **Klaxon v2** is a Development planner with a Convex workspace shared across clients. Its setup, privacy model and backup format differ from v1. [V2 planner guide](apps/README.md) · [Migration rehearsal](docs/v2-legacy-import.md)
+
 > A self-hosted reminder app that actually gets your attention — and never touches anyone's cloud.
 
 Klaxon is reminders, tasks, and a private thought inbox in one app, synced device-to-device with no server, no account, and no subscription. Reminders ring even when the app is closed. Your data is a SQLite file on your own machines, encrypted iroh traffic between them, and nothing anywhere else.
@@ -80,7 +82,7 @@ include embedded chat, remote agent access, bulk plans, or undo for agent edits.
 Task steps require **v0.11.0 on both paired devices**. Upgrade preserves existing
 items and pairings; older peers receive an update requirement before data exchange.
 
-## Privacy model
+## Klaxon v1 privacy model
 
 What leaves a device, exhaustively:
 
@@ -212,11 +214,23 @@ allowing only the `main` branch (dry runs) and `v*` tags. Configure these enviro
 secrets from the existing release identity: `ANDROID_KEYSTORE_BASE64`,
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`.
 Never put these in the repository or expose them to test/PR jobs. The production
-certificate fingerprint is checked before publishing, and both uploaded asset
-digests must match the validated manifest before the draft becomes public.
+certificate fingerprint is checked before publishing. The final check requires
+exactly the versioned Windows installer, arm64 APK and `release-manifest.json`
+in the draft. Their uploaded sizes and SHA-256 digests must match the verified
+files, including the manifest itself. Older installed clients can select the
+first filename with the platform suffix, so an extra installer blocks publication.
 
-To verify the full signing pipeline without publishing, manually run Release on
-`main` with `publish` left false. A failed upload validation leaves a draft for
+The updater in this draft selects the target version's exact filename. It checks
+the downloaded byte count and the release asset's SHA-256 when supplied before
+replacing its cached installer. Historical assets without a digest receive the
+byte-count check. Both the installed updater and the release workflow currently
+serve v1. The first owner rollout will install **Klaxon Planner** alongside v1
+on Windows and Android. Keep v1 available while verifying the migrated data.
+Follow the [per-device migration and recovery procedure](docs/migration.md#prepare-the-return-to-v1).
+
+For a v1 stable source, verify signing without publishing by manually running Release on
+`main` with `publish` left false. The 2.0.0 Planner source selects the separate
+[Planner prerelease workflow](apps/native/README.md#first-side-by-side-rollout). A failed upload validation leaves a draft for
 inspection; publication never silently overwrites or repairs an existing release.
 The unsigned Build APK is only a build-check artifact and cannot update a normal
 installation. The old manual build/sign/release process remains available.

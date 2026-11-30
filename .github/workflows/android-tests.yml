@@ -59,9 +59,9 @@ jobs:
           npm run tauri -- android init
           git restore -- src-tauri/gen/android
           npm run tauri -- android build --target x86_64 --debug --apk
-      - name: Build test instrumentation
+      - name: Run Android JVM tests and build test instrumentation
         working-directory: src-tauri/gen/android
-        run: bash ./gradlew :app:assembleUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug
+        run: bash ./gradlew :app:testUniversalDebugUnitTest :app:assembleUniversalDebugAndroidTest -x :app:rustBuildUniversalDebug
       - name: Build production Iroh fixture peer
         working-directory: src-tauri
         run: cargo build --locked --example android_sync_peer --example android_pair_peer

@@ -128,9 +128,7 @@ pub fn update(conn: &Connection, id: &str, patch: ThoughtUpdate) -> AppResult<Th
     let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
 
     conn.execute(
-        "UPDATE thoughts
-            SET body = ?2, tags = ?3, updated_at = ?4
-          WHERE id = ?1",
+        super::local_edit_sql!("UPDATE thoughts SET body = ?2, tags = ?3, updated_at = ", "?4", " WHERE id = ?1"),
         params![id, body, tags_json, now_ms()],
     )?;
 
@@ -145,12 +143,12 @@ pub fn update(conn: &Connection, id: &str, patch: ThoughtUpdate) -> AppResult<Th
 /// `tombstones::apply_remote`, which drops the row without writing a
 /// fresh tombstone that would echo straight back.
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
-    let n = conn.execute("DELETE FROM thoughts WHERE id = ?1", params![id])?;
-    if n == 0 {
-        return Err(AppError::NotFound(format!("thought {id}")));
-    }
-    super::tombstones::create(conn, id, now_ms())?;
-    Ok(())
+    super::tombstones::delete_local(
+        conn,
+        id,
+        "thought",
+        "DELETE FROM thoughts WHERE id = ?1 RETURNING updated_at",
+    )
 }
 
 /// Apply a thought that arrived over sync. Last-write-wins by

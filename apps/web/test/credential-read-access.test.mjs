@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const origin = 'https://credentials.test';
+let browser;
+let assets;
+
+before(async () => {
+  const scratch = await mkdtemp(join(root, '.verification-credentials-'));
+  try {
+    await writeFile(join(scratch, 'index.html'), '<div id="app"></div><script type="module" src="./main.js"></script>');
+    await writeFile(join(scratch, 'main.js'), `import { mount } from 'svelte';
+      import { ConvexError } from 'convex/values';
+      import AgentCredentials from '../src/settings/AgentCredentials.svelte';
+      const row = { publicId: 'fixture-id', label: 'Test grant', scopes: ['tasks:read'], expiresAt: Date.now() + 3600000,
+        oauthBindingAvailable: true, oauthCandidate: { issuer: 'fixture-issuer', subject: 'fixture-account', clientId: 'fixture-client' } };
+      const snapshot = { page: [row], isDone: true, continueCursor: '' };
+      const writes = [];
+      let publish, fail;
+      const client = {
+        onUpdate(ref, args, receive, reject) {
+          const cached = publish ? snapshot : undefined;
+          publish = () => receive(structuredClone(snapshot));
+          fail = code => reject(code ? new ConvexError(code) : new Error('Offline'));
+          queueMicrotask(() => receive(cached ?? structuredClone(snapshot)));
+          return Object.assign(() => {}, { getCurrentValue: () => cached });
+        },
+        mutation(ref, args) {
+          return new Promise((resolve, reject) => writes.push({ args,
+            succeed: () => resolve(row), loseAck: () => reject(new Error('Lost response')) }));
+        },
+      };
+      globalThis.fixture = { writes, publish: () => publish(), fail: code => fail(code), expired: 0 };
+      mount(AgentCredentials, { target: document.querySelector('#app'), props: {
+        client, workspaceId: 'workspace', workspacePublicId: 'public-workspace', disabled: false,
+        onDirtyChange: dirty => globalThis.fixture.dirty = dirty, onUnauthenticated: () => globalThis.fixture.expired++,
+      }});`);
+    const result = await build({ root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
+      build: { write: false, modulePreload: false } });
+    assets = new Map(result.output.map(file => ['/' + file.fileName, file.source ?? file.code]));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
+});
+
+after(() => browser?.close());
+
+async function open(t) {
+  const page = await browser.newPage();
+  t.after(() => page.close());
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname === '/' ? '/index.html' : url.pathname;
+    if (url.origin !== origin || !assets.has(path)) return route.abort();
+    return route.fulfill({ body: assets.get(path),
+      contentType: path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html' });
+  });
+  page.setDefaultTimeout(3000);
+  await page.goto(origin);
+  await page.getByText('Test grant', { exact: true }).waitFor();
+  return page;
+}
+
+async function failList(page, code) {
+  await page.evaluate(code => globalThis.fixture.fail(code), code);
+  await page.getByText('Could not load agent credentials.').waitFor();
+}
+
+async function issue(page, label = 'Test issuance', index = 0) {
+  await page.getByLabel('Credential label').fill(label);
+  await page.getByRole('button', { name: 'Issue credential' }).click();
+  await page.waitForFunction(index => globalThis.fixture.writes.length > index, index);
+}
+
+test('a denied list clears one-time disclosure and requires a fresh authorized read to issue again', async t => {
+  const page = await open(t);
+  await issue(page);
+  await page.evaluate(() => globalThis.fixture.writes[0].succeed());
+  await page.getByLabel('Bearer token').waitFor();
+  await failList(page, 'FORBIDDEN');
+  assert.equal(await page.getByLabel('Bearer token').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Copy token' }).count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.fixture.dirty), false);
+  await page.getByRole('button', { name: 'Retry loading credentials' }).click();
+  await page.getByText('Loading agent credentials…').waitFor();
+  assert.equal(await page.getByText('Test grant', { exact: true }).count(), 0);
+  assert.equal(await page.getByLabel('Credential label').isEnabled(), false);
+  await page.evaluate(() => globalThis.fixture.publish());
+  await issue(page, 'Fresh issuance', 1);
+});
+
+test('workspace loss clears the selected OAuth principal and confirmation', async t => {
+  const page = await open(t);
+  await page.getByRole('button', { name: 'Enable OAuth for Test grant' }).click();
+  await page.getByText('fixture-account', { exact: true }).waitFor();
+  await failList(page, 'WORKSPACE_UNAVAILABLE');
+  assert.equal(await page.getByRole('region', { name: 'Credential access confirmation' }).count(), 0);
+  await page.evaluate(() => globalThis.fixture.publish());
+  await page.getByText('Test grant', { exact: true }).waitFor();
+  assert.equal(await page.getByText('fixture-account', { exact: true }).count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+});
+
+test('a revocation acknowledgment after list denial cannot restore a success notice', async t => {
+  const page = await open(t);
+  await page.getByRole('button', { name: 'Revoke Test grant' }).click();
+  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await failList(page, 'FORBIDDEN');
+  await page.evaluate(() => globalThis.fixture.writes[0].succeed());
+  assert.equal(await page.getByText('Credential revoked.').count(), 0);
+});
+
+test('an issuance acknowledgment after a denial cannot reveal its bearer', async t => {
+  const page = await open(t);
+  await issue(page);
+  await failList(page, 'WORKSPACE_UNAVAILABLE');
+  await page.evaluate(() => globalThis.fixture.writes[0].succeed());
+  assert.equal(await page.getByLabel('Bearer token').count(), 0);
+});
+
+test('late issuance does not disclose or unlock a newer pending issuance after read access changes', async t => {
+  const page = await open(t);
+  await issue(page);
+  await failList(page, 'WORKSPACE_UNAVAILABLE');
+  assert.equal(await page.evaluate(() => globalThis.fixture.dirty), false);
+  await page.evaluate(() => globalThis.fixture.publish());
+  await issue(page, 'Fresh issuance', 1);
+  await page.evaluate(() => globalThis.fixture.writes[0].succeed());
+  assert.equal(await page.getByLabel('Bearer token').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Retry issuance' }).isEnabled(), false);
+  await page.evaluate(() => globalThis.fixture.writes[1].succeed());
+  await page.getByLabel('Bearer token').waitFor();
+});
+
+test('transport errors preserve the issuance retry while explicit denial clears it', async t => {
+  const page = await open(t);
+  await issue(page);
+  await page.evaluate(() => globalThis.fixture.writes[0].loseAck());
+  const retry = page.getByRole('button', { name: 'Retry issuance' });
+  await retry.waitFor();
+  await failList(page);
+  await retry.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  const args = await page.evaluate(() => globalThis.fixture.writes.map(write => write.args));
+  assert.deepEqual(args[0], args[1]);
+  await page.evaluate(() => globalThis.fixture.writes[1].loseAck());
+  await failList(page, 'FORBIDDEN');
+  assert.equal(await retry.count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Discard issuance retry' }).count(), 0);
+  await failList(page, 'UNAUTHENTICATED');
+  assert.equal(await page.evaluate(() => globalThis.fixture.expired), 1);
+});

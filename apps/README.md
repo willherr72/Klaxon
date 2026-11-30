@@ -1,0 +1,98 @@
+# Klaxon v2 Development planner
+
+Sign in to the Development web planner with an account enrolled by the deployment operator. **Inbox** holds tasks, **Capture** saves ideas, and **Calendar** lets you review a proposed day before applying it. These workflows work with integrations and agent access turned off. The signed-in planner uses Convex as its shared store. Your Windows PC can be off while a browser accesses a hosted workspace. The packaged Windows and Android Development checks use a disposable local backend. [Native build and test instructions](native/README.md) · [Acceptance status](../docs/klaxon-v2-progress.md)
+
+Open a task with **Enter**, then press **Ctrl+Enter** (or **⌘+Enter** on macOS) to mark it done while Task details has focus. Save or discard any edits first. Text fields and links retain their usual keyboard behavior.
+
+While a task is open, its steps and external links show changes from other clients. If another client renames the step you’re editing, your draft stays in **Step title**. When you save, choose **Review latest** to compare the saved step with your draft. Choose **Keep my edits** and **Save step** to use your title, or **Discard conflicting edits** to keep the saved title.
+
+To repeat a task you manage, give it a **Planned date**, choose **Daily** or **Weekly** under **Repeat**, and save. Completing it creates one Ready task one or seven calendar days after that planned date, even if you complete it late. Choose **Open next occurrence** to edit it or stop the series. The original keeps its deadline, steps and reminders. You can reopen the original after it advances. The next occurrence keeps its own identity and edits.
+
+If a calendar block has ended and its task still needs work, open **Edit** on the block and choose **Schedule again**. Pick a future start, review the placement, then save. The new block has the same duration. The original block stays on its date, including when it was locked. **Activity** records the two start times.
+
+If your browser blocks notifications, open **Reminders → Due** to see what needs attention. **Occurrence history** marks an outstanding reminder **Overdue** once its due or snooze time has passed. Select the reminder to snooze or dismiss it. If the planner loses its connection, it shows the last confirmed page and enables actions again after checking for changes.
+
+Open **Search and commands** with **Ctrl+K** or **⌘+K**. You can find a task by words in its title or description, or by an exact linked issue ID. For a connected Linear issue, enter the identifier shown in Task details, such as `MAINT-42`. Searching day-note text shows an excerpt you can use to choose the right date.
+
+To turn a saved thought into an Inbox task, choose **Promote to task** on the capture and review its title. The task keeps the capture text and tags. To reopen it later, use **Search captures** in Inbox, search for a word in the original capture, and select **Open promoted task**.
+
+If the signed-in Windows or Android Development planner loses its connection, open **Capture**, enter your text, and choose **Save on this device**. Each installation protects one pending capture across app restarts. Once connected, open **Capture** or **Inbox** in the same account and workspace and choose **Sync pending capture**. If the save confirmation is interrupted, use the same button to retry. Choose **Discard pending capture** to remove the local copy. A capture that already reached the workspace stays there.
+
+To move a task earlier in **Inbox** or **Waiting**, open its details, lower its **Rank**, and choose **Save task**. The order applies across pages within the selected status.
+
+In **Projects**, choose **Work** or **Personal** under **Project area** to focus the directory and give new projects that area by default. Choose **All areas** to see custom or unassigned projects as well. **Today** brings tasks from every area together.
+
+In **Upcoming**, use **Next page** to see more commitments in the same week or **Next week** to move ahead seven days. Opening a task and closing its details returns you to the page you were reading. Choose **Without a planned date** to review Ready and In progress tasks from any week. Giving one a planned date in Task details moves it out of that list and into its planned week.
+
+### Keep a day note
+
+In **Today**, choose **Open today’s note** for the date in your planner time zone. For another date, open **Day notes** and choose **Note date**. Edit the text and select **Save note**. Search and commands also finds note text. Select the date in its results to read the full note, including notes imported from v1.
+
+If a second planner saves while you’re editing, review its saved text alongside your draft. **Discard draft** loads the saved version. **Keep my draft** lets you review your own text and save it against the newer revision. Clearing all text and saving retains the dated note. Workspace exports include the saved body.
+
+## What leaves your device
+
+| When you use | Data and destination |
+| --- | --- |
+| The shared planner | Signing in authenticates you to the configured Convex deployment. Saving a task, capture, plan, note or reminder sends its contents to that workspace. Supported views can keep their last confirmed data on screen during a connection loss. Saving changes requires a connection. |
+| Work integrations | Selected Linear issue details, Outlook calendar availability and approved GitHub PR metadata can enter the workspace. With a busy-only calendar grant, the planner shows **Busy** for a private meeting. Imported issue titles can become task titles and reach exports or authorized agents. Confirm employer approval for the fields and destinations before connecting a work account. Live tenant sign-in and acceptance are still pending. [Connection controls](../docs/v2-operations.md) |
+| Agents and Obsidian | A connected client can read the data allowed by its workspace credential. A hosted agent can send that data to its model provider. The Obsidian selection command sends the reviewed task title, vault alias and note path when you choose **Send to Klaxon**. You can revoke the credential in planner Settings. [Agent access](../docs/api/README.md) · [Obsidian setup](obsidian/README.md) |
+| Web Push | Enable workspace delivery and enroll each browser in **Reminders → Delivery settings**. The backend stores the subscription encrypted. The browser’s push service carries an encrypted message with occurrence identifiers and a due time. The visible title is **Klaxon reminder**. [Delivery setup and receipt meanings](../docs/v2-operations.md#web-push-delivery) |
+| Workspace backup | **Settings → Workspace backup → Export workspace** downloads readable JSON. Anyone with the file can read its planning data. Restore creates a separate workspace with dormant reminders. Accounts, sessions and provider credentials stay outside the archive. [Backup contents and restore](../docs/backup-restore.md) |
+
+Disconnecting a provider stops further imports. Purging is a separate action for cached provider data. Local task edits, manual links and copies already exported can remain.
+
+The planned first owner rollout installs **Klaxon Planner** alongside v1 on Windows and Android. Keep using v1 while comparing the imported tasks, reminders and notes in Planner. Retain each device's encrypted `.klaxonbak` and leave Planner reminder delivery off during the comparison. [Migration and rollback](../docs/migration.md#owner-approved-cutover-and-rollback)
+
+## Build and run
+
+Run the following from the repository root with the Node version in `.node-version`. The default frontend build works offline. Its package, lockfile, and generated output live under `apps/web/`.
+
+```sh
+npm ci --prefix apps/web
+npm --prefix apps/web run verify
+cd apps/web
+npx --no-install playwright-core install --only-shell chromium
+cd ../..
+npm --prefix apps/web run test:browser
+node apps/native/asset-manifest.mjs record
+```
+
+The browser check opens and reloads the built frontend from a nested static mount. The manifest records the path and SHA-256 of each file in that same build. Transfer `apps/web/dist/` and `apps/web/asset-manifest.json` together between jobs. If they expire, rerun the web job and its consumers together.
+
+### Standalone browser planner
+
+Set `KLAXON_PUBLIC_PLANNER_ORIGIN` to the public HTTPS API origin of the intended Convex deployment and run `npm --prefix apps/web run build:planner`. The output is `apps/web/dist-planner/`. Its sign-in form and planner connect to the deployment chosen at build time. Rebuild to change deployments.
+
+Serve these files over HTTPS on an origin or path outside any existing Development service worker's scope. The static build has no install prompt or Web Push worker. An enrolled account can sign in, open Inbox and work with the shared planner. Browser sign-in lasts until the page is reloaded. Run `npm --prefix apps/web run test:browser-planner` for the synthetic sign-in and Inbox check.
+
+### Installable browser planner
+
+Set the same `KLAXON_PUBLIC_PLANNER_ORIGIN` and run `npm --prefix apps/web run build:planner:pwa`. For example, a pin of `https://offline-proof-v2.convex.cloud` produces `apps/web/dist-planner-pwa/offline-proof-v2/`. Publish that folder under its original name on a dedicated HTTPS origin and open the URL ending in `/offline-proof-v2/`. Keep that origin assigned to the same backend for the lifetime of the installation. To move to another backend, revoke the old browser enrollment in its original planner and publish the new build on a fresh origin.
+
+Use the browser's install action where supported. The worker caches the sign-in shell and static assets. On an offline cold start the shell opens with sign-in disabled. Task access after a reload requires signing in online. Reminder enrollment is a separate action in Reminders and requires an enabled delivery backend and browser permission. [Delivery setup](../docs/v2-operations.md#web-push-delivery)
+
+Tapping a new reminder notification opens the current reminder in its workspace. Klaxon uses a matching signed-in tab when available and protects unsaved edits there. A new tab asks you to sign in. If the reminder has been deleted, the detail offers a way back to the list. Notifications created by earlier workers open the workspace's Reminders list.
+
+### Native builds
+
+The standalone planner candidates use a single HTTPS backend selected with `KLAXON_PLANNER_ORIGIN`. Run `build:windows:planner` or `build:android:planner` in `apps/native`. Both accept credentials entered by the owner. Windows protects the saved grant with DPAPI and Android uses its Keystore. [Windows candidate](native/README.md#windows-planner-with-an-owner-session) · [Android candidate](native/README.md#android-owner-session-candidate)
+
+For the signed-in Development planner, use `build:windows:development` or `build:android:development` in `apps/native`. The build can target a local test backend or one HTTPS Development origin selected at build time. Android supports x86_64 and arm64 debug APKs. [Windows planner builds](native/README.md#windows-loopback-development-fixture) · [Android planner builds](native/README.md#android-loopback-development-fixture)
+
+To build the offline foundation shell, install the repository Rust toolchain and the platform SDK, then choose the build for the target. The Android shell requires the x86_64 Rust target and the SDK/NDK from the [Android build setup](../.github/actions/android-build-setup/action.yml).
+
+```sh
+npm ci --prefix apps/native
+npm --prefix apps/native run build:windows
+# For the Android emulator
+npm --prefix apps/native run build:android
+```
+
+Both commands verify the recorded web assets before invoking Tauri. The shell uses application identifier `dev.klaxon.v2`. The [v2 workflow](../.github/workflows/v2-validation.yml) runs the Windows WebView2 and Android WebView smoke checks against their respective debug artifacts.
+
+### Development configuration
+
+For a Development build, set `KLAXON_PUBLIC_DEV_ORIGIN` to the existing Development deployment’s public API origin in the form `https://<deployment-name>.convex.cloud`, then run `npm --prefix apps/web run build:development`. The origin is embedded in the frontend and must be public. Keep deployment keys and provider secrets on the backend. Serve `apps/web/dist/` from an HTTPS static host and open that host in the browser to sign in. The PWA can reopen its cached sign-in screen offline. [Free-tier deployment gate](../docs/deployment.md)
+
+On Windows with the pinned local Convex backend and both app packages installed, run `npm --prefix apps/web run test:planner:local` for the two-browser workflow. Its disposable backend uses loopback ports 3240 and 3241 so the native fixtures can run independently. The test covers capture and draft recovery, task promotion, reconnect, revision-safe undo, and weekly reminder dismissal and completion. [Backend setup](backend/README.md) · [Delivery settings](../docs/v2-operations.md#web-push-delivery)

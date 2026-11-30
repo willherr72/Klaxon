@@ -25,7 +25,9 @@ pub fn save_shared_thought(
     text: &str,
 ) -> AppResult<String> {
     let body = compose_body(subject, text);
-    let conn = crate::db::open(db_path)?;
+    let app_dir = db_path.parent().unwrap_or_else(|| Path::new("."));
+    let _restore_guard = crate::backup::restore::cold_access(app_dir)?;
+    let conn = crate::profile::open_database(db_path)?;
     let thought =
         crate::db::thoughts::create(&conn, ThoughtCreate { body, tags: Vec::new() })?;
     Ok(thought.id)
@@ -98,15 +100,28 @@ pub extern "system" fn Java_com_klaxon_app_ShareActivity_nativeSaveThought<'loca
 mod tests {
     use super::save_shared_thought;
 
-    fn temp_db() -> std::path::PathBuf {
-        let mut p = std::env::temp_dir();
-        p.push(format!("klaxon-share-test-{}.db", uuid::Uuid::new_v4()));
-        p
+    #[test]
+    fn cold_share_during_an_interrupted_restore_leaves_live_database_untouched() {
+        let dir = std::env::temp_dir().join(format!("klaxon-share-{}", uuid::Uuid::new_v4()));
+        let staging = dir.join("restore-staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        let db = dir.join("klaxon.db");
+        for marker in ["READY", "INSTALLING"] {
+            std::fs::write(staging.join(marker), b"1").unwrap();
+            let result = save_shared_thought(&db, None, "pending restore");
+            assert!(
+                result.is_err() && !db.exists(),
+                "cold share used live data during {marker}"
+            );
+            std::fs::remove_file(staging.join(marker)).unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn saves_plain_text_into_a_fresh_database() {
-        let path = temp_db();
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("klaxon.db");
         // A share can be the first thing that ever touches this file, so
         // the write path has to create and migrate it, not assume the app
         // has run before.
@@ -117,12 +132,12 @@ mod tests {
         let got = crate::db::thoughts::get_by_id(&conn, &id).unwrap();
         assert_eq!(got.body, "an idea from the phone");
         assert!(got.updated_at > 0, "updated_at set — the watermark the next sync selects on");
-        std::fs::remove_file(&path).ok();
     }
 
     #[test]
     fn browser_shares_keep_both_subject_and_url() {
-        let path = temp_db();
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("klaxon.db");
         // Chrome sends the page title as EXTRA_SUBJECT and the URL as
         // EXTRA_TEXT; keeping only one loses half the point of the share.
         let id = save_shared_thought(
@@ -136,34 +151,33 @@ mod tests {
         let got = crate::db::thoughts::get_by_id(&conn, &id).unwrap();
         assert!(got.body.contains("Some Article Title"));
         assert!(got.body.contains("https://example.com/article"));
-        std::fs::remove_file(&path).ok();
     }
 
     #[test]
     fn a_subject_identical_to_the_text_is_not_duplicated() {
-        let path = temp_db();
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("klaxon.db");
         let id = save_shared_thought(&path, Some("same"), "same").unwrap();
         let conn = crate::db::open(&path).unwrap();
         assert_eq!(crate::db::thoughts::get_by_id(&conn, &id).unwrap().body, "same");
-        std::fs::remove_file(&path).ok();
     }
 
     #[test]
     fn inline_tags_in_shared_text_still_become_tags() {
-        let path = temp_db();
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("klaxon.db");
         let id = save_shared_thought(&path, None, "read later #article").unwrap();
         let conn = crate::db::open(&path).unwrap();
         assert_eq!(
             crate::db::thoughts::get_by_id(&conn, &id).unwrap().tags,
             vec!["article".to_string()]
         );
-        std::fs::remove_file(&path).ok();
     }
 
     #[test]
     fn empty_shares_are_rejected() {
-        let path = temp_db();
+        let profile = tempfile::tempdir().unwrap();
+        let path = profile.path().join("klaxon.db");
         assert!(save_shared_thought(&path, None, "   ").is_err());
-        std::fs::remove_file(&path).ok();
     }
 }

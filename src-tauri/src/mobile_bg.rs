@@ -155,6 +155,13 @@ mod headless {
         if super::live::app_is_live() {
             return BgSyncOutcome::NotReady;
         }
+        let _restore_guard = match crate::backup::restore::cold_access(data_dir) {
+            Ok(guard) => guard,
+            Err(e) => {
+                log::warn!("headless sync deferred for backup recovery: {e}");
+                return BgSyncOutcome::NotReady;
+            }
+        };
         let rt = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -173,7 +180,7 @@ mod headless {
                 return BgSyncOutcome::NotReady;
             }
             let db_path = data_dir.join("klaxon.db");
-            let conn = match crate::db::open(&db_path) {
+            let conn = match crate::profile::open_database(&db_path) {
                 Ok(c) => c,
                 Err(e) => {
                     log::warn!("headless sync: db open failed: {e}");

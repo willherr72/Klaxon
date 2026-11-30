@@ -4,8 +4,31 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.system.Os
 import android.widget.Toast
 import java.io.File
+import java.io.InputStream
+
+// Receivers in this process share one scratch file. A later delivery can
+// reuse it even if the process stopped in the middle of the previous copy.
+@Synchronized
+internal fun receiveRestoreInbox(
+  dataDir: File,
+  publish: (File, File) -> Unit = { from, to -> Os.rename(from.path, to.path) },
+  openInput: () -> InputStream?
+) {
+  val inbox = File(dataDir, "restore-inbox.klaxonbak")
+  val pending = File(dataDir, "restore-inbox.tmp")
+  try {
+    openInput().use { input ->
+      if (input == null) throw IllegalStateException("no stream")
+      pending.outputStream().use { out -> input.copyTo(out) }
+    }
+    publish(pending, inbox)
+  } finally {
+    pending.delete()
+  }
+}
 
 /**
  * Receives a `.klaxonbak` opened or shared "with Klaxon" and parks it in
@@ -36,10 +59,8 @@ class RestoreActivity : Activity() {
     }
 
     val ok = try {
-      val inbox = File(applicationContext.dataDir, "restore-inbox.klaxonbak")
-      contentResolver.openInputStream(uri).use { input ->
-        if (input == null) throw IllegalStateException("no stream")
-        inbox.outputStream().use { out -> input.copyTo(out) }
+      receiveRestoreInbox(applicationContext.dataDir) {
+        contentResolver.openInputStream(uri)
       }
       true
     } catch (t: Throwable) {
