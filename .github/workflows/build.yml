@@ -35,9 +35,10 @@ jobs:
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $installer = "src-tauri/target/release/bundle/nsis/Klaxon_${version}_x64-setup.exe"
+          if (-not (Get-Command 7z.exe -ErrorAction SilentlyContinue)) { $env:PATH += ";$env:ProgramFiles\7-Zip" }
           New-Item -ItemType Directory -Force release-artifacts | Out-Null
           Copy-Item -LiteralPath $installer -Destination release-artifacts
-          node scripts/release-check.mjs windows --file "release-artifacts/Klaxon_${version}_x64-setup.exe" --output release-artifacts/windows-report.json
+          node scripts/release-check.mjs windows --file "release-artifacts/Klaxon_${version}_x64-setup.exe" --windows-binary src-tauri/target/release/klaxon.exe --output release-artifacts/windows-report.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

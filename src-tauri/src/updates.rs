@@ -13,6 +13,7 @@ pub struct ReleaseAsset {
     pub name: String,
     pub url: String,
     pub size: u64,
+    pub sha256: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,15 +34,19 @@ pub enum Platform {
 }
 
 fn parse_semver(s: &str) -> Option<(u64, u64, u64)> {
-    let s = s.trim().trim_start_matches('v');
-    let mut it = s.split('.');
-    let maj = it.next()?.parse().ok()?;
-    let min = it.next()?.parse().ok()?;
-    // Tolerate a trailing qualifier on patch ("1-rc.0") by taking leading digits.
-    let patch_raw = it.next()?;
-    let digits: String = patch_raw.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let patch = digits.parse().ok()?;
-    Some((maj, min, patch))
+    let mut parts = s.strip_prefix('v').unwrap_or(s).split('.');
+    let mut component = || {
+        let raw = parts.next()?;
+        if raw.is_empty()
+            || (raw.len() > 1 && raw.starts_with('0'))
+            || !raw.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        raw.parse::<u64>().ok()
+    };
+    let version = (component()?, component()?, component()?);
+    parts.next().is_none().then_some(version)
 }
 
 /// True only when `latest_tag` is strictly newer than `current`.
@@ -58,39 +63,42 @@ pub fn parse_release(json: &str) -> Option<ReleaseInfo> {
     let tag = v.get("tag_name")?.as_str()?.to_string();
     let name = v.get("name").and_then(|x| x.as_str()).unwrap_or(&tag).to_string();
     let body = v.get("body").and_then(|x| x.as_str()).unwrap_or_default().to_string();
-    let assets = v
-        .get("assets")
-        .and_then(|a| a.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|a| {
-                    Some(ReleaseAsset {
-                        name: a.get("name")?.as_str()?.to_string(),
-                        url: a.get("browser_download_url")?.as_str()?.to_string(),
-                        size: a.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut assets = Vec::new();
+    if let Some(list) = v.get("assets") {
+        for asset in list.as_array()? {
+            let sha256 = match asset.get("digest") {
+                None | Some(serde_json::Value::Null) => None,
+                Some(value) => {
+                    let mut bytes = [0u8; 32];
+                    hex::decode_to_slice(value.as_str()?.strip_prefix("sha256:")?, &mut bytes).ok()?;
+                    Some(bytes)
+                }
+            };
+            assets.push(ReleaseAsset {
+                name: asset.get("name")?.as_str()?.to_owned(),
+                url: asset.get("browser_download_url")?.as_str()?.to_owned(),
+                size: asset.get("size")?.as_u64()?,
+                sha256,
+            });
+        }
+    }
     Some(ReleaseInfo { tag, name, body, assets })
 }
 
-/// Exact-name match is best-effort (uses the *running* version, which
-/// rarely equals the latest release's); the suffix fallback is the path
-/// that fires in practice. Exact stays as a guard against a release
-/// accidentally attaching two installers.
-pub fn pick_asset<'a>(assets: &'a [ReleaseAsset], platform: Platform) -> Option<&'a ReleaseAsset> {
-    let ver = env!("CARGO_PKG_VERSION");
-    let (exact, suffix) = match platform {
-        Platform::WindowsX64 => (format!("Klaxon_{ver}_x64-setup.exe"), "x64-setup.exe"),
-        Platform::AndroidArm64 => (format!("klaxon-{ver}-arm64.apk"), "-arm64.apk"),
+/// Match the canonical artifact for the stable release being offered.
+pub fn pick_asset(release: &ReleaseInfo, platform: Platform) -> Option<&ReleaseAsset> {
+    let (major, minor, patch) = parse_semver(&release.tag)?;
+    let version = format!("{major}.{minor}.{patch}");
+    let name = match platform {
+        Platform::WindowsX64 => format!("Klaxon_{version}_x64-setup.exe"),
+        Platform::AndroidArm64 => format!("klaxon-{version}-arm64.apk"),
     };
-    assets
-        .iter()
-        .find(|a| a.name == exact)
-        .or_else(|| assets.iter().find(|a| a.name.ends_with(suffix)))
+    let mut matches = release.assets.iter().filter(|asset| asset.name == name);
+    let asset = matches.next()?;
+    (asset.size > 0 && matches.next().is_none()).then_some(asset)
 }
+
+mod download;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateCheck {
@@ -142,7 +150,7 @@ pub async fn check_for_update() -> AppResult<UpdateCheck> {
         let current = env!("CARGO_PKG_VERSION").to_string();
         let rel = fetch_latest_release()?;
         let update_available = compare_versions(&current, &rel.tag);
-        let asset_found = pick_asset(&rel.assets, current_platform()).is_some();
+        let asset_found = pick_asset(&rel, current_platform()).is_some();
         Ok(UpdateCheck {
             current,
             latest: rel.tag.trim_start_matches('v').to_string(),
@@ -165,7 +173,7 @@ pub async fn download_and_install_update(app: tauri::AppHandle) -> AppResult<()>
         if !compare_versions(env!("CARGO_PKG_VERSION"), &rel.tag) {
             return Err(AppError::Invalid("no newer release".into()));
         }
-        let asset = pick_asset(&rel.assets, current_platform())
+        let asset = pick_asset(&rel, current_platform())
             .ok_or_else(|| AppError::Invalid("no matching asset".into()))?
             .clone();
 
@@ -175,7 +183,6 @@ pub async fn download_and_install_update(app: tauri::AppHandle) -> AppResult<()>
             .map_err(|e| AppError::Invalid(format!("cache dir: {e}")))?
             .join("updates");
         std::fs::create_dir_all(&dir).map_err(|e| AppError::Invalid(format!("mkdir: {e}")))?;
-        let dest = dir.join(&asset.name);
 
         let agent = ureq::AgentBuilder::new()
             .timeout(std::time::Duration::from_secs(300))
@@ -186,38 +193,9 @@ pub async fn download_and_install_update(app: tauri::AppHandle) -> AppResult<()>
             .call()
             .map_err(|e| AppError::Invalid(format!("download: {e}")))?;
 
-        let result = (|| -> AppResult<()> {
-            let mut reader = resp.into_reader();
-            let mut file = std::fs::File::create(&dest)
-                .map_err(|e| AppError::Invalid(format!("create: {e}")))?;
-            let mut buf = [0u8; 64 * 1024];
-            let mut done: u64 = 0;
-            let mut last_pct: u8 = 0;
-            loop {
-                let n = std::io::Read::read(&mut reader, &mut buf)
-                    .map_err(|e| AppError::Invalid(format!("read: {e}")))?;
-                if n == 0 {
-                    break;
-                }
-                std::io::Write::write_all(&mut file, &buf[..n])
-                    .map_err(|e| AppError::Invalid(format!("write: {e}")))?;
-                done += n as u64;
-                if asset.size > 0 {
-                    let pct = ((done * 100) / asset.size).min(100) as u8;
-                    if pct != last_pct {
-                        last_pct = pct;
-                        let _ = app.emit("update-download-progress", pct);
-                    }
-                }
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            // No partial files, no resume — a retry starts clean.
-            let _ = std::fs::remove_file(&dest);
-            return result;
-        }
-
+        let dest = download::save(&dir, &asset, resp.into_reader(), |pct| {
+            let _ = app.emit("update-download-progress", pct);
+        })?;
         hand_off(&dest)
     })
     .await
@@ -323,24 +301,45 @@ mod tests {
     }
 
     #[test]
-    fn picks_platform_asset_exact_then_suffix() {
-        let assets = vec![
-            ReleaseAsset { name: "klaxon-0.7.0-arm64.apk".into(), url: "u1".into(), size: 1 },
-            ReleaseAsset { name: "Klaxon_0.7.0_x64-setup.exe".into(), url: "u2".into(), size: 2 },
-        ];
-        assert_eq!(pick_asset(&assets, Platform::AndroidArm64).unwrap().url, "u1");
-        assert_eq!(pick_asset(&assets, Platform::WindowsX64).unwrap().url, "u2");
-        let odd = vec![ReleaseAsset {
-            name: "Klaxon-nightly_x64-setup.exe".into(),
-            url: "u3".into(),
-            size: 3,
-        }];
-        assert_eq!(
-            pick_asset(&odd, Platform::WindowsX64).unwrap().url,
-            "u3",
-            "suffix fallback"
-        );
-        assert!(pick_asset(&odd, Platform::AndroidArm64).is_none());
+    fn rejects_ambiguous_or_unversioned_installers() {
+        let asset = serde_json::json!({
+            "name": "Klaxon_2.0.0_x64-setup.exe", "browser_download_url": "fixture", "size": 3
+        });
+        for names in [
+            vec!["Klaxon-nightly_x64-setup.exe"],
+            vec!["Klaxon_1.0.0_x64-setup.exe"],
+            vec!["Klaxon_2.0.0_x64-setup.exe", "Klaxon_2.0.0_x64-setup.exe"],
+        ] {
+            let assets: Vec<_> = names.into_iter().map(|name| {
+                let mut entry = asset.clone();
+                entry["name"] = name.into();
+                entry
+            }).collect();
+            let release = parse_release(&serde_json::json!({"tag_name":"v2.0.0","assets":assets}).to_string()).unwrap();
+            assert!(pick_asset(&release, Platform::WindowsX64).is_none());
+        }
+        for tag in ["v2.0.0-rc.1", "vv2.0.0", "v2.0.00", "v2.0.0.1"] {
+            assert!(!compare_versions("0.11.1", tag));
+        }
+    }
+
+    #[test]
+    fn newer_release_prefers_its_own_artifacts_on_both_platforms() {
+        let installed = env!("CARGO_PKG_VERSION");
+        let next_major = parse_semver(installed).unwrap().0 + 1;
+        let target = format!("{next_major}.0.0");
+        let release = parse_release(&serde_json::json!({
+            "tag_name": format!("v{target}"),
+            "assets": [
+                { "name": format!("Klaxon_{installed}_x64-setup.exe"), "browser_download_url": "old-windows", "size": 3 },
+                { "name": format!("klaxon-{installed}-arm64.apk"), "browser_download_url": "old-android", "size": 3 },
+                { "name": format!("Klaxon_{target}_x64-setup.exe"), "browser_download_url": "new-windows", "size": 3 },
+                { "name": format!("klaxon-{target}-arm64.apk"), "browser_download_url": "new-android", "size": 3 }
+            ]
+        }).to_string()).unwrap();
+        for (platform, expected) in [(Platform::WindowsX64, "new-windows"), (Platform::AndroidArm64, "new-android")] {
+            assert_eq!(pick_asset(&release, platform).unwrap().url, expected);
+        }
     }
 
     #[test]

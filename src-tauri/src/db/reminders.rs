@@ -44,7 +44,7 @@ fn renumber_lane(conn: &Connection, lane_id: &str) -> AppResult<()> {
     let now = now_ms();
     for (i, rid) in ids.iter().enumerate() {
         conn.execute(
-            "UPDATE reminders SET task_sort_key = ?2, updated_at = ?3 WHERE id = ?1",
+            super::local_edit_sql!("UPDATE reminders SET task_sort_key = ?2, updated_at = ", "?3", " WHERE id = ?1"),
             params![rid, ((i + 1) as f64) * KEY_STRIDE, now],
         )?;
     }
@@ -115,9 +115,8 @@ pub fn place(
     // check above), so without this guard a stale/forged UI call could
     // attach a lane to a ringing reminder.
     let n = conn.execute(
-        "UPDATE reminders
-         SET task_lane_id = ?2, task_sort_key = ?3, updated_at = ?4
-         WHERE id = ?1 AND silent = 1",
+        super::local_edit_sql!("UPDATE reminders SET task_lane_id = ?2, task_sort_key = ?3, updated_at = ",
+            "?4", " WHERE id = ?1 AND silent = 1"),
         params![id, lane_id, key, now_ms()],
     )?;
     if n == 0 {
@@ -347,12 +346,12 @@ pub fn update(conn: &Connection, id: &str, patch: ReminderUpdate) -> AppResult<R
     };
 
     conn.execute(
-        "UPDATE reminders
+        super::local_edit_sql!("UPDATE reminders
          SET title = ?2, description = ?3, due_at = ?4, priority = ?5,
-             sound_path = ?6, repeat_rule = ?7, updated_at = ?8,
-             silent = ?9, state = ?10, snooze_until = ?11, tags = ?12,
+             sound_path = ?6, repeat_rule = ?7, updated_at = ", "?8",
+            ", silent = ?9, state = ?10, snooze_until = ?11, tags = ?12,
              task_lane_id = ?13, task_sort_key = ?14
-         WHERE id = ?1",
+         WHERE id = ?1"),
         params![
             id,
             title.trim(),
@@ -375,12 +374,12 @@ pub fn update(conn: &Connection, id: &str, patch: ReminderUpdate) -> AppResult<R
 }
 
 pub fn delete(conn: &Connection, id: &str) -> AppResult<()> {
-    let n = conn.execute("DELETE FROM reminders WHERE id = ?1", params![id])?;
-    if n == 0 {
-        return Err(AppError::NotFound(format!("reminder {id}")));
-    }
-    super::tombstones::create(conn, id, now_ms())?;
-    Ok(())
+    super::tombstones::delete_local(
+        conn,
+        id,
+        "reminder",
+        "DELETE FROM reminders WHERE id = ?1 RETURNING updated_at",
+    )
 }
 
 /// Reminders updated after `since_ms`. Used by sync push to find changes to send.
@@ -484,9 +483,8 @@ pub fn set_state(
 ) -> AppResult<Reminder> {
     let now = now_ms();
     let n = conn.execute(
-        "UPDATE reminders
-         SET state = ?2, snooze_until = ?3, updated_at = ?4
-         WHERE id = ?1",
+        super::local_edit_sql!("UPDATE reminders SET state = ?2, snooze_until = ?3, updated_at = ",
+            "?4", " WHERE id = ?1"),
         params![id, state.as_str(), snooze_until, now],
     )?;
     if n == 0 {
@@ -498,9 +496,8 @@ pub fn set_state(
 pub fn reschedule(conn: &Connection, id: &str, new_due_at: i64) -> AppResult<()> {
     let now = now_ms();
     conn.execute(
-        "UPDATE reminders
-         SET due_at = ?2, state = 'pending', snooze_until = NULL, updated_at = ?3
-         WHERE id = ?1",
+        super::local_edit_sql!("UPDATE reminders SET due_at = ?2, state = 'pending', snooze_until = NULL, updated_at = ",
+            "?3", " WHERE id = ?1"),
         params![id, new_due_at, now],
     )?;
     Ok(())
@@ -535,7 +532,7 @@ pub fn sort_lane_by_stars(conn: &Connection, lane_id: &str) -> AppResult<usize> 
             continue;
         }
         conn.execute(
-            "UPDATE reminders SET task_sort_key = ?2, updated_at = ?3 WHERE id = ?1",
+            super::local_edit_sql!("UPDATE reminders SET task_sort_key = ?2, updated_at = ", "?3", " WHERE id = ?1"),
             params![rid, target, now],
         )?;
         changed += 1;

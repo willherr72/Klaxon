@@ -4,6 +4,12 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
 import { checkVersions } from './verify.mjs';
+import { androidVersionCode } from './release-check.mjs';
+
+export async function requireSourceChannel(expected) {
+  const { klaxonReleaseChannel } = JSON.parse(await readFile('package.json', 'utf8'));
+  if (klaxonReleaseChannel !== expected) throw Error(`This workflow requires source release channel ${expected}`);
+}
 
 export function selectBuild(runs, commit) {
   return runs.filter(run => run.head_sha === commit && run.head_branch === 'main'
@@ -12,15 +18,30 @@ export function selectBuild(runs, commit) {
     .sort((a, b) => b.id - a.id)[0]?.id ?? null;
 }
 
-export function requireNewer(version, latestTag) {
+export function requireReleaseRef(publish, refType, refName, tag) {
+  if (publish && (refType !== 'tag' || refName !== tag)) {
+    throw Error('Publication requires the matching version tag on main');
+  }
+  if (!publish && (refType !== 'branch' || refName !== 'main')) {
+    throw Error('Nonpublishing signing checks require the main branch');
+  }
+}
+
+export function requireNewer(version, previousTag, currentAndroid, previousAndroid) {
   const parse = value => {
     if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(value)) throw Error(`Invalid release version: ${value}`);
     return value.split('.').map(Number);
   };
   const current = parse(version);
-  const previous = parse(latestTag.replace(/^v/, ''));
+  const previousVersion = previousTag.replace(/^v/, '');
+  const previous = parse(previousVersion);
   const different = current.findIndex((part, i) => part !== previous[i]);
   if (different < 0 || current[different] < previous[different]) throw Error('A published update must have a strictly newer version');
+  const currentCode = androidVersionCode(version, currentAndroid);
+  const previousCode = androidVersionCode(previousVersion, previousAndroid);
+  if (currentCode <= previousCode) {
+    throw Error(`Android versionCode ${currentCode} must be strictly greater than ${previousTag}'s ${previousCode}`);
+  }
 }
 
 export function releaseNotes(changelog, version) {
@@ -32,21 +53,24 @@ export function releaseNotes(changelog, version) {
   return notes;
 }
 
-export function verifyRemoteTag(remote, tag, commit) {
-  if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[a-f0-9]{40}$/.test(commit)) throw Error('Invalid tag or source commit');
-  const ref = `refs/tags/${tag}`;
-  const lines = execFileSync('git', ['ls-remote', '--tags', remote, ref, `${ref}^{}`], { encoding: 'utf8' });
+export function verifyRemoteTags(remote, commits) {
+  const lines = execFileSync('git', ['ls-remote', '--tags', remote, 'refs/tags/v*'], { encoding: 'utf8' });
   const refs = new Map(lines.trim().split('\n').filter(Boolean).map(line => {
     const [sha, name] = line.trim().split(/\s+/);
     return [name, sha];
   }));
-  const actual = refs.get(`${ref}^{}`) ?? refs.get(ref);
-  if (actual !== commit) throw Error(`Remote tag is missing or moved; ${tag} must match ${commit}`);
+  for (const [tag, commit] of commits) {
+    if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^[a-f0-9]{40}$/.test(commit)) throw Error('Invalid tag or source commit');
+    const ref = `refs/tags/${tag}`;
+    const actual = refs.get(`${ref}^{}`) ?? refs.get(ref);
+    if (actual !== commit) throw Error(`Remote tag is missing or moved; ${tag} must match ${commit}`);
+  }
 }
 
 async function main() {
   const { GITHUB_REPOSITORY: repository, GH_TOKEN: token, GITHUB_OUTPUT: output } = process.env;
   if (!repository || !token || !output) throw Error('This preflight runs inside GitHub Actions');
+  await requireSourceChannel('v1-stable');
   const git = args => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const commit = git(['rev-parse', 'HEAD']);
   git(['merge-base', '--is-ancestor', commit, 'origin/main']);
@@ -54,9 +78,7 @@ async function main() {
   const tag = `v${version}`;
   const publish = process.env.PUBLISH_RELEASE === 'true';
   const finalCheck = process.argv.includes('--final-check');
-  if (publish && (process.env.GITHUB_REF_TYPE !== 'tag' || process.env.GITHUB_REF_NAME !== tag)) {
-    throw Error('Publication requires the matching version tag on main');
-  }
+  requireReleaseRef(publish, process.env.GITHUB_REF_TYPE, process.env.GITHUB_REF_NAME, tag);
   const api = async path => {
     const response = await fetch(`https://api.github.com/repos/${repository}/${path}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
@@ -67,10 +89,27 @@ async function main() {
     return response.json();
   };
   if (publish) {
-    verifyRemoteTag('origin', tag, commit);
     if (!finalCheck && await api(`releases/tags/${tag}`)) throw Error(`${tag} already exists; releases are never overwritten`);
-    const latest = await api('releases/latest');
-    if (latest) requireNewer(version, latest.tag_name);
+    const commits = new Map([[tag, commit]]);
+    const configPath = 'src-tauri/tauri.conf.json';
+    const current = JSON.parse(await readFile(configPath, 'utf8'));
+    // Users can have installed any stable release, including one no longer designated latest.
+    for (let page = 1; ; page++) {
+      const releases = await api(`releases?per_page=100&page=${page}`);
+      if (!Array.isArray(releases)) throw Error('Unable to list previous releases');
+      for (const release of releases) {
+        if (release.draft || release.prerelease) continue;
+        const previousTag = release.tag_name;
+        if (!/^v\d+\.\d+\.\d+$/.test(previousTag)) throw Error('Invalid previous release tag');
+        const previousCommit = git(['rev-parse', '--verify', `refs/tags/${previousTag}^{commit}`]);
+        const previous = JSON.parse(git(['show', `${previousCommit}:${configPath}`]));
+        if (`v${previous.version}` !== previousTag) throw Error('Previous Android configuration does not match its release tag');
+        requireNewer(version, previousTag, current.bundle?.android, previous.bundle?.android);
+        commits.set(previousTag, previousCommit);
+      }
+      if (releases.length < 100) break;
+    }
+    verifyRemoteTags('origin', commits);
   }
   if (finalCheck) {
     if (!publish) throw Error('Final publication check requires PUBLISH_RELEASE=true');

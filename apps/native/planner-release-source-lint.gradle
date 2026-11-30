@@ -1,0 +1,19 @@
+// Tauri deletes this generated project when packaging returns. Run full lint on
+// its actual release variant and retain the XML before discarding that project.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        def retainLint = project.tasks.register('retainPlannerReleaseLint') {
+            dependsOn(':app:lintArm64Release')
+            doLast {
+                def report = project.layout.buildDirectory.file('reports/lint-results-arm64Release.xml').get().asFile
+                def retained = new File(project.rootDir, 'android-release-lint.xml')
+                java.nio.file.Files.copy(report.toPath(), retained.toPath())
+            }
+        }
+        project.tasks.configureEach { task ->
+            if (task.name == 'assembleArm64Release') {
+                task.finalizedBy(retainLint)
+            }
+        }
+    }
+}

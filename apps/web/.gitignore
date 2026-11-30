@@ -1,0 +1,11 @@
+/node_modules/
+/dist/
+/dist-planner/
+/dist-planner-pwa/
+/dist-windows-owner/
+/dist-android-owner/
+/asset-manifest.json
+/.verification-*/
+/vite.config.mjs.timestamp-*.mjs
+/.env
+/.env.*

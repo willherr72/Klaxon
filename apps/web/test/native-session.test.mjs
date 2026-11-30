@@ -1,0 +1,893 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+import { interceptDevelopment, task } from './development-transport.mjs';
+
+const entry = 'http://tauri.localhost/';
+const loopback = 'http://127.0.0.1:3230';
+let browser, assets;
+async function buildAssets(mode) {
+  const result = await build({ root: fileURLToPath(new URL('..', import.meta.url)),
+    mode, logLevel: 'silent', build: { write: false } });
+  return new Map(result.output.map(file => [file.fileName, file.source ?? file.code]));
+}
+async function buildOwnerAssets(platform, origin) {
+  const previous = process.env.KLAXON_PLANNER_ORIGIN;
+  try {
+    process.env.KLAXON_PLANNER_ORIGIN = origin;
+    return await buildAssets('native-' + platform + '-owner');
+  } finally {
+    if (previous === undefined) delete process.env.KLAXON_PLANNER_ORIGIN;
+    else process.env.KLAXON_PLANNER_ORIGIN = previous;
+  }
+}
+before(async () => {
+  assets = await buildAssets('native-development');
+  browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
+});
+after(() => browser?.close());
+
+async function serveBundle(context, url, bundle) {
+  await context.route(url + '**', route => {
+    const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+    const body = bundle.get(path);
+    if (!body) return route.abort();
+    const contentType = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html';
+    return route.fulfill({ body, contentType });
+  });
+}
+
+async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate } = {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block' });
+  t.after(() => context.close());
+  const transport = await interceptDevelopment(context, t, entry, origin);
+  await serveBundle(context, entry, bundle);
+
+  const slot = { available: true, saved: true, commands: new Set() };
+  const unexpected = [];
+  t.after(() => assert.deepEqual(unexpected, []));
+  await context.exposeFunction('invokeNative', async (command, args) => {
+    slot.commands.add(command);
+    switch (command) {
+      case 'local_resume':
+        if (resumeGate) await resumeGate;
+        if (slot.resumeError) throw new Error(slot.resumeError);
+        if (!slot.available) throw new Error('retry-required');
+        if (slot.pendingRevoke) {
+          slot.saved = false;
+          slot.pendingRevoke = false;
+        }
+        return slot.saved ? 'authenticated' : 'signed-out';
+      case platform + '_sign_in':
+        return slot.signIn(args);
+      case platform + '_session_owner':
+        return transport.nativeGrant.userId;
+      case 'local_revoke':
+        return slot.revoke();
+      case 'local_access':
+        if (!slot.available) throw new Error('retry-required');
+        return transport.nativeGrant.accessToken;
+      case platform + '_pending_capture_read':
+      case 'windows_take_task_link':
+      case 'take_android_task_link':
+        return null;
+      case 'take_android_share':
+        return slot.takeShare?.(args) ?? null;
+      case 'android_reminder_session': return [];
+      case 'android_save_workspace_document': return slot.saveDocument(args);
+      case 'windows_capture_ready': return false;
+      default:
+        unexpected.push(command);
+        throw new Error('Unexpected native command');
+    }
+  });
+  await context.addInitScript(({ origin, platform, owner }) => {
+    if (owner) {
+      globalThis.__KLAXON_NATIVE_OWNER_SESSION__ = Object.freeze({ origin, platform });
+    } else {
+      globalThis.__KLAXON_NATIVE_DEVELOPMENT__ = { origin, platform, interactiveSignIn: true,
+        androidLoopback: platform === 'android' && origin === 'http://127.0.0.1:3230' };
+    }
+    globalThis.__TAURI_INTERNALS__ = { invoke: globalThis.invokeNative,
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } };
+  }, { origin: settingsOrigin, platform, owner });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  await page.goto(entry + '#/inbox');
+  return { page, context, transport, slot };
+}
+
+test('Windows explains a slow clock during saved-session recovery and allows retry', async t => {
+  const gate = Promise.withResolvers();
+  const { page, slot, transport } = await openPlanner(t, 'windows', { resumeGate: gate.promise });
+  slot.resumeError = 'clock-behind';
+  gate.resolve();
+  await page.getByRole('alert').filter({ hasText: /Windows clock.*Sync now/ }).waitFor();
+  delete slot.resumeError;
+  await page.getByRole('button', { name: 'Retry saved session' }).click();
+  assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+});
+
+test('Android Settings reports a document saved only after the picker confirms the write', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('android', origin);
+  const { page, transport, slot } = await openPlanner(t, 'android', { origin, bundle, owner: true });
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const backup = page.getByRole('region', { name: 'Workspace backup' });
+  const archive = JSON.stringify({ task: '現場\nrésumé' });
+  const writes = [];
+  let result;
+  slot.saveDocument = args => { writes.push(args); return result.promise; };
+  const button = backup.getByRole('button', { name: 'Export workspace' });
+  async function prepare() {
+    result = Promise.withResolvers();
+    const count = writes.length;
+    await button.click();
+    (await transport.exportReads.next()).respond(archive);
+    await t.waitFor(() => assert.equal(writes.length, count + 1), { timeout: 5000 });
+  }
+  await prepare();
+  assert.equal(await backup.getByText('Workspace backup saved.').count(), 0);
+  result.resolve(false);
+  await backup.getByText('Save canceled.').waitFor();
+  assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
+  await prepare();
+  result.resolve(true);
+  await backup.getByText('Workspace backup saved.').waitFor();
+  const { filename, contents } = writes[1];
+  assert.equal(contents, archive);
+  assert.match(filename, /^klaxon-workspace-[\dTZ.-]+\.json$/);
+  await backup.getByText('Download details', { exact: true }).click();
+  const details = backup.getByRole('button', { name: 'Save download details' });
+  for (const accepted of [false, true]) {
+    result = Promise.withResolvers();
+    const count = writes.length;
+    await details.click();
+    await t.waitFor(() => assert.equal(writes.length, count + 1));
+    result.resolve(accepted);
+    await backup.getByText(accepted ? 'Download details saved.' : 'Save canceled.').waitFor();
+  }
+  assert.deepEqual(writes[3], writes[2], 'retry saves the original archive details');
+  assert.equal(writes[3].filename, filename.replace(/\.json$/, '.details.json'));
+  const record = JSON.parse(writes[3].contents);
+  assert.equal(record.workspacePublicId, 'personal-public');
+  assert.equal(record.filename, filename);
+  assert.equal(record.sha256, createHash('sha256').update(archive).digest('hex'));
+  await prepare();
+  result.reject(new Error('Synthetic document provider error'));
+  await backup.getByRole('alert').filter({ hasText: 'Could not save the workspace backup.' }).waitFor();
+  assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
+  await prepare();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await backup.waitFor({ state: 'detached' });
+  result.resolve(true);
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await backup.waitFor();
+  assert.equal(await backup.getByText('Workspace backup saved.').count(), 0);
+  assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
+});
+
+for (const [platform, name] of [['windows', 'Windows'], ['android', 'Android']]) {
+  test(name + ' owner build resumes its pinned session, recovers offline Capture, refreshes and signs out',
+    { timeout: 120_000 }, t => checkOwnerBridge(t, platform));
+}
+
+async function checkOwnerBridge(t, ownerPlatform) {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  await assert.rejects(buildOwnerAssets(ownerPlatform, loopback), /KLAXON_PLANNER_ORIGIN/);
+  const bundle = await buildOwnerAssets(ownerPlatform, origin);
+  async function launch({ url = entry, markerOrigin = origin, platform = ownerPlatform, frozen = true,
+    ownerMarker = true, ipc = true, label = 'main', webview = 'main', developmentMarker = true, source = bundle } = {}) {
+    const context = await browser.newContext({ serviceWorkers: 'block' });
+    t.after(() => context.close());
+    const transport = await interceptDevelopment(context, t, url, origin);
+    await serveBundle(context, url, source);
+    const commands = [];
+    const openedNotes = [];
+    const rotated = Promise.withResolvers();
+    let pendingCapture = ownerPlatform === 'windows';
+    let pendingTaskLink = 'klaxon-v2-offline-proof-v2://task/personal-public/signed-out-link';
+    const androidIntents = {
+      take_android_share: 'Shared before sign-in',
+      take_android_task_link: pendingTaskLink,
+    };
+    let taskLinkHandoff;
+    let saved = false;
+    let access = transport.nativeGrant.accessToken;
+    const scope = { userId: transport.nativeGrant.userId, workspaceId: 'personal-workspace', workspacePublicId: 'personal-public' };
+    const outbox = { entry: null, membershipReads: 0, accessWithdrawn: false };
+    await context.route(origin + '/api/query', async route => {
+      const request = route.request();
+      assert.equal(request.method(), 'POST');
+      assert.equal(request.headers().authorization, 'Bearer ' + access);
+      const { args, path } = request.postDataJSON();
+      assert.equal(path, 'workspaces:getOwned');
+      assert.deepEqual(args, [{ publicId: scope.workspacePublicId }]);
+      outbox.membershipReads++;
+      if (outbox.hold) {
+        outbox.hold.started.resolve();
+        await outbox.hold.release.promise;
+      }
+      if (outbox.accessWithdrawn) {
+        return route.fulfill({ status: 560, json: { status: 'error', errorMessage: 'Access withdrawn',
+          errorData: { code: 'FORBIDDEN' } } });
+      }
+      await route.fulfill({ json: { status: 'success', value: { _id: scope.workspaceId,
+        publicId: scope.workspacePublicId, ownerId: scope.userId } } });
+    });
+    await context.exposeFunction('invokeOwner', async (command, args) => {
+      commands.push(command);
+      switch (command) {
+        case ownerPlatform + '_open_obsidian_note':
+          openedNotes.push(args);
+          if (openedNotes.length === 1) throw new Error('unavailable');
+          return;
+        case ownerPlatform + '_pending_capture_read':
+        case ownerPlatform + '_pending_capture_save':
+        case ownerPlatform + '_pending_capture_clear':
+          assert.ok(saved);
+          assert.deepEqual(args.scope, scope);
+          if (command.endsWith('_read')) return outbox.entry;
+          if (command.endsWith('_save')) {
+            assert.equal(outbox.entry, null);
+            outbox.entry = args.entry;
+          } else {
+            assert.equal(args.operationId, outbox.entry.operationId);
+            outbox.entry = null;
+          }
+          return;
+        case 'take_android_share':
+        case 'take_android_task_link': {
+          assert.equal(ownerPlatform, 'android');
+          assert.equal(typeof args.accept, 'boolean');
+          if (command === 'take_android_share' && args.accept) {
+            assert.equal(args.scope, JSON.stringify([transport.nativeGrant.userId, 'personal-workspace', 'personal-public']));
+          }
+          const pending = androidIntents[command];
+          androidIntents[command] = null;
+          return args.accept ? pending : null;
+        }
+        case 'windows_take_task_link': {
+          assert.equal(ownerPlatform, 'windows');
+          const link = pendingTaskLink;
+          pendingTaskLink = null;
+          if (taskLinkHandoff) {
+            taskLinkHandoff.taken.resolve();
+            await taskLinkHandoff.release.promise;
+            taskLinkHandoff = undefined;
+          }
+          return link;
+        }
+        case 'windows_capture_ready': {
+          assert.equal(ownerPlatform, 'windows');
+          const requested = pendingCapture;
+          pendingCapture = false;
+          return requested;
+        }
+        case 'local_resume': return saved ? 'authenticated' : 'signed-out';
+        case ownerPlatform + '_sign_in':
+          if (args.username !== 'test-owner' || args.password !== 'inert-password') throw new Error('denied');
+          saved = true;
+          return 'authenticated';
+        case ownerPlatform + '_session_owner':
+          assert.ok(saved);
+          return transport.nativeGrant.userId;
+        case 'local_access':
+          assert.ok(saved);
+          if (args.forceRefresh) {
+            access = transport.rotateNativeAccess();
+            rotated.resolve();
+          }
+          return access;
+        case 'local_revoke':
+          saved = false;
+          return 'revoked';
+        default: throw new Error('Unexpected native command');
+      }
+    });
+    await context.addInitScript(({ markerOrigin, platform, frozen, ownerMarker, ipc, label, webview, developmentMarker }) => {
+      const marker = { origin: markerOrigin, platform };
+      if (ownerMarker) globalThis.__KLAXON_NATIVE_OWNER_SESSION__ = frozen ? Object.freeze(marker) : marker;
+      // A Development marker alone must never select the owner build.
+      if (developmentMarker) globalThis.__KLAXON_NATIVE_DEVELOPMENT__ = { ...marker, interactiveSignIn: true, androidLoopback: false };
+      if (ipc) globalThis.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label }, currentWebview: { label: webview } }, invoke: globalThis.invokeOwner,
+      };
+    }, { markerOrigin, platform, frozen, ownerMarker, ipc, label, webview, developmentMarker });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(url + '#/inbox');
+    return { page, transport, commands, androidIntents, outbox, openedNotes, rotated: rotated.promise, requestStartupCapture: () => { pendingCapture = true; },
+      requestStartupTask: (uri, hold) => {
+        pendingTaskLink = uri;
+        if (hold) taskLinkHandoff = { taken: Promise.withResolvers(), release: Promise.withResolvers() };
+        return taskLinkHandoff;
+      } };
+  }
+
+  const owner = await launch();
+  const { page, transport, commands, rotated, requestStartupCapture, requestStartupTask } = owner;
+  const password = page.getByLabel('Password');
+  await password.waitFor();
+  await t.waitFor(() => assert.ok(commands.includes('local_resume')), { timeout: 5000 });
+  assert.deepEqual(commands.filter(cmd => !cmd.startsWith('take_android_')),
+    ownerPlatform === 'windows' ? ['windows_capture_ready', 'windows_take_task_link', 'local_resume'] : ['local_resume']);
+  assert.equal(await page.getByText(/Development account/).count(), 0);
+  await page.getByLabel('Username').fill('test-owner');
+  await password.fill('inert-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const row = task('owner-session', 'Owner Inbox task');
+  const visibleTask = page.getByRole('link', { name: row.title, exact: true });
+  for (const coldResume of [false, true]) {
+    if (coldResume) await page.reload();
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    transport.publish([row]);
+    await visibleTask.waitFor();
+    assert.equal(await page.locator('#android-reminder-availability').count(), 0);
+  }
+  if (ownerPlatform === 'android') await checkAndroidIntents(t, owner, row);
+  if (ownerPlatform === 'windows') {
+    const link = 'klaxon-v2-offline-proof-v2://task/personal-public/owner-session';
+    const deliverLink = uri => page.evaluate(detail => globalThis.dispatchEvent(
+      new globalThis.CustomEvent('klaxon-windows-task-link', { detail })), uri);
+    const title = page.getByRole('textbox', { name: 'Title', exact: true });
+    for (const invalid of [link.replace('personal-public', 'other-workspace'),
+      link.replace('offline-proof-v2', 'other-deployment'), link + '?extra=1']) {
+      await deliverLink(invalid);
+      assert.equal(new URL(page.url()).hash, '#/inbox');
+    }
+    for (const delivery of ['warm', 'cold', 'warm-during-resume']) {
+      if (delivery !== 'warm') {
+        const racing = delivery === 'warm-during-resume';
+        const handoff = requestStartupTask(racing ? link.replace(/owner-session$/, 'older-request') : link, racing);
+        await page.reload();
+        if (handoff) {
+          await handoff.taken.promise;
+          await deliverLink(link);
+          handoff.release.resolve();
+        }
+        assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+        transport.publish([row]);
+      } else {
+        await deliverLink(link);
+      }
+      await page.waitForURL('**/#/tasks/owner-session');
+      const read = await transport.taskRequested.next();
+      assert.deepEqual(read.args, { workspaceId: 'personal-workspace', publicId: row.publicId });
+      read.respond(row);
+      await title.waitFor();
+      await page.getByText('Windows task link', { exact: true }).click();
+      assert.equal(await page.getByLabel('Windows task link', { exact: true }).inputValue(), link);
+      await title.fill('Unsaved linked edit');
+      await deliverLink(link.replace(/owner-session$/, 'another-task'));
+      assert.equal(await title.inputValue(), 'Unsaved linked edit');
+      assert.equal(new URL(page.url()).hash, '#/tasks/owner-session');
+      await page.getByRole('button', { name: 'Close task', exact: true }).click();
+      await page.getByRole('button', { name: 'Discard and close', exact: true }).click();
+      await page.waitForURL('**/#/inbox');
+    }
+    const activate = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-windows-quick-capture')));
+    await page.getByLabel('New task title').fill('Draft before tray activation');
+    await activate();
+    assert.equal(await page.getByLabel('New task title').inputValue(), 'Draft before tray activation');
+    assert.equal(new URL(page.url()).hash, '#/inbox');
+    await page.getByLabel('New task title').fill('');
+    await activate();
+    const body = page.getByLabel('Capture text');
+    await body.waitFor();
+    await body.fill('Candidate tray draft');
+    await activate();
+    assert.equal(await body.inputValue(), 'Candidate tray draft');
+    assert.equal(await body.evaluate(el => el.ownerDocument.activeElement === el), true);
+    await page.getByRole('button', { name: 'Save capture' }).click();
+    const write = await transport.captureWrites.next();
+    assert.equal(write.args.command.body, 'Candidate tray draft');
+    write.succeed();
+    await page.getByText('Capture saved.').waitFor();
+    await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+    requestStartupCapture();
+    await page.reload();
+    await body.waitFor();
+    assert.equal(await body.inputValue(), '');
+    assert.equal(new URL(page.url()).hash, '#/capture');
+  }
+  await checkOwnerOfflineCapture(owner);
+  await checkOwnerNoteHandoff(t, owner, row);
+  transport.expire();
+  await rotated;
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await password.waitFor();
+  assert.equal(transport.httpRequests, 0, 'password and refresh flow stay native');
+  const expected = [ownerPlatform + '_session_owner', ownerPlatform + '_sign_in', 'local_access', 'local_resume', 'local_revoke'];
+  for (const operation of ['read', 'save', 'clear']) expected.push(ownerPlatform + '_pending_capture_' + operation);
+  expected.push(ownerPlatform + '_open_obsidian_note');
+  if (ownerPlatform === 'windows') expected.push('windows_capture_ready', 'windows_take_task_link');
+  else expected.push('take_android_share', 'take_android_task_link');
+  assert.deepEqual([...new Set(commands)].sort(), expected.sort());
+  assert.equal(commands.filter(command => command === ownerPlatform + '_sign_in').length, 1);
+  await page.context().close();
+
+  for (const mismatch of [{ markerOrigin: loopback }, { markerOrigin: 'https://other-offline-proof.convex.cloud' },
+    { platform: ownerPlatform === 'android' ? 'windows' : 'android' }, { ownerMarker: false },
+    { frozen: false }, { ipc: false }, { label: 'other' }, { webview: 'other' },
+    { url: 'https://planner.example.invalid/' }, { source: assets, developmentMarker: false }]) {
+    const other = await launch(mismatch);
+    await other.page.locator('#app > main > h1:only-child').filter({ hasText: /^Klaxon$/ }).waitFor();
+    assert.deepEqual(other.commands, []);
+    assert.equal(other.transport.httpRequests, 0);
+    assert.equal(other.transport.sockets.size, 0);
+    await other.page.context().close();
+  }
+}
+
+async function checkOwnerNoteHandoff(t, { page, transport, openedNotes }, row) {
+  const notePath = 'Planning/café #2 100%.md';
+  const vault = 'Local planner notes';
+  transport.detailPages = { 'links:list': [{ publicId: 'fixture-note', revision: 1,
+    provider: 'obsidian', relationship: 'reference', editable: true, label: 'Mapped task note',
+    canonicalUrl: 'obsidian://open?vault=logical&file=' + encodeURIComponent(notePath) }] };
+  await page.goto(entry + '#/tasks/' + row.publicId);
+  (await transport.taskRequested.next()).respond(row);
+  const links = page.getByRole('region', { name: 'External links' });
+  await links.getByRole('button', { name: 'Map vault on this device' }).click();
+  await links.getByLabel('Local vault name or ID').fill(vault);
+  await links.getByRole('button', { name: 'Save vault mapping' }).click();
+  const open = links.getByRole('button', { name: 'Open in Obsidian' });
+  await open.press('Enter');
+  const failure = links.getByText(/Could not open Obsidian/);
+  await failure.waitFor();
+  await open.press('Enter');
+  await t.waitFor(() => assert.deepEqual(openedNotes, [{ vault, notePath }, { vault, notePath }]));
+  await failure.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('textbox', { name: 'Title', exact: true }).inputValue(), row.title);
+  assert.equal(transport.writes.count, 0);
+}
+
+async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
+  const text = 'Synthetic capture across an owner-session restart';
+  const body = page.getByLabel('Capture text');
+  const sync = page.getByRole('button', { name: 'Sync pending capture' });
+  const writesBefore = transport.captureWrites.count;
+  await page.goto(entry + '#/capture');
+  await body.waitFor();
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('offline')));
+  await body.fill(text);
+  await page.getByRole('button', { name: 'Save on this device' }).click();
+  await page.getByText(text, { exact: true }).waitFor();
+  const pending = { ...outbox.entry };
+  assert.equal(pending.body, text);
+  assert.equal(transport.captureWrites.count, writesBefore);
+
+  outbox.hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  outbox.accessWithdrawn = true;
+  await page.reload();
+  await outbox.hold.started.promise;
+  assert.equal(await page.getByText(text, { exact: true }).count(), 0);
+  outbox.hold.release.resolve();
+  await page.getByText('This workspace is no longer available.').waitFor();
+  assert.equal(await page.getByText(text, { exact: true }).count(), 0);
+  assert.equal(await sync.count(), 0);
+  assert.deepEqual(outbox.entry, pending);
+  outbox.hold = undefined;
+  outbox.accessWithdrawn = false;
+  await page.getByRole('button', { name: 'Retry opening workspace' }).click();
+  await sync.waitFor();
+  assert.equal(transport.captureWrites.count, writesBefore);
+
+  // Consent was given against a visible entry. Ownership can still change before the device clear.
+  const clears = () => commands.filter(command => command.endsWith('_pending_capture_clear')).length;
+  const clearsBeforeDiscard = clears();
+  await page.getByRole('button', { name: 'Discard pending capture', exact: true }).click();
+  outbox.hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+  await page.getByRole('button', { name: 'Confirm discard', exact: true }).click();
+  await outbox.hold.started.promise;
+  assert.deepEqual(outbox.entry, pending);
+  assert.equal(clears(), clearsBeforeDiscard);
+  outbox.accessWithdrawn = true;
+  outbox.hold.release.resolve();
+  await page.getByText('This workspace is no longer available.').waitFor();
+  assert.equal(await page.getByText(text, { exact: true }).count(), 0);
+  assert.equal(clears(), clearsBeforeDiscard);
+  assert.deepEqual(outbox.entry, pending);
+  assert.equal(transport.captureWrites.count, writesBefore);
+
+  outbox.hold = undefined;
+  outbox.accessWithdrawn = false;
+  await page.getByRole('button', { name: 'Retry opening workspace' }).click();
+  await sync.waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Confirm discard', exact: true }).count(), 0);
+  assert.equal(clears(), clearsBeforeDiscard, 'restoring access requires new consent');
+  assert.deepEqual(outbox.entry, pending);
+  await sync.click();
+  const first = await transport.captureWrites.next();
+  assert.deepEqual(first.args, { operationId: pending.operationId, workspaceId: 'personal-workspace',
+    command: { kind: 'capture.create', publicId: pending.publicId, body: text } });
+  // Close the document while its mutation acknowledgment is outstanding.
+  await page.reload();
+  await sync.waitFor();
+  assert.deepEqual(outbox.entry, pending);
+  await sync.click();
+  const retry = await transport.captureWrites.next();
+  assert.deepEqual(retry.args, first.args);
+  retry.succeed();
+  await page.getByText('Capture synced.').waitFor();
+  assert.equal(outbox.entry, null);
+  assert.ok(outbox.membershipReads >= 4);
+}
+
+async function checkAndroidIntents(t, { page, transport, commands, androidIntents }, row) {
+  const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
+  assert.equal(androidIntents.take_android_share, null, 'the signed-out share was discarded before sign-in');
+  assert.equal(androidIntents.take_android_task_link, null, 'the signed-out link was discarded before sign-in');
+  const body = page.getByLabel('Capture text');
+  await page.goto('about:blank');
+  androidIntents.take_android_share = 'Cold share for the resumed workspace';
+  await page.goto(entry + '#/inbox');
+  await page.waitForURL('**/#/capture');
+  assert.equal(await body.inputValue(), 'Cold share for the resumed workspace');
+  await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
+  assert.equal(await body.inputValue(), '');
+  assert.equal(transport.captureWrites.count, 0);
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  androidIntents.take_android_share = 'Share from Android';
+  // A foregrounded Activity can recover an intent whose readiness signal was missed.
+  await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
+  await page.waitForURL('**/#/capture');
+  assert.equal(await body.inputValue(), 'Share from Android');
+  await body.fill('Edited before saving');
+  androidIntents.take_android_share = 'Later share';
+  await signal();
+  await page.getByText(/Shared text was discarded because another draft is open/).waitFor();
+  assert.equal(await body.inputValue(), 'Edited before saving');
+  assert.equal(transport.captureWrites.count, 0);
+  await page.getByRole('button', { name: 'Save capture' }).click();
+  const write = await transport.captureWrites.next();
+  assert.equal(write.args.command.body, 'Edited before saving');
+  write.succeed();
+  await page.getByText('Capture saved.').waitFor();
+  const link = 'klaxon-v2-offline-proof-v2://task/personal-public/owner-session';
+  // The Activity has the link before the next document mounts.
+  await page.goto('about:blank');
+  androidIntents.take_android_task_link = link;
+  await page.goto(entry + '#/inbox');
+  await page.waitForURL('**/#/tasks/owner-session');
+  const read = await transport.taskRequested.next();
+  assert.deepEqual(read.args, { workspaceId: 'personal-workspace', publicId: row.publicId });
+  read.respond(row);
+  await page.getByText('Android task link', { exact: true }).click();
+  assert.equal(await page.getByLabel('Android task link', { exact: true }).inputValue(), link);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const wrongTask = link.replace(/owner-session$/, 'unrequested-task');
+  const reads = transport.taskRequested.count;
+  for (const invalid of [wrongTask.replace('offline-proof-v2', 'other-deployment'),
+    wrongTask.replace('personal-public', 'other-workspace'), wrongTask + '?extra=1']) {
+    const before = commands.filter(command => command === 'take_android_task_link').length;
+    androidIntents.take_android_task_link = invalid;
+    await signal();
+    await t.waitFor(() => assert.ok(commands.filter(command => command === 'take_android_task_link').length > before),
+      { timeout: 5000 });
+    // A subsequent empty read confirms the renderer finished processing the invalid link.
+    await signal();
+    await t.waitFor(() => assert.ok(commands.filter(command => command === 'take_android_task_link').length >= before + 2),
+      { timeout: 5000 });
+    assert.equal(new URL(page.url()).hash, '#/tasks/owner-session');
+    assert.equal(transport.taskRequested.count, reads);
+  }
+  await title.fill('Unsaved Android title');
+  androidIntents.take_android_task_link = link.replace(/owner-session$/, 'other-task');
+  await signal();
+  await page.getByText('Save or discard your draft before leaving this view.').waitFor();
+  assert.equal(await title.inputValue(), 'Unsaved Android title');
+  await page.getByRole('button', { name: 'Close task', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard and close', exact: true }).click();
+  await page.waitForURL('**/#/inbox');
+  androidIntents.take_android_task_link = link;
+  await signal();
+  await page.waitForURL('**/#/tasks/owner-session');
+  (await transport.taskRequested.next()).respond(row);
+}
+
+test('a queued Android share survives a transient bridge failure, with bounded retries during an outage', async t => {
+  const { page, slot, transport } = await openPlanner(t, 'android');
+  await transport.queryAdded.next();
+  transport.publish([]);
+  await page.getByLabel('New task title').waitFor();
+  await t.waitFor(() => assert.ok(slot.commands.has('take_android_task_link')), { timeout: 5000 });
+
+  let attempts = 0, failures = 1, pending = 'Shared during a transient outage';
+  slot.takeShare = args => {
+    assert.equal(args.accept, true);
+    attempts++;
+    if (failures > 0) {
+      failures--;
+      throw new Error('Activity temporarily unavailable');
+    }
+    const text = pending;
+    pending = null;
+    return text;
+  };
+  const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
+  const body = page.getByLabel('Capture text');
+  await signal();
+  await t.waitFor(() => assert.equal(attempts, 2, 'the bridge retries the queued share once'), { timeout: 5000 });
+  assert.equal(await body.inputValue(), 'Shared during a transient outage');
+  assert.equal(transport.captureWrites.count, 0);
+  await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+
+  attempts = 0;
+  failures = Infinity;
+  pending = 'Shared during a longer outage';
+  await signal();
+  await t.waitFor(() => assert.ok(attempts >= 2), { timeout: 5000 });
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(attempts, 2, 'a persistent failure comes to rest after one retry');
+  assert.equal(new URL(page.url()).hash, '#/inbox');
+  failures = 0;
+  await signal();
+  assert.equal(await body.inputValue(), 'Shared during a longer outage');
+  assert.equal(transport.captureWrites.count, 0);
+});
+
+test('the pinned Windows SDK selects only the compiled WSS destination', { timeout: 90_000 }, async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const previous = process.env.KLAXON_WINDOWS_DEVELOPMENT_ORIGIN;
+  let bundle;
+  try {
+    process.env.KLAXON_WINDOWS_DEVELOPMENT_ORIGIN = origin;
+    bundle = await buildAssets('native-development-pinned');
+  } finally {
+    if (previous === undefined) delete process.env.KLAXON_WINDOWS_DEVELOPMENT_ORIGIN;
+    else process.env.KLAXON_WINDOWS_DEVELOPMENT_ORIGIN = previous;
+  }
+  // interceptDevelopment fulfills all HTTP and WebSocket traffic in the browser process.
+  const { transport } = await openPlanner(t, 'windows', { origin, bundle });
+  assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+  for (const [platform, options] of [
+    ['windows', { origin, bundle, settingsOrigin: 'https://other-offline-proof.convex.cloud' }],
+    ['windows', { origin, bundle, settingsOrigin: loopback }],
+    ['android', { origin, bundle }],
+    ['android', { origin }], // ordinary Android/loopback assets with a forged hosted setting
+  ]) {
+    const { page, transport } = await openPlanner(t, platform, options);
+    await page.locator('#app > main > h1:only-child').filter({ hasText: /^Klaxon$/ }).waitFor();
+    assert.equal(transport.sockets.size, 0);
+  }
+});
+
+test('pinned Android subscribes with Android IPC and its foreground reminder controls stay hidden', { timeout: 90_000 }, async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const previous = process.env.KLAXON_ANDROID_DEVELOPMENT_ORIGIN;
+  let bundle;
+  try {
+    process.env.KLAXON_ANDROID_DEVELOPMENT_ORIGIN = origin;
+    bundle = await buildAssets('native-android-development-pinned');
+  } finally {
+    if (previous === undefined) delete process.env.KLAXON_ANDROID_DEVELOPMENT_ORIGIN;
+    else process.env.KLAXON_ANDROID_DEVELOPMENT_ORIGIN = previous;
+  }
+  const { page, transport, slot } = await openPlanner(t, 'android', { origin, bundle });
+  await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor();
+  assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+  assert.equal(await page.locator('#android-reminder-availability').count(), 0);
+  assert.ok(slot.commands.has('android_session_owner'));
+  assert.equal(slot.commands.has('android_reminder_session'), false);
+  await page.evaluate(() => {
+    Object.defineProperty(globalThis.navigator, 'onLine', { get: () => false });
+    globalThis.dispatchEvent(new Event('offline'));
+  });
+  await page.waitForFunction(() => Array.from(globalThis.document.querySelectorAll('button')).some(button =>
+    button.textContent.trim() === 'Sign out' && button.disabled));
+  for (const [platform, settingsOrigin] of [['windows', origin], ['android', loopback], ['android', 'https://other-offline-proof.convex.cloud']]) {
+    const other = await openPlanner(t, platform, { origin, settingsOrigin, bundle });
+    await other.page.locator('#app > main > h1:only-child').filter({ hasText: /^Klaxon$/ }).waitFor();
+    assert.equal(other.transport.sockets.size, 0);
+  }
+});
+
+test('confirmed discard survives pending native revocation while involuntary expiry preserves the exact retry', { timeout: 60_000 }, async t => {
+  const { page, transport, slot } = await openPlanner(t, 'windows');
+  const retrySession = page.getByRole('button', { name: 'Retry saved session', exact: true });
+  const retryChange = page.getByRole('button', { name: 'Retry change', exact: true });
+  const title = page.getByLabel('New task title');
+  async function openInbox() {
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    transport.publish([]);
+    await title.waitFor();
+  }
+  await openInbox();
+  await title.fill('Unconfirmed owner task');
+  await page.getByRole('button', { name: 'Add task' }).click();
+  const first = await transport.writes.next();
+  first.fail();
+  await retryChange.waitFor();
+
+  slot.available = false;
+  transport.expire();
+  await retrySession.waitFor();
+  slot.available = true;
+  await retrySession.click();
+  await openInbox();
+  await retryChange.click();
+  const retried = await transport.writes.next();
+  assert.deepEqual(retried.args, first.args);
+  retried.fail();
+  await retryChange.waitFor();
+
+  slot.revoke = () => {
+    slot.pendingRevoke = true;
+    throw new Error('retry-required');
+  };
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out and discard', exact: true }).click();
+  await retrySession.click();
+  await page.getByLabel('Username').fill('test-owner');
+  await page.getByLabel('Password').fill('inert-password');
+  slot.signIn = credentials => {
+    assert.equal(slot.saved, false);
+    assert.equal(slot.pendingRevoke, false);
+    assert.deepEqual(credentials, { username: 'test-owner', password: 'inert-password' });
+    slot.saved = true;
+    return 'authenticated';
+  };
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await openInbox();
+  assert.equal(await retryChange.count(), 0);
+  assert.equal(await title.inputValue(), '');
+  assert.equal(transport.writes.count, 2);
+});
+
+for (const retryRevoke of [false, true]) {
+  test('Android sign-out ' + (retryRevoke ? 'can retry an unconfirmed revoke' : 'returns to blank credentials')
+    + ' after the open task query loses authentication', { timeout: 90_000 }, async t => {
+    const { page, transport, slot } = await openPlanner(t, 'android');
+    await transport.queryAdded.next();
+    const row = task('sign-out', 'Task before sign-out');
+    transport.publish([row]);
+    const visibleTask = page.getByRole('link', { name: row.title, exact: true });
+    await visibleTask.waitFor();
+    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+    const savedSession = page.getByRole('button', { name: 'Retry saved session', exact: true });
+    const password = page.getByLabel('Password', { exact: true });
+    const requested = Promise.withResolvers();
+    const ack = Promise.withResolvers();
+    slot.revoke = () => { requested.resolve(); return ack.promise; };
+    await signOut.click();
+    await requested.promise;
+    // Observe the SDK decoding the routed frame so the native reply cannot overtake it.
+    await page.evaluate(() => {
+      const parse = JSON.parse;
+      JSON.parse = (...args) => {
+        const value = parse(...args);
+        if (value?.modifications?.some?.(change => change.type === 'QueryFailed')) {
+          JSON.parse = parse;
+          globalThis.setTimeout(() => { globalThis.queryFailureDelivered = true; }, 0);
+        }
+        return value;
+      };
+    });
+    transport.failRead('UNAUTHENTICATED');
+    await page.waitForFunction(() => globalThis.queryFailureDelivered);
+    assert.equal(await savedSession.count(), 0, 'The pending revoke owns the account transition');
+    if (retryRevoke) {
+      slot.available = false;
+      slot.pendingRevoke = true;
+      ack.reject(new Error('retry-required'));
+      await savedSession.waitFor();
+      assert.equal(await visibleTask.isVisible(), false);
+      assert.equal(await password.count(), 0);
+      await savedSession.click();
+      await page.getByRole('alert').waitFor();
+      assert.equal(await password.count(), 0);
+      slot.available = true;
+      await savedSession.click();
+    } else {
+      slot.saved = false;
+      ack.resolve('revoked');
+    }
+    await password.waitFor();
+    assert.equal(await page.getByLabel('Username', { exact: true }).inputValue(), '');
+    assert.equal(await password.inputValue(), '');
+    assert.equal(await savedSession.count(), 0);
+    assert.equal(await visibleTask.count(), 0);
+  });
+}
+
+for (const platform of ['android', 'windows']) {
+  test(platform + ' retries a saved native session after a warm refresh outage', { timeout: 60_000 }, async t => {
+    const { page, transport, slot } = await openPlanner(t, platform);
+    const row = task('warm-session', 'Saved account task');
+    const visibleTask = page.getByRole('link', { name: row.title, exact: true });
+    const retry = page.getByRole('button', { name: 'Retry saved session', exact: true });
+    const password = page.getByLabel('Password', { exact: true });
+    async function confirmWorkspace() {
+      const { args } = await transport.queryAdded.next();
+      assert.equal(args.workspaceId, 'personal-workspace');
+      transport.publish([row]);
+      await visibleTask.waitFor();
+    }
+    async function loseRefresh() {
+      slot.available = false;
+      transport.expire();
+      await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
+      assert.equal(await visibleTask.count(), 0);
+      assert.equal(await password.count(), 0, 'The protected account must be checked before offering new credentials');
+      await retry.waitFor();
+    }
+    await confirmWorkspace();
+    await loseRefresh();
+    await retry.click();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await password.count(), 0);
+    slot.available = true;
+    await retry.click();
+    await confirmWorkspace();
+
+    await loseRefresh();
+    slot.available = true;
+    slot.saved = false;
+    await retry.click();
+    await password.waitFor();
+    assert.equal(await page.getByLabel('Username', { exact: true }).inputValue(), '');
+    assert.equal(await password.inputValue(), '');
+    assert.equal(await visibleTask.count(), 0);
+    assert.equal(await retry.count(), 0);
+  });
+}
+
+for (const platform of ['android', 'windows']) {
+  test(platform + ' owner protects pending resume and revocation before public account registration', { timeout: 90_000 }, async t => {
+    const origin = 'https://offline-proof-v2.convex.cloud';
+    const bundle = await buildOwnerAssets(platform, origin);
+    const resume = Promise.withResolvers();
+    const { page, context, transport, slot } = await openPlanner(t, platform, { origin, bundle, owner: true, resumeGate: resume.promise });
+    const create = page.getByRole('button', { name: 'Create account', exact: true });
+    const recover = page.getByRole('button', { name: 'Recover account', exact: true });
+    const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
+    await t.waitFor(() => assert.ok(slot.commands.has('local_resume')));
+    assert.equal(await create.count(), 0);
+    assert.equal(await recover.count(), 0);
+    slot.available = false;
+    slot.pendingRevoke = true;
+    resume.resolve();
+    const retry = page.getByRole('button', { name: 'Retry saved session', exact: true });
+    await retry.waitFor();
+    assert.equal(await create.count(), 0);
+    assert.equal(await recover.count(), 0);
+    slot.available = true;
+    await retry.click();
+    await signIn.waitFor();
+    assert.equal(slot.saved, false);
+    assert.equal(slot.pendingRevoke, false);
+    assert.equal(await create.count(), 1);
+    assert.equal(await recover.count(), 1);
+    let request;
+    await context.route(origin + '/api/mutation', route => {
+      request = route.request().postDataJSON();
+      assert.equal(route.request().headers().authorization, undefined);
+      return route.fulfill({ json: { status: 'success', value: { status: 'ok' }, logLines: [] } });
+    });
+    await create.click();
+    await page.getByLabel('Username', { exact: true }).fill('test-owner');
+    await page.getByLabel('New password', { exact: true }).fill('inert-password');
+    const recoveryCode = await page.getByLabel('New recovery code', { exact: true }).inputValue();
+    await page.getByRole('checkbox', { name: /saved/i }).check();
+    await create.click();
+    await signIn.waitFor();
+    assert.equal(request.path, 'auth:registerAccount');
+    assert.deepEqual(request.args, [{ username: 'test-owner', password: 'inert-password', recoveryCode }]);
+    assert.equal(slot.saved, false);
+    slot.signIn = args => {
+      assert.deepEqual(args, { username: 'test-owner', password: 'inert-password' });
+      slot.saved = true;
+      return 'authenticated';
+    };
+    await page.getByLabel('Password', { exact: true }).fill('inert-password');
+    await signIn.click();
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    assert.ok(slot.commands.has(platform + '_sign_in'));
+  });
+}

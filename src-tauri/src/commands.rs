@@ -313,36 +313,11 @@ pub fn delete_lane(
     app: AppHandle,
     id: String,
 ) -> AppResult<DeleteLaneOutcome> {
-    let outcome = {
-        let conn = state.db.lock();
-        let lane = task_lanes::get_by_id(&conn, &id)?
-            .ok_or_else(|| AppError::NotFound(format!("lane {id}")))?;
-        if lane.is_default {
-            return Err(AppError::Invalid(
-                "cannot delete the default lane — rename it or move tasks to it instead".into(),
-            ));
-        }
-        let default_id = task_lanes::default_lane(&conn)?.id;
-        // Cascade tasks: re-home everything in this lane onto the
-        // default lane. updated_at bumps so each row syncs naturally
-        // on the next tick.
-        let now = now_ms();
-        let moved = conn.execute(
-            "UPDATE reminders
-                SET task_lane_id = ?2, updated_at = ?3
-              WHERE task_lane_id = ?1",
-            rusqlite::params![id, default_id, now],
-        )?;
-        task_lanes::delete(&conn, &id)?;
-        // Tombstone uses the shared tombstones table so peers learn
-        // to drop the lane too.
-        crate::db::tombstones::create(&conn, &id, now)?;
-        DeleteLaneOutcome { tasks_moved: moved }
-    };
+    let tasks_moved = task_lanes::delete(&mut state.db.lock(), &id)?;
     let _ = app.emit("klaxon://lanes-changed", ());
     nudge_write(&state);
     let _ = app.emit("klaxon://reminders-changed", ());
-    Ok(outcome)
+    Ok(DeleteLaneOutcome { tasks_moved })
 }
 
 #[tauri::command]

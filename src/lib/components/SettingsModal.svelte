@@ -87,6 +87,8 @@
   let normalCfg = $state<PrioConfig>({ count: 5, intervalSecs: 8, tone: "klaxon" });
   let highCfg = $state<PrioConfig>({ count: 30, intervalSecs: 4, tone: "siren" });
   let autostart = $state(false);
+  let startupRead = $state<"loading" | "ready" | "unavailable">("loading");
+  let startupEdited = $state(false);
   let dataDirPath = $state("");
   let globalHotkey = $state("Ctrl+Alt+KeyN");
   let quickAddHotkey = $state("Ctrl+KeyK");
@@ -235,6 +237,22 @@
     if (open) loadAll();
   });
 
+  $effect(() => {
+    if (!open || isMobile) return;
+    let current = true;
+    startupRead = "loading";
+    startupEdited = false;
+    autostartIsEnabled().then(
+      enabled => {
+        if (!current) return;
+        autostart = enabled;
+        startupRead = "ready";
+      },
+      () => { if (current) startupRead = "unavailable"; },
+    );
+    return () => { current = false; };
+  });
+
   async function loadAll() {
     error = null;
     try {
@@ -265,16 +283,6 @@
       api.snapshotStatus().then((ms) => (snapshotMs = ms)).catch(() => {});
       recordingSlot = null;
       sortOrder = settings["list_sort_order"] === "date_desc" ? "date_desc" : "date_asc";
-      if (isMobile) {
-        autostart = false;
-      } else {
-        try {
-          autostart = await autostartIsEnabled();
-        } catch (e) {
-          console.warn("autostart status check failed", e);
-          autostart = false;
-        }
-      }
       try {
         dataDirPath = await api.dataDir();
       } catch (e) {
@@ -290,6 +298,7 @@
     if (busy) return;
     busy = true;
     error = null;
+    savedFlash = false;
     try {
       await Promise.all([
         api.setSetting("repeat_count_low", String(lowCfg.count)),
@@ -309,12 +318,6 @@
       // them surfaces a "command not found" banner in the modal.
       if (!isMobile) {
         try {
-          if (autostart) await enableAutostart();
-          else await disableAutostart();
-        } catch (e) {
-          console.warn("autostart toggle failed", e);
-        }
-        try {
           await api.setGlobalHotkey(globalHotkey ?? "");
         } catch (e) {
           console.error("hotkey save failed", e);
@@ -326,7 +329,21 @@
           console.error("capture hotkey save failed", e);
           error = `Could not register capture hotkey: ${e}`;
         }
+        if (startupEdited) {
+          try {
+            if (autostart) await enableAutostart();
+            else await disableAutostart();
+            if ((await autostartIsEnabled()) === autostart) startupEdited = false;
+          } catch (e) {
+            console.warn("startup registration could not be confirmed", e);
+          }
+          if (startupEdited) {
+            const message = "Could not confirm the startup change. Select Apply to retry.";
+            error = error ? `${error} ${message}` : message;
+          }
+        }
       }
+      if (error) return;
       savedFlash = true;
       setTimeout(() => (savedFlash = false), 1200);
     } catch (e) {
@@ -697,19 +714,29 @@
             <span class="section-line"></span>
           </button>
           {#if sectionOpen.startup}
-
-          <label class="toggle-row">
-            <input
-              type="checkbox"
-              bind:checked={autostart}
-              class="toggle-input"
-            />
-            <span class="toggle-knob"></span>
-            <span class="toggle-text">
-              <span class="toggle-title">Launch on system startup</span>
-              <span class="mono-caps-faint">Klaxon will run in the tray after login</span>
-            </span>
-          </label>
+            {#if startupRead === "ready"}
+              <label class="toggle-row">
+                <input
+                  type="checkbox"
+                  checked={autostart}
+                  onchange={(event) => {
+                    autostart = event.currentTarget.checked;
+                    startupEdited = true;
+                  }}
+                  disabled={busy}
+                  class="toggle-input"
+                />
+                <span class="toggle-knob"></span>
+                <span class="toggle-text">
+                  <span class="toggle-title">Launch on system startup</span>
+                  <span class="mono-caps-faint">Klaxon will run in the tray after login</span>
+                </span>
+              </label>
+            {:else if startupRead === "unavailable"}
+              <p role="status">Could not read the startup setting. Reopen Settings to check again.</p>
+            {:else}
+              <p role="status">Checking the startup setting…</p>
+            {/if}
           {/if}
         </section>
         {/if}

@@ -1,0 +1,9 @@
+{
+  "id": "klaxon-today",
+  "name": "Klaxon Today",
+  "version": "0.1.0",
+  "minAppVersion": "1.12.7",
+  "description": "Read tasks planned for today or the coming week, and tasks in a selected Klaxon project.",
+  "author": "Klaxon",
+  "isDesktopOnly": false
+}

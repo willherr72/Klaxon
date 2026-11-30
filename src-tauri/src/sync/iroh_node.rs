@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use iroh::endpoint::presets;
 pub use iroh::protocol::Router;
-use iroh::{Endpoint, SecretKey, Watcher};
+use iroh::{Endpoint, Watcher};
 use parking_lot::Mutex;
 use rusqlite::Connection;
 use tauri::AppHandle;
@@ -26,10 +26,6 @@ use crate::sync::iroh_handler::SyncHandler;
 use crate::sync::pair_handler::PairHandler;
 use crate::sync::proto::{ALPN_PAIR, ALPN_SYNC, ALPN_LEGACY, ALPN_PREVIOUS};
 use crate::sync::{DeviceIdentity, PendingPairs};
-
-/// Filename for the persisted Ed25519 secret key inside the app data dir.
-/// Raw 32 bytes, not PEM — there's no interop need and binary keeps it tight.
-const SECRET_FILE: &str = "klaxon-iroh-secret.bin";
 
 /// Cap on how long a rebuild waits for the old endpoint to drain.
 const CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -92,7 +88,7 @@ pub fn spawn_sync_router(
 /// needed. The returned `IrohNode` holds a cloneable `Endpoint` handle —
 /// every clone refers to the same underlying socket and dialer.
 pub async fn start(app_dir: &Path) -> AppResult<IrohNode> {
-    let secret = load_or_generate_secret(app_dir)?;
+    let secret = crate::profile::load_or_generate_secret(app_dir)?;
 
     // `presets::N0` enables the n0-operated relay network + address
     // discovery — what we want for cross-network reachability. We can
@@ -338,39 +334,6 @@ pub async fn rebuild(cfg: &BringUp) -> AppResult<String> {
         })??;
     log::warn!("iroh endpoint rebuilt — id={} (unchanged)", short(&id));
     Ok(id)
-}
-
-/// Read the secret key from `app_dir/klaxon-iroh-secret.bin`, generating and
-/// persisting a fresh one if absent. The file is binary — exactly 32 bytes.
-fn load_or_generate_secret(app_dir: &Path) -> AppResult<SecretKey> {
-    let path = secret_path(app_dir);
-
-    if path.exists() {
-        let bytes = std::fs::read(&path)
-            .map_err(|e| AppError::Invalid(format!("read iroh secret: {e}")))?;
-        let arr: [u8; 32] = bytes.as_slice().try_into().map_err(|_| {
-            AppError::Invalid(format!(
-                "iroh secret at {} has wrong length ({} bytes, expected 32)",
-                path.display(),
-                bytes.len()
-            ))
-        })?;
-        return Ok(SecretKey::from_bytes(&arr));
-    }
-
-    let secret = SecretKey::generate();
-    let bytes = secret.to_bytes();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(&path, bytes)
-        .map_err(|e| AppError::Invalid(format!("persist iroh secret: {e}")))?;
-    log::info!("generated iroh secret at {}", path.display());
-    Ok(secret)
-}
-
-fn secret_path(app_dir: &Path) -> PathBuf {
-    app_dir.join(SECRET_FILE)
 }
 
 /// Short prefix of a NodeId hex/base32 string for log lines.

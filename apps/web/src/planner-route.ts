@@ -1,0 +1,78 @@
+import type { PlannerDestination } from './planner-shell/routes';
+import { validDate } from './calendar/calendar-clock';
+
+const today = { id: 'today', href: '#/today', kind: 'overview' } as const;
+const inbox = { id: 'inbox', href: '#/inbox', kind: 'page' } as const;
+const dayNotes = { id: 'dayNotes', href: '#/day-notes', kind: 'page' } as const;
+const reminders = { id: 'reminders', href: '#/reminders', kind: 'page' } as const;
+export const destinations = [
+  today,
+  inbox,
+  { id: 'upcoming', href: '#/upcoming', kind: 'overview' },
+  { id: 'projects', href: '#/projects', kind: 'page' },
+  { id: 'calendar', href: '#/calendar', kind: 'page' },
+  { id: 'waiting', href: '#/waiting', kind: 'overview' },
+  { id: 'capture', href: '#/capture', kind: 'page' },
+  dayNotes,
+  { id: 'activity', href: '#/activity', kind: 'page' },
+  reminders,
+  { id: 'settings', href: '#/settings', kind: 'page' },
+] as const satisfies readonly (PlannerDestination & { kind: 'page' | 'overview' })[];
+
+type Destination = typeof destinations[number];
+export type Route = { view: Destination; publicId?: string; localDate?: string; reminderPublicId?: string };
+
+export function taskHref(publicId: string) {
+  return `#/tasks/${encodeURIComponent(publicId)}`;
+}
+
+export function dayNoteHref(localDate: string) {
+  return dayNotes.href + '/' + localDate;
+}
+
+export function validReminderLinkId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 128 && !/[\s\uD800-\uDFFF]/u.test(id)
+    && !Array.from(id).some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
+}
+
+export function reminderHref(publicId: string) {
+  return reminders.href + '/' + encodeURIComponent(publicId);
+}
+
+export function readRoute(hash: string, taskView?: Destination['id'], taskViewDate?: string, taskViewReminder?: string): Route {
+  const destination = destinations.find(item => item.href === hash);
+  if (destination) return { view: destination };
+
+  if (hash.startsWith(dayNotes.href + '/')) {
+    const date = hash.slice(dayNotes.href.length + 1);
+    return validDate(date) ? { view: dayNotes, localDate: date } : { view: dayNotes };
+  }
+  if (hash.startsWith(reminders.href + '/')) {
+    const encoded = hash.slice(reminders.href.length + 1);
+    try {
+      const id = decodeURIComponent(encoded);
+      if (!encoded.includes('/') && validReminderLinkId(id)) return { view: reminders, reminderPublicId: id };
+    } catch {
+      // An incomplete percent escape cannot identify a reminder.
+    }
+    return { view: reminders };
+  }
+  const match = /^#\/tasks\/([^/]+)$/.exec(hash);
+  if (match) {
+    try {
+      const view = destinations.find(item => item.id === taskView) ?? inbox;
+      const localDate = view === dayNotes && taskViewDate && validDate(taskViewDate) ? taskViewDate : undefined;
+      const reminderPublicId = view === reminders && validReminderLinkId(taskViewReminder) ? taskViewReminder : undefined;
+      return { view, publicId: decodeURIComponent(match[1]), localDate, reminderPublicId };
+    } catch {
+      // Invalid percent encoding falls back to Today.
+    }
+  }
+  return { view: today };
+}
+
+export function routeHref(route: Route) {
+  if (route.publicId !== undefined) return taskHref(route.publicId);
+  if (route.reminderPublicId !== undefined) return reminderHref(route.reminderPublicId);
+  return route.localDate ? dayNoteHref(route.localDate) : route.view.href;
+}

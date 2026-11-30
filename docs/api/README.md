@@ -1,0 +1,243 @@
+# Klaxon agent API
+
+Send UTF-8 JSON to the deployment's HTTPS Convex HTTP Actions origin using
+`POST`, `Content-Type: application/json`, and
+`Authorization: Bearer <agent-token>`. Keep the token in the authorization header
+and use the JSON body for parameters. Task routes reject query parameters. The
+request body limit is 32 KiB, including JSON encoding and field names.
+
+Every body includes `workspacePublicId`. The credential binds the caller to one
+workspace and its current membership. Task reads require `tasks:read` and task writes require
+`tasks:write`. Authorized credentials have 60 requests per minute. A request
+accepted for an operation counts toward its quota even if the operation returns a
+conflict.
+
+| Route | Additional request fields | Successful response |
+| --- | --- | --- |
+| `/api/v1/tasks/list` | `filter`, optional `limit` and `cursor` | `{ "items": [...], "nextCursor": string or null }` |
+| `/api/v1/tasks/get` | `publicId` | A task object |
+| `/api/v1/tasks/create` | `publicId`, `operationId`, `reason`, `task` | A write receipt |
+| `/api/v1/tasks/update` | `publicId`, `operationId`, `reason`, `expectedRevision`, `patch` | A write receipt |
+
+Success returns HTTP 200. A write receipt has `workspacePublicId`, `publicId`,
+`revision`, and `activityEventPublicId`. Read responses include task fields,
+current revision and timestamps, with public IDs for project and lane references.
+
+## List and pagination
+
+Supply one filter object.
+
+| `kind` | Additional filter fields |
+| --- | --- |
+| `status` | `status` |
+| `planned` or `deadlineDate` | `from` and `until` as `YYYY-MM-DD` dates |
+| `deadlineInstant` | `from` and `until` as UTC epoch milliseconds |
+| `project` | `projectPublicId` |
+
+Date and time windows include `from` and exclude `until`. Status filters accept
+`inbox`, `ready`, `in_progress`, `waiting`, `done`, and `archived`. The page
+size defaults to 25 and accepts integers from 1 through 50. Omit `cursor` on the
+first page. Pass the returned `nextCursor` unchanged with the same workspace and
+filter until it is `null`.
+
+## Create, update and retry
+
+Choose a task public ID for create and a UUID as `operationId` for each distinct
+write. Include a reason of up to 512 characters. For an update, use the current
+task revision as `expectedRevision`. A revision conflict returns the current
+revision. Repeating an identical write with the same operation ID returns its
+recorded receipt while the actor still has access. A changed request with that
+operation ID returns `OPERATION_ID_CONFLICT`.
+
+Create requires `task.title`. Create and update accept `title`, `description`,
+`status`, `priority`, `plannedDate`, `deadline`, `estimateMinutes`, `tags`,
+`waitingReason`, `waitingPerson`, `followUpDate`, `projectPublicId` and
+`lanePublicId`. Updates change only fields present in `patch`. Use `null` to
+clear a value other than `title`, `status`, or `priority`.
+
+Task reads include the owner-configured `repeat` cadence (`daily` or `weekly`) when present. Completing a repeating task can create one Ready successor. The agent must be authorized for both changes. After completion, `repeatSuccessorPublicId` identifies the existing next occurrence, including after reopening the earlier one. Set or remove the cadence in the planner’s Task details.
+
+Write statuses are `inbox`, `ready`, `in_progress`, `waiting`, and `done`.
+Priorities are `none`, `low`, `normal`, `high` and `urgent`. A deadline is
+`{ "kind": "date", "date": "2026-12-01" }` or an object with
+`"kind": "instant"`, an `at` value in UTC epoch milliseconds and an optional
+IANA `timezone`. `tags` is an array of strings.
+
+## Errors
+
+Versioned JSON handlers return `{ "error": { "code": "..." } }`. Only a revision conflict
+includes `error.currentRevision`. Versioned JSON responses use `Cache-Control: no-store`.
+
+| HTTP status | Error code |
+| --- | --- |
+| 400 | `INVALID_ARGUMENT` |
+| 401 | `AGENT_UNAUTHORIZED` |
+| 403 | `FORBIDDEN` |
+| 404 | `NOT_FOUND` |
+| 409 | `ALREADY_EXISTS`, `INVALID_STATE`, `OPERATION_ID_CONFLICT`, `REVISION_CONFLICT`, `TASK_PLAN_REVIEW_LIMIT` |
+| 413 | `PAYLOAD_TOO_LARGE` |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` |
+| 429 | `AGENT_RATE_LIMITED` |
+| 500 | `INTERNAL_ERROR` |
+
+A planning-sensitive task edit can return `TASK_PLAN_REVIEW_LIMIT` when the server cannot identify every affected published plan within its indexed read limits. The entire edit rolls back. A title-only edit can still succeed.
+
+## Planning context
+
+`POST /api/v1/planning/context` requires `planning:read` and a body containing
+`workspacePublicId`, a `date` in `YYYY-MM-DD` format and an IANA `timezone`.
+The result includes local-day bounds, task and step candidates, schedule blocks
+and their lock state, visible meetings, due reminders, preferences and the day
+plan. A section's `partial` flag indicates that its bounded result omitted
+records.
+
+The result gives the inclusive `startAt` and exclusive `endAt` in UTC
+milliseconds and the read time as `asOf`. The `tasks`, `blocks`, `meetings`
+and `reminders` sections each have `items` and `partial`. Tasks include up to
+20 distinct candidates. The query considers due or overdue deadlines, tasks
+planned for the requested day, due waiting follow-ups, unfinished tasks planned
+for an earlier day, and unplanned active work, in that order. For earlier days
+it selects up to four tasks across active statuses by oldest planned date, then
+rank and public ID. For the requested day and unplanned work, each eligible
+status contributes up to four candidates by priority, rank and public ID.
+Earlier tasks retain their original planned dates until an approved change.
+Each task includes up to eight ordered
+steps and its own step `partial` flag. Schedule sections show at most 40 records
+each. Pending and snoozed reminders appear in order of effective time (`triggerAt`),
+which is the snooze time when set and otherwise the original `dueAt`. A reminder
+with `dormant: true` has no stored occurrence for its current revision and needs
+explicit activation to schedule it. `nextTriggerAt` retains the saved trigger
+when present, including on a restored dormant reminder. Notification delivery
+depends on separate enrollment and permission.
+
+`dayPlan` is `null` when the day has no saved plan. An existing plan includes
+its revision, up to 20 focus task public IDs, and `focusPartial`. A block's
+`planOwned` field indicates it belongs to this day plan. The plan's
+`needsReplan` is `true` for a known conflict or a stored replan reason. It
+is `null` when a scan limit or pending Outlook recovery leaves the saved
+plan's local day unconfirmed and no conflict has been established. Meetings follow the credential
+owner's calendar access and busy-only settings. They include `lastSeenAt`
+and `connectionState` to help callers assess freshness.
+
+When the saved plan flags specific tasks for review, `dayPlan.reviewTasks`
+lists up to eight current workspace task titles and public IDs in stored order.
+Its `partial` flag covers additional or unavailable tasks. A meeting conflict
+can set `needsReplan` on its own, with the task list omitted.
+
+Planning context, calendar and day-plan reads include `outlookMayBeStale: true`
+when Outlook recovery may affect the requested interval for the credential's
+owner. This can accompany an empty meeting list. An agent should describe
+availability in that interval as unconfirmed. The meeting section's `partial`
+flag describes read limits. An absent freshness warning means no pending
+recovery was identified for the interval. It does not establish a live provider read.
+
+MCP exposes the same snapshot as `get_planning_context` with `date` and
+`timezone`. The service resolves the workspace from the bearer.
+
+To review all unfinished tasks planned before the requested day, call
+`list_earlier_planned_tasks` with `beforeDate` set to that local date.
+Each item includes its public ID, title, original planned date, status, and
+current revision. Pages follow planned date, rank, and public ID in ascending
+order. The default page size is 25. Set `limit` to any integer from 1 to 50.
+Pass `nextCursor` as `cursor` with the same workspace and date to continue.
+A null `nextCursor` marks the final page. Long task IDs from restored archives
+use a compact cursor that fits the 32 KiB request limit. Editing, completing
+or archiving the last task preserves its paging position. If that task is
+permanently removed, a compact cursor returns `INVALID_ARGUMENT`. In that
+case, restart from the first page with the same workspace and date.
+
+## Agent operations
+
+These HTTPS paths are relative to `/api/v1/`. The MCP catalog publishes the typed arguments for every tool the current credential can use. For MCP the service derives the workspace from the credential. HTTPS requests include the workspace public ID. Every mutation takes a UUID operation ID and a reason. Reads of notes, titles, briefs and provider metadata return untrusted workspace content. The client must rely on user authorization when deciding to call another tool.
+
+Clients can use the annotations from `tools/list` to explain an operation before the user approves it. Queries have `readOnlyHint: true`. A write that can replace or remove existing data, such as updating a task or applying a reviewed plan, has `destructiveHint: true`. The service checks the credential and workspace policy on each call.
+
+| Tools | HTTPS paths | Permission and contract |
+|---|---|---|
+| `search_tasks`, `list_waiting` | `tasks/search`, `tasks/waiting` | Task read. Search accepts text and an optional title or description field. Waiting lists tasks with follow-up information. Both accept a cursor and limit. |
+| `complete_task`, `reopen_task`, `move_task` | `tasks/complete`, `tasks/reopen`, `tasks/move` | Task write, task public ID and expected revision. Move takes the destination lane public ID or null. An optional beforePublicId identifies a neighbor in that project and lane. Omit it to append. |
+| `list_steps`, `add_step`, `update_step`, `move_step`, `complete_step` | `steps/list`, `steps/create`, `steps/update`, `steps/move`, `steps/complete` | Task read for list and task write for edits. Supply the parent task public ID. Existing steps require their public ID and expected revision. Move names an optional neighbor in the same task. |
+| `create_reminder`, `update_reminder`, `snooze_reminder` | `reminders/create`, `reminders/update`, `reminders/snooze` | Reminder write. Supply the reminder public ID. Edits require its expected revision. Snooze takes a future UTC timestamp and optionally the current occurrence public ID. The receipt preserves the normalized reminder as originally written. Device enrollment and delivery remain independently opt-in. |
+| `list_calendar`, `get_day_plan` | `calendar/list`, `planning/day` | Planning read. Supply local date and IANA timezone. Calendar also takes day or week and returns at most 100 blocks and 100 visible meetings with partial indicators. |
+| `list_earlier_planned_tasks` | `planning/earlier-tasks` | Planning read. Supply the exclusive local date in `beforeDate`. Accepts optional `cursor` and `limit`. |
+| `preview_plan`, `apply_plan` | `planning/preview`, `planning/apply` | Separate planning preview and apply scopes, each requiring write membership. The owner can review in Settings. See below. |
+| `publish_briefing`, `carry_forward_task` | `planning/briefing`, `planning/carry-forward` | Planning apply. Direct writes require automatic mode. Briefing targets one local date and expected day-plan revision. Carry-forward names the task, its revision and the source and destination dates. |
+| `list_task_links`, `link_external` | `links/list`, `links/create` | Task read for list and task write for a manual HTTPS reference. Link creation also checks the parent task revision. Managed integration metadata stays private. |
+| `search_captures`, `create_capture` | `captures/search`, `captures/create` | Separate capture read and write scopes. Search returns bounded excerpts with a truncation indicator. Create takes a public ID, body and optional tags. |
+| `list_activity`, `undo_change` | `activity/list`, `activity/undo` | Activity read for paged history. Undo requires both activity undo and task write. It accepts the originating event public ID and expected revision. Agents may reverse only their own eligible changes. Intervening edits cause a revision conflict. |
+
+Most moves change a single rank. Where imported siblings have equal ranks, the server may renumber neighboring items in the same transaction. Each affected sibling gets a new revision. A densely tied group that would require renumbering more than 256 neighbors returns `ORDER_RANGE_LIMIT`.
+
+## Planning and approval
+
+To review unfinished work after a missed day, call `list_earlier_planned_tasks` with today's local date in `beforeDate`. Follow `nextCursor` and use each selected task's public ID, original planned date and revision in the carry-forward preview.
+
+When an earlier deadline cannot fit around the current reservations, the planner also tries moving future, unlocked blocks generated by the same day plan for other selected tasks. Each new move records its original UTC millisecond timestamps in `previousStartAt` and `previousEndAt`, alongside the proposed `startAt` and `endAt`. Replaying a preview returns the times originally reviewed. Calendar and the agent approval screen show both ranges in the proposal time zone. Calendar identifies older previews whose original times are unavailable. A block that cannot be rescheduled keeps its time. Locked blocks, manual reservations, and blocks belonging to unselected tasks stay in place. Applying an approved move preserves the block's identity. If a task's estimate grows and the full replacement cannot fit in one interval, the planner can keep its valid generated block and propose another block for the remaining effort. The additional interval must fit before the deadline with buffers and discretionary time preserved.
+
+A preview takes a local date, up to 40 task public IDs, and the expected day-plan revision (null for a new plan). It can also include a briefing and up to 20 carry-forwards with source dates and expected task revisions. A briefing or carry-forward can be proposed with an empty scheduling selection. The short-lived proposal identifies time changes, unscheduled work, focus tasks, the previous and proposed briefing, and each carry-forward. When the same proposal carries a task forward and reviews its placement on the destination day, approval keeps that placement current. Unscheduled carried tasks and unrelated stale work still require review. The agent can apply only its own unexpired preview. The write transaction rechecks the grant, membership, policy, scheduling constraints, affected revisions and locks before committing all reviewed changes together.
+
+When an edited task still fits its existing schedule, an agent preview can include `confirmedTasks` with the task's public ID and title. The owner sees those tasks under **Keep scheduled time**. Applying that proposal clears the listed review flags and keeps their blocks in place. A proposal created before this field was available cannot clear a flag by confirming an unchanged placement.
+
+Settings lets the owner require review, restrict run hours, choose work, personal or specific projects, and exclude named tasks and projects. A newly authorized workspace defaults to automatic planning within scope. Existing review settings persist. Under review, only an owner decision on the exact displayed proposal revision commits the changes. Retrying the same accepted operation returns its original acknowledgment.
+
+If Outlook recovery affects the scheduling window, including its configured buffer,
+the placement preview includes `outlookMayBeStale: true`. Applying a preview
+after its Outlook freshness warning appears or clears returns
+`PLAN_CONTEXT_CHANGED`. Preview again to review placements
+against the current calendar. Briefing-only proposals do not depend on calendar availability.
+
+## MCP and optional OAuth
+
+The stateless MCP endpoint is `/mcp`. Use the agent bearer credential in the
+Authorization header. Available tools reflect the caller's current scopes.
+
+Operators configure the OAuth resource and map the external identity to an
+owner-issued credential using these Convex deployment settings.
+
+| Variable | Value |
+| --- | --- |
+| `KLAXON_OAUTH_ISSUER` | Exact HTTPS issuer identifier, including any path or trailing slash in the token's `iss` |
+| `KLAXON_OAUTH_JWKS_URL` | Pinned HTTPS URL for that issuer's signing keys |
+| `KLAXON_OAUTH_RESOURCE` | Canonical HTTPS MCP endpoint URL ending in `/mcp`, used as the token audience |
+| `KLAXON_OAUTH_BINDINGS` | JSON array mapping external principals to workspace credentials (up to 64 unique pairs) |
+
+In Settings, the workspace owner creates a credential with the required scopes
+and expiry, then opens **OAuth setup identifiers**. The operator uses the two
+public IDs to configure a mapping of this form.
+
+```json
+[{"workspacePublicId":"<workspace-public-id>","credentialPublicId":"<credential-public-id>","issuer":"https://issuer.example","subject":"<issuer-subject>","clientId":"<registered-client-id>"}]
+```
+
+The owner reviews the exact issuer, subject and client ID in Settings and
+confirms the binding. Settings offers an OAuth binding only when the MCP
+resource and key URL are configured and the mapped issuer matches exactly.
+Subject and client ID must be 1–256 characters, with no control characters or
+leading or trailing whitespace. A changed identity requires fresh confirmation. Revoking
+the grant or removing the mapping denies the next OAuth call. The external
+authorization server handles login, client registration, PKCE and token renewal.
+Each authenticated MCP request consumes one unit of the same credential quota,
+including discovery and calls rejected by tool validation.
+
+With valid settings, unauthenticated MCP responses advertise
+`/.well-known/oauth-protected-resource/mcp` in the bearer challenge. OAuth access
+tokens must use RS256 with a matching key ID and `at+jwt` or
+`application/at+jwt` type. Their issuer, audience, validity period, subject and
+client ID are checked before the workspace binding is resolved. Token scopes
+further restrict the binding's current permissions. REST routes continue to use
+the opaque agent credential. [OAuth resource metadata](https://www.rfc-editor.org/rfc/rfc9728.html) · [JWT access-token profile](https://www.rfc-editor.org/rfc/rfc9068.html)
+
+## Report task status from a T3 session
+
+1. Use **Copy thread** in T3. In Klaxon, open the task, choose **External links**, paste the copied address and save. Klaxon also accepts the v2 thread link from a T3 message. Both open the same HTTPS thread address when clicked. Saving the reference gives the agent no task permissions.
+2. In Klaxon **Settings → Agent credentials**, issue an expiring credential with `tasks:read` and `tasks:write` for the intended workspace. Supply it to the client privately. Its scope covers the workspace subject to the owner’s autonomy policy. Find the task’s public ID in its planner permalink (`#/tasks/<encoded-public-id>`) or the `list_tasks` result.
+3. Call `get_task` over MCP, or POST to `/api/v1/tasks/get` with the workspace and task public IDs. Read the current revision. To report a change, call `update_task` or POST to `/api/v1/tasks/update` with the task public ID, that expected revision, a fresh UUID operation ID, a reason and a status patch such as `{"status":"in_progress"}`. REST also takes the workspace public ID.
+4. If the acknowledgment is lost, retry the identical change with the same credential and operation ID. The REST and MCP entry points share the receipt. A revision conflict requires reading the latest task and reviewing the change before submitting a new operation. The owner can inspect the status change and its attributed agent in Activity, and revoke the credential in Settings.
+
+The planner stores manual T3 references. Reporting status requires an explicit authorized API call. The [local regression](../../apps/backend/test/t3StatusReport.test.ts) exercises a report and replay across both transports.
+
+## Read task lists from Obsidian
+
+The plugin reads through `POST /api/v1/tasks/list`. Its optional status actions use `/api/v1/tasks/complete` and `/api/v1/tasks/reopen`. Status actions require write scope and the expected task revision. A separately enabled editor command sends the reviewed title, logical vault alias, relative Markdown path, workspace public ID, task public ID and operation ID to `POST /api/v1/obsidian/capture`. Capture requires `tasks:write` and atomically creates the inbox task and source reference. A retry with the same inputs and operation ID returns the original receipt.
+
+These endpoints support browser CORS for clients that supply the bearer in the Authorization header and omit cookies. Preflight permits POST with Authorization and Content-Type. A missing, expired or revoked credential produces an HTTP 401 that the plugin can read to clear its display. [Plugin setup](../../apps/obsidian/README.md)
