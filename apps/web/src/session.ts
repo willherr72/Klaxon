@@ -28,6 +28,13 @@ function validGrant(value: unknown): value is Grant {
 
 export class SignInError extends Error {}
 
+function clockErrorMessage(error: unknown) {
+  const code = error instanceof Error ? error.message : error;
+  if (nativeSession?.platform === 'windows' && code === 'clock-behind') {
+    return 'Your Windows clock is behind the sign-in server. Open Windows Settings → Time & language → Date & time, select Sync now, then try again.';
+  }
+}
+
 export async function signIn(origin: string, username: string, password: string, events: Events) {
   const issuer = new ConvexHttpClient(origin, {
     logger: false,
@@ -74,7 +81,9 @@ export async function openNativeSession(events: Events, resume: boolean, credent
     if (!resume && credentials) {
       try {
         await nativeInvoke(nativeSession.platform === 'android' ? 'android_sign_in' : 'windows_sign_in', credentials);
-      } catch {
+      } catch (error) {
+        const clockMessage = clockErrorMessage(error);
+        if (clockMessage) throw new SignInError(clockMessage);
         throw new SignInError('Sign-in failed. Check your username and password, then try again.');
       }
     } else {
@@ -92,6 +101,8 @@ export async function openNativeSession(events: Events, resume: boolean, credent
     if (!nonblank(owner)) throw new SignInError('Could not confirm the signed-in account. Try signing in again.');
   } catch (error) {
     if (error instanceof SignInError) throw error;
+    const clockMessage = clockErrorMessage(error);
+    if (clockMessage) throw new SignInError(clockMessage);
     throw new SignInError(`Could not open the native session. Check the connection to ${nativeServerLabel} and try again.`);
   }
   return createSession(nativeSession.origin, owner, events,
@@ -132,8 +143,8 @@ function createSession(
       const token = await refreshing;
       if (!token && !signingOut) expire();
       return active ? token : null;
-    } catch {
-      if (!signingOut) expire('Session refresh could not be confirmed. Reconnect and sign in again.');
+    } catch (error) {
+      if (!signingOut) expire(clockErrorMessage(error) ?? 'Session refresh could not be confirmed. Reconnect and sign in again.');
       return null;
     }
   }

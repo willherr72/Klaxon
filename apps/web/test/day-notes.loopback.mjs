@@ -42,7 +42,7 @@ test('a dated note opens in full from search, updates across planners and surviv
     const field = page => page.getByRole('textbox', { name: 'Day note', exact: true });
     const body = 'Folio: repair checklist\n' + 'Keep the original spacing.  '.repeat(16) + '\nEnd of field notes.';
     await field(author).fill(body);
-    await author.getByRole('link', { name: 'Inbox', exact: true }).first().click();
+    await author.getByRole('link', { name: 'Tasks', exact: true }).first().click();
     assert.equal(author.url(), datedUrl, 'a dirty note guards navigation');
     await author.getByRole('button', { name: 'Save note', exact: true }).click();
 

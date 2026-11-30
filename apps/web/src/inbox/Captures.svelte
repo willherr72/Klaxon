@@ -440,9 +440,9 @@
   {:else}
     <h2 id={`${id}-heading`} tabindex="-1" bind:this={heading}>Captures</h2>
     <form class="search" onsubmit={event => { event.preventDefault(); changeSearch(searchInput); }}>
-      <label for={`${id}-search`}>Search captures</label>
+      <label class="sr-only" for={`${id}-search`}>Search captures</label>
       <div class="controls">
-        <input id={`${id}-search`} type="search" bind:value={searchInput} maxlength={captureSearchLimit} disabled={lockPages} />
+        <input id={`${id}-search`} type="search" placeholder="Search captures" bind:value={searchInput} maxlength={captureSearchLimit} disabled={lockPages} />
         <button disabled={lockPages}>Search</button>
         {#if searchText}
           <button type="button" disabled={lockPages} onclick={() => { searchInput = ''; changeSearch(''); }}>Clear search</button>
@@ -567,8 +567,8 @@
       </form>
     {/if}
 
-    {#if page && snapshot}
-      <p>Captures last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
+    {#if page && snapshot && (!connected || !pageCurrent)}
+      <p class="stale">Captures last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
         {#if !connected}Offline.{:else if !pageCurrent}Checking for updates…{/if}</p>
     {/if}
     {#if readError}
@@ -586,7 +586,8 @@
           <li>
             <p class="capture-body" id={`${id}-result-${rowIndex}`}>{capture.body}</p>
             <div class="metadata">
-              <span>{sourceLabel(capture.source)}</span>
+              <!-- Manual is the common case; only unusual provenance earns a label on every row. -->
+              {#if capture.source?.kind !== 'manual'}<span>{sourceLabel(capture.source)}</span>{/if}
               {#each capture.tags as tag, index (index)}<span>{tag}</span>{/each}
               {#if capture.promotedTaskPublicId}
                 {@const publicId = capture.promotedTaskPublicId}
@@ -596,7 +597,7 @@
               {#if capture.archivedAt !== undefined}<span>Archived</span>{/if}
             </div>
             {#if canTriage(capture)}
-              <div class="controls">
+              <div class="controls row-actions">
                 <button data-capture-edit={capture.publicId} onclick={() => openEditor(capture, 'edit')} disabled={!canChange || Boolean(editor)}>Edit capture</button>
                 <button onclick={() => openEditor(capture, 'promote')} disabled={!canChange || Boolean(editor)}>Promote to task</button>
                 <button onclick={() => startChange({ kind: 'capture.archive', publicId: capture.publicId, expectedRevision: capture.revision })}
@@ -621,11 +622,15 @@
   .captures { min-inline-size: 0; }
   h1, h2 { margin: 0; line-height: 1.15; }
   h1 { font-size: clamp(1.55rem, 5vw, 2rem); }
-  h2 { font-size: 1.25rem; }
-  .editor, .search, li { display: grid; gap: 0.5rem; }
-  .editor, .search, .notice { margin-block: 1rem; }
+  /* In the Tasks page this is a secondary section: a small heading and quiet controls. */
+  h2 { font-size: 0.9375rem; font-weight: 650; color: var(--planner-text-muted); }
+  .search { display: block; margin-block: 0.5rem; }
+  .search .controls { flex-wrap: nowrap; }
+  .editor, li { display: grid; gap: 0.375rem; }
+  .editor, .notice { margin-block: 1rem; }
   .controls, .metadata { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .metadata { color: var(--planner-text-muted); font-size: 0.875rem; overflow-wrap: anywhere; }
+  .metadata { color: var(--planner-text-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
+  .metadata:empty { display: none; }
   label { font-size: 0.9rem; font-weight: 600; }
   input, textarea, button {
     box-sizing: border-box;
@@ -638,16 +643,46 @@
     color: var(--planner-text);
     font: inherit;
   }
-  input[type='search'] { flex: 1 1 9rem; }
+  input[type='search'] { flex: 1 1 9rem; border-color: transparent; background: var(--planner-hover); }
+  input[type='search']:focus-visible { border-color: var(--planner-control-border); }
+  .search button, .row-actions button {
+    border-color: transparent;
+    background: transparent;
+    color: var(--planner-text-muted);
+    font-size: 0.875rem;
+    font-weight: 550;
+  }
+  .row-actions { gap: 0.125rem; margin-inline-start: -0.65rem; }
+  /* A fine pointer at any width floats the actions over the row's end on hover or keyboard focus,
+     so they reserve no space beneath each capture. Touch keeps them as a visible row. */
+  @media (hover: hover) and (pointer: fine) {
+    li { position: relative; }
+    li .row-actions {
+      position: absolute;
+      inset-block-start: 0.25rem;
+      inset-inline-end: 0;
+      flex-wrap: nowrap;
+      margin: 0;
+      padding-inline-start: 1.5rem;
+      background: linear-gradient(to right, transparent, var(--planner-background) 1.5rem);
+    }
+    li:not(:hover, :focus-within) .row-actions { opacity: 0; }
+  }
+  @media (hover: hover) {
+    .search button:not(:disabled):hover, .row-actions button:not(:disabled):hover { background: var(--planner-hover); color: var(--planner-text); border-color: transparent; }
+    .row-actions button { min-block-size: 2.25rem; }
+  }
   textarea { max-inline-size: 100%; resize: vertical; }
   button:not(:disabled) { cursor: pointer; }
   button:disabled { opacity: 0.6; }
   .primary { border-color: var(--planner-accent); background: var(--planner-accent); color: var(--planner-on-accent); }
   a { color: var(--planner-accent); }
-  ul { list-style: none; margin-block: 1rem; padding: 0; }
-  li { padding-block: 0.75rem; border-block-start: 1px solid var(--planner-border); }
+  ul { list-style: none; margin-block: 0.5rem; padding: 0; }
+  li { padding-block: 0.625rem 0.375rem; border-block-start: 1px solid var(--planner-border); }
   li:last-child { border-block-end: 1px solid var(--planner-border); }
   .capture-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .stale { color: var(--planner-warning); font-size: var(--planner-caption); }
   .notice { border-inline-start: 0.2rem solid var(--planner-error); padding-inline-start: 0.75rem; }
   .notice p { margin: 0 0 0.5rem; }
+  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>

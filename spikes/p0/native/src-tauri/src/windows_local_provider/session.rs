@@ -70,7 +70,10 @@ impl StoredGrant {
             return Err(UNAVAILABLE);
         }
         let claims = claims(&grant.access_token)?;
-        if claims.iat > now || claims.exp <= now {
+        if claims.iat > now {
+            return Err("clock-behind");
+        }
+        if claims.exp <= now {
             return Err(UNAVAILABLE);
         }
         let stored = Self {

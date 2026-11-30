@@ -23,7 +23,7 @@ async function createTask(control, workspaceId, title) {
 }
 
 async function showTask(page, expected, excluded) {
-  await link(page, "Inbox").click();
+  await link(page, "Tasks").click();
   const task = link(page, expected.title);
   await task.waitFor();
   assert.equal(await task.getAttribute("data-task-link"), expected.publicId);
@@ -31,7 +31,7 @@ async function showTask(page, expected, excluded) {
 }
 
 async function openSettings(page) {
-  if (!await link(page, "Settings").isVisible()) await page.getByText("More", { exact: true }).click();
+  if (!await link(page, "Settings").isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
   await link(page, "Settings").click();
 }
 

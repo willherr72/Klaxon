@@ -17,7 +17,7 @@ const draft = "Unsaved Windows reconnect edit";
 async function exercise(page, relay, readTask, revokeWindowsSession) {
   page.setDefaultTimeout(30_000);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("link", { name: "Inbox", exact: true }).click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
   const row = page.getByRole("link", { name: title, exact: true });
   const publicId = await row.getAttribute("data-task-link");
   const before = await readTask(publicId);

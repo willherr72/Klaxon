@@ -385,7 +385,7 @@
 <div class="task-detail-editor" bind:this={editor}>
   <header class="task-detail-heading">
     <h2>Task details</h2>
-    <button type="button" onclick={requestClose} disabled={busy}>Close task</button>
+    <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={requestClose} disabled={busy}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
   </header>
 
   {#if taskLink && serverTask}
@@ -395,7 +395,7 @@
     </details>
   {/if}
 
-  <p class="task-detail-source" role="status">Task last confirmed
+  <p class="task-detail-source task-detail-freshness" class:stale={checking} role="status">Task last confirmed
     <time datetime={confirmedAt.toISOString()}>{confirmedAt.toLocaleString()}</time>.
     {checking ? 'Waiting for task updates.' : ''}
   </p>
@@ -453,8 +453,8 @@
 
   {#if base && draft}
     {@const locked = lockWrites || taskDirty || stepDirty || linksDirty}
-    <p class="task-detail-source">Source <strong>{sourceLabel(base.source)}</strong></p>
-    <div class="task-detail-actions">
+    <p class="task-detail-source task-detail-provenance">Source <strong>{sourceLabel(base.source)}</strong></p>
+    <div class="task-detail-actions task-detail-lifecycle">
       {#if base.status === 'archived'}
         <button type="button" onclick={() => lifecycle('task.restore')} disabled={locked}>Restore task</button>
       {:else}

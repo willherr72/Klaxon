@@ -48,7 +48,7 @@ test("Windows forwards warm task arguments to the running Development planner", 
       await withWindowsHost(exe, profile, async page => {
         page.setDefaultTimeout(15_000);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.getByRole("link", { name: "Inbox", exact: true }).click();
+        await page.getByRole("link", { name: "Tasks", exact: true }).click();
         await page.getByRole("link", { name: tasks[0].title, exact: true }).waitFor();
         const uri = (id, workspacePublicId = workspace.publicId) => `klaxon-dev://task/${workspacePublicId}/${id}`;
         // A concurrent fixture must still create its own window and use its own session slot.

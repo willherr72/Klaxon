@@ -51,7 +51,7 @@ test("Windows Development signs in with entered credentials and resumes in a fre
           const user = page.getByLabel("Username", { exact: true });
           const secret = page.getByLabel("Password", { exact: true });
           const alert = page.getByRole("alert");
-          const inbox = page.getByRole("link", { name: "Inbox", exact: true });
+          const inbox = page.getByRole("link", { name: "Tasks", exact: true });
           await signIn.waitFor();
           await user.waitFor({ timeout: 3_000 });
           await secret.waitFor();
@@ -94,7 +94,7 @@ test("Windows Development signs in with entered credentials and resumes in a fre
 
         await withWindowsHost(exe, profile, async page => {
           page.setDefaultTimeout(15_000);
-          await page.getByRole("link", { name: "Inbox", exact: true }).waitFor();
+          await page.getByRole("link", { name: "Tasks", exact: true }).waitFor();
           const resumed = await sessions();
           assert.deepEqual(resumed.map(item => item.sessionId), [session.sessionId]);
           assert.ok(!(await readFile(slot)).equals(sealed), "Expected the protected record to rotate on resume");
@@ -110,7 +110,7 @@ test("Windows Development signs in with entered credentials and resumes in a fre
           assert.ok(await secret.inputValue() === "", "Expected an empty password after relaunch");
           assert.ok(await page.getByLabel("Username", { exact: true }).inputValue() === "",
             "Expected an empty username after relaunch");
-          assert.equal(await page.getByRole("link", { name: "Inbox", exact: true }).count(), 0);
+          assert.equal(await page.getByRole("link", { name: "Tasks", exact: true }).count(), 0);
         }, capture, env);
         assert.deepEqual(await sessions(), []);
         await assert.rejects(access(slot), { code: "ENOENT" });

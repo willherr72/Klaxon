@@ -950,6 +950,21 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
   });
 });
 
+test('the wrapping title field keeps one line of text and Enter saves only an edited task', async t => {
+  const page = await open(t);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  await title.press('Enter');
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+  const long = 'Ask the insurer whether the detached workshop, solar inverter and backup battery are covered';
+  await title.fill(long + '\nunder the renewed policy');
+  assert.equal(await title.inputValue(), long + ' under the renewed policy');
+  // A long title wraps inside the 320px panel instead of scrolling sideways.
+  assert.ok(await title.evaluate(element => element.scrollWidth <= element.clientWidth && element.clientHeight > 50));
+  await title.press('Enter');
+  await page.getByText('Task saved.', { exact: true }).waitFor();
+  assert.deepEqual((await writes(page))[0].command.patch, { title: long + ' under the renewed policy' });
+});
+
 test('retries an ambiguous save with the exact operation while guarding the draft', async t => {
   const page = await open(t, 'retry');
   const title = page.getByRole('textbox', { name: 'Title', exact: true });

@@ -54,6 +54,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
     switch (command) {
       case 'local_resume':
         if (resumeGate) await resumeGate;
+        if (slot.resumeError) throw new Error(slot.resumeError);
         if (!slot.available) throw new Error('retry-required');
         if (slot.pendingRevoke) {
           slot.saved = false;
@@ -98,6 +99,17 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   await page.goto(entry + '#/inbox');
   return { page, context, transport, slot };
 }
+
+test('Windows explains a slow clock during saved-session recovery and allows retry', async t => {
+  const gate = Promise.withResolvers();
+  const { page, slot, transport } = await openPlanner(t, 'windows', { resumeGate: gate.promise });
+  slot.resumeError = 'clock-behind';
+  gate.resolve();
+  await page.getByRole('alert').filter({ hasText: /Windows clock.*Sync now/ }).waitFor();
+  delete slot.resumeError;
+  await page.getByRole('button', { name: 'Retry saved session' }).click();
+  assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+});
 
 test('Android Settings reports a document saved only after the picker confirms the write', async t => {
   const origin = 'https://offline-proof-v2.convex.cloud';
@@ -149,7 +161,7 @@ test('Android Settings reports a document saved only after the picker confirms t
   await backup.getByRole('alert').filter({ hasText: 'Could not save the workspace backup.' }).waitFor();
   assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
   await prepare();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   await backup.waitFor({ state: 'detached' });
   result.resolve(true);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -375,7 +387,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(write.args.command.body, 'Candidate tray draft');
     write.succeed();
     await page.getByText('Capture saved.').waitFor();
-    await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+    await page.getByRole('link', { name: 'Tasks', exact: true }).click();
     requestStartupCapture();
     await page.reload();
     await body.waitFor();
@@ -519,7 +531,7 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
   assert.equal(await body.inputValue(), '');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   androidIntents.take_android_share = 'Share from Android';
   // A foregrounded Activity can recover an intent whose readiness signal was missed.
   await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
@@ -604,7 +616,7 @@ test('a queued Android share survives a transient bridge failure, with bounded r
   assert.equal(await body.inputValue(), 'Shared during a transient outage');
   assert.equal(transport.captureWrites.count, 0);
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
 
   attempts = 0;
   failures = Infinity;

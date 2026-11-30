@@ -105,7 +105,7 @@ test("Android Development retains the session and edited task after upgrade and 
             const launch = action => withAndroidActivity(adb, serial, appId, action, { primaryUser: true, routedPlanner: true });
             const taskId = await launch(async page => {
               await page.getByRole("button", { name: "Sign in", exact: true }).click({ timeout: 60_000 });
-              await page.getByRole("link", { name: "Inbox", exact: true }).click();
+              await page.getByRole("link", { name: "Tasks", exact: true }).click();
               await page.getByLabel("New task title").fill(title);
               await page.getByRole("button", { name: "Add task", exact: true }).click();
               const id = await page.getByRole("link", { name: title, exact: true }).getAttribute("data-task-link");
@@ -127,7 +127,7 @@ test("Android Development retains the session and edited task after upgrade and 
             assert.equal(installed(adb, 6002), uid);
             assert.equal(digest(), saved);
             await launch(async page => {
-              await page.getByRole("link", { name: "Inbox", exact: true }).click({ timeout: 60_000 });
+              await page.getByRole("link", { name: "Tasks", exact: true }).click({ timeout: 60_000 });
               const link = page.getByRole("link", { name: title, exact: true });
               assert.equal(await link.getAttribute("data-task-link"), taskId);
               await link.click();
@@ -153,7 +153,7 @@ test("Android Development retains the session and edited task after upgrade and 
             assert.equal(installed(adb, 6002), uid);
             assert.equal(digest(), refreshed);
             await launch(async page => {
-              await page.getByRole("link", { name: "Inbox", exact: true }).click({ timeout: 60_000 });
+              await page.getByRole("link", { name: "Tasks", exact: true }).click({ timeout: 60_000 });
               const link = page.getByRole("link", { name: edited, exact: true });
               assert.equal(await link.getAttribute("data-task-link"), taskId);
               await link.click();

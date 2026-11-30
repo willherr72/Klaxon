@@ -88,7 +88,7 @@ test("Android cold launch follows another client's startup choice and Settings r
             assert.equal(adb("shell", "sh", "-c", "'pidof " + appId + " || true'"), "");
           }
           async function inbox(page, expectedTitle, absentTitle) {
-            await link(page, "Inbox").click();
+            await link(page, "Tasks").click();
             await link(page, expectedTitle).waitFor();
             assert.equal(await link(page, absentTitle).count(), 0);
           }
@@ -126,7 +126,7 @@ test("Android cold launch follows another client's startup choice and Settings r
             await link(page, "Return to personal workspace").click();
             await link(page, personalTitle).waitFor();
             const settings = link(page, "Settings");
-            if (!await settings.isVisible()) await page.locator("summary").filter({ hasText: /^More$/ }).click();
+            if (!await settings.isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
             await settings.click();
             await button(page, "Manage startup workspace").click();
             await button(page, "Use Personal at startup").click();
@@ -140,6 +140,7 @@ test("Android cold launch follows another client's startup choice and Settings r
             assert.notEqual(sealed(), resetDigest);
             await checkSessions();
             assert.equal(new URL(page.url()).searchParams.has("workspace"), false);
+            if (!await button(page, "Sign out").isVisible()) await button(page, "More").click();
             await button(page, "Sign out").click();
             await button(page, "Sign in").waitFor();
           });

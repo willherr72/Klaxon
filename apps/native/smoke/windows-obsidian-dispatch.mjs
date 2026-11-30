@@ -65,7 +65,7 @@ test("the Windows planner hands the mapped note to the validated native opener",
         // Only the observer executable announces this after the cancelling event handler is installed.
         await waitForOutput(capture, "EXTERNAL LAUNCH INTERCEPTION READY");
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.getByRole("link", { name: "Inbox", exact: true }).click();
+        await page.getByRole("link", { name: "Tasks", exact: true }).click();
         await page.getByRole("link", { name: title, exact: true }).click();
         await page.getByRole("button", { name: "Map vault on this device" }).click();
         await page.getByRole("textbox", { name: "Local vault name or ID" }).fill(vault);

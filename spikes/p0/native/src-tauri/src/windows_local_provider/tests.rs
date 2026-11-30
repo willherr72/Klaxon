@@ -129,7 +129,7 @@ fn future_issued_bearer_is_never_persisted() {
         now: || Ok(1699999999),
         ..Default::default()
     };
-    assert_eq!(sign_in(&mut provider, &dir.path()), Err(UNAVAILABLE));
+    assert_eq!(sign_in(&mut provider, &dir.path()), Err("clock-behind"));
     assert!(!dir.path().exists());
 }
 

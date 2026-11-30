@@ -95,7 +95,7 @@ async function queueOffline(page, scope, witness, route, relay, adb) {
   assert.equal(await read(page, scope), null);
   assert.deepEqual(await savedRows(await witness(), scope.workspaceId), empty);
 
-  await page.getByRole("link", { name: "Inbox", exact: true }).click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
   await page.waitForURL("**/#/inbox");
   const sharedText = "Synthetic-offline-share-before-edit";
   // Deliver an ordinary package-targeted Android share while the planner has no backend route.
@@ -220,6 +220,7 @@ async function exercise(adb, bytes, route, relay, scope, other, witness, replace
     assert.equal(await read(page, scope), null);
     assert.equal(await assertCommitted(await witness(), scope, record), eventId);
     assert.deepEqual(await savedRows(await witness(), other.workspaceId), empty);
+    if (!await button(page, "Sign out").isVisible()) await button(page, "More").click();
     await button(page, "Sign out").click();
     await button(page, "Sign in").waitFor();
   });

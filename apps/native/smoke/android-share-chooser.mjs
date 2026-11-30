@@ -52,7 +52,7 @@ test("Android system Sharesheet opens editable Capture and writes only the expli
             await withForegroundPlanner(adb, async page => {
               page.setDefaultTimeout(30_000);
               await page.getByRole("button", { name: "Sign in", exact: true }).click();
-              const inbox = page.getByRole("link", { name: "Inbox", exact: true }).first();
+              const inbox = page.getByRole("link", { name: "Tasks", exact: true }).first();
               await inbox.click();
               const body = page.getByRole("textbox", { name: "Capture text", exact: true });
               async function review(text) {

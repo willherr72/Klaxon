@@ -56,7 +56,7 @@
   <div class="task-detail-editor">
     <header class="task-detail-heading">
       <h2>Task details</h2>
-      <button type="button" onclick={onClose}>Close task</button>
+      <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={onClose}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
     </header>
     {#if !readFailed}
       <p role="status">{confirmed === null ? 'This task is no longer available.' : 'Loading task…'}</p>

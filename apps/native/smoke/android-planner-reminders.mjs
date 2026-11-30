@@ -134,7 +134,7 @@ test(idle ? "paired foreground planner idle traffic across protected session rot
             const armed = () => /^\s*tag=\*walarm\*:klaxon-development-reminders\s*$/m.test(adb("shell", "dumpsys", "alarm"));
             await launch(async page => {
               await page.getByRole("button", { name: "Sign in", exact: true }).click();
-              await page.getByRole("link", { name: "Inbox", exact: true }).first().waitFor();
+              await page.getByRole("link", { name: "Tasks", exact: true }).first().waitFor();
               await delay(1500);
               assert.equal(await enable(page).count(), 0);
               adb("shell", "run-as", appId, "test", "!", "-e", ledger);
@@ -215,14 +215,14 @@ test(idle ? "paired foreground planner idle traffic across protected session rot
               assert.ok(Number.isSafeInteger(item.androidPostedAt));
               assert.equal(item.acceptedAt, undefined);
               const reminders = page.getByRole("link", { name: "Reminders", exact: true });
-              if (!await reminders.first().isVisible()) await page.locator("summary").filter({ hasText: /^More$/ }).click();
+              if (!await reminders.first().isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
               await reminders.first().click();
               await page.getByRole("button", { name: "Delivery settings", exact: true }).click();
               await page.getByRole("button", { name: "Delivery history", exact: true }).click();
               const nativeRow = page.getByText("Android reported a posted notification", { exact: true });
               await nativeRow.waitFor();
               assert.equal(await nativeRow.count(), 1);
-              await page.getByRole("link", { name: "Inbox", exact: true }).first().click();
+              await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
               console.log("Observed one OS notification, lost its committed receipt response, and observed one native history row after retry.");
               if (reboot) {
                 stoppedDue = Date.now() + 120000;
@@ -296,7 +296,7 @@ test(idle ? "paired foreground planner idle traffic across protected session rot
               await until(() => posts().length === 0, "Expected Android to clear its previous notification");
               await launch(async page => {
                 await requirePlannerFocus();
-                await page.getByRole("link", { name: "Inbox", exact: true }).first().waitFor();
+                await page.getByRole("link", { name: "Tasks", exact: true }).first().waitFor();
                 await enable(page).waitFor();
                 assert.equal(await stop(page).count(), 0);
                 // No new opt-in or grant while the old assignment crosses its deadline.

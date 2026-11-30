@@ -20,7 +20,7 @@ const finalTitle = "Android edit after reconnect";
 async function exercise(page, pid, adb, route, relay, control) {
   page.setDefaultTimeout(60_000);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("link", { name: "Inbox", exact: true }).click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).click();
   const newTask = page.getByLabel("New task title");
   await newTask.fill(original);
   await page.getByRole("button", { name: "Add task", exact: true }).click();

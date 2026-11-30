@@ -29,9 +29,23 @@
 
 <form onsubmit={onSave}>
   <fieldset disabled={locked} aria-label="Task fields">
-    <label>Title <input bind:value={draft.title} maxlength={titleLimit} required /></label>
-    <label>Description / notes <textarea bind:value={draft.description} maxlength="32768" rows="4"></textarea></label>
-    <div class="task-detail-grid">
+    <!-- Title and notes read as the task itself; their names stay available to assistive technology. -->
+    <label class="task-detail-title"><span class="task-detail-sr">Title</span>
+      <!-- A one-line field that wraps long titles; Enter still saves and line breaks never enter a title. -->
+      <textarea rows="1" value={draft.title} maxlength={titleLimit} required
+        oninput={event => { draft.title = event.currentTarget.value.replace(/[\r\n]+/g, ' '); event.currentTarget.value = draft.title; }}
+        onkeydown={event => {
+          if (event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            // Match implicit submission: Enter saves only when Save task itself is available.
+            const form = event.currentTarget.form;
+            const save = form?.querySelector<HTMLButtonElement>('button.task-detail-primary');
+            if (form && save && !save.disabled) form.requestSubmit(save);
+          }
+        }}></textarea></label>
+    <label class="task-detail-notes"><span class="task-detail-sr">Description / notes</span>
+      <textarea bind:value={draft.description} maxlength="32768" rows="4" placeholder="Notes"></textarea></label>
+    <div class="task-detail-grid task-detail-properties">
       <label>Status
         <select bind:value={draft.status}>
           {#if task.status === 'archived'}

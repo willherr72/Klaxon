@@ -99,7 +99,7 @@ test('Android saves and restores a workspace through Settings and the system fil
             await page.getByRole('button', { name: 'Sign in', exact: true }).click();
             await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
             const settings = page.getByRole('link', { name: 'Settings', exact: true });
-            if (!await settings.isVisible()) await page.locator('summary').filter({ hasText: /^More$/ }).click();
+            if (!await settings.isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
             await settings.click();
             const section = page.getByRole('region', { name: 'Workspace backup' });
             const button = name => section.getByRole('button', { name, exact: true });

@@ -21,7 +21,7 @@ const openButton = page => page.getByRole("button", { name: "Open in Obsidian", 
 
 async function openMappedDetail(page, title, deviceVault, publicId) {
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("link", { name: "Inbox", exact: true }).first().click();
+  await page.getByRole("link", { name: "Tasks", exact: true }).first().click();
   await page.getByRole("link", { name: title, exact: true }).first().click();
   await page.waitForURL("**/#/tasks/" + publicId);
   await page.getByRole("button", { name: "Map vault on this device" }).click();

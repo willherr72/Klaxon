@@ -65,7 +65,7 @@ export async function checkGuestReboot({ adb, url, route, launch, enable, posts,
   }
   console.log("Stopped planner crossed the armed deadline with no process, listener, notification or new receipt.");
   await launch(async page => {
-    await page.getByRole("link", { name: "Inbox", exact: true }).first().waitFor({ timeout: 60000 });
+    await page.getByRole("link", { name: "Tasks", exact: true }).first().waitFor({ timeout: 60000 });
     await enable(page).waitFor();
     signInInputAbsent();
     assert.notEqual(fileDigest(sessionSlot), beforeResume);

@@ -164,7 +164,7 @@ test('Settings handles a denied export and cancels a pending export on navigatio
   await button.click();
   const pending = await transport.exportReads.next();
   assert.ok(await section.getByRole('button', { name: 'Preparing export…' }).isDisabled());
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   await section.waitFor({ state: 'detached' });
   await assert.doesNotReject(pending.removed(), 'unsubscribe when leaving Settings');
   assert.deepEqual(downloads, []);
@@ -208,7 +208,7 @@ test('Settings retains an unconfirmed restore only for its owner and retries the
   (await transport.restoreWrites.next()).fail();
   await page.getByRole('button', { name:'Discard restore retry' }).click();
   await page.getByText('Check Your workspaces for the copy before starting another restore.').waitFor();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   assert.equal(new URL(page.url()).hash, '#/inbox');
 });
 
@@ -1324,7 +1324,7 @@ test('Projects and Calendar open from planner navigation with the authenticated 
 test('keyboard command search opens the matching task and quick capture from the planner', {timeout:120_000}, async t => {
   const {page,transport} = await openDevelopment(t);
   await signIn(page);
-  await page.getByRole('heading',{name:'Inbox',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Tasks',exact:true}).waitFor();
   await page.getByRole('button',{name:'Search and commands'}).focus();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog',{name:'Search and commands'});
@@ -1420,7 +1420,7 @@ test('Development signs in and shows bounded, reactive task pages and session st
   await page.getByText('Loading tasks…').waitFor();
   transport.publish([task('second', 'Read the brief')]);
   await page.getByText('Read the brief', { exact: true }).waitFor();
-  await page.getByLabel('Task status filter').selectOption('done');
+  await page.getByRole('group', { name: 'Task status filter' }).getByRole('button', { name: 'Done', exact: true }).click();
   assert.deepEqual((await transport.queryAdded.next()).args, {
     workspaceId: 'personal-workspace',
     filter: { kind: 'rankedStatus', status: 'done' },
@@ -1429,12 +1429,14 @@ test('Development signs in and shows bounded, reactive task pages and session st
   assert.equal(transport.activeQueries(), 1);
   transport.publish([task('done', 'Finished task', 'done')]);
   await page.getByText('Finished task', { exact: true }).waitFor();
-  await page.getByLabel('New task title').fill('Draft while connected');
-  assert.ok(await page.getByRole('button', { name: 'Add task' }).isEnabled());
+  // Done lists completed work; new tasks start from an open status.
+  assert.equal(await page.getByLabel('New task title').count(), 0);
+  const inboxFilter = page.getByRole('group', { name: 'Task status filter' }).getByRole('button', { name: 'Inbox', exact: true });
+  assert.ok(await inboxFilter.isEnabled());
 
   await page.context().setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
-  assert.ok(await page.getByRole('button', { name: 'Add task' }).isDisabled());
+  assert.ok(await inboxFilter.isDisabled());
   await page.getByText('Finished task', { exact: true }).waitFor();
   await page.context().setOffline(false);
   await page.getByText('Offline. Task changes are paused.').waitFor({ state: 'hidden' });
@@ -1516,7 +1518,7 @@ test('socket reconnect resubscribes to the current page and replays one unacknow
   await signIn(page);
   await transport.queryAdded.next();
   transport.publish([]);
-  await page.getByLabel('Task status filter').selectOption('ready');
+  await page.getByRole('group', { name: 'Task status filter' }).getByRole('button', { name: 'Ready', exact: true }).click();
   const selectedPage = (await transport.queryAdded.next()).args;
   assert.equal(selectedPage.filter.status, 'ready');
   transport.publish([]);
@@ -1562,12 +1564,14 @@ test('Inbox shows confirmed tasks offline and waits for the reconnect read befor
   const freshness = page.getByRole('region', { name: 'Tasks', exact: true }).locator('time');
   transport.publish([original]);
   await row.waitFor();
-  await freshness.waitFor();
-  const confirmed = await freshness.getAttribute('datetime');
+  // A current page shows no freshness stamp; it appears once the page may be stale.
+  assert.equal(await freshness.count(), 0);
 
   const context = page.context();
   await context.setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
+  await freshness.waitFor();
+  const confirmed = await freshness.getAttribute('datetime');
   assert.ok(await row.isVisible());
   assert.ok(await edit.isDisabled());
   assert.equal(await freshness.getAttribute('datetime'), confirmed);
@@ -1582,7 +1586,7 @@ test('Inbox shows confirmed tasks offline and waits for the reconnect read befor
   transport.publish([{ ...original, title: 'Updated on reconnect', revision: 2 }]);
   await page.getByRole('button', { name: 'Edit Updated on reconnect' }).waitFor();
   assert.ok(await page.getByRole('button', { name: 'Edit Updated on reconnect' }).isEnabled());
-  assert.notEqual(await freshness.getAttribute('datetime'), confirmed);
+  await freshness.waitFor({ state: 'hidden' });
   await row.waitFor({ state: 'hidden' });
   await page.getByLabel('New task title').fill('Only for the previous workspace');
 
@@ -1697,8 +1701,48 @@ test('an update conflict keeps the draft and requires explicit review of the lat
   });
   retry.succeed([]);
   await page.getByText('Task updated.').waitFor();
-  const heading = page.getByRole('heading', { name: 'Tasks', exact: true });
+  const heading = page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 });
   assert.ok(await heading.evaluate(element => element === element.ownerDocument.activeElement));
+});
+
+test('Tasks keeps a stable title, pins Inbox Ready and Done, and reveals the other statuses on request', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t);
+  await signIn(page);
+  await transport.queryAdded.next();
+  transport.publish([task('first', 'Original')]);
+  await page.getByRole('link', { name: 'Original', exact: true }).waitFor();
+  const heading = page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 });
+  const group = page.getByRole('group', { name: 'Task status filter' });
+  const filter = name => group.getByRole('button', { name, exact: true });
+  assert.deepEqual(await group.getByRole('button').allTextContents().then(names => names.map(name => name.trim())),
+    ['Inbox', 'Ready', 'Done', 'More statuses']);
+  // The current page is confirmed, so no freshness caption competes with the list.
+  assert.equal(await page.getByText(/^Last confirmed/).count(), 0);
+  const more = filter('More statuses');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  await more.click();
+  assert.equal(await more.getAttribute('aria-expanded'), 'true');
+  await filter('Waiting').click();
+  assert.equal((await transport.queryAdded.next()).args.filter.status, 'waiting');
+  // Choosing a status closes the overflow but keeps the selected status visible and pressed.
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  assert.equal(await filter('Waiting').getAttribute('aria-pressed'), 'true');
+  assert.equal(await filter('Archived').count(), 0);
+  assert.ok(await heading.isVisible());
+  transport.publish([task('waiting', 'Waiting on the quote', 'waiting')]);
+  await page.getByRole('link', { name: 'Waiting on the quote', exact: true }).waitFor();
+  await filter('Ready').click();
+  assert.equal((await transport.queryAdded.next()).args.filter.status, 'ready');
+  assert.equal(await filter('Waiting').count(), 0);
+  transport.publish([task('ready', 'Ready to go', 'ready')]);
+  // The row's rename action is a named icon button that keyboard focus reveals.
+  const rename = page.getByRole('button', { name: 'Edit Ready to go', exact: true });
+  await rename.focus();
+  assert.equal(await rename.evaluate(element => globalThis.getComputedStyle(element).opacity), '1');
+  assert.equal((await rename.textContent()).trim(), '');
+  await page.context().setOffline(true);
+  await page.getByText(/^Last confirmed/).waitFor();
+  await page.context().setOffline(false);
 });
 
 test('dirty edits guard row and page navigation and return keyboard focus on cancel and save', { timeout: 120_000 }, async t => {
@@ -1713,7 +1757,10 @@ test('dirty edits guard row and page navigation and return keyboard focus on can
   assert.ok(await original.isDisabled());
   assert.ok(await page.getByRole('button', { name: 'Edit Another task' }).isDisabled());
   assert.ok(await page.getByRole('button', { name: 'Next page' }).isDisabled());
-  assert.ok(await page.getByLabel('Task status filter').isDisabled());
+  // Inbox, Ready and Done are pinned; In progress, Waiting and Archived sit behind More statuses.
+  const filters = page.getByRole('group', { name: 'Task status filter' }).getByRole('button');
+  assert.equal(await filters.count(), 4);
+  for (const filter of await filters.all()) assert.ok(await filter.isDisabled());
   assert.equal(await title.inputValue(), 'Unsaved draft');
   await page.getByRole('button', { name: 'Cancel' }).press('Enter');
   assert.ok(await original.evaluate(element => element === element.ownerDocument.activeElement));
@@ -1783,7 +1830,7 @@ test('Capture saves a free-text thought and Inbox searches, edits, and promotes 
   creation.succeed();
   await page.getByText('Capture saved.').waitFor();
   assert.equal(await body.inputValue(), '');
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   const { args: list } = await transport.captureQueries.next();
   assert.deepEqual(list, { workspaceId: 'personal-workspace', paginationOpts: { cursor: null, numItems: 25 } });
   const created = capture(creation.args.command.publicId, creation.args.command.body);
@@ -1874,7 +1921,9 @@ test('Inbox capture triage waits for its search page on reconnect and fences ret
   assert.equal(transport.captureWrites.count, 0);
   transport.publishCaptures([original]);
   await button('Edit capture').click();
-  assert.notEqual(await time.getAttribute('datetime'), firstConfirmation);
+  // The confirmed page no longer needs its stale stamp.
+  assert.ok(firstConfirmation);
+  assert.equal(await time.count(), 0);
   await region.getByLabel('Capture text').fill('My reviewed edit');
   await button('Save changes').click();
   const write = await transport.captureWrites.next();
@@ -1892,6 +1941,40 @@ test('Inbox capture triage waits for its search page on reconnect and fences ret
   assert.equal(await region.count(), 0);
   assert.equal(await page.getByLabel('Capture text').count(), 0);
 });
+
+for (const touch of [false, true]) {
+  test(`capture actions ${touch ? 'stay visible on touch' : 'reserve no row space for a mouse'} at a narrow window`, { timeout: 60_000 }, async t => {
+    const { page, transport } = await openDevelopment(t, { touch, viewport: { width: 720, height: 640 } });
+    await signIn(page);
+    await transport.captureQueries.next();
+    transport.publishCaptures([capture('layout', 'Idea: label the breaker panel')]);
+    const region = page.getByRole('region', { name: 'Captures', exact: true });
+    const row = region.getByRole('listitem').filter({ hasText: 'Idea: label the breaker panel' });
+    const edit = row.getByRole('button', { name: 'Edit capture' });
+    await edit.waitFor();
+    const body = await row.locator('.capture-body').boundingBox();
+    const actions = await row.locator('.row-actions').boundingBox();
+    const opacity = () => row.locator('.row-actions').evaluate(element => globalThis.getComputedStyle(element).opacity);
+    if (touch) {
+      // Touch has no hover: the actions are a visible row below the text with full targets.
+      assert.equal(await opacity(), '1');
+      assert.ok(actions.y >= body.y + body.height - 1, 'touch actions sit below the capture text');
+      assert.ok((await edit.boundingBox()).height >= 44, 'touch actions keep a full target');
+      await edit.tap();
+    } else {
+      // A mouse sees the actions only on hover or keyboard focus, floated over the row end.
+      assert.equal(await opacity(), '0');
+      assert.ok((await row.boundingBox()).height < body.height + 32, 'hidden actions leave no gap beneath the text');
+      await edit.focus();
+      assert.equal(await opacity(), '1');
+      await region.getByLabel('Search captures').hover();
+      await row.hover();
+      assert.equal(await opacity(), '1');
+      await edit.click();
+    }
+    await region.getByLabel('Capture text').waitFor();
+  });
+}
 
 test('a capture moved off the page needs a fresh conflict read after reconnect', { timeout: 60_000 }, async t => {
   const { page, transport } = await openDevelopment(t);
@@ -2066,7 +2149,7 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   await page.getByRole('button', { name: 'Discard capture draft' }).click();
   await page.evaluate(() => globalThis.history.back());
   await page.waitForURL('**/#/inbox');
-  await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
   await page.evaluate(() => globalThis.history.forward());
   await page.waitForURL('**/#/capture');
   assert.equal(await page.getByLabel('Capture text').inputValue(), '');
@@ -2080,9 +2163,9 @@ test('a direct task permalink survives sign-in at mobile width', { timeout: 120_
   requested.respond(task('from/link', 'Opened from link'));
   const detail = page.getByRole('region', { name: 'Task details' });
   assert.equal(await detail.getByLabel('Title', { exact: true }).inputValue(), 'Opened from link');
-  assert.ok(await page.getByRole('heading', { name: 'Inbox', exact: true }).isHidden());
+  assert.ok(await page.getByRole('heading', { name: 'Tasks', exact: true }).isHidden());
   await detail.getByRole('button', { name: /close task/i }).click();
-  await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/inbox');
 });
 
@@ -2883,7 +2966,7 @@ test('Waiting is reachable from mobile More and opens a task with its follow-up 
   await detail.getByRole('button', { name: 'Close task' }).click();
   await page.waitForURL('**/#/waiting');
   await page.getByRole('button', { name: waiting.title }).waitFor();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   const inbox = await transport.queryAdded.next();
   assert.equal(inbox.args.filter.status, 'inbox');
   assert.equal(transport.activeQueries(), 1);
@@ -2984,7 +3067,7 @@ test('touch users can navigate Today, complete a daily task, and return to the p
   await page.getByLabel('Password').fill('inert-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).tap();
 
-  const more = page.getByText('More', { exact: true });
+  const more = page.getByRole('button', { name: 'More', exact: true });
   await checkAction(more);
   await more.tap();
   const waiting = page.getByRole('link', { name: 'Waiting', exact: true });
@@ -3077,7 +3160,7 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   await signIn(page, 'inert-password', 'test-other');
   await page.getByLabel('Legacy export files').waitFor();
   assert.equal(await button('Retry rehearsal').count(), 0);
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   await page.waitForURL('**/#/inbox');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await button('Browse workspaces').click();

@@ -4,7 +4,7 @@ import type { Event as CalendarEvent } from '../calendar/calendar-contract';
 
 export type View = 'today' | 'upcoming' | 'waiting';
 type AgendaTask = Task & {
-  estimateMinutes?: number; waitingPerson?: string; waitingReason?: string; followUpDate?: string; plannedDate?: string;
+  estimateMinutes?: number; priority?: 'none' | 'low' | 'normal' | 'high' | 'urgent'; waitingPerson?: string; waitingReason?: string; followUpDate?: string; plannedDate?: string;
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
 };
 type Section = { items: AgendaTask[]; partial: boolean };

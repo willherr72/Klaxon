@@ -113,7 +113,7 @@ test("Windows Development edits the original task after replacing the packaged e
       const taskId = await withWindowsHost(exe, profile, async page => {
         page.setDefaultTimeout(20_000);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.getByRole("link", { name: "Inbox", exact: true }).click();
+        await page.getByRole("link", { name: "Tasks", exact: true }).click();
         await checkLoadedPlanner(page, before);
         await page.getByLabel("New task title").fill(title);
         await page.getByRole("button", { name: "Add task", exact: true }).click();
@@ -136,7 +136,7 @@ test("Windows Development edits the original task after replacing the packaged e
       assert.ok((await readFile(slot)).equals(sealed));
       await withWindowsHost(exe, profile, async page => {
         page.setDefaultTimeout(20_000);
-        await page.getByRole("link", { name: "Inbox", exact: true }).click();
+        await page.getByRole("link", { name: "Tasks", exact: true }).click();
         await checkLoadedPlanner(page, after);
         assert.equal(await page.evaluate(() => localStorage.getItem("upgrade-test-marker")), profileMarker);
         const link = page.getByRole("link", { name: title, exact: true });

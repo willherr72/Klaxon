@@ -179,7 +179,7 @@ test("Windows Development planner handles keyboard search, cold task links and a
       await withWindowsHost(exe, profile, async page => {
         page.setDefaultTimeout(15_000);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.getByRole("link", { name: "Inbox", exact: true }).click();
+        await page.getByRole("link", { name: "Tasks", exact: true }).click();
         await page.getByLabel("New task title").fill(title);
         await page.getByRole("button", { name: "Add task", exact: true }).click();
         await page.getByRole("button", { name: "Edit " + title, exact: true }).click();
@@ -238,7 +238,7 @@ test("Windows Development planner handles keyboard search, cold task links and a
       await assert.rejects(access(join(slot, "packaged.bin")), { code: "ENOENT" });
       await withWindowsHost(exe, profile, async page => {
         await page.getByRole("button", { name: "Sign in", exact: true }).waitFor({ timeout: 15_000 });
-        assert.equal(await page.getByRole("link", { name: "Inbox", exact: true }).count(), 0);
+        assert.equal(await page.getByRole("link", { name: "Tasks", exact: true }).count(), 0);
         assert.equal(await sessionCount(), 0);
         await noWebCredentials(page);
         await page.getByRole("button", { name: "Sign in", exact: true }).click();

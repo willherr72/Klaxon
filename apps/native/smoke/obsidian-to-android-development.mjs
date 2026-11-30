@@ -76,8 +76,8 @@ async function readOnAndroid(adb, publicId, editThroughMcp) {
   return withForegroundPlanner(adb, async page => {
     page.setDefaultTimeout(30_000);
     await page.getByRole("button", { name: "Sign in", exact: true }).click({ timeout: 60_000 });
-    await page.getByRole("link", { name: "Inbox", exact: true }).click();
-    await page.getByLabel("Task status filter").selectOption("done");
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
+    await page.getByRole("group", { name: "Task status filter" }).getByRole("button", { name: "Done", exact: true }).click();
     const link = page.getByRole("list", { name: "Done tasks", exact: true }).getByRole("link", { name: title, exact: true });
     assert.equal(await link.getAttribute("data-task-link"), publicId);
     await link.click();

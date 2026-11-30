@@ -63,7 +63,23 @@ test('a saved rank moves a task across Inbox pages and survives a fresh planner 
       await checkTitles(observer, titles.slice(0, 25));
       const observerLoadedAt = await observer.evaluate(() => globalThis.performance.timeOrigin);
       const pager = page.getByRole('navigation', { name: 'Task pages' });
-      await pager.getByRole('button', { name: 'Next page' }).click();
+      // Paging is a quiet text control: no fill or border, but still a full pointer target.
+      const next = pager.getByRole('button', { name: 'Next page', exact: true });
+      const look = await next.evaluate(element => {
+        const style = globalThis.getComputedStyle(element);
+        return { background: style.backgroundColor, border: style.borderTopColor, height: element.getBoundingClientRect().height };
+      });
+      assert.equal(look.background, 'rgba(0, 0, 0, 0)');
+      assert.equal(look.border, 'rgba(0, 0, 0, 0)');
+      assert.ok(look.height >= 44, 'pager keeps a 44px target');
+      const prev = pager.getByRole('button', { name: 'Previous page', exact: true });
+      assert.ok(await prev.isDisabled());
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        const textColor = element => globalThis.getComputedStyle(element).color;
+        assert.notEqual(await prev.evaluate(textColor), await next.evaluate(textColor), colorScheme);
+      }
+      await next.click();
       await checkTitles(page, titles.slice(25));
       await page.getByRole('link', { name: targetTitle, exact: true }).click();
       await page.waitForURL(entry + '#/tasks/' + targetId);

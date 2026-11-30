@@ -162,7 +162,7 @@ test("Windows quick capture opens a focused draft and preserves current edits ac
         await page.getByText("Capture saved.", { exact: true }).waitFor();
         assert.deepEqual(await captureBodies(), [body]);
 
-        await page.getByRole("link", { name: "Inbox", exact: true }).click();
+        await page.getByRole("link", { name: "Tasks", exact: true }).click();
         await page.getByRole("link", { name: task.title, exact: true }).click();
         const title = page.getByRole("textbox", { name: "Title", exact: true });
         await title.fill("Unsaved task title");

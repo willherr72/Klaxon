@@ -22,7 +22,7 @@ async function createOnWindows(exe, root, { owner, username, password }) {
   return withWindowsHost(exe, join(root, "WebView2"), async page => {
     page.setDefaultTimeout(15_000);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await page.getByRole("link", { name: "Inbox", exact: true }).click();
+    await page.getByRole("link", { name: "Tasks", exact: true }).click();
     await page.getByLabel("New task title").fill(title);
     await page.getByRole("button", { name: "Add task", exact: true }).click();
     await page.getByText("Task added.", { exact: true }).waitFor();
@@ -57,7 +57,7 @@ async function editOnAndroid(adb, bytes, apk, account, taskId) {
     await withAndroidActivity(adb, serial, appId, async page => {
       page.setDefaultTimeout(20_000);
       await page.getByRole("button", { name: "Sign in", exact: true }).click({ timeout: 60_000 });
-      await page.getByRole("link", { name: "Inbox", exact: true }).click();
+      await page.getByRole("link", { name: "Tasks", exact: true }).click();
       const link = page.getByRole("link", { name: title, exact: true });
       assert.equal(await link.getAttribute("data-task-link"), taskId);
       await link.click();

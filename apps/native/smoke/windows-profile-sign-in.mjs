@@ -33,7 +33,7 @@ async function expectSignedOut(page) {
     await field.waitFor();
     assert.ok(await field.inputValue() === "", "Signed-out form must start empty");
   }
-  assert.equal(await link(page, "Inbox").count(), 0);
+  assert.equal(await link(page, "Tasks").count(), 0);
 }
 
 async function signIn(page, { username, password }) {
@@ -45,7 +45,7 @@ async function signIn(page, { username, password }) {
     throw new Error("Could not enter the synthetic credentials");
   }
   await button(page, "Sign in").click();
-  await link(page, "Inbox").click();
+  await link(page, "Tasks").click();
 }
 
 test("Windows Development uses the current profile for sign-in, resume and account switching",
@@ -142,7 +142,7 @@ test("Windows Development uses the current profile for sign-in, resume and accou
           await editor.waitFor();
           assert.equal(await editor.inputValue(), title);
           await button(page, "Close task").click();
-          await link(page, "Inbox").click();
+          await link(page, "Tasks").click();
           assert.equal(await link(page, title).getAttribute("data-task-link"), taskId);
           await page.getByText(draft, { exact: true }).waitFor();
           const resumed = await sessions(first);

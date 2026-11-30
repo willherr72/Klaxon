@@ -5,6 +5,7 @@
   import { SvelteMap } from 'svelte/reactivity';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { errorCode, pageSize, taskStatuses, titleLimit } from '../contracts';
+  import StatusMark from '../planner-shell/StatusMark.svelte';
   import {
     projectsApi, type Command, type LanePage, type Page, type Project, type ProjectArea, type ProjectPatch,
     type ProjectsProps, type ProjectTask, type Write,
@@ -364,7 +365,8 @@
 </script>
 
 {#snippet taskRow(task: ProjectTask)}
-  <li class="task-row">
+  <li class="task-row" data-status={task.status}>
+    <StatusMark status={task.status} decorative />
     <button class="item" onclick={() => onOpenTask(task.publicId)} disabled={disabled || dirty || !current('projects') || !tasksReady}>{task.title}</button>
     <small>{taskStatuses[task.status]}</small>
     {#if board && lanes && task.status !== 'archived' && selected?.archivedAt === undefined}
@@ -581,7 +583,12 @@
   button:not(:disabled) { cursor: pointer; }
   button:disabled, input:disabled, select:disabled { opacity: 0.65; }
   button[aria-pressed='true'] { background: var(--planner-surface-active); }
-  .item { border-color: transparent; background: transparent; color: var(--planner-accent); text-align: start; }
+  .item { border-color: transparent; background: transparent; color: var(--planner-text); font-weight: 500; text-align: start; }
+  .item[aria-pressed='true'] { border-color: transparent; color: var(--planner-accent); font-weight: 650; }
+  .task-row { min-block-size: var(--planner-row); }
+  .task-row .item { flex: 1 1 12rem; padding-inline: 0; }
+  .task-row[data-status='done'] .item { color: var(--planner-text-muted); }
+  small { font-size: var(--planner-caption); }
   .item:hover:not(:disabled) { text-decoration: underline; }
   .primary { background: var(--planner-accent); color: var(--planner-on-accent); border-color: var(--planner-accent); }
   .notice { margin-block: 0.75rem; border-inline-start: 0.2rem solid var(--planner-error); padding-inline-start: 0.75rem; }

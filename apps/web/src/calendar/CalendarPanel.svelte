@@ -832,7 +832,7 @@
 
 <div class="calendar-view">
   <div class="calendar-toolbar">
-    <div><h2>Calendar</h2>{#if preferences}<p class="calendar-muted">{preferences.timezone}</p>{/if}</div>
+    <div><h1>Calendar</h1>{#if preferences}<p class="calendar-muted">{preferences.timezone}</p>{/if}</div>
     <div class="calendar-actions">
       <button type="button" disabled={!preferencesCurrent || periodDisabled} bind:this={preferenceTrigger} onclick={openPreferences}>Scheduling preferences</button>
       <button type="button" class="calendar-primary" disabled={!range || navigationDisabled}

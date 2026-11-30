@@ -57,7 +57,7 @@
 </script>
 
 <svelte:window onkeydown={shortcut}/>
-<button {disabled} onclick={show} aria-label="Search and commands" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">Search</button>
+<button {disabled} onclick={show} aria-label="Search and commands" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" class="palette-trigger"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.25 15.25 20 20" /></svg><span>Search</span></button>
 <dialog bind:this={modal} aria-label="Search and commands" onclose={() => {
   if (!modal.open) { open = false; text = ''; }
 }}>
@@ -92,14 +92,23 @@
 </dialog>
 
 <style>
-  dialog {box-sizing:border-box;width:min(36rem, calc(100vw - 2rem));max-height:80svh;overflow:auto;
-    color:var(--planner-text);background:var(--planner-surface);border:1px solid var(--planner-border);border-radius:.6rem;
-    box-shadow:0 1rem 4rem #0004;padding:clamp(1rem,3vw,2rem)}
-  dialog::backdrop {background:#15141288}
-  header,nav,section {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
-  header {justify-content:space-between} h2 {margin:0}
-  label {display:grid;gap:.4rem;margin:1rem 0} input {font:inherit;min-height:44px}
-  nav,section {margin:.75rem 0} button {min-height:44px;cursor:pointer}
-  ul {list-style:none;padding:0} li {border-top:1px solid var(--planner-border);padding:.4rem 0}
-  li button {font:inherit;text-align:left;width:100%;background:none;color:inherit;border:0}
+  dialog {box-sizing:border-box;width:min(36rem, calc(100vw - 2rem));max-height:min(80svh, 40rem);overflow:auto;
+    margin:max(1rem, 8svh) auto auto;
+    color:var(--planner-text);background:var(--planner-surface);border:1px solid var(--planner-border);border-radius:.875rem;
+    box-shadow:0 1rem 3rem rgb(0 0 0 / .25);padding:1rem}
+  dialog::backdrop {background:rgb(19 21 24 / .45)}
+  header,section {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+  header {justify-content:space-between} h2 {margin:0;font-size:1.125rem}
+  h3 {margin:1rem 0 .25rem;font-size:.875rem;color:var(--planner-text-muted)}
+  label {display:grid;gap:.375rem;margin:.75rem 0;font-weight:600;font-size:.875rem}
+  input {font:inherit;min-height:48px;font-weight:400}
+  nav {display:grid;grid-template-columns:repeat(auto-fill, minmax(8.5rem, 1fr));gap:.375rem;margin:.75rem 0}
+  section {margin:.75rem 0} button {min-height:44px;cursor:pointer}
+  nav button {text-align:start}
+  ul {list-style:none;padding:0;margin:0} li {border-top:1px solid var(--planner-border);padding:.25rem 0}
+  li p {margin:0 0 .375rem;color:var(--planner-text-muted);font-size:var(--planner-caption)}
+  .palette-trigger {display:inline-flex;align-items:center;gap:.5rem;border-color:transparent;background:transparent;color:var(--planner-text-muted);font-weight:550}
+  .palette-trigger svg {inline-size:1.125rem;block-size:1.125rem;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round}
+  @media (hover: hover) {.palette-trigger:not(:disabled):hover {background:var(--planner-hover);color:var(--planner-text)}}
+  li button {font:inherit;font-weight:500;text-align:left;width:100%;background:none;color:inherit;border:0;padding-inline:0}
 </style>

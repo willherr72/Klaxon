@@ -157,7 +157,7 @@ test('Linear team refresh preserves local edits and an opted-in schedule imports
       assert.equal((await checkpoint()).cursor, 'fixture-next-page');
       assert.deepEqual(await owner.query('tasks:get', { workspaceId, publicId: task.publicId }), edited);
 
-      await reopened.getByRole('link', { name: 'Inbox', exact: true }).click();
+      await reopened.getByRole('link', { name: 'Tasks', exact: true }).click();
       const tasks = reopened.getByRole('list', { name: 'Inbox tasks' });
       const importedRow = tasks.getByRole('listitem').filter({ has: reopened.getByRole('link', { name: edited.title, exact: true }) });
       await importedRow.getByText('Imported by integration', { exact: true }).waitFor();

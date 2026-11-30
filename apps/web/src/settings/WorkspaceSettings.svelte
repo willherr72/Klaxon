@@ -37,6 +37,7 @@
   $effect(() => onDirtyChange(credentialDirty || reviewDirty || policyDirty || integrationDirty || backupDirty || rehearsalDirty || startupDirty));
 </script>
 
+<h1>Settings</h1>
 <StartupWorkspace {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => startupDirty = dirty} />
 <IntegrationSettings {client} {workspaceId} {workspacePublicId} {workspaceName} {disabled} {onUnauthenticated} onDirtyChange={dirty => integrationDirty = dirty} />
 <AgentCredentials {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated}

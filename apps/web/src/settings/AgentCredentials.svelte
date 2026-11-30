@@ -218,7 +218,6 @@
 </script>
 
 <section class="settings">
-  <h1>Settings</h1>
   <h2>Agent credentials</h2>
   <p>Grant an agent limited access to this workspace.</p>
   {#if error}<p role="alert">{error}</p>{/if}
@@ -322,7 +321,7 @@
 </section>
 
 <style>
-  .settings { padding: var(--planner-gutter); max-width: 48rem; }
+  .settings { margin-block: 1rem 2rem; max-width: 48rem; }
   h3 { margin-top: 1.5rem; }
   fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: .7rem; }
   label { display: grid; gap: .25rem; }

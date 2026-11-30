@@ -103,7 +103,7 @@ test("Packaged Windows Settings saves both workspace files and opens the restore
           }
           await signIn(page, credentials);
           await page.getByRole("heading", { name: "Today", exact: true }).waitFor();
-          if (!await link(page, "Settings").isVisible()) await page.getByText("More", { exact: true }).click();
+          if (!await link(page, "Settings").isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
           await link(page, "Settings").click();
           const section = page.getByRole("region", { name: "Workspace backup" });
           await button(section, "Export workspace").click();

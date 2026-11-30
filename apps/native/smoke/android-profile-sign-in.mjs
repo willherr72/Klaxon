@@ -31,7 +31,7 @@ async function expectSignedOut(page) {
   assert.ok(await field(page, "Username").inputValue() === "", "Expected an empty username");
   assert.ok(await field(page, "Password").inputValue() === "", "Expected an empty password");
   assert.equal(await field(page, "Password").getAttribute("type"), "password");
-  assert.equal(await link(page, "Inbox").count(), 0);
+  assert.equal(await link(page, "Tasks").count(), 0);
 }
 
 async function submit(page, { username, password }) {
@@ -149,13 +149,13 @@ test("one Android Development APK signs in two accounts and resumes only a valid
               await submit(page, { username: first.username, password: randomBytes(24).toString("base64url") });
               await page.getByRole("alert").filter({ hasText: /sign-in failed/i }).waitFor();
               assert.ok(await field(page, "Password").inputValue() === "", "Expected rejected password to clear");
-              assert.equal(await link(page, "Inbox").count(), 0);
+              assert.equal(await link(page, "Tasks").count(), 0);
               assert.equal((await sessions(first)).length, 0);
               assert.equal((await sessions(second)).length, 0);
               missing(slot);
 
               await submit(page, first);
-              await link(page, "Inbox").click();
+              await link(page, "Tasks").click();
               await field(page, "New task title").fill(title);
               await button(page, "Add task").click();
               await button(page, "Edit " + title).click();
@@ -174,7 +174,7 @@ test("one Android Development APK signs in two accounts and resumes only a valid
               assert.ok(!initialRecord.includes(Buffer.from(value)), "A plaintext account value appeared in the protected slot");
             }
             async function expectResumed(page, previousRecord) {
-              await link(page, "Inbox").click();
+              await link(page, "Tasks").click();
               await link(page, edited).waitFor();
               const resumed = await sessions(first);
               assert.ok(resumed.length === 1 && resumed[0].sessionId === originalSession, "Expected original server session");
@@ -188,19 +188,20 @@ test("one Android Development APK signs in two accounts and resumes only a valid
               const retry = button(page, "Retry saved session");
               await retry.waitFor();
               assert.equal(await field(page, "Password").count(), 0);
-              assert.equal(await link(page, "Inbox").count(), 0);
+              assert.equal(await link(page, "Tasks").count(), 0);
               assert.equal(await page.getByText(edited, { exact: true }).count(), 0);
               assert.ok(sealed().equals(beforeOutage), "Expected an unreachable issuer to leave the protected record intact");
               route.restore();
               await retry.click();
               await expectResumed(page, beforeOutage);
+              if (!await button(page, "Sign out").isVisible()) await button(page, "More").click();
               await button(page, "Sign out").click();
               await expectSignedOut(page);
               assert.equal((await sessions(first)).length, 0);
               missing(slot);
 
               await submit(page, second);
-              await link(page, "Inbox").click();
+              await link(page, "Tasks").click();
               await page.getByText("No inbox tasks.", { exact: true }).waitFor();
               assert.equal(await link(page, edited).count(), 0);
               await field(page, "New task title").fill(secondTitle);
@@ -219,12 +220,13 @@ test("one Android Development APK signs in two accounts and resumes only a valid
               await expectSignedOut(page);
               missing(slot);
               await submit(page, first);
-              await link(page, "Inbox").click();
+              await link(page, "Tasks").click();
               await link(page, edited).waitFor();
               assert.equal(await link(page, secondTitle).count(), 0);
               const latest = await sessions(first);
               assert.ok(latest.length === 1 && latest[0].sessionId !== originalSession, "Expected a new account session");
               route.remove();
+              if (!await button(page, "Sign out").isVisible()) await button(page, "More").click();
               await button(page, "Sign out").click();
               const until = Date.now() + 20_000;
               while (!adb("shell", "run-as", appId, "ls", "-1", "no_backup").split(/\r?\n/).includes(basename(pending))) {

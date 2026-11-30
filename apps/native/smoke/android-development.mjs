@@ -88,7 +88,7 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
             }
             await launch(async page => {
               await page.getByRole("button", { name: "Sign in", exact: true }).click();
-              await page.getByRole("link", { name: "Inbox", exact: true }).click();
+              await page.getByRole("link", { name: "Tasks", exact: true }).click();
               await page.getByLabel("New task title").fill(title);
               await page.getByRole("button", { name: "Add task", exact: true }).click();
               await page.getByRole("button", { name: "Edit " + title, exact: true }).click();
@@ -101,7 +101,7 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
             const sessionCount = async () =>
               (await admin.function("public:listSessions", "auth", { userId: owner })).length;
             await launch(async page => {
-              await page.getByRole("link", { name: "Inbox", exact: true }).click();
+              await page.getByRole("link", { name: "Tasks", exact: true }).click();
               await page.getByRole("link", { name: edited, exact: true }).waitFor();
               assert.notEqual(digest(), before, "Expected a rotated protected session after process restart");
               assert.equal(await sessionCount(), 1);
@@ -145,13 +145,13 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
               assert.equal(await body.inputValue(), first);
               await page.getByRole("button", { name: "Discard capture draft", exact: true }).click();
               await page.waitForFunction(() => document.querySelector("textarea[data-quick-capture]")?.value === "");
-              await page.getByRole("link", { name: "Inbox", exact: true }).click();
+              await page.getByRole("link", { name: "Tasks", exact: true }).click();
               deliver(...share(first));
               await page.waitForFunction(text => document.querySelector("textarea[data-quick-capture]")?.value === text, first);
               await body.fill(first + "-reviewed");
               await page.getByRole("button", { name: "Save capture", exact: true }).click();
               await page.getByText("Capture saved.", { exact: true }).waitFor();
-              await page.getByRole("link", { name: "Inbox", exact: true }).click();
+              await page.getByRole("link", { name: "Tasks", exact: true }).click();
               deliver(...share("Synthetic-file-share", "--eu", "android.intent.extra.STREAM", "content://synthetic/file"));
               await delay(1250);
               assert.equal(new URL(page.url()).hash, "#/inbox");
@@ -171,6 +171,7 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
               await body.fill("Synthetic-cold-shared-text-reviewed");
               await page.getByRole("button", { name: "Save capture", exact: true }).click();
               await page.getByText("Capture saved.", { exact: true }).waitFor();
+              if (!await page.getByRole("button", { name: "Sign out", exact: true }).isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
               await page.getByRole("button", { name: "Sign out", exact: true }).click();
               await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
             }, share("Synthetic-cold-shared-text"));
@@ -178,7 +179,7 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
             adb("shell", "run-as", appId, "test", "!", "-e", slot);
             await launch(async page => {
               await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
-              assert.equal(await page.getByRole("link", { name: "Inbox", exact: true }).count(), 0);
+              assert.equal(await page.getByRole("link", { name: "Tasks", exact: true }).count(), 0);
             }, view(taskUri));
             assert.equal(await sessionCount(), 0);
             assert.equal(pids.size, 5);

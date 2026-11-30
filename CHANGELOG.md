@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] — 2026-11-30
+
+### Klaxon Planner
+
+- Open **Tasks** to switch between Inbox, Ready and Done. The list uses the available width, and the quick-add field accepts a task title with Enter.
+- Find Projects and other destinations under **More** on a phone. Task details use the full content area at the default Windows window size.
+- Light and dark themes use teal for selected navigation, primary actions and keyboard focus.
+- Windows now explains when the system clock prevents a saved session from opening and lets you retry after syncing the clock.
+
 ## [2.0.1] — 2026-11-29
 
 ### Klaxon Planner prerelease candidate

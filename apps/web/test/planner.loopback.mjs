@@ -28,15 +28,18 @@ async function reconnectUnchangedInbox(page, connection, title) {
   const tasks = page.getByRole('region', { name: 'Tasks', exact: true });
   const freshness = tasks.locator('time');
   await row.waitFor();
-  const before = await freshness.getAttribute('datetime');
+  // A confirmed page carries no freshness stamp; it appears only while the page may be stale.
+  await freshness.waitFor({ state: 'hidden' });
   await disconnectPlanner(page, connection);
+  await freshness.waitFor();
+  const before = await freshness.getAttribute('datetime');
   assert.ok(await row.isVisible());
   assert.ok(await edit.isDisabled());
-  assert.equal(await freshness.getAttribute('datetime'), before);
   await reconnectPlanner(page, connection);
   // No task changed while disconnected. A fresh subscription must still confirm
   // the current page before the user can edit the same row again.
-  await tasks.locator('time:not([datetime="' + before + '"])').waitFor({ timeout: 20_000 });
+  assert.ok(before);
+  await freshness.waitFor({ state: 'hidden', timeout: 20_000 });
   assert.ok(await edit.isEnabled());
 }
 
@@ -168,7 +171,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
       assert.notEqual(copyDownload.suggestedFilename(), download.suggestedFilename());
       const baselineRecord = await verifyDownload(copy.publicId, copyDownload, copyBytes);
       assert.equal(baselineRecord.sha256, sourceRecord.sha256);
-      await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+      await page.getByRole('link', { name: 'Tasks', exact: true }).click();
       await copiedTask.click();
       const titleInput = page.getByRole('region', { name: 'Task details' }).getByLabel('Title', { exact: true });
       await titleInput.fill('Reviewed restored copy');
@@ -232,7 +235,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
 });
 
 async function reconnectTaskChildren(writer, observer, connection) {
-  await observer.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await observer.getByRole('link', { name: 'Tasks', exact: true }).click();
   await observer.getByRole('link', { name: 'Review fixture estimate', exact: true }).click();
   const detail = writer.getByRole('region', { name: 'Task details' });
   const other = observer.getByRole('region', { name: 'Task details' });
@@ -356,7 +359,7 @@ test(
             await page.goto(entry + '#/' + hash);
             await signIn(page, username, password);
             await page
-              .getByRole('heading', { name: hash === 'capture' ? 'Capture' : 'Inbox', exact: true })
+              .getByRole('heading', { name: hash === 'capture' ? 'Capture' : 'Tasks', exact: true })
               .waitFor();
           }
           const longDraft = '界'.repeat(32_768);
@@ -374,7 +377,7 @@ test(
           await observer.getByRole('button', { name: 'Promote to task' }).click();
           await observer.getByLabel('Promoted task title').fill('Review fixture estimate');
           await observer.getByRole('button', { name: 'Create task', exact: true }).click();
-          await writer.getByRole('link', { name: 'Inbox', exact: true }).click();
+          await writer.getByRole('link', { name: 'Tasks', exact: true }).click();
           await reconnectUnchangedInbox(writer, connection, 'Review fixture estimate');
           await writer.getByRole('link', { name: 'Review fixture estimate', exact: true }).click();
           const detail = writer.getByRole('region', { name: 'Task details' });

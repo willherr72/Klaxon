@@ -6,6 +6,7 @@
   import { calendarEventLabels } from '../calendar/calendar-contract';
   import { watchQuery } from '../watch-query';
   import { dayNoteHref } from '../planner-route';
+  import StatusMark from '../planner-shell/StatusMark.svelte';
   import { addDays, localDate, queries, sectionKeys, sections, type Schedule, type Today, type UnplannedCommitments, type Upcoming, type View, type Waiting } from './queries';
 
   let { client, workspaceId, view, connectionCount, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
@@ -223,12 +224,12 @@
 
 <section class="overview" aria-label={titles[view]}>
   <header><h1>{titles[view]}</h1>
-    {#if day && view === 'today'}<p>{formatDay(day)} · {timezone}</p>
-      <a href={dayNoteHref(day)}>Open today’s note</a>
+    {#if day && view === 'today'}<p class="dateline"><time datetime={day}>{formatDay(day)}</time> <span>{timezone}</span></p>
+      <a class="note-link" href={dayNoteHref(day)}>Open today’s note</a>
     {/if}
   </header>
   {#if lastConfirmed}
-    <p role="status">Last confirmed <time datetime={lastConfirmed.toISOString()}>{lastConfirmed.toLocaleString()}</time>.
+    <p class="caption" role="status">Last confirmed <time datetime={lastConfirmed.toISOString()}>{lastConfirmed.toLocaleString()}</time>.
       {#if connectionCount === undefined}Offline.{:else if !readProblem}Checking for updates…{/if}</p>
   {/if}
   {#if readProblem}<p role="alert">{readProblem} {canReturnAfterError ? 'Return to the previous page to try again.' : 'Reload this page to try again.'}</p>{/if}
@@ -252,7 +253,8 @@
           tabindex={name === tab ? 0 : -1} onclick={() => tab = name === 'Tasks' ? 'Tasks' : 'Schedule'} onkeydown={useTab}>{name}</button>
       {/each}
     </div>
-    <div class="columns">
+    <!-- The schedule only earns a column when it has something in it. -->
+    <div class="columns" class:single={schedule !== undefined && !timeline.length && !schedule.outlookMayBeStale}>
       <section id="overview-Tasks" class:inactive={tab !== 'Tasks'} aria-label="Tasks">
         <h2>Tasks</h2>
         {#if !today}
@@ -263,13 +265,17 @@
             {#if key === 'earlierPlanned'}<h3 id="earlier-planned-heading" tabindex="-1">{sections[key]}</h3>
             {:else}<h3>{sections[key]}</h3>{/if}
             {#if section.items.length}
-              <ul>{#each section.items as task (task.publicId)}
-                <li><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+              <ul class="rows">{#each section.items as task (task.publicId)}
+                {@const flagged = task.priority === 'urgent' || task.priority === 'high' ? task.priority : undefined}
+                <li class="row" data-priority={flagged}>
+                  {#if task.status}<StatusMark status={task.status} />{:else}<span class="mark-space"></span>{/if}
+                  <div class="row-body"><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
                   {#if key === 'followUps'}{@render followUpDetails(task)}{/if}
                   {#if key === 'earlierPlanned' && task.plannedDate}
-                    <small>Planned <time datetime={task.plannedDate}>{plannedDateFormat.format(Date.parse(task.plannedDate + 'T12:00:00Z'))}</time></small>
+                    <small><span class="sr-only">Planned </span><time datetime={task.plannedDate}>{plannedDateFormat.format(Date.parse(task.plannedDate + 'T12:00:00Z'))}</time></small>
                   {/if}
-                  {#if task.estimateMinutes}<small>{task.estimateMinutes} min</small>{/if}</li>
+                  {#if task.estimateMinutes}<small>{task.estimateMinutes} min</small>{/if}
+                  {#if flagged}<small class="priority"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 14V2.5h8l-1.75 3 1.75 3h-8" /></svg>{flagged === 'urgent' ? 'Urgent' : 'High priority'}</small>{/if}</div></li>
               {/each}</ul>
               {#if section.partial}<small>Showing {section.items.length} {section.items.length === 1 ? 'task' : 'tasks'}</small>{/if}
             {:else if key === 'earlierPlanned' && changingEarlierPage}
@@ -296,7 +302,7 @@
         {#if !schedule}
           {#if !errors.schedule && !errors.preferences}<p role="status">Loading schedule…</p>{/if}
         {:else if !timeline.length}<p>No scheduled blocks or events.</p>
-        {:else}<ul>{#each timeline as item (item.key)}
+        {:else}<ul class="timeline">{#each timeline as item (item.key)}
           <li><small>{item.allDay ? 'All day' : clock.format(item.startAt) + ' – ' + clock.format(item.endAt)}{item.statusLabel ? ' · ' + item.statusLabel : ''}</small>
             {#if item.taskPublicId}<button class="open" onclick={() => item.taskPublicId && onOpenTask(item.taskPublicId)}>{item.label}</button>
             {:else}<span>{item.label}</span>{/if}</li>
@@ -320,7 +326,7 @@
         {#if !readProblem}<p role="status">{withoutPlannedDate ? 'Loading tasks…' : 'Loading upcoming items…'}</p>{/if}
       {:else if !upcoming.items.length && withoutPlannedDate}<p>{upcomingCursors.length > 1 ? 'No tasks on this page.' : 'No commitments without a planned date.'}</p>
       {:else if !upcoming.items.length}<p>{upcomingCursors.length > 1 ? 'No upcoming items on this page.' : 'Nothing planned or due this week.'}</p>
-      {:else}<ul>{#each upcoming.items as item (('kind' in item ? item.kind : 'task') + ':' + item.publicId)}
+      {:else}<ul class="agenda">{#each upcoming.items as item (('kind' in item ? item.kind : 'task') + ':' + item.publicId)}
         <li>
           {#if 'status' in item}
             <small>{taskStatuses[item.status]}</small>
@@ -350,9 +356,10 @@
         {#if !errors.waiting}<p role="status">Loading waiting tasks…</p>{/if}
       {:else}
         {#if !waiting.page.length}<p>No waiting tasks on this page.</p>{/if}
-        <ul>{#each waiting.page as task (task.publicId)}
-          <li><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
-            {@render followUpDetails(task)}</li>
+        <ul class="rows">{#each waiting.page as task (task.publicId)}
+          <li class="row"><StatusMark status="waiting" />
+            <div class="row-body"><button class="open" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+            {@render followUpDetails(task)}</div></li>
         {/each}</ul>
       {/if}
     </div>
@@ -367,27 +374,73 @@
 </section>
 
 <style>
-  .overview {padding: var(--planner-gutter); color:var(--planner-text)}
-  header p, small {color:var(--planner-text-muted)}
-  h1, h2, h3 {line-height:1.15}
-  h1 {margin:0; font-size:clamp(2rem, 5vw, 3rem)}
-  h3 {margin:1.6rem 0 .4rem}
-  .columns {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:var(--planner-gutter)}
+  .overview {color:var(--planner-text); container-type:inline-size}
+  header {display:flex;flex-wrap:wrap;align-items:baseline;gap:0 .75rem;margin-block:.25rem .5rem}
+  header p {margin:0}
+  .dateline {display:flex;gap:.375rem;color:var(--planner-text-muted);font-size:.875rem}
+  .dateline time {font-weight:500}
+  .note-link {display:inline-flex;align-items:center;min-height:2.25rem;margin-inline-start:auto;font-size:.875rem;font-weight:550;
+    color:var(--planner-text-muted);text-decoration:none}
+  .note-link:hover {color:var(--planner-accent);text-decoration:underline}
+  small, .caption {color:var(--planner-text-muted);font-size:var(--planner-caption);line-height:1.35}
+  .caption {margin-block:.25rem .75rem}
+  h1, h2, h3 {line-height:1.2}
+  h1 {margin:0}
+  h2 {margin:1rem 0 .25rem}
+  /* Section labels are small; the rows carry the page. */
+  h3 {margin:1.25rem 0 .25rem;padding-inline-start:.5rem;font-size:.8125rem;font-weight:650;color:var(--planner-text-muted)}
+  .columns {display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:calc(var(--planner-gutter) * 1.5);align-items:start}
+  .columns.single {grid-template-columns:minmax(0,1fr);max-inline-size:52rem;gap:0}
+  #overview-Tasks > h2 {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  #overview-Schedule > h2 {margin:1.25rem 0 .25rem;padding-inline-start:.5rem;font-size:.8125rem;font-weight:650;color:var(--planner-text-muted)}
+  .columns.single #overview-Schedule {display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem;margin-block-start:.75rem}
+  .columns.single #overview-Schedule > h2 {margin:0}
+  .columns.single #overview-Schedule p {margin:0;color:var(--planner-text-muted);font-size:.875rem}
   ul {padding:0;margin:0;list-style:none}
-  li {padding:.5rem 0;border-bottom:1px solid var(--planner-border);display:grid;overflow-wrap:anywhere}
+  li {padding:.375rem 0;border-bottom:1px solid var(--planner-border);display:grid;overflow-wrap:anywhere}
+  .row {position:relative;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.75rem;min-height:2.75rem;box-sizing:border-box;
+    padding:0 .25rem 0 .5rem}
+  @media (hover: hover) {.row:hover {background:var(--planner-hover)}}
+  .row :global(.status-mark), .mark-space {margin-block-start:.9375rem;inline-size:.8125rem}
+  .row-body {display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.75rem;min-width:0}
+  .row-body .open {flex:1 0 100%}
+  .row-body small {padding-block-end:.5rem}
+  .priority {display:inline-flex;align-items:center;gap:.25rem;color:var(--planner-waiting);font-weight:600}
+  .priority svg {inline-size:.75rem;block-size:.75rem;fill:currentColor;stroke:currentColor;stroke-width:1.25;stroke-linejoin:round}
+  .row[data-priority='urgent'] .priority {color:var(--planner-error)}
+  .timeline li, .agenda li {min-height:var(--planner-row);box-sizing:border-box;align-content:center}
+  .timeline small, .agenda small {font-variant-numeric:tabular-nums}
   .review-tasks li {padding:0}
-  .review-calendar {display:inline-flex;align-items:center;min-height:var(--planner-target);color:var(--planner-accent)}
+  .review-calendar {display:inline-flex;align-items:center;min-height:var(--planner-target);color:var(--planner-accent);font-weight:600}
   button {color:inherit;min-height:var(--planner-target);cursor:pointer}
   button:disabled {cursor:default}
-  button.open {text-align:start;background:none;border:0;padding:.25rem 0;font:inherit}
-  button.open:hover {text-decoration:underline}
-  nav, .tabs {display:flex;gap:.5rem;flex-wrap:wrap}
-  nav button[aria-pressed="true"] {border-bottom:3px solid var(--planner-accent)}
+  button.open {text-align:start;background:none;border:0;padding:.625rem 0 .25rem;font:inherit;font-weight:450;line-height:1.35;
+    min-height:2.75rem;color:var(--planner-text)}
+  .row-body small + small, .row-body .open + small {margin-block-start:-.125rem}
+  nav, .tabs {display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-block:.5rem}
+  nav span {color:var(--planner-text-muted);font-size:.875rem;font-variant-numeric:tabular-nums}
+  nav button[aria-pressed="true"] {border-color:var(--planner-accent);background:var(--planner-surface-active);color:var(--planner-accent)}
   .tabs {display:none}
-  @media (max-width: 48rem) {
-    .columns {display:block}
-    .tabs {display:flex}
-    .tabs button[aria-selected="true"] {border-bottom:3px solid var(--planner-accent)}
+  .tabs button {position:relative;border:0;border-radius:0;background:transparent;color:var(--planner-text-muted);font-weight:600;padding-inline:.875rem}
+  .tabs button[aria-selected="true"] {color:var(--planner-text)}
+  .tabs button[aria-selected="true"]::after {content:'';position:absolute;inset-inline:.5rem;inset-block-end:0;block-size:3px;border-radius:3px 3px 0 0;background:var(--planner-accent)}
+  .tabs button:focus-visible {outline-offset:-3px}
+  .sr-only {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  /* Wider lists keep each task on one line: title first, compact metadata trailing on the right. */
+  @container (min-width: 34rem) {
+    .row {min-height:2.75rem}
+    .row :global(.status-mark), .mark-space {margin-block-start:.875rem}
+    .row-body {flex-wrap:nowrap;align-items:center}
+    .row-body .open {flex:1 1 auto;min-width:0;padding-block:.625rem}
+    .row-body small {flex:none;padding-block:0;white-space:nowrap}
+    .row-body small + small, .row-body .open + small {margin-block-start:0}
+  }
+  @container (max-width: 32rem) {
+    .columns, .columns.single {display:block}
+    .tabs {display:flex;gap:0;margin-block:.5rem 0;border-bottom:1px solid var(--planner-border)}
     .inactive {display:none}
+    .columns > section > h2 {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+    .columns.single #overview-Schedule {display:block;margin:0}
+    .columns.single #overview-Schedule p {padding-block:1rem}
   }
 </style>

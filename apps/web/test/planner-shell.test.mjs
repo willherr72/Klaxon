@@ -84,7 +84,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   const page = await open(t);
   const main = page.getByRole('main');
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Inbox', 'Calendar', 'Waiting']);
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Tasks', 'Calendar', 'Waiting']);
   assert.equal(await page.getByRole('link', { name: 'Settings', exact: true }).count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Projects', exact: true }).count(), 0);
   assert.equal(await page.getByRole('status', { name: 'Sync' }).textContent(), 'Offline');
@@ -92,7 +92,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   assert.equal(await page.locator(':focus').textContent(), 'Skip to content');
   await page.keyboard.press('Enter');
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
-  const inbox = navigation.getByRole('link', { name: 'Inbox', exact: true });
+  const inbox = navigation.getByRole('link', { name: 'Tasks', exact: true });
   await page.getByRole('checkbox', { name: 'Allow navigation' }).uncheck();
   await inbox.press('Enter');
   assert.equal(await inbox.evaluate(element => globalThis.document.activeElement === element), true);
@@ -114,7 +114,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
 test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Inbox', 'Calendar', 'Capture']);
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Tasks', 'Capture', 'Calendar']);
   for (const link of await navigation.getByRole('link').all()) {
     const box = await link.boundingBox();
     assert.ok(box.height >= 44 && box.y + box.height <= 720);
@@ -125,7 +125,8 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   assert.equal(await end.evaluate(element => globalThis.document.activeElement === element), true);
   const [endBox, navBox] = await Promise.all([end.boundingBox(), navigation.boundingBox()]);
   assert.ok(endBox.y + endBox.height <= navBox.y);
-  const more = page.getByText('More', { exact: true });
+  const more = navigation.getByRole('button', { name: 'More', exact: true });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
   const waiting = page.getByRole('link', { name: 'Waiting', exact: true });
   assert.equal(await waiting.count(), 0);
   await more.press('Enter');
@@ -147,6 +148,16 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   assert.equal(await detail.isVisible(), true);
   assert.equal(await main.getByRole('heading').count(), 0);
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
+});
+
+test('task details use the full content column at the default Windows width', async t => {
+  const page = await open(t, { width: 720 });
+  await page.getByRole('button', { name: 'Open task' }).click();
+  const details = page.getByRole('region', { name: 'Task details' });
+  const workspace = page.getByRole('main');
+  assert.ok(await details.isVisible());
+  assert.equal(await workspace.getByRole('heading').count(), 0);
+  assert.equal((await details.boundingBox()).width, (await workspace.boundingBox()).width);
 });
 
 test('native links keep their supplied URL when the parent does not intercept navigation', async t => {
