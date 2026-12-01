@@ -190,7 +190,7 @@ export const finish = internalMutation({
     }
     // Relevance is decided by the GitHub user sealed into this grant, never by the response.
     const tokens = await openProviderTokens(connection, secret.revision, secret);
-    const ownerGithubId = tokens.githubInstallation?.userId;
+    const ownerGithubId = tokens.githubInstallation?.userId ?? tokens.githubUser?.id;
     if (!ownerGithubId) {
       await releaseDiscovery(ctx.db, current.row, "unavailable");
       return null;
