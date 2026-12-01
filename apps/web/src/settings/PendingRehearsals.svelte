@@ -122,7 +122,7 @@
 </script>
 
 {#if browse && !disabled}
-  <section aria-label="Unfinished rehearsals">
+  <section class="pending" aria-label="Unfinished rehearsals">
     <button bind:this={closeButton} onclick={() => browse = undefined}>Close unfinished rehearsals</button>
     {#if error}
       <p role="alert">Could not load unfinished rehearsals.</p>
@@ -177,7 +177,12 @@
 {/if}
 
 <style>
-  button { min-height: 44px; }
+  .pending { display: grid; gap: 10px; min-inline-size: 0; }
+  .pending > button { justify-self: start; }
+  ul { display: grid; margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
+  li { display: grid; gap: 6px; padding-block: 10px; border-block-end: 1px solid var(--planner-border, #e0e2e9); }
+  li button { justify-self: start; }
+  button { min-height: var(--planner-target, 44px); }
   dd { margin: .125rem 0 .625rem; overflow-wrap: anywhere; }
   fieldset { min-width: 0; overflow-wrap: anywhere; }
 </style>

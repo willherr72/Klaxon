@@ -1,0 +1,279 @@
+/*
+ * Klaxon 2.0 Settings: sectioned panels of .settingsrow-style rows from the approved reference design.
+ * Each row pairs a title and a short description on the left with its control on the right; opening a
+ * row reveals its body underneath. Tokens come from the planner shell; the fallbacks keep a section
+ * legible when it is mounted on its own. No opacity, gradients or filters on text ancestors.
+ */
+.k-settings {
+  --ks-text: var(--planner-text, #252631);
+  --ks-secondary: var(--planner-text-secondary, #515567);
+  --ks-muted: var(--planner-text-muted, #666979);
+  --ks-border: var(--planner-border, #e0e2e9);
+  --ks-control: var(--planner-control-border, #8a8d9b);
+  --ks-surface: var(--planner-surface, #ffffff);
+  --ks-sunken: var(--planner-surface-sunken, #f7f8fa);
+
+  display: grid;
+  gap: 12px;
+  max-inline-size: 900px;
+  min-inline-size: 0;
+}
+
+/* Group label between panels, like the reference sidebar labels. Decorative: each panel has its own heading. */
+.k-settings .k-settings-group {
+  margin: 12px 2px -2px;
+  color: var(--ks-muted);
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 1.1px;
+  text-transform: uppercase;
+}
+
+.k-settings .k-settings-group:first-of-type { margin-block-start: 0; }
+
+/* A panel: either one section on its own or several row sections sharing a card. */
+.k-settings > .k-settings-section,
+.k-settings .k-settings-panel {
+  min-inline-size: 0;
+  border: 1px solid var(--ks-border);
+  border-radius: 10px;
+  background: var(--ks-surface);
+}
+
+.k-settings .k-settings-panel > .k-settings-section + .k-settings-section {
+  border-block-start: 1px solid var(--ks-border);
+}
+
+.k-settings .k-settings-section {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Row: title + description left, control right. Wraps on narrow screens. */
+.k-settings .k-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 15px 16px;
+}
+
+.k-settings .k-settings-row-text {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+
+.k-settings .k-settings-row .k-settings-title {
+  margin: 0;
+  color: var(--ks-text);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.k-settings .k-settings-head .k-settings-title {
+  font-size: 15px;
+  font-weight: 640;
+  letter-spacing: -0.2px;
+}
+
+.k-settings .k-settings-title:focus { outline: none; }
+.k-settings .k-settings-title:focus-visible { outline: 2px solid var(--planner-focus, #6553bc); outline-offset: 2px; }
+
+.k-settings .k-settings-desc {
+  display: block;
+  margin: 2px 0 0;
+  color: var(--ks-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.k-settings .k-settings-row-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* A panel head: the section title row with a separator, as the reference .panelhead. */
+.k-settings .k-settings-head {
+  border-block-end: 1px solid var(--ks-border);
+}
+
+/* Body content under a row or head. */
+.k-settings .k-settings-body {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  padding: 0 16px 16px;
+  color: var(--ks-secondary);
+  font-size: 13px;
+}
+
+.k-settings .k-settings-head + .k-settings-body { padding-block-start: 14px; }
+.k-settings .k-settings-body:not(:has(*)) { display: none; }
+.k-settings .k-settings-body :is(button, a) { justify-self: start; }
+.k-settings .k-settings-body :is(p, h3, h4, dl, ul, ol, blockquote) { margin: 0; }
+
+.k-settings .k-settings-body :is(h3, h4) {
+  color: var(--ks-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.k-settings .k-settings-body [role='alert'] { color: var(--planner-error, #b84a4c); }
+.k-settings .k-settings-body [role='status'] { color: var(--ks-secondary); }
+
+/* Item rows inside a panel (connections, credentials, proposals): fine separators. */
+.k-settings .k-settings-item {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 14px 16px;
+  border-block-start: 1px solid var(--ks-border);
+}
+
+.k-settings .k-settings-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.k-settings .k-settings-item-head > :first-child { flex: 1 1 14rem; min-inline-size: 0; }
+
+.k-settings .k-settings-item .k-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ks-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.k-settings .k-settings-meta {
+  margin: 2px 0 0;
+  color: var(--ks-muted);
+  font-size: 12px;
+}
+
+/* Controls. Buttons are quiet outlines; the one main action per panel uses .k-primary. */
+.k-settings :is(button, select, input:not([type='checkbox'], [type='radio'], [type='file']), textarea) {
+  max-inline-size: 100%;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.k-settings button:not(.k-primary) {
+  border-color: var(--ks-border);
+  background: transparent;
+  color: var(--ks-secondary);
+}
+
+.k-settings button.k-primary:disabled { border-color: var(--ks-border); }
+
+.k-settings :is(input:not([type='checkbox'], [type='radio']), select, textarea) { color: var(--ks-text); }
+.k-settings input[type='file'] { color: var(--ks-secondary); font-size: 12.5px; }
+
+.k-settings .k-settings-body label,
+.k-settings .k-settings-field {
+  display: grid;
+  gap: 4px;
+  color: var(--ks-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.k-settings .k-settings-body :is(label:has(> input[type='checkbox']), label:has(> input[type='radio'])) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ks-secondary);
+  font-size: 13px;
+}
+
+.k-settings .k-settings-body fieldset {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--ks-border);
+  border-radius: var(--planner-radius, 7px);
+}
+
+.k-settings .k-settings-body fieldset fieldset { background: var(--ks-sunken); }
+
+.k-settings .k-settings-body legend {
+  padding-inline: 4px;
+  color: var(--ks-text);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.k-settings .k-settings-body summary {
+  min-block-size: var(--planner-target, 2.25rem);
+  padding-block: 0.4rem;
+  color: var(--ks-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.k-settings .k-settings-body dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+  font-size: 12px;
+}
+
+.k-settings .k-settings-body dt { color: var(--ks-muted); font-weight: 500; }
+.k-settings .k-settings-body dd { margin: 0; color: var(--ks-secondary); overflow-wrap: anywhere; }
+
+.k-settings .k-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A confirmation or warning inside a panel. */
+.k-settings .k-settings-callout {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ks-border);
+  border-inline-start: 3px solid var(--planner-warning, #8f5f14);
+  border-radius: var(--planner-radius, 7px);
+  background: var(--ks-sunken);
+}
+
+@media (max-width: 50rem) {
+  .k-settings .k-settings-row { padding: 14px; }
+  .k-settings .k-settings-row-control { justify-content: flex-start; }
+  .k-settings .k-settings-body { padding-inline: 14px; }
+  .k-settings .k-settings-item { padding-inline: 14px; }
+  .k-settings .k-settings-body dl { grid-template-columns: minmax(0, 1fr); }
+  .k-settings .k-settings-body dd { margin-block-end: 6px; }
+}
+
+.k-settings input[type='file']::file-selector-button {
+  min-block-size: var(--planner-target, 2.25rem);
+  margin-inline-end: 10px;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--ks-border);
+  border-radius: var(--planner-radius, 7px);
+  background: transparent;
+  color: var(--ks-secondary);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}

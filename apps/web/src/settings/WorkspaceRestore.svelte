@@ -91,26 +91,34 @@
   }
 </script>
 
-<h3>Restore a workspace</h3>
-<p>Restore into a separate copy. Reminders in the copy stay dormant until you activate them.</p>
-<label>Workspace backup file <input type="file" accept=".json,application/json" onchange={choose}
-  disabled={disabled || reading || Boolean(selected?.operationId)} /></label>
-{#if selected}
-  <p>{selected.name}</p>
-  <button disabled={disabled || writing} onclick={restore}>
-    {writing ? 'Restoring…' : selected.operationId ? 'Retry restore' : 'Restore as new workspace'}
-  </button>
-  {#if !selected.operationId}
-    <button onclick={() => { selected = undefined; }}>Cancel restore</button>
-  {:else if !writing}
-    <button onclick={() => { selected = undefined; error = ''; retryDiscarded = true; }}>Discard restore retry</button>
+<div class="k-settings-row restore-row">
+  <div class="k-settings-row-text">
+    <h3 class="k-settings-title">Restore a workspace</h3>
+    <p class="k-settings-desc">Restore into a separate copy. Reminders in the copy stay dormant until you activate them.</p>
+  </div>
+</div>
+<div class="k-settings-body">
+  <label>Workspace backup file <input type="file" accept=".json,application/json" onchange={choose}
+    disabled={disabled || reading || Boolean(selected?.operationId)} /></label>
+  {#if selected}
+    <p>{selected.name}</p>
+    <div class="k-settings-actions">
+      <button class="k-primary" disabled={disabled || writing} onclick={restore}>
+        {writing ? 'Restoring…' : selected.operationId ? 'Retry restore' : 'Restore as new workspace'}
+      </button>
+      {#if !selected.operationId}
+        <button onclick={() => { selected = undefined; }}>Cancel restore</button>
+      {:else if !writing}
+        <button onclick={() => { selected = undefined; error = ''; retryDiscarded = true; }}>Discard restore retry</button>
+      {/if}
+    </div>
   {/if}
-{/if}
-{#if error}<p role="alert">{error}</p>{/if}
-{#if result}<p role="status">Workspace restored. <a href={result} onclick={onWorkspaceLink}>Open restored workspace</a></p>{/if}
-{#if retryDiscarded}<p role="status">Check Your workspaces for the copy before starting another restore.</p>{/if}
+  {#if error}<p role="alert">{error}</p>{/if}
+  {#if result}<p role="status">Workspace restored. <a href={result} onclick={onWorkspaceLink}>Open restored workspace</a></p>{/if}
+  {#if retryDiscarded}<p role="status">Check Your workspaces for the copy before starting another restore.</p>{/if}
+</div>
 
 <style>
-  button, input { min-height: 44px; }
-  input { max-width: 100%; }
+  .restore-row { border-block-start: 1px solid var(--planner-border, #e0e2e9); }
+  input { max-inline-size: 100%; }
 </style>

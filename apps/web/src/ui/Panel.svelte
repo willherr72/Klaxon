@@ -14,14 +14,18 @@
     children?: Snippet;
     class?: string;
     flush?: boolean;
+    /** Render as a plain container when an enclosing region already names this content. */
+    region?: boolean;
   }
 
-  let { title, level = 2, subtitle, count, headingId, label, actions, children, class: className = '', flush = false }: Props = $props();
+  let { title, level = 2, subtitle, count, headingId, label, actions, children, class: className = '', flush = false,
+    region = true }: Props = $props();
   const fallbackId = $props.id();
   const id = $derived(headingId ?? `${fallbackId}-panel-title`);
 </script>
 
-<section class={['k-panel', className]} class:k-panel-flush={flush} aria-labelledby={title ? id : undefined} aria-label={title ? undefined : label}>
+<svelte:element this={region ? 'section' : 'div'} class={['k-panel', className]} class:k-panel-flush={flush}
+  aria-labelledby={region && title ? id : undefined} aria-label={region && !title ? label : undefined}>
   {#if title || actions || count !== undefined}
     <header class="k-panelhead">
       <div class="k-panelhead-text">
@@ -39,7 +43,7 @@
     </header>
   {/if}
   {@render children?.()}
-</section>
+</svelte:element>
 
 <style>
   .k-panel {

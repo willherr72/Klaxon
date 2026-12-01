@@ -588,6 +588,10 @@
   box-shadow: var(--planner-shadow);
 }
 
+.planner-shell .planner-sheet .planner-workspace-card {
+  margin: 0;
+}
+
 .planner-shell .planner-sheet .planner-links a {
   min-block-size: 48px;
   color: var(--planner-text);

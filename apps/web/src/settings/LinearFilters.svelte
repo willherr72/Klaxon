@@ -143,6 +143,6 @@
   h3, p { margin: 0; }
   label { overflow-wrap: anywhere; }
   textarea { display: block; width: min(100%, 35rem); box-sizing: border-box; }
-  select { display: block; max-width: 100%; min-height: 44px; }
-  button { width: fit-content; max-width: 100%; min-height: 44px; }
+  select { display: block; max-width: 100%; min-height: var(--planner-target, 44px); }
+  button { width: fit-content; max-width: 100%; min-height: var(--planner-target, 44px); }
 </style>

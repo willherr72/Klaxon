@@ -79,39 +79,45 @@
   }
 </script>
 
-<form class="calendar-editor" aria-label="Scheduling preferences" onsubmit={submit}>
-  <h3>Scheduling preferences</h3>
-  <fieldset class="calendar-fields" {disabled}>
-    <label>Time zone <input type="text" maxlength="100" placeholder="America/Chicago" required bind:value={timezone} /></label>
-    <label>Buffer (minutes) <input type="number" min="0" max="1440" step="1" required bind:value={bufferMinutes} /></label>
-    <label>Discretionary time (minutes) <input type="number" min="0" max="1440" step="1" required bind:value={discretionaryMinutes} /></label>
-    <label class="calendar-check"><input type="checkbox" bind:checked={lockManuallyMovedBlocks} /> Lock manually moved blocks</label>
-  </fieldset>
-  <p class="calendar-muted">Enter weekly times in 24-hour format. Use 24:00 for the end of a day.</p>
-  <div class="calendar-preference-lists">
-    {#each lists as list (list.key)}
-      <fieldset class="calendar-window-list" {disabled}>
-        <legend>{list.plural}</legend>
-        {#each windows[list.key] as row, index (row.id)}
-          <fieldset class="calendar-fields">
-            <legend>{list.label} {index + 1}</legend>
-            <label>Day <select bind:value={row.weekday}>
-              {#each weekdays as day, value (day)}<option {value}>{day}</option>{/each}
-            </select></label>
-            <label>Start <input type="text" inputmode="text" placeholder="09:00" maxlength="5" required bind:value={row.start} /></label>
-            <label>End <input type="text" inputmode="text" placeholder="17:00" maxlength="5" required bind:value={row.end} /></label>
-            <button type="button" aria-label={'Remove ' + list.label.toLowerCase() + ' ' + (index + 1)}
-              onclick={() => windows[list.key].splice(index, 1)}>Remove</button>
-          </fieldset>
-        {/each}
-        <button type="button" disabled={windows[list.key].length >= 56}
-          onclick={() => windows[list.key].push(windowDraft({ weekday: 0, startMinute: 720, endMinute: 750 }))}>Add {list.label.toLowerCase()}</button>
-      </fieldset>
-    {/each}
-  </div>
-  {#if validation}<p role="alert" class="calendar-error">{validation}</p>{/if}
-  <div class="calendar-actions">
-    <button type="submit" class="calendar-primary" {disabled}>Save preferences</button>
-    <button type="button" disabled={cancelDisabled} onclick={onCancel}>Cancel</button>
+<form class="calendar-panel calendar-editor" aria-label="Scheduling preferences" onsubmit={submit}>
+  <header class="calendar-panelhead">
+    <div class="calendar-panelhead-text">
+      <h2>Scheduling preferences</h2>
+      <p class="calendar-subtitle">Enter weekly times in 24-hour format. Use 24:00 for the end of a day.</p>
+    </div>
+  </header>
+  <div class="calendar-panel-body">
+    <fieldset class="calendar-fields" {disabled}>
+      <label>Time zone <input type="text" maxlength="100" placeholder="America/Chicago" required bind:value={timezone} /></label>
+      <label>Buffer (minutes) <input type="number" min="0" max="1440" step="1" required bind:value={bufferMinutes} /></label>
+      <label>Discretionary time (minutes) <input type="number" min="0" max="1440" step="1" required bind:value={discretionaryMinutes} /></label>
+      <label class="calendar-check"><input type="checkbox" bind:checked={lockManuallyMovedBlocks} /> Lock manually moved blocks</label>
+    </fieldset>
+    <div class="calendar-preference-lists">
+      {#each lists as list (list.key)}
+        <fieldset class="calendar-window-list" {disabled}>
+          <legend>{list.plural}</legend>
+          {#each windows[list.key] as row, index (row.id)}
+            <fieldset class="calendar-fields calendar-window">
+              <legend>{list.label} {index + 1}</legend>
+              <label>Day <select bind:value={row.weekday}>
+                {#each weekdays as day, value (day)}<option {value}>{day}</option>{/each}
+              </select></label>
+              <label>Start <input type="text" inputmode="text" placeholder="09:00" maxlength="5" required bind:value={row.start} /></label>
+              <label>End <input type="text" inputmode="text" placeholder="17:00" maxlength="5" required bind:value={row.end} /></label>
+              <button type="button" class="calendar-ghost" aria-label={'Remove ' + list.label.toLowerCase() + ' ' + (index + 1)}
+                onclick={() => windows[list.key].splice(index, 1)}>Remove</button>
+            </fieldset>
+          {/each}
+          <button type="button" class="calendar-ghost" disabled={windows[list.key].length >= 56}
+            onclick={() => windows[list.key].push(windowDraft({ weekday: 0, startMinute: 720, endMinute: 750 }))}>Add {list.label.toLowerCase()}</button>
+        </fieldset>
+      {/each}
+    </div>
+    {#if validation}<p role="alert" class="calendar-inline-note" data-tone="error">{validation}</p>{/if}
+    <div class="calendar-actions">
+      <button type="submit" class="calendar-primary" {disabled}>Save preferences</button>
+      <button type="button" disabled={cancelDisabled} onclick={onCancel}>Cancel</button>
+    </div>
   </div>
 </form>

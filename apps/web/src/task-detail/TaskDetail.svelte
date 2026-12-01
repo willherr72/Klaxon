@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorCode } from '../contracts';
+  import Icon from '../ui/Icon.svelte';
   import { watchQuery } from '../watch-query';
   import TaskDetailPanel from './TaskDetailPanel.svelte';
   import { detailApi, type DetailProps, type TaskDetail } from './detail-contract';
@@ -56,10 +57,10 @@
   <div class="task-detail-editor">
     <header class="task-detail-heading">
       <h2>Task details</h2>
-      <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={onClose}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+      <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={onClose}><Icon name="close" /></button>
     </header>
     {#if !readFailed}
-      <p role="status">{confirmed === null ? 'This task is no longer available.' : 'Loading task…'}</p>
+      <p class="task-detail-empty" role="status">{confirmed === null ? 'This task is no longer available.' : 'Loading task…'}</p>
     {/if}
   </div>
 {/if}

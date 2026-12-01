@@ -61,15 +61,15 @@ test('Work and Personal filter the project directory while Today shows planned t
       const page = await pageFor(browser, site, url);
       await page.goto(entry + '#/projects');
       await signIn(page, credentials.username, credentials.password);
-      const directory = page.getByRole('complementary', { name: 'Project directory' });
-      const project = name => directory.getByRole('button', { name, exact: true });
+      const project = name => page.getByRole('button', { name, exact: true });
       const task = title => page.getByRole('list', { name: 'Project tasks' })
         .getByRole('button', { name: title, exact: true });
-      const area = page.getByRole('combobox', { name: 'Project area', exact: true });
+      const area = page.getByRole('group', { name: 'Project area', exact: true });
+      const areaButton = label => area.getByRole('button', { name: label, exact: true });
       for (const { name } of [work, personal, club]) await project(name).waitFor();
-      assert.equal(await area.inputValue(), 'all');
+      assert.equal(await areaButton('All areas').getAttribute('aria-pressed'), 'true');
 
-      await area.selectOption('work');
+      await areaButton('Work').click();
       await project(personal.name).waitFor({ state: 'hidden' });
       await project(work.name).click();
       await task(work.task).waitFor();
@@ -77,7 +77,8 @@ test('Work and Personal filter the project directory while Today shows planned t
       assert.equal(await project(club.name).count(), 0);
       assert.equal(await task(personal.task).count(), 0);
 
-      await area.selectOption('personal');
+      await project('All projects').click();
+      await areaButton('Personal').click();
       await project(personal.name).waitFor();
       assert.equal(await project(work.name).count(), 0);
       assert.equal(await project(club.name).count(), 0);
@@ -90,8 +91,10 @@ test('Work and Personal filter the project directory while Today shows planned t
       assert.equal(await page.getByLabel('Area', { exact: true }).inputValue(), 'Personal');
       await page.getByLabel('Project name', { exact: true }).fill('Home repairs');
       await page.getByRole('button', { name: 'Create project', exact: true }).click();
+      await page.getByText('Project created.', { exact: true }).waitFor();
+      await project('All projects').click();
       await project('Home repairs').waitFor();
-      assert.equal(await area.inputValue(), 'personal');
+      assert.equal(await areaButton('Personal').getAttribute('aria-pressed'), 'true');
 
       await page.getByRole('link', { name: 'Today', exact: true }).click();
       const today = page.getByRole('region', { name: 'Today', exact: true })

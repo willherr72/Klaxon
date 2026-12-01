@@ -117,5 +117,5 @@
 {#if error}<span role="alert">{error}</span>{/if}
 
 <style>
-  button { min-height: 44px; max-width: 100%; }
+  button { min-height: var(--planner-target, 44px); max-width: 100%; }
 </style>

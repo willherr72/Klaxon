@@ -6,6 +6,9 @@
   import { minuteMs } from '../calendar/calendar-clock';
   import { calendarApi } from '../calendar/calendar-contract';
   import { watchQuery } from '../watch-query';
+  import Icon from '../ui/Icon.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Panel from '../ui/Panel.svelte';
   import DeliverySettings from './DeliverySettings.svelte';
   import ReminderEditor from './ReminderEditor.svelte';
   import { dateLabel, occurrenceStates, recurrenceLabel, remindersApi, type Occurrence, type Page, type Reminder, type ReminderProps,
@@ -15,6 +18,10 @@
   let { client, userId, workspaceId, workspacePublicId, disabled = false, connected = true, connectionCount, onOpenTask, onUnauthenticated, onWorkspaceUnavailable,
     onDirtyChange, initialReminderPublicId, onCloseLinkedReminder }: ReminderProps = $props();
   const tabs = { list: 'All reminders', due: 'Due', history: 'Occurrence history' } as const;
+  const tabSubtitles = {
+    list: 'Standalone and task-linked reminders', due: 'Reminders that are due now or overdue',
+    history: 'Past occurrences with their delivery status',
+  } as const;
   type Tab = keyof typeof tabs;
   type Read = Tab | 'detail';
   type Action = 'activate' | 'remove' | 'dismiss' | 'complete';
@@ -411,32 +418,41 @@
 <svelte:window onfocus={() => { if (clockActive) updateClock(); }} />
 
 {#snippet reminderRow(reminder: Reminder)}
-  <li class="reminder-row">
-    <div>
+  {@const at = reminder.snoozeUntil ?? reminder.dueAt}
+  <li class="reminder-row" class:reminder-row-current={selectedId === reminder.publicId}>
+    <span class="reminder-icon" class:reminder-icon-overdue={reminder.overdue}>
+      <Icon name={reminder.overdue ? 'alert' : reminder.state === 'snoozed' ? 'hourglass' : 'reminder'} />
+    </span>
+    <div class="reminder-main">
       <button class="reminder-title" aria-current={selectedId === reminder.publicId ? 'true' : undefined}
         disabled={!canSelect || !viewCurrent} onclick={() => void open(reminder.publicId)}>{reminder.title}</button>
-      <div>{dateLabel(reminder.snoozeUntil ?? reminder.dueAt, reminder.timezone)}</div>
       <div class="reminder-statuses">
+        <time datetime={new Date(at).toISOString()}>{dateLabel(at, reminder.timezone)}</time>
+        <span class="reminder-sep" aria-hidden="true">·</span>
         <span>{stateLabel(reminder)}</span>
-        {#if reminder.overdue}<span class="reminder-overdue">Overdue</span>{/if}
-        {#if reminder.recurrence}<span>Repeating</span>{/if}
+        {#if reminder.overdue}<span class="reminder-sep" aria-hidden="true">·</span><span class="reminder-overdue"><Icon name="alert" />Overdue</span>{/if}
+        {#if reminder.recurrence}<span class="reminder-sep" aria-hidden="true">·</span><span class="reminder-repeat"><Icon name="upcoming" />Repeating</span>{/if}
       </div>
     </div>
     {#if reminder.taskPublicId}
-      <button disabled={dirty || disabled || !viewCurrent} onclick={() => { if (reminder.taskPublicId && ready()) onOpenTask(reminder.taskPublicId); }}>Open linked task</button>
+      <button class="reminder-ghost" disabled={dirty || disabled || !viewCurrent}
+        onclick={() => { if (reminder.taskPublicId && ready()) onOpenTask(reminder.taskPublicId); }}><Icon name="link" />Open linked task</button>
     {/if}
   </li>
 {/snippet}
 
 <section class="reminders-view" aria-label="Reminders" bind:this={container}>
-  <header class="reminder-heading">
-    <h2>Reminders</h2>
-    {#if !linkedDetail}
-      <button bind:this={newButton} disabled={!canSelect || !viewCurrent} onclick={() => void startEdit()}>New reminder</button>
-    {/if}
-  </header>
+  <PageHeader eyebrow="Workspace" title="Reminders"
+    subtitle={linkedDetail ? 'A reminder linked from another view' : 'Standalone and task-linked reminders, snoozes and delivery'}>
+    {#snippet actions()}
+      {#if !linkedDetail}
+        <button class="reminder-primary k-primary" bind:this={newButton} disabled={!canSelect || !viewCurrent} onclick={() => void startEdit()}>
+          <Icon name="plus" />New reminder</button>
+      {/if}
+    {/snippet}
+  </PageHeader>
   {#if !linkedDetail}
-    <nav class="reminder-actions" aria-label="Reminder views">
+    <nav class="reminder-tabs" aria-label="Reminder views">
       {#each Object.entries(tabs) as [key, value] (key)}
         <button aria-pressed={tab === key} disabled={!canSelect} onclick={() => changeTab(key as Tab)}>{value}</button>
       {/each}
@@ -445,26 +461,28 @@
 
   <div class="reminder-notices">
     {#if staleStamp}
-      <p role="status">Last confirmed <time datetime={staleStamp.at.toISOString()}>{staleStamp.at.toLocaleString()}</time>.
-        {#if !connected}Offline.{:else if !readErrors[tab] && !readErrors.detail}Checking for updates…{/if}</p>
+      <p class="reminder-notice" role="status"><Icon name="clock" /><span>Last confirmed <time datetime={staleStamp.at.toISOString()}>{staleStamp.at.toLocaleString()}</time>.
+        {#if !connected}Offline.{:else if !readErrors[tab] && !readErrors.detail}Checking for updates…{/if}</span></p>
     {/if}
-    {#if notice}<p role="status">{notice}</p>{/if}
-    {#if writeError}<p role="alert">{writeError}</p>{/if}
+    {#if notice}<p class="reminder-notice" role="status"><Icon name="checkcircle" /><span>{notice}</span></p>{/if}
+    {#if writeError}<p class="reminder-notice reminder-problem" role="alert"><Icon name="alert" /><span>{writeError}</span></p>{/if}
     {#if attempt && !pending}
-      <button disabled={disabled || !retryReady} onclick={() => { if (attempt) void apply(attempt); }}>Retry reminder change</button>
+      <button class="reminder-ghost" disabled={disabled || !retryReady} onclick={() => { if (attempt) void apply(attempt); }}>Retry reminder change</button>
     {/if}
     {#if edit?.original && selected && (review !== undefined || selected.revision > edit.original.revision)}
       {@const reviewBlocked = busy || !detailCurrent || selected.revision < (review ?? edit.original.revision + 1)}
       {#if conflictingTime}
-        <fieldset disabled={reviewBlocked}>
+        <fieldset class="reminder-conflict" disabled={reviewBlocked}>
           <legend>Review reminder time</legend>
           <p>Your edit is {conflictingTime.mine}.</p>
           <p>The latest saved time is {conflictingTime.saved}.</p>
-          <button type="button" onclick={() => reviewLatest(true)}>Use saved time</button>
-          <button type="button" onclick={() => reviewLatest(false)}>Keep my time</button>
+          <div class="reminder-actions">
+            <button type="button" onclick={() => reviewLatest(true)}>Use saved time</button>
+            <button type="button" onclick={() => reviewLatest(false)}>Keep my time</button>
+          </div>
         </fieldset>
       {:else}
-        <button disabled={reviewBlocked} onclick={() => reviewLatest(false)}>Review latest reminder</button>
+        <button class="reminder-ghost" disabled={reviewBlocked} onclick={() => reviewLatest(false)}>Review latest reminder</button>
       {/if}
     {/if}
   </div>
@@ -476,117 +494,137 @@
       onCancel={() => { resetMessages(); void closeAction(); }} {onUnauthenticated} />
   {:else if selectedId}
     <section class="reminder-detail" aria-label="Reminder details">
-      <h3 tabindex="-1" bind:this={detailHeading}>{selected?.title ?? 'Reminder details'}</h3>
-      {#if readErrors.detail}
-        <p role="alert">Could not load this reminder.</p><button onclick={() => { readAttempts.detail++; }}>Retry loading reminder</button>
-      {:else if selected === null}<p>This reminder is no longer available.</p>
-      {:else if selected && selected.publicId === selectedId}
-        {@const reviewedTarget = confirmation?.target ?? snooze}
-        {@const canActivate = selected.dormant && (selected.state === 'pending' || selected.state === 'snoozed')}
-        {#if reviewedTarget && !busy && detailCurrent && !sameReminder(reviewedTarget, selected)}
-          <p role="status">This reminder changed. Cancel to review the current reminder.</p>
-        {/if}
-        {#if selected.state === 'snoozed' && selected.snoozeUntil !== undefined}
-          <p>Snoozed until <time datetime={new Date(selected.snoozeUntil).toISOString()}>{dateLabel(selected.snoozeUntil, selected.timezone)}</time>{selected.dormant ? ' · Dormant' : ''}</p>
-          <p>Originally due <time datetime={new Date(selected.dueAt).toISOString()}>{dateLabel(selected.dueAt, selected.timezone)}</time></p>
-        {:else}
-          <p>{dateLabel(selected.snoozeUntil ?? selected.dueAt, selected.timezone)} · {stateLabel(selected)}</p>
-        {/if}
-        {#if canActivate}
-          <p>Activate this reminder to create its next occurrence.</p>
-        {:else if selected.dormant && selected.state === 'fired'}
-          <p>{selected.recurrence
-            ? 'Dismiss this occurrence to review and activate the next one.'
-            : 'Dismiss or complete this reminder to close it.'}</p>
-        {/if}
-        {#if selected.description}<p class="reminder-description">{selected.description}</p>{/if}
-        {#if selected.recurrence}
-          <p>{recurrenceLabel(selected.recurrence, selected.recurrenceBasis)}</p>
-        {/if}
-        {#if selected.taskPublicId}
-          <button disabled={dirty || disabled || !detailCurrent} onclick={() => { if (selected?.taskPublicId && ready(selected)) onOpenTask(selected.taskPublicId); }}>
-            {linkedTask ? `Open ${linkedTask.title}` : 'Open linked task'}
-          </button>
-        {/if}
-        {#if confirmation}
-          <div class="reminder-confirmation" role="group" aria-label={actions[confirmation.kind].label}>
-            <p>{actions[confirmation.kind].explanation}</p>
-            <div class="reminder-actions">
-              <button disabled={busy || !ready(confirmation.target)} onclick={runConfirmation}>{actions[confirmation.kind].confirm}</button>
-              <button disabled={busy} onclick={() => void closeAction()}>Cancel</button>
-            </div>
-          </div>
-        {:else if snooze}
-          <form class="reminder-confirmation" aria-label="Snooze reminder" onsubmit={event => { event.preventDefault(); runSnooze(); }}>
-            <label>Delay after the current due time or now, whichever is later
-              <select bind:value={snoozeMinutes} disabled={busy}>
-                {#each delayOptions as value (value)}<option {value}>{value} minutes</option>{/each}
-              </select>
-            </label>
-            <div class="reminder-actions">
-              <button type="submit" disabled={busy || !ready(snooze)}>Confirm snooze</button>
-              <button type="button" disabled={busy} onclick={() => void closeAction()}>Cancel</button>
-            </div>
-          </form>
-        {:else}
-          <div class="reminder-actions">
-            <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) void startEdit(selected); }}>Edit reminder</button>
-            {#if canActivate}
-              <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('activate', selected); }}>{actions.activate.label}</button>
+      <header class="reminder-panel-head">
+        <span class="reminder-icon"><Icon name="reminder" /></span>
+        <h2 tabindex="-1" bind:this={detailHeading}>{selected?.title ?? 'Reminder details'}</h2>
+      </header>
+      <div class="reminder-detail-body">
+        {#if readErrors.detail}
+          <p role="alert">Could not load this reminder.</p><button onclick={() => { readAttempts.detail++; }}>Retry loading reminder</button>
+        {:else if selected === null}<p>This reminder is no longer available.</p>
+        {:else if selected && selected.publicId === selectedId}
+          {@const reviewedTarget = confirmation?.target ?? snooze}
+          {@const canActivate = selected.dormant && (selected.state === 'pending' || selected.state === 'snoozed')}
+          {#if reviewedTarget && !busy && detailCurrent && !sameReminder(reviewedTarget, selected)}
+            <p class="reminder-notice" role="status"><Icon name="alert" /><span>This reminder changed. Cancel to review the current reminder.</span></p>
+          {/if}
+          <div class="reminder-facts">
+            {#if selected.state === 'snoozed' && selected.snoozeUntil !== undefined}
+              <p class="reminder-fact"><Icon name="hourglass" />Snoozed until <time datetime={new Date(selected.snoozeUntil).toISOString()}>{dateLabel(selected.snoozeUntil, selected.timezone)}</time>{selected.dormant ? ' · Dormant' : ''}</p>
+              <p class="reminder-fact"><Icon name="clock" />Originally due <time datetime={new Date(selected.dueAt).toISOString()}>{dateLabel(selected.dueAt, selected.timezone)}</time></p>
+            {:else}
+              <p class="reminder-fact"><Icon name="clock" />{dateLabel(selected.snoozeUntil ?? selected.dueAt, selected.timezone)} · {stateLabel(selected)}</p>
             {/if}
-            {#if selected.occurrence}
-              <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startSnooze(selected); }}>Snooze reminder</button>
-              <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('dismiss', selected); }}>{actions.dismiss.label}</button>
-              <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('complete', selected); }}>{actions.complete.label}</button>
+            {#if selected.recurrence}
+              <p class="reminder-fact"><Icon name="upcoming" />{recurrenceLabel(selected.recurrence, selected.recurrenceBasis)}</p>
             {/if}
-            <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('remove', selected); }}>{actions.remove.label}</button>
+            {#if selected.overdue}<p class="reminder-fact reminder-overdue"><Icon name="alert" />Past due</p>{/if}
           </div>
+          {#if canActivate}
+            <p class="reminder-hint">Activate this reminder to create its next occurrence.</p>
+          {:else if selected.dormant && selected.state === 'fired'}
+            <p class="reminder-hint">{selected.recurrence
+              ? 'Dismiss this occurrence to review and activate the next one.'
+              : 'Dismiss or complete this reminder to close it.'}</p>
+          {/if}
+          {#if selected.description}<p class="reminder-description">{selected.description}</p>{/if}
+          {#if selected.taskPublicId}
+            <button class="reminder-ghost reminder-task" disabled={dirty || disabled || !detailCurrent} onclick={() => { if (selected?.taskPublicId && ready(selected)) onOpenTask(selected.taskPublicId); }}>
+              <Icon name="link" />{linkedTask ? `Open ${linkedTask.title}` : 'Open linked task'}
+            </button>
+          {/if}
+          {#if confirmation}
+            <div class="reminder-confirmation" role="group" aria-label={actions[confirmation.kind].label}>
+              <p>{actions[confirmation.kind].explanation}</p>
+              <div class="reminder-actions">
+                <button class="reminder-confirm" disabled={busy || !ready(confirmation.target)} onclick={runConfirmation}>{actions[confirmation.kind].confirm}</button>
+                <button disabled={busy} onclick={() => void closeAction()}>Cancel</button>
+              </div>
+            </div>
+          {:else if snooze}
+            <form class="reminder-confirmation" aria-label="Snooze reminder" onsubmit={event => { event.preventDefault(); runSnooze(); }}>
+              <label>Delay after the current due time or now, whichever is later
+                <select bind:value={snoozeMinutes} disabled={busy}>
+                  {#each delayOptions as value (value)}<option {value}>{value} minutes</option>{/each}
+                </select>
+              </label>
+              <div class="reminder-actions">
+                <button class="reminder-confirm" type="submit" disabled={busy || !ready(snooze)}>Confirm snooze</button>
+                <button type="button" disabled={busy} onclick={() => void closeAction()}>Cancel</button>
+              </div>
+            </form>
+          {:else}
+            <div class="reminder-actions reminder-detail-actions">
+              <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) void startEdit(selected); }}>Edit reminder</button>
+              {#if canActivate}
+                <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('activate', selected); }}>{actions.activate.label}</button>
+              {/if}
+              {#if selected.occurrence}
+                <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startSnooze(selected); }}><Icon name="hourglass" />Snooze reminder</button>
+                <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('dismiss', selected); }}><Icon name="close" />{actions.dismiss.label}</button>
+                <button disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('complete', selected); }}><Icon name="check" />{actions.complete.label}</button>
+              {/if}
+              <button class="reminder-danger" disabled={!canSelect || !detailCurrent} onclick={() => { if (selected) startAction('remove', selected); }}>{actions.remove.label}</button>
+            </div>
+          {/if}
+        {:else}<p role="status">Loading reminder…</p>{/if}
+        {#if !selected && (confirmation || snooze)}
+          <button disabled={busy} onclick={() => void closeAction()}>Cancel</button>
+        {:else if !confirmation && !snooze}
+          <button class="reminder-ghost reminder-close" disabled={linkedDetail ? dirty || pending : !canSelect} onclick={closeReminder}>Close reminder</button>
         {/if}
-      {:else}<p role="status">Loading reminder…</p>{/if}
-      {#if !selected && (confirmation || snooze)}
-        <button disabled={busy} onclick={() => void closeAction()}>Cancel</button>
-      {:else if !confirmation && !snooze}
-        <button disabled={linkedDetail ? dirty || pending : !canSelect} onclick={closeReminder}>Close reminder</button>
-      {/if}
+      </div>
     </section>
   {/if}
 
   {#if !linkedDetail}
-    {#if readErrors[tab]}
-      <p role="alert">Could not load {tabs[tab].toLowerCase()}.</p><button disabled={!connected} onclick={() => { readAttempts[tab]++; }}>Retry loading</button>
-    {/if}
-    {#if tab === 'history' && (!readErrors.history || history)}
-      {#if history?.page.length}
-        <ul class="reminder-list">
-          {#each history.page as item (item.publicId)}
-            <li class="reminder-row">
-              <div>
-                {#if item.reminderPublicId}
-                  <button class="reminder-title" disabled={!canSelect || !viewCurrent} onclick={() => { if (item.reminderPublicId) void open(item.reminderPublicId); }}>
-                    {item.reminderTitle ?? 'Reminder'}
-                  </button>
-                {:else}<strong>{item.reminderTitle ?? 'Reminder'}</strong>{/if}
-                <div>{dateLabel(item.triggerAt, item.timezone)} · {occurrenceStates[item.state]}</div>
-                {#if occurrenceOverdue(item, asOf)}<span class="reminder-overdue">Overdue</span>{/if}
-                {#if deliveryLabels[item.deliveryState]}<div>{deliveryLabels[item.deliveryState]}</div>{/if}
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {:else if history}<p>No occurrence history yet.</p>
-      {:else}<p role="status">Loading occurrence history…</p>{/if}
-    {:else if (tab === 'list' && (!readErrors.list || list)) || (tab === 'due' && (!readErrors.due || upcoming))}
-      {@const rows = tab === 'due' ? upcoming?.items : list?.page}
-      {#if rows?.length}
-        <ul class="reminder-list">{#each rows as reminder (reminder.publicId)}{@render reminderRow(reminder)}{/each}</ul>
-      {:else if rows}<p>{tab === 'due' ? 'No reminders due.' : 'No reminders yet.'}</p>
-      {:else}<p role="status">Loading reminders…</p>{/if}
-      {#if tab === 'due' && upcoming?.partial}<p>Showing part of the due list. View all reminders for more.</p>{/if}
-    {/if}
+    <Panel title={tabs[tab]} subtitle={tabSubtitles[tab]} class="reminder-list-panel">
+      {#if readErrors[tab]}
+        <div class="reminder-state"><p role="alert">Could not load {tabs[tab].toLowerCase()}.</p>
+          <button disabled={!connected} onclick={() => { readAttempts[tab]++; }}>Retry loading</button></div>
+      {/if}
+      {#if tab === 'history' && (!readErrors.history || history)}
+        {#if history?.page.length}
+          <ul class="reminder-list">
+            {#each history.page as item (item.publicId)}
+              {@const overdue = occurrenceOverdue(item, asOf)}
+              <li class="reminder-row">
+                <span class="reminder-icon" class:reminder-icon-overdue={overdue}><Icon name={overdue ? 'alert' : 'reminder'} /></span>
+                <div class="reminder-main">
+                  {#if item.reminderPublicId}
+                    <button class="reminder-title" disabled={!canSelect || !viewCurrent} onclick={() => { if (item.reminderPublicId) void open(item.reminderPublicId); }}>
+                      {item.reminderTitle ?? 'Reminder'}
+                    </button>
+                  {:else}<strong class="reminder-title-text">{item.reminderTitle ?? 'Reminder'}</strong>{/if}
+                  <div class="reminder-statuses">
+                    <span>{dateLabel(item.triggerAt, item.timezone)} · {occurrenceStates[item.state]}</span>
+                    {#if overdue}<span class="reminder-sep" aria-hidden="true">·</span><span class="reminder-overdue"><Icon name="alert" />Overdue</span>{/if}
+                  </div>
+                  {#if deliveryLabels[item.deliveryState]}
+                    <div class="reminder-delivery-state" data-state={item.deliveryState}>
+                      <Icon name={item.deliveryState === 'failed' ? 'alert' : item.deliveryState === 'accepted_by_provider' ? 'checkcircle'
+                        : item.deliveryState === 'disabled' || item.deliveryState === 'cancelled' ? 'close' : 'clock'} />{deliveryLabels[item.deliveryState]}
+                    </div>
+                  {/if}
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {:else if history}<p class="reminder-state">No occurrence history yet.</p>
+        {:else}<p class="reminder-state" role="status">Loading occurrence history…</p>{/if}
+      {:else if (tab === 'list' && (!readErrors.list || list)) || (tab === 'due' && (!readErrors.due || upcoming))}
+        {@const rows = tab === 'due' ? upcoming?.items : list?.page}
+        {#if rows?.length}
+          <ul class="reminder-list">{#each rows as reminder (reminder.publicId)}{@render reminderRow(reminder)}{/each}</ul>
+        {:else if rows}<p class="reminder-state">{tab === 'due' ? 'No reminders due.' : 'No reminders yet.'}</p>
+        {:else}<p class="reminder-state" role="status">Loading reminders…</p>{/if}
+        {#if tab === 'due' && upcoming?.partial}<p class="reminder-more">Showing part of the due list. View all reminders for more.</p>{/if}
+      {/if}
+    </Panel>
     {#if tab !== 'due' && page && (cursors.length > 1 || !page.isDone)}
-      <div class="reminder-actions" role="group" aria-label="Reminder pages">
-        <button disabled={!canSelect || !viewCurrent || cursors.length === 1} onclick={() => changePage(-1)}>Previous page</button>
-        <button disabled={!canSelect || !viewCurrent || page.isDone} onclick={() => changePage(1)}>Next page</button>
+      <div class="reminder-actions reminder-pager" role="group" aria-label="Reminder pages">
+        <button class="reminder-ghost" disabled={!canSelect || !viewCurrent || cursors.length === 1} onclick={() => changePage(-1)}><Icon name="left" />Previous page</button>
+        <button class="reminder-ghost" disabled={!canSelect || !viewCurrent || page.isDone} onclick={() => changePage(1)}>Next page<Icon name="right" /></button>
       </div>
     {/if}
   {/if}

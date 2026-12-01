@@ -24,6 +24,7 @@
   }
 
   let { title, status, priority, meta = [], onOpen, onToggle, toggleBusy = false, disabled = false, extra }: Props = $props();
+  const titleId = $props.id();
   const done = $derived(status === 'done');
   const flagged = $derived(priority === 'urgent' || priority === 'high' || priority === 'low' ? priority : undefined);
   const priorityLabels = { urgent: 'Urgent', high: 'High', low: 'Low' } as const;
@@ -39,14 +40,14 @@
 <li class="k-task" class:k-task-done={done} data-priority={flagged} onclick={rowClick}>
   {#if onToggle && status !== 'waiting'}
     <button class="k-check" class:k-check-done={done} aria-pressed={done} disabled={disabled || toggleBusy}
-      aria-label={(done ? 'Reopen ' : 'Complete ') + title} onclick={onToggle}>{#if done}<Icon name="check" />{/if}</button>
+      aria-label={done ? 'Reopen task' : 'Complete task'} aria-describedby={titleId} onclick={onToggle}>{#if done}<Icon name="check" />{/if}</button>
   {:else if status}
     <span class="k-mark"><StatusMark {status} /></span>
   {:else}
     <span class="k-mark" aria-hidden="true"></span>
   {/if}
   <div class="k-taskmain">
-    <button class="k-tasktitle" onclick={onOpen}>{title}</button>
+    <button class="k-tasktitle" id={titleId} onclick={onOpen}>{title}</button>
     {#if meta.length || extra}
       <div class="k-taskmeta">
         {#each meta as item, index (index)}

@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { untrack } from 'svelte';
   import { api, errorCode, type Task } from '../contracts';
+  import Icon from '../ui/Icon.svelte';
   import { priorities, remindersApi, weekdays } from './reminder-contract';
   import { zoneClock, type ReminderDraft } from './reminder-draft';
 
@@ -66,12 +67,19 @@
 </script>
 
 <form class="reminder-editor" aria-label={label} onsubmit={event => { event.preventDefault(); onSave(); }}>
-  <h3>{label}</h3>
-  <fieldset disabled={blocked}>
-    <label for={`${id}-title`}>Title</label>
-    <input id={`${id}-title`} data-reminder-editor-title bind:value={draft.title} maxlength="256" required />
-    <label for={`${id}-description`}>Description</label>
-    <textarea id={`${id}-description`} bind:value={draft.description} maxlength="8000" rows="2"></textarea>
+  <header class="reminder-panel-head">
+    <span class="reminder-icon"><Icon name={editing ? 'reminder' : 'plus'} /></span>
+    <h2>{label}</h2>
+  </header>
+  <fieldset class="reminder-editor-body" disabled={blocked}>
+    <div class="reminder-field">
+      <label for={`${id}-title`}>Title</label>
+      <input id={`${id}-title`} data-reminder-editor-title bind:value={draft.title} maxlength="256" required />
+    </div>
+    <div class="reminder-field">
+      <label for={`${id}-description`}>Description</label>
+      <textarea id={`${id}-description`} bind:value={draft.description} maxlength="8000" rows="2"></textarea>
+    </div>
     <div class="reminder-fields">
       <label>Due date and time<input type="datetime-local" step="any" required bind:value={draft.due} oninput={zoneOrTimeChanged} /></label>
       <label>Time zone<input bind:value={draft.timezone} oninput={zoneOrTimeChanged} required spellcheck="false" maxlength="100" /></label>
@@ -108,10 +116,12 @@
       </fieldset>
     {/if}
     {#if draft.taskPublicId}
-      <div class="reminder-actions"><span>{linkedTask?.title ?? 'Linked task'}</span><button type="button" onclick={() => { draft.taskPublicId = ''; }}>Unlink task</button></div>
+      <div class="reminder-linked"><Icon name="link" /><span>{linkedTask?.title ?? 'Linked task'}</span><button type="button" onclick={() => { draft.taskPublicId = ''; }}>Unlink task</button></div>
     {:else}
-      <label for={`${id}-task`}>Find a task</label>
-      <input id={`${id}-task`} type="search" maxlength="256" bind:value={taskQuery} autocomplete="off" />
+      <div class="reminder-field">
+        <label for={`${id}-task`}>Find a task</label>
+        <input id={`${id}-task`} type="search" maxlength="256" bind:value={taskQuery} autocomplete="off" />
+      </div>
       {#if queryError}<p role="alert">Could not search tasks.</p>
       {:else if results?.length}
         <ul class="reminder-task-results">
@@ -120,7 +130,7 @@
       {:else if results}<p>No matching tasks.</p>{/if}
     {/if}
     <div class="reminder-actions">
-      <button type="submit" disabled={!canSave || reviewRequired}>Save reminder</button>
+      <button class="reminder-confirm" type="submit" disabled={!canSave || reviewRequired}>Save reminder</button>
       <button type="button" onclick={onCancel}>Cancel</button>
     </div>
   </fieldset>

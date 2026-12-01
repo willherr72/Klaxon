@@ -13,6 +13,9 @@
   import CalendarGrid from './CalendarGrid.svelte';
   import ConfirmedPlanTasks from './ConfirmedPlanTasks.svelte';
   import PreferenceEditor from './PreferenceEditor.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Panel from '../ui/Panel.svelte';
 
   let { client, workspaceId, disabled = false, connected = true, connectionCount,
     onOpenTask, onDirtyChange, onUnauthenticated, onWorkspaceUnavailable }: CalendarProps = $props();
@@ -66,7 +69,7 @@
   let editorRegion = $state<HTMLDivElement>();
   let preferenceTrigger: HTMLButtonElement;
   let previewTrigger: HTMLButtonElement;
-  let reviewHeading = $state<HTMLHeadingElement>();
+  const reviewHeadingId = 'calendar-review-heading';
   let proposed = $state.raw<{ command: BlockCommand; interval: Interval }>();
   let placementCheck = $state.raw<PlacementCheck & { interval?: Interval }>();
   let review = $state.raw<ReviewContext & { plan: PlanPreview }>();
@@ -141,6 +144,7 @@
   const canContinue = $derived(Boolean(elapsed && liveBlock && !isClosedTaskBlock(liveBlock)));
   const canPlace = $derived(draft?.nextPublicId ? canContinue : !elapsed && (!draft?.task ||
     (canScheduleTask && tasks.some(task => task.publicId === draft?.task?.publicId))));
+  const periodLabel = $derived(!date ? '' : mode === 'week' ? 'Week of ' + labelDate(rangeDate) : labelDate(date));
   const formTitle = $derived(draft?.nextPublicId ? 'Schedule again' : draft?.block ? 'Edit time block' : 'New time block');
 
   $effect(() => {
@@ -419,7 +423,7 @@
         review = { ...attempt.context, plan, taskNames: plan.reviewedTasks
           ? new Map(plan.reviewedTasks.map(task => [task.publicId, task.title])) : attempt.context.taskNames };
         await tick();
-        if (alive) reviewHeading?.focus();
+        if (alive) document.getElementById(reviewHeadingId)?.focus();
         break;
       }
       case 'apply':
@@ -831,172 +835,185 @@
 </script>
 
 <div class="calendar-view">
-  <div class="calendar-toolbar">
-    <div><h1>Calendar</h1>{#if preferences}<p class="calendar-muted">{preferences.timezone}</p>{/if}</div>
-    <div class="calendar-actions">
-      <button type="button" disabled={!preferencesCurrent || periodDisabled} bind:this={preferenceTrigger} onclick={openPreferences}>Scheduling preferences</button>
-      <button type="button" class="calendar-primary" disabled={!range || navigationDisabled}
-        onclick={event => openBlock(event.currentTarget)}>New time block</button>
-    </div>
-  </div>
-  <div class="calendar-toolbar calendar-date-bar">
-    <div class="calendar-actions" role="group" aria-label="Calendar period">
-      <button type="button" aria-label="Previous period" disabled={!date || periodDisabled}
-        onclick={() => changeDate(addDays(date, mode === 'week' ? -7 : -1))}>←</button>
-      <button type="button" disabled={!clock || periodDisabled} onclick={() => clock && changeDate(clock.date(Date.now()), true)}>Today</button>
-      <button type="button" aria-label="Next period" disabled={!date || periodDisabled}
-        onclick={() => changeDate(addDays(date, mode === 'week' ? 7 : 1))}>→</button>
-      {#if date}
-        <input type="date" aria-label="Calendar date" value={date} min="0001-01-01" max="9999-12-24"
-          disabled={periodDisabled} onchange={event => {
-            changeDate(event.currentTarget.value);
-            event.currentTarget.value = date;
-          }} />
-      {/if}
-    </div>
-    <div class="calendar-actions" role="group" aria-label="Calendar view">
-      <button type="button" aria-pressed={mode === 'day'} disabled={periodDisabled} onclick={() => changeMode('day')}>Day</button>
-      <button type="button" aria-pressed={mode === 'week'} disabled={periodDisabled} onclick={() => changeMode('week')}>Week</button>
-    </div>
-  </div>
+  <PageHeader eyebrow="Workspace" title="Calendar">
+    {#snippet meta()}
+      {#if periodLabel}<span>{periodLabel}</span>{/if}{#if preferences}<span>{periodLabel ? ' · ' : ''}{preferences.timezone}</span>{/if}
+    {/snippet}
+    {#snippet actions()}
+      <div class="calendar-datecontrols" role="group" aria-label="Calendar period">
+        <button type="button" class="calendar-iconbtn" aria-label="Previous period" disabled={!date || periodDisabled}
+          onclick={() => changeDate(addDays(date, mode === 'week' ? -7 : -1))}><Icon name="left" /></button>
+        <button type="button" class="calendar-ghost" disabled={!clock || periodDisabled} onclick={() => clock && changeDate(clock.date(Date.now()), true)}>Today</button>
+        <button type="button" class="calendar-iconbtn" aria-label="Next period" disabled={!date || periodDisabled}
+          onclick={() => changeDate(addDays(date, mode === 'week' ? 7 : 1))}><Icon name="right" /></button>
+        {#if date}
+          <input class="calendar-date-input" type="date" aria-label="Calendar date" value={date} min="0001-01-01" max="9999-12-24"
+            disabled={periodDisabled} onchange={event => {
+              changeDate(event.currentTarget.value);
+              event.currentTarget.value = date;
+            }} />
+        {/if}
+      </div>
+      <div class="calendar-segmented" role="group" aria-label="Calendar view">
+        <button type="button" aria-pressed={mode === 'day'} disabled={periodDisabled} onclick={() => changeMode('day')}>Day</button>
+        <button type="button" aria-pressed={mode === 'week'} disabled={periodDisabled} onclick={() => changeMode('week')}>Week</button>
+      </div>
+    {/snippet}
+  </PageHeader>
 
-  {#if range && calendarRead}
-    <p class="calendar-muted" role="status">Calendar last confirmed
-      <time datetime={calendarRead.at.toISOString()}>{calendarRead.at.toLocaleString()}</time>.
-      {#if !connected}Offline.{:else if !rangeCurrent && !reads.calendar && !reads.preferences}Checking for updates…{/if}
-    </p>
-  {/if}
-  {#if message}<p role="status" class="calendar-success">{message}</p>{/if}
-  {#if error}<p role="alert" class="calendar-error">{error}</p>{/if}
+  {#if message}<p role="status" class="calendar-notice" data-tone="success"><Icon name="checkcircle" /><span>{message}</span></p>{/if}
+  {#if error}<p role="alert" class="calendar-notice" data-tone="error"><Icon name="alert" /><span>{error}</span></p>{/if}
   {#if Object.values(reads).some(Boolean) || selectedReadFailed}
-    <div class="calendar-error" role="alert">
-      {#each Object.values(reads).filter(Boolean) as issue (issue)}<p>{issue}</p>{/each}
-      {#if selectedReadFailed}<p>Could not check the selected tasks.</p>{/if}
-      <button type="button" disabled={Boolean(pending)} onclick={reloadReads}>Reload calendar data</button>
+    <div class="calendar-notice" data-tone="error" role="alert">
+      <Icon name="alert" />
+      <div class="calendar-notice-body">
+        {#each Object.values(reads).filter(Boolean) as issue (issue)}<p>{issue}</p>{/each}
+        {#if selectedReadFailed}<p>Could not check the selected tasks.</p>{/if}
+        <div class="calendar-actions">
+          <button type="button" disabled={Boolean(pending)} onclick={reloadReads}>Reload calendar data</button>
+        </div>
+      </div>
     </div>
   {/if}
   {#if retry}
-    <div class="calendar-actions">
-      <button type="button" class="calendar-primary" disabled={!attemptReady(retry)} onclick={() => retry && perform(retry)}>Retry change</button>
-      <button type="button" onclick={() => dismissingRetry = !dismissingRetry}>Dismiss retry</button>
+    <div class="calendar-notice" data-tone="warning">
+      <Icon name="undo" />
+      <div class="calendar-notice-body">
+        <div class="calendar-actions">
+          <button type="button" class="calendar-primary" disabled={!attemptReady(retry)} onclick={() => retry && perform(retry)}>Retry change</button>
+          <button type="button" onclick={() => dismissingRetry = !dismissingRetry}>Dismiss retry</button>
+        </div>
+        {#if dismissingRetry}
+          <p>The change may already have been saved.</p>
+          <div class="calendar-actions">
+            <button type="button" onclick={dismissRetry}>Stop retrying</button>
+          </div>
+        {/if}
+      </div>
     </div>
-    {#if dismissingRetry}
-      <p>The change may already have been saved.</p>
-      <button type="button" onclick={dismissRetry}>Stop retrying</button>
-    {/if}
   {/if}
 
   {#if draft || preferencesBase}
     <div class="calendar-editor-region" role="region" aria-label="Calendar editor" tabindex="-1" bind:this={editorRegion}>
       {#if draft}
-        <form class="calendar-editor" aria-label={formTitle} onsubmit={checkPlacement}>
-          <h3>{formTitle}</h3>
-          {#if draft.task || draft.block?.taskTitle}<p>{draft.task?.title ?? draft.block?.taskTitle}</p>{/if}
-          {#if elapsed && draft.block && clock}
-            <p>Previous time block · {clock.intervalLabel(draft.block, true)}</p>
-            {#if draft.nextPublicId}
-              <p>The new block keeps the same duration. The previous block stays on the calendar.</p>
-              {#if liveBlock && isClosedTaskBlock(liveBlock)}<p role="status">This task is closed.</p>{/if}
+        <form class="calendar-panel calendar-editor" aria-label={formTitle} onsubmit={checkPlacement}>
+          <header class="calendar-panelhead">
+            <div class="calendar-panelhead-text">
+              <h2>{formTitle}</h2>
+              {#if draft.task || draft.block?.taskTitle}<p class="calendar-subtitle">{draft.task?.title ?? draft.block?.taskTitle}</p>{/if}
+            </div>
+          </header>
+          <div class="calendar-panel-body">
+            {#if elapsed && draft.block && clock}
+              <p>Previous time block · {clock.intervalLabel(draft.block, true)}</p>
+              {#if draft.nextPublicId}
+                <p class="calendar-muted">The new block keeps the same duration. The previous block stays on the calendar.</p>
+                {#if liveBlock && isClosedTaskBlock(liveBlock)}<p role="status">This task is closed.</p>{/if}
+              {/if}
             {/if}
-          {/if}
-          {#if draft.block?.locked && !draft.nextPublicId}
-            <p>{elapsed ? 'This block is locked.' : 'This block is locked. Unlock it to edit the title or time.'}</p>
-          {/if}
-          {#if preferences?.timezone !== draft.timezone}<p role="alert">The time zone changed. Cancel the draft and open the editor again.</p>{/if}
-          <fieldset class="calendar-fields" disabled={locked || blockNeedsReload || Boolean(draft.block?.locked && !draft.nextPublicId)}>
-            {#if !draft.nextPublicId}
-              <label>Block title <input type="text" maxlength="300" bind:value={draft.title} oninput={invalidatePlacement} /></label>
+            {#if draft.block?.locked && !draft.nextPublicId}
+              <p class="calendar-inline-note"><Icon name="lock" /><span>{elapsed ? 'This block is locked.' : 'This block is locked. Unlock it to edit the title or time.'}</span></p>
             {/if}
-            {#if canPlace}
-              <label>Start <input type="datetime-local" step="any" required bind:value={draft.start} oninput={() => {
-                if (draft) draft.startOccurrence = undefined;
-                invalidatePlacement();
-              }} /></label>
+            {#if preferences?.timezone !== draft.timezone}<p role="alert" class="calendar-inline-note" data-tone="error">The time zone changed. Cancel the draft and open the editor again.</p>{/if}
+            <fieldset class="calendar-fields" disabled={locked || blockNeedsReload || Boolean(draft.block?.locked && !draft.nextPublicId)}>
               {#if !draft.nextPublicId}
-                <label>End <input type="datetime-local" step="any" required bind:value={draft.end} oninput={() => {
-                  if (draft) draft.endOccurrence = undefined;
+                <label class="calendar-field-wide">Block title <input type="text" maxlength="300" bind:value={draft.title} oninput={invalidatePlacement} /></label>
+              {/if}
+              {#if canPlace}
+                <label>Start <input type="datetime-local" step="any" required bind:value={draft.start} oninput={() => {
+                  if (draft) draft.startOccurrence = undefined;
                   invalidatePlacement();
                 }} /></label>
-              {/if}
-              {#each [{ name: 'Start occurrence', key: 'startOccurrence', choices: startCandidates, selected: draftStart },
-                { name: 'End occurrence', key: 'endOccurrence', choices: endCandidates, selected: draftEnd }] as item (item.key)}
-                {#if clock && item.choices.length > 1}
-                  <label>{item.name}
-                    <select value={item.selected} onchange={event => {
-                      if (draft && item.key === 'startOccurrence') draft.startOccurrence = Number(event.currentTarget.value);
-                      if (draft && item.key === 'endOccurrence') draft.endOccurrence = Number(event.currentTarget.value);
-                      invalidatePlacement();
-                    }}>
-                      {#each item.choices as instant, index (instant)}
-                        <option value={instant}>{index === 0 ? 'First' : 'Second'} · {clock.label(instant)}</option>
-                      {/each}
-                    </select>
-                  </label>
+                {#if !draft.nextPublicId}
+                  <label>End <input type="datetime-local" step="any" required bind:value={draft.end} oninput={() => {
+                    if (draft) draft.endOccurrence = undefined;
+                    invalidatePlacement();
+                  }} /></label>
                 {/if}
-              {/each}
-            {/if}
-          </fieldset>
-          <p class="calendar-muted">Times in {draft.timezone}.</p>
-          {#if canPlace && placementMayBeStale}
-            <p role="status">Outlook availability may be out of date for this placement.</p>
-          {/if}
-          {#if canPlace && placementCheck?.conflicts.length}
-            <div role="status" class="calendar-error">
-              <p>Choose a time outside these reservations.</p>
-              <ul>
-                {#each placementCheck.conflicts as conflict (`${conflict.kind}:${conflict.publicId}`)}
-                  <li><strong>{conflict.title ?? (conflict.kind === 'event' ? 'Busy event'
-                    : range?.blocks.find(block => block.publicId === conflict.publicId)?.taskTitle ?? 'Time block')}</strong>
-                    {#if clock}<span> · {clock.intervalLabel(conflict, true)}</span>{/if}
-                    {#if conflict.locked}<span> · Locked</span>{/if}
-                  </li>
+                {#each [{ name: 'Start occurrence', key: 'startOccurrence', choices: startCandidates, selected: draftStart },
+                  { name: 'End occurrence', key: 'endOccurrence', choices: endCandidates, selected: draftEnd }] as item (item.key)}
+                  {#if clock && item.choices.length > 1}
+                    <label>{item.name}
+                      <select value={item.selected} onchange={event => {
+                        if (draft && item.key === 'startOccurrence') draft.startOccurrence = Number(event.currentTarget.value);
+                        if (draft && item.key === 'endOccurrence') draft.endOccurrence = Number(event.currentTarget.value);
+                        invalidatePlacement();
+                      }}>
+                        {#each item.choices as instant, index (instant)}
+                          <option value={instant}>{index === 0 ? 'First' : 'Second'} · {clock.label(instant)}</option>
+                        {/each}
+                      </select>
+                    </label>
+                  {/if}
                 {/each}
-              </ul>
-            </div>
-          {/if}
-          {#if canPlace && proposed && clock}
-            <p role="status">{placementMayBeStale ? 'No known conflicts' : 'Available'} · {clock.intervalLabel(proposed.interval, true)}</p>
-          {/if}
-          {#if confirmingRemove}
-            <p role="status">Remove this time block from the calendar?</p>
-            <div class="calendar-actions">
-              <button type="button" disabled={locked || blockNeedsReload} onclick={() => blockAction('block.remove')}>Confirm removal</button>
-              <button type="button" disabled={locked} onclick={() => confirmingRemove = false}>Keep block</button>
-            </div>
-          {:else}
-            <div class="calendar-actions">
-              {#if blockNeedsReload}
-                <button type="button" disabled={locked} onclick={reloadBlock}>Reload block</button>
-              {:else if draft.block?.locked && !draft.nextPublicId}
-                <button type="button" disabled={locked} onclick={() => blockAction('block.unlock')}>Unlock block</button>
-              {:else}
-                {#if canPlace && proposed}
-                  <button type="button" class="calendar-primary" disabled={locked || preferences?.timezone !== draft.timezone}
-                    onclick={() => proposed && saveBlock(proposed.command)}>Save placement</button>
-                {/if}
-                {#if canPlace}
-                  <button type="submit" class:calendar-primary={!proposed} disabled={locked || preferences?.timezone !== draft.timezone}>Review placement</button>
-                {/if}
-                {#if draft.block && !draft.nextPublicId}
-                  <button type="button" disabled={locked || draft.title.trim() === (draft.block.title ?? '')} onclick={() => blockAction('block.update')}>Save title</button>
-                  <button type="button" disabled={locked} onclick={() => blockAction('block.lock')}>Lock block</button>
-                  <button type="button" disabled={locked} onclick={() => confirmingRemove = true}>Remove block</button>
-                {/if}
               {/if}
-              {#if canContinue && !draft.nextPublicId && !blockNeedsReload}
-                <button type="button" class="calendar-primary" disabled={locked || draft.title.trim() !== (draft.block?.title ?? '')}
-                  onclick={scheduleAgain}>Schedule again</button>
-              {/if}
-              <button type="button" disabled={Boolean(pending || retry || checking)} onclick={closeBlock}>Cancel</button>
-            </div>
-          {/if}
+            </fieldset>
+            <p class="calendar-muted calendar-caption">Times in {draft.timezone}.</p>
+            {#if canPlace && placementMayBeStale}
+              <p role="status" class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>Outlook availability may be out of date for this placement.</span></p>
+            {/if}
+            {#if canPlace && placementCheck?.conflicts.length}
+              <div role="status" class="calendar-conflicts">
+                <p class="calendar-inline-note" data-tone="error"><Icon name="alert" /><span>Choose a time outside these reservations.</span></p>
+                <ul>
+                  {#each placementCheck.conflicts as conflict (`${conflict.kind}:${conflict.publicId}`)}
+                    <li data-kind={conflict.kind === 'event' ? 'event' : 'block'}><strong>{conflict.title ?? (conflict.kind === 'event' ? 'Busy event'
+                      : range?.blocks.find(block => block.publicId === conflict.publicId)?.taskTitle ?? 'Time block')}</strong>
+                      {#if clock}<span> · {clock.intervalLabel(conflict, true)}</span>{/if}
+                      {#if conflict.locked}<span> · Locked</span>{/if}
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+            {#if canPlace && proposed && clock}
+              <p role="status" class="calendar-available">{placementMayBeStale ? 'No known conflicts' : 'Available'} · {clock.intervalLabel(proposed.interval, true)}</p>
+            {/if}
+            {#if confirmingRemove}
+              <p role="status">Remove this time block from the calendar?</p>
+              <div class="calendar-actions">
+                <button type="button" class="calendar-danger" disabled={locked || blockNeedsReload} onclick={() => blockAction('block.remove')}>Confirm removal</button>
+                <button type="button" disabled={locked} onclick={() => confirmingRemove = false}>Keep block</button>
+              </div>
+            {:else}
+              <div class="calendar-actions">
+                {#if blockNeedsReload}
+                  <button type="button" class="calendar-primary" disabled={locked} onclick={reloadBlock}>Reload block</button>
+                {:else if draft.block?.locked && !draft.nextPublicId}
+                  <button type="button" disabled={locked} onclick={() => blockAction('block.unlock')}>Unlock block</button>
+                {:else}
+                  {#if canPlace && proposed}
+                    <button type="button" class="calendar-primary" disabled={locked || preferences?.timezone !== draft.timezone}
+                      onclick={() => proposed && saveBlock(proposed.command)}>Save placement</button>
+                  {/if}
+                  {#if canPlace}
+                    <button type="submit" class:calendar-primary={!proposed} disabled={locked || preferences?.timezone !== draft.timezone}>Review placement</button>
+                  {/if}
+                  {#if draft.block && !draft.nextPublicId}
+                    <button type="button" disabled={locked || draft.title.trim() === (draft.block.title ?? '')} onclick={() => blockAction('block.update')}>Save title</button>
+                    <button type="button" disabled={locked} onclick={() => blockAction('block.lock')}>Lock block</button>
+                    <button type="button" disabled={locked} onclick={() => confirmingRemove = true}>Remove block</button>
+                  {/if}
+                {/if}
+                {#if canContinue && !draft.nextPublicId && !blockNeedsReload}
+                  <button type="button" class="calendar-primary" disabled={locked || draft.title.trim() !== (draft.block?.title ?? '')}
+                    onclick={scheduleAgain}>Schedule again</button>
+                {/if}
+                <button type="button" disabled={Boolean(pending || retry || checking)} onclick={closeBlock}>Cancel</button>
+              </div>
+            {/if}
+          </div>
         </form>
       {:else if preferencesBase}
         {#key preferencesBase.revision}
           <PreferenceEditor base={preferencesBase} disabled={busy || !preferencesCurrent || preferencesNeedReload} cancelDisabled={Boolean(pending || retry)}
             onSubmit={savePreferences} onCancel={closePreferences} />
         {/key}
-        {#if preferencesNeedReload}<button type="button" disabled={busy || !preferencesCurrent} onclick={reloadPreferences}>Load latest preferences</button>{/if}
+        {#if preferencesNeedReload}
+          <div class="calendar-actions calendar-reload-latest">
+            <button type="button" class="calendar-primary" disabled={busy || !preferencesCurrent} onclick={reloadPreferences}>Load latest preferences</button>
+          </div>
+        {/if}
       {/if}
     </div>
   {/if}
@@ -1004,72 +1021,103 @@
   {#if review}
     {@const plan = review.plan}
     {@const planClock = calendarClock(plan.timezone)}
-    <section class="calendar-editor" aria-labelledby="calendar-review-heading">
-      <h3 id="calendar-review-heading" tabindex="-1" bind:this={reviewHeading}>Review day plan</h3>
-      <p>{labelDate(plan.localDate)} · {plan.timezone}</p>
-      {#if plan.outlookMayBeStale}<p>Outlook availability may be out of date for this plan.</p>{/if}
-      {#if plan.placements.length}
-        <h4>Proposed blocks</h4>
-        <ul>
-          {#each plan.placements as placement, index (index)}
-            {@const name = taskName(placement.taskPublicId)}
-            {@const destination = planClock.intervalLabel(placement)}
-            {#if placement.action === 'add'}
-              <li>Add · {name} · {destination}</li>
-            {:else if placement.previousStartAt !== undefined && placement.previousEndAt !== undefined}
-              {@const source = planClock.intervalLabel({ startAt: placement.previousStartAt, endAt: placement.previousEndAt })}
-              <li>Move {name} from {source} to {destination}</li>
-            {:else}
-              <li>Move {name} to {destination} (original time unavailable)</li>
-            {/if}
-          {/each}
-        </ul>
-      {:else}<p>No time block changes proposed.</p>{/if}
-      {#if plan.confirmedTaskPublicIds?.length}
-        <ConfirmedPlanTasks tasks={plan.confirmedTaskPublicIds.map(taskPublicId => ({ taskPublicId, taskTitle: taskName(taskPublicId) }))} />
-      {/if}
-      {#if plan.unscheduled.length}
-        <h4>Unscheduled</h4>
-        <ul>
-          {#each plan.unscheduled as item (item.taskPublicId)}
-            <li>{taskName(item.taskPublicId)} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
-          {/each}
-        </ul>
-      {/if}
-      {#if changedTasks.length}
-        <p role="status">{changedTasks.map(task => task.title).join(', ')} changed since this preview.
-          {#if pending?.kind !== 'apply' && retry?.kind !== 'apply'}Discard it and generate a new preview.{/if}</p>
-      {:else if planStale || previewExpired}
-        <p role="status">{planStale ? 'The day plan or preferences changed.' : 'This preview expired.'} Discard it and generate a new preview.</p>
-      {/if}
-      <div class="calendar-actions">
-        <button type="button" class="calendar-primary" disabled={locked || !planCurrent || !canScheduleTask || planStale || changedTasks.length > 0 || previewExpired} onclick={applyPlan}>Apply plan</button>
-        <button type="button" disabled={Boolean(pending || retry)} onclick={closePreview}>Discard preview</button>
+    <Panel title="Review day plan" headingId={reviewHeadingId} subtitle={labelDate(plan.localDate) + ' · ' + plan.timezone} class="calendar-review">
+      <div class="calendar-panel-body">
+        {#if plan.outlookMayBeStale}<p class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>Outlook availability may be out of date for this plan.</span></p>{/if}
+        {#if plan.placements.length}
+          <h3 class="calendar-grouphead">Proposed blocks</h3>
+          <ul class="calendar-plan-list">
+            {#each plan.placements as placement, index (index)}
+              {@const name = taskName(placement.taskPublicId)}
+              {@const destination = planClock.intervalLabel(placement)}
+              {#if placement.action === 'add'}
+                <li data-action="add">Add · {name} · {destination}</li>
+              {:else if placement.previousStartAt !== undefined && placement.previousEndAt !== undefined}
+                {@const source = planClock.intervalLabel({ startAt: placement.previousStartAt, endAt: placement.previousEndAt })}
+                <li data-action="move">Move {name} from {source} to {destination}</li>
+              {:else}
+                <li data-action="move">Move {name} to {destination} (original time unavailable)</li>
+              {/if}
+            {/each}
+          </ul>
+        {:else}<p class="calendar-muted">No time block changes proposed.</p>{/if}
+        {#if plan.confirmedTaskPublicIds?.length}
+          <ConfirmedPlanTasks tasks={plan.confirmedTaskPublicIds.map(taskPublicId => ({ taskPublicId, taskTitle: taskName(taskPublicId) }))} />
+        {/if}
+        {#if plan.unscheduled.length}
+          <h3 class="calendar-grouphead">Unscheduled</h3>
+          <ul class="calendar-plan-list">
+            {#each plan.unscheduled as item (item.taskPublicId)}
+              <li data-action="unscheduled">{taskName(item.taskPublicId)} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
+            {/each}
+          </ul>
+        {/if}
+        {#if changedTasks.length}
+          <p role="status" class="calendar-inline-note" data-tone="warning">{changedTasks.map(task => task.title).join(', ')} changed since this preview.
+            {#if pending?.kind !== 'apply' && retry?.kind !== 'apply'}Discard it and generate a new preview.{/if}</p>
+        {:else if planStale || previewExpired}
+          <p role="status" class="calendar-inline-note" data-tone="warning">{planStale ? 'The day plan or preferences changed.' : 'This preview expired.'} Discard it and generate a new preview.</p>
+        {/if}
+        <div class="calendar-actions">
+          <button type="button" class="calendar-primary" disabled={locked || !planCurrent || !canScheduleTask || planStale || changedTasks.length > 0 || previewExpired} onclick={applyPlan}>Apply plan</button>
+          <button type="button" disabled={Boolean(pending || retry)} onclick={closePreview}>Discard preview</button>
+        </div>
       </div>
-    </section>
+    </Panel>
   {/if}
 
   <div class="calendar-layout">
-    <div class="calendar-main">
-      {#if range && clock}
-        {#if range.outlookMayBeStale}<p role="status">Outlook availability may be out of date. Check sync details in Settings.</p>{/if}
-        {#if !range.blocks.length && !range.events.length}<p class="calendar-muted">No blocks or events.</p>{/if}
-        <CalendarGrid {range} {mode} {clock} {now} selectedDate={date} disabled={navigationDisabled} onSelectDate={changeDate} {onOpenTask}
-          onEdit={(block, event) => openBlock(event.currentTarget, { block })} onDrag={(event, block, kind) => startDrag(event, { kind, block })}
-          onDrop={drop} onEndDrag={() => drag = undefined} />
-      {:else if !reads.preferences && !reads.calendar}<p role="status">Loading calendar…</p>{/if}
-    </div>
-    <aside class="calendar-tray" aria-label="Tasks to schedule" bind:this={taskTray}>
-      <h3>Tasks to schedule</h3>
-      {#if date}<p class="calendar-muted">Plan for {labelDate(date)}</p>{/if}
-      {#if dayPlan?.needsReplan}<p role="status">This day plan needs review.</p>{/if}
-      {#if trayBusy && !tasks.length}<p role="status">Loading tasks…</p>
-      {:else if !tasks.length && !reads.tasks && !selectedIds.length}<p>No active tasks to schedule.</p>{/if}
-      {#if unconfirmed.length && !selectedReadFailed && trayReady}<p role="status">Checking selected tasks…</p>{/if}
+    <section class="calendar-panel calendar-main" aria-labelledby="calendar-schedule-heading">
+      <header class="calendar-panelhead">
+        <div class="calendar-panelhead-text">
+          <h2 id="calendar-schedule-heading">Schedule</h2>
+          {#if range && calendarRead}
+            <p class="calendar-subtitle" role="status">Calendar last confirmed
+              <time datetime={calendarRead.at.toISOString()}>{calendarRead.at.toLocaleString()}</time>.
+              {#if !connected}Offline.{:else if !rangeCurrent && !reads.calendar && !reads.preferences}Checking for updates…{/if}
+            </p>
+          {:else}
+            <p class="calendar-subtitle">{mode === 'week' ? 'Weekly' : 'Daily'} time blocks and events</p>
+          {/if}
+        </div>
+        <div class="calendar-panel-actions">
+          <button type="button" class="calendar-ghost" disabled={!preferencesCurrent || periodDisabled} bind:this={preferenceTrigger} onclick={openPreferences}><Icon name="settings" />Scheduling preferences</button>
+          <button type="button" class="calendar-primary" disabled={!range || navigationDisabled}
+            onclick={event => openBlock(event.currentTarget)}><Icon name="plus" />New time block</button>
+        </div>
+      </header>
+      <div class="calendar-schedule">
+        {#if range && clock}
+          {#if range.outlookMayBeStale}<p role="status" class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>Outlook availability may be out of date. Check sync details in Settings.</span></p>{/if}
+          {#if !range.blocks.length && !range.events.length}<p class="calendar-muted calendar-caption">No blocks or events.</p>{/if}
+          <CalendarGrid {range} {mode} {clock} {now} selectedDate={date} disabled={navigationDisabled} onSelectDate={changeDate} {onOpenTask}
+            onEdit={(block, event) => openBlock(event.currentTarget, { block })} onDrag={(event, block, kind) => startDrag(event, { kind, block })}
+            onDrop={drop} onEndDrag={() => drag = undefined} />
+          <div class="calendar-legend" aria-hidden="true">
+            <span><i data-kind="focus"></i>Focus</span><span><i data-kind="reserved"></i>Reserved</span><span><i data-kind="event"></i>Outlook / fixed</span>
+          </div>
+        {:else if !reads.preferences && !reads.calendar}<p role="status" class="calendar-muted calendar-empty">Loading calendar…</p>{/if}
+      </div>
+    </section>
+    <aside class="calendar-panel calendar-tray" aria-label="Tasks to schedule" bind:this={taskTray}>
+      <header class="calendar-panelhead">
+        <div class="calendar-panelhead-text">
+          <h2>Tasks to schedule</h2>
+          {#if date}<p class="calendar-subtitle">Plan for {labelDate(date)}</p>{/if}
+        </div>
+      </header>
+      {#if dayPlan?.needsReplan || (trayBusy && !tasks.length) || (!tasks.length && !reads.tasks && !selectedIds.length) || (unconfirmed.length && !selectedReadFailed && trayReady)}
+        <div class="calendar-tray-status">
+          {#if dayPlan?.needsReplan}<p role="status" class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>This day plan needs review.</span></p>{/if}
+          {#if trayBusy && !tasks.length}<p role="status" class="calendar-muted">Loading tasks…</p>
+          {:else if !tasks.length && !reads.tasks && !selectedIds.length}<p class="calendar-muted">No active tasks to schedule.</p>{/if}
+          {#if unconfirmed.length && !selectedReadFailed && trayReady}<p role="status" class="calendar-muted">Checking selected tasks…</p>{/if}
+        </div>
+      {/if}
       {#if unconfirmed.length}
-        <ul aria-label="Selections awaiting confirmation">
+        <ul class="calendar-task-list" aria-label="Selections awaiting confirmation">
           {#each selections.filter(task => unconfirmed.includes(task.publicId)) as task (task.publicId)}
-            <li>{task.title} <button type="button" aria-label={'Remove ' + task.title + ' from plan'}
+            <li><span class="calendar-task-title">{task.title}</span> <button type="button" class="calendar-ghost" aria-label={'Remove ' + task.title + ' from plan'}
               disabled={navigationDisabled} onclick={() => removeSelection(task.publicId)}>Remove</button></li>
           {/each}
         </ul>
@@ -1077,7 +1125,7 @@
       <div class="calendar-task-groups">
         {#each taskGroups as group (group.label)}
           {#if group.rows.length}
-            <h4>{group.label}</h4>
+            <h3 class="calendar-grouphead">{group.label}</h3>
             <ul class="calendar-task-list" aria-label={group.label}>
               {#each group.rows as task (task.publicId)}
                 <li>
@@ -1085,11 +1133,11 @@
                     <input type="checkbox" aria-label={'Include ' + task.title + ' in plan'} checked={selectedIds.includes(task.publicId)}
                       disabled={navigationDisabled || (selectedIds.length >= maxSelected && !selectedIds.includes(task.publicId))}
                       onchange={event => selectTask(task, event.currentTarget.checked)} />
-                    <span role="none" draggable={!navigationDisabled && canScheduleTask && Boolean(range)} class:calendar-draggable={!navigationDisabled && canScheduleTask && Boolean(range)}
+                    <span role="none" class="calendar-task-title" draggable={!navigationDisabled && canScheduleTask && Boolean(range)} class:calendar-draggable={!navigationDisabled && canScheduleTask && Boolean(range)}
                       ondragstart={event => startDrag(event, { kind: 'task', task })} ondragend={() => drag = undefined}>{task.title}</span>
                   </label>
-                  {#if task.estimateMinutes}<small class="calendar-muted">{task.estimateMinutes} min</small>{/if}
-                  <button type="button" data-schedule-task={task.publicId} aria-label={'Schedule ' + task.title} disabled={navigationDisabled || !canScheduleTask || !range}
+                  {#if task.estimateMinutes}<small class="calendar-chip">{task.estimateMinutes} min</small>{/if}
+                  <button type="button" class="calendar-ghost" data-schedule-task={task.publicId} aria-label={'Schedule ' + task.title} disabled={navigationDisabled || !canScheduleTask || !range}
                     onclick={event => openBlock(event.currentTarget, { task })}>Schedule</button>
                 </li>
               {/each}
@@ -1097,12 +1145,14 @@
           {/if}
         {/each}
       </div>
-      {#if tray.some(page => page.cursor !== null)}
-        <button type="button" disabled={trayBusy || navigationDisabled || Boolean(reads.tasks)} onclick={loadMoreTasks}>Load more tasks</button>
-      {/if}
-      {#if selectedIds.length}<p class="calendar-muted">{selectedIds.length} of {maxSelected} tasks selected</p>{/if}
-      <button type="button" class="calendar-primary" bind:this={previewTrigger} disabled={!canPreview}
-        onclick={previewPlan}>Preview day plan</button>
+      <footer class="calendar-tray-footer">
+        {#if tray.some(page => page.cursor !== null)}
+          <button type="button" class="calendar-ghost calendar-wide" disabled={trayBusy || navigationDisabled || Boolean(reads.tasks)} onclick={loadMoreTasks}>Load more tasks</button>
+        {/if}
+        {#if selectedIds.length}<p class="calendar-muted calendar-caption">{selectedIds.length} of {maxSelected} tasks selected</p>{/if}
+        <button type="button" class="calendar-primary calendar-wide" bind:this={previewTrigger} disabled={!canPreview}
+          onclick={previewPlan}><Icon name="spark" />Preview day plan</button>
+      </footer>
     </aside>
   </div>
 </div>

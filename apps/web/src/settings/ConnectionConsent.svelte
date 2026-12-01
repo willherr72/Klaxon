@@ -176,11 +176,11 @@
 
 <style>
   section, form, fieldset, dl { display: grid; gap: .5rem; min-width: 0; }
-  section { border-block-start: 1px solid currentColor; padding-block: .75rem; }
+  section { border-block-start: 1px solid var(--planner-border, #e0e2e9); padding-block: .75rem; }
   h3, p, dl, dd, ul { margin: 0; }
   dt { font-weight: 600; }
   dd { overflow-wrap: anywhere; }
   input:not([type=checkbox]), textarea, select { display: block; box-sizing: border-box; width: min(100%, 35rem); }
-  button, select, input:not([type=checkbox]) { min-height: 44px; }
+  button, select, input:not([type=checkbox]) { min-height: var(--planner-target, 44px); }
   .controls { display: flex; gap: .5rem; flex-wrap: wrap; }
 </style>

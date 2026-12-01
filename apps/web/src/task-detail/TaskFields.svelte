@@ -25,10 +25,14 @@
   const repeatEditable = $derived(canEditRepeat(task));
   const projectMissing = $derived(Boolean(draft.projectId && !projects.some(project => project._id === draft.projectId)));
   const usesExtendedYear = $derived(/^[-+]|^0000-/.test(draft.deadlineTime));
+  // The saved project names the task, as the eyebrow does in the reference design.
+  const eyebrow = $derived(task.projectId === undefined ? 'No project'
+    : projects.find(project => project._id === task.projectId)?.name ?? '');
 </script>
 
-<form onsubmit={onSave}>
+<form class="task-detail-form" onsubmit={onSave}>
   <fieldset disabled={locked} aria-label="Task fields">
+    <p class="task-detail-eyebrow">{eyebrow}</p>
     <!-- Title and notes read as the task itself; their names stay available to assistive technology. -->
     <label class="task-detail-title"><span class="task-detail-sr">Title</span>
       <!-- A one-line field that wraps long titles; Enter still saves and line breaks never enter a title. -->
@@ -44,9 +48,11 @@
           }
         }}></textarea></label>
     <label class="task-detail-notes"><span class="task-detail-sr">Description / notes</span>
-      <textarea bind:value={draft.description} maxlength="32768" rows="4" placeholder="Notes"></textarea></label>
-    <div class="task-detail-grid task-detail-properties">
-      <label>Status
+      <textarea bind:value={draft.description} maxlength="32768" rows="3" placeholder="Notes"></textarea></label>
+
+    <!-- Property rows: the label sits left of its control on desktop and above it on phones. -->
+    <div class="task-detail-rows task-detail-properties">
+      <label class="task-detail-row"><span class="task-detail-label">Status</span>
         <select bind:value={draft.status}>
           {#if task.status === 'archived'}
             <option value={task.status}>{taskStatuses[task.status]}</option>
@@ -57,69 +63,15 @@
           {/if}
         </select>
       </label>
-      <label>Priority
+      <label class="task-detail-row"><span class="task-detail-label">Priority</span>
         <select bind:value={draft.priority}>
           {#each Object.entries(priorities) as [priority, label] (priority)}
             <option value={priority}>{label}</option>
           {/each}
         </select>
       </label>
-      <div>
-        <label>Rank
-          <input type="number" step="any" min={-rankLimit} max={rankLimit} required
-            aria-describedby={fieldId + '-rank-hint'}
-            value={draft.rank} oninput={event => { draft.rank = event.currentTarget.value; }} />
-        </label>
-        <small id={fieldId + '-rank-hint'}>Lower numbers appear first in Inbox and Waiting.</small>
-      </div>
-      <label>Estimate (minutes)
-        <input type="number" min="0" max={estimateLimit} step="1"
-          value={draft.estimateMinutes} oninput={event => { draft.estimateMinutes = event.currentTarget.value; }} />
-      </label>
-      <label>Planned date <input type="date" bind:value={draft.plannedDate} required={Boolean(draft.repeat)} /></label>
-      {#if repeatEditable || task.repeat || task.repeatSuccessorPublicId}
-        <div>
-          <label for={fieldId + '-repeat'}>Repeat</label>
-          <select id={fieldId + '-repeat'} bind:value={draft.repeat} disabled={!repeatEditable}
-            aria-describedby={draft.repeat && (repeatEditable || task.repeatSuccessorPublicId) ? fieldId + '-repeat-hint' : undefined}>
-            {#each Object.entries(repeatOptions) as [value, label] (value)}
-              <option {value}>{label}</option>
-            {/each}
-          </select>
-          {#if task.repeatSuccessorPublicId}
-            <small id={fieldId + '-repeat-hint'}>The next occurrence has already been created. Reopening this task keeps it.</small>
-            <a href={taskHref(task.repeatSuccessorPublicId)}>Open next occurrence</a>
-          {:else if repeatEditable && draft.repeat}
-            <small id={fieldId + '-repeat-hint'}>Completing this task creates one Ready task {draft.repeat === 'daily' ? 'one day' : 'one week'} after its planned date. This occurrence keeps its deadline and reminders. You can reopen it afterward.</small>
-          {/if}
-        </div>
-      {/if}
-      <label>Deadline type
-        <select bind:value={draft.deadlineType}>
-          <option value="none">No deadline</option>
-          <option value="date">Date only</option>
-          <option value="instant">Specific date and time</option>
-        </select>
-      </label>
-      {#if draft.deadlineType === 'date'}
-        <label>Deadline date <input type="date" bind:value={draft.deadlineDate} required /></label>
-      {:else if draft.deadlineType === 'instant'}
-        <label>Deadline time (UTC)
-          {#if usesExtendedYear}
-            <input value={draft.deadlineTime} onchange={event => { draft.deadlineTime = event.currentTarget.value; }} required />
-          {:else}
-            <input type="datetime-local" step="0.001" bind:value={draft.deadlineTime} required />
-          {/if}
-        </label>
-        <label>Deadline time zone (optional)
-          <input bind:value={draft.deadlineTimezone} maxlength="128" placeholder="America/Chicago" />
-        </label>
-      {/if}
-    </div>
-
-    <div class="task-detail-project">
-      <div class="task-detail-project-field">
-        <label for={fieldId}>Project</label>
+      <div class="task-detail-row">
+        <label class="task-detail-label" for={fieldId}>Project</label>
         <select id={fieldId} bind:value={draft.projectId} disabled={Boolean(projectError) || projectsLoading}>
           <option value="">No project</option>
           {#if projectMissing}<option value={draft.projectId}>Current project</option>{/if}
@@ -131,30 +83,85 @@
             {/if}
           {/each}
         </select>
+        {#if projectsLoading}<p class="task-detail-hint" role="status">Loading projects…</p>{/if}
+        {#if projectError}<p class="task-detail-hint task-detail-error" role="alert">{projectError}</p>{/if}
+        {#if projectError || moreProjects}
+          <button type="button" class="task-detail-ghost task-detail-hint" onclick={loadProjects} disabled={projectsLoading}>
+            {projectError ? 'Retry loading projects' : 'Load more projects'}
+          </button>
+        {/if}
+        {#if task.laneId && draft.projectId !== (task.projectId ?? '')}
+          <p class="task-detail-hint">Changing the project clears this task’s current lane.</p>
+        {/if}
       </div>
-      {#if projectsLoading}<p role="status">Loading projects…</p>{/if}
-      {#if projectError}<p role="alert">{projectError}</p>{/if}
-      {#if projectError || moreProjects}
-        <button type="button" onclick={loadProjects} disabled={projectsLoading}>
-          {projectError ? 'Retry loading projects' : 'Load more projects'}
-        </button>
+      <label class="task-detail-row"><span class="task-detail-label">Planned date</span>
+        <input type="date" bind:value={draft.plannedDate} required={Boolean(draft.repeat)} /></label>
+      <label class="task-detail-row"><span class="task-detail-label">Estimate (minutes)</span>
+        <input type="number" min="0" max={estimateLimit} step="1"
+          value={draft.estimateMinutes} oninput={event => { draft.estimateMinutes = event.currentTarget.value; }} />
+      </label>
+      {#if repeatEditable || task.repeat || task.repeatSuccessorPublicId}
+        <div class="task-detail-row">
+          <label class="task-detail-label" for={fieldId + '-repeat'}>Repeat</label>
+          <select id={fieldId + '-repeat'} bind:value={draft.repeat} disabled={!repeatEditable}
+            aria-describedby={draft.repeat && (repeatEditable || task.repeatSuccessorPublicId) ? fieldId + '-repeat-hint' : undefined}>
+            {#each Object.entries(repeatOptions) as [value, label] (value)}
+              <option {value}>{label}</option>
+            {/each}
+          </select>
+          {#if task.repeatSuccessorPublicId}
+            <small class="task-detail-hint" id={fieldId + '-repeat-hint'}>The next occurrence has already been created. Reopening this task keeps it.</small>
+            <a class="task-detail-hint" href={taskHref(task.repeatSuccessorPublicId)}>Open next occurrence</a>
+          {:else if repeatEditable && draft.repeat}
+            <small class="task-detail-hint" id={fieldId + '-repeat-hint'}>Completing this task creates one Ready task {draft.repeat === 'daily' ? 'one day' : 'one week'} after its planned date. This occurrence keeps its deadline and reminders. You can reopen it afterward.</small>
+          {/if}
+        </div>
       {/if}
-      {#if task.laneId && draft.projectId !== (task.projectId ?? '')}
-        <p>Changing the project clears this task’s current lane.</p>
+      <label class="task-detail-row"><span class="task-detail-label">Deadline type</span>
+        <select bind:value={draft.deadlineType}>
+          <option value="none">No deadline</option>
+          <option value="date">Date only</option>
+          <option value="instant">Specific date and time</option>
+        </select>
+      </label>
+      {#if draft.deadlineType === 'date'}
+        <label class="task-detail-row"><span class="task-detail-label">Deadline date</span>
+          <input type="date" bind:value={draft.deadlineDate} required /></label>
+      {:else if draft.deadlineType === 'instant'}
+        <label class="task-detail-row"><span class="task-detail-label">Deadline time (UTC)</span>
+          {#if usesExtendedYear}
+            <input value={draft.deadlineTime} onchange={event => { draft.deadlineTime = event.currentTarget.value; }} required />
+          {:else}
+            <input type="datetime-local" step="0.001" bind:value={draft.deadlineTime} required />
+          {/if}
+        </label>
+        <label class="task-detail-row"><span class="task-detail-label">Deadline time zone (optional)</span>
+          <input bind:value={draft.deadlineTimezone} maxlength="128" placeholder="America/Chicago" />
+        </label>
       {/if}
+      <div class="task-detail-row">
+        <label class="task-detail-label" for={fieldId + '-rank'}>Rank</label>
+        <input id={fieldId + '-rank'} type="number" step="any" min={-rankLimit} max={rankLimit} required
+          aria-describedby={fieldId + '-rank-hint'}
+          value={draft.rank} oninput={event => { draft.rank = event.currentTarget.value; }} />
+        <small class="task-detail-hint" id={fieldId + '-rank-hint'}>Lower numbers appear first in Inbox and Waiting.</small>
+      </div>
     </div>
 
-    <details open={draft.status === 'waiting'}>
+    <details class="task-detail-waiting" open={draft.status === 'waiting'}>
       <summary>Waiting details</summary>
-      <div class="task-detail-grid">
-        <label>Waiting for <input bind:value={draft.waitingPerson} maxlength="512" /></label>
-        <label>Follow-up date <input type="date" bind:value={draft.followUpDate} /></label>
+      <div class="task-detail-rows">
+        <label class="task-detail-row"><span class="task-detail-label">Waiting for</span>
+          <input bind:value={draft.waitingPerson} maxlength="512" /></label>
+        <label class="task-detail-row"><span class="task-detail-label">Follow-up date</span>
+          <input type="date" bind:value={draft.followUpDate} /></label>
+        <label class="task-detail-row task-detail-row-wide"><span class="task-detail-label">Waiting reason</span>
+          <textarea bind:value={draft.waitingReason} maxlength="2048" rows="2"></textarea></label>
       </div>
-      <label>Waiting reason <textarea bind:value={draft.waitingReason} maxlength="2048" rows="2"></textarea></label>
     </details>
   </fieldset>
-  <div class="task-detail-actions">
+  <div class="task-detail-actions task-detail-save">
     <button class="task-detail-primary" disabled={locked || !dirty}>Save task</button>
-    {#if dirty}<button type="button" onclick={onReset} disabled={discardDisabled}>Discard task edits</button>{/if}
+    {#if dirty}<button type="button" class="task-detail-ghost" onclick={onReset} disabled={discardDisabled}>Discard task edits</button>{/if}
   </div>
 </form>

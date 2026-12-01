@@ -497,14 +497,14 @@
     </div>
 
     <div class="layout">
-      <div class="taskcol" id="overview-Tasks" class:inactive={tab !== 'Tasks'} role="tabpanel" aria-labelledby="overview-tab-Tasks">
-        <Panel title="Today’s priorities" subtitle="Ordered by your daily plan" label="Tasks">
+      <section class="taskcol" id="overview-Tasks" class:inactive={tab !== 'Tasks'} aria-label="Tasks">
+        <Panel title="Today’s priorities" subtitle="Ordered by your daily plan" region={false}>
           {#snippet actions()}
             <a class="iconbtn" href="#/inbox" aria-label="Add task in Inbox"><Icon name="plus" /></a>
           {/snippet}
           {#if !today}
             {#if !errors.tasks && !errors.preferences}<p class="empty" role="status">Loading tasks…</p>{/if}
-          {:else if !visibleSections.length}<p class="empty">No tasks for today. Plan something from your Inbox.</p>
+          {:else if !visibleSections.length}<p class="empty">No tasks for today.</p>
           {:else}
             {#each visibleSections as { key, section } (key)}
               {@const tally = ` · ${section.items.length}${section.partial ? '+' : ''}`}
@@ -541,7 +541,7 @@
         </Panel>
 
         <div class="stacked">
-          <Panel title="Waiting on others" subtitle="Follow-ups due by this day" count={today?.followUps.items.length}>
+          <Panel title="Waiting on others" subtitle="Follow-ups due by this day" count={today?.followUps.items.length} region={false}>
             {#if !today}
               <p class="empty">Loading follow-ups…</p>
             {:else if !today.followUps.items.length}
@@ -556,10 +556,10 @@
             <a class="addrow" href="#/waiting"><Icon name="hourglass" />View all waiting work{waitingCount !== undefined ? ` (${waitingCount})` : ''}</a>
           </Panel>
         </div>
-      </div>
+      </section>
 
-      <div class="schedulecol" id="overview-Schedule" class:inactive={tab !== 'Schedule'} role="tabpanel" aria-labelledby="overview-tab-Schedule">
-        <Panel title="Schedule" subtitle={timezone ? `Daily time blocks · ${timezone}` : 'Daily time blocks'}>
+      <section class="schedulecol" id="overview-Schedule" class:inactive={tab !== 'Schedule'} aria-label="Schedule">
+        <Panel title="Schedule" subtitle={timezone ? `Daily time blocks · ${timezone}` : 'Daily time blocks'} region={false}>
           {#snippet actions()}
             <a class="iconbtn" href="#/calendar" aria-label="Open calendar"><Icon name="calendar" /></a>
           {/snippet}
@@ -572,7 +572,7 @@
             {:else}
               {#if allDay.length}
                 <ul class="allday" aria-label="All-day events">
-                  {#each allDay as item (item.key)}<li><span class="chip">All day</span>{item.label}{item.statusLabel ? ' · ' + item.statusLabel : ''}</li>{/each}
+                  {#each allDay as item (item.key)}<li><span class="chip">All day</span><span>{item.label}</span>{#if item.statusLabel}<span class="status">{'· ' + item.statusLabel}</span>{/if}</li>{/each}
                 </ul>
               {/if}
               {#if timed.length}
@@ -587,9 +587,9 @@
                       <li class="event" data-kind={item.kind} data-compact={item.end - item.start < 0.75 || undefined} {style}>
                         {#if item.taskPublicId}
                           {@const id = item.taskPublicId}
-                          <button onclick={() => onOpenTask(id)}><b>{item.label}</b><small>{when} · Focus block</small></button>
+                          <button onclick={() => onOpenTask(id)}><b><span class="label">{item.label}</span></b><small>{when} · Focus block</small></button>
                         {:else}
-                          <div><b>{item.label}{#if item.kind === 'event'}<Icon name="lock" /><span class="sr">, fixed meeting</span>{/if}</b>
+                          <div><b><span class="label">{item.label}</span>{#if item.kind === 'event'}<Icon name="lock" /><span class="sr">, fixed meeting</span>{/if}</b>
                             <small>{when}{item.statusLabel ? ' · ' + item.statusLabel : item.kind === 'reserved' ? ' · Reserved' : ''}</small></div>
                         {/if}
                       </li>
@@ -604,10 +604,10 @@
             {/if}
           </div>
         </Panel>
-      </div>
+      </section>
 
-      <div class="activitycol" id="overview-Activity" class:inactive={tab !== 'Activity'} role="tabpanel" aria-labelledby="overview-tab-Activity">
-        <Panel title="Recent activity" subtitle="Changes from you, Dot and integrations">
+      <section class="activitycol" id="overview-Activity" class:inactive={tab !== 'Activity'} aria-label="Recent activity">
+        <Panel title="Recent activity" subtitle="Changes from you, Dot and integrations" region={false}>
           {#snippet actions()}<a class="ghost" href="#/activity">View all</a>{/snippet}
           {#if activity === undefined}<p class="empty">Loading activity…</p>
           {:else if !activity.length}<p class="empty">No changes recorded yet.</p>
@@ -621,15 +621,15 @@
             </ul>
           {/if}
         </Panel>
-      </div>
+      </section>
     </div>
   {:else if view === 'upcoming'}
     <PageHeader eyebrow="Workspace" title="Upcoming" subtitle={subtitles.upcoming}>
       {#snippet actions()}
-        <div class="segmented" role="group" aria-label="Upcoming views">
+        <nav class="segmented" aria-label="Upcoming views">
           <button aria-pressed={upcomingMode === 'week'} onclick={() => upcomingMode = 'week'}>By week</button>
           <button aria-pressed={withoutPlannedDate} onclick={() => upcomingMode = 'unplanned'}>Without a planned date</button>
-        </div>
+        </nav>
       {/snippet}
     </PageHeader>
     {@render status()}
@@ -766,6 +766,7 @@
   .dayline {display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 12px;color:var(--planner-text-muted);font-size:11.5px}
   .allday {display:grid;gap:4px;margin-block-end:10px}
   .allday li {display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:5px;background:var(--planner-hover);font-size:12px}
+  .allday .status {margin-inline-start:auto;color:var(--planner-text-muted);font-size:11px}
   .chip {padding:1px 6px;border-radius:4px;border:1px solid var(--planner-border);color:var(--planner-text-muted);font-size:10.5px}
   .timeline {position:relative;block-size:calc(var(--hours) * 56px);margin:7px 0 10px}
   .hour {position:absolute;inset-inline:0;display:flex;align-items:center;gap:7px;transform:translateY(-7px);color:var(--planner-text-muted);font-size:10.5px}
@@ -781,6 +782,7 @@
     border-radius:0;background:transparent;color:var(--planner-text);text-align:start;font:inherit}
   @media (hover:hover) {.event > button:hover {background:color-mix(in srgb,var(--event) 10%,transparent)}}
   .event b {display:flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis}
+  .event b .label {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .event b :global(.k-icon) {inline-size:11px;block-size:11px;color:var(--planner-text-muted)}
   .event small {display:block;overflow:hidden;color:var(--planner-text-secondary);font-size:10.5px;white-space:nowrap;text-overflow:ellipsis}
   /* Short blocks keep title and time on one line. */

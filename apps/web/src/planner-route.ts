@@ -12,6 +12,7 @@ export const destinations = [
   { id: 'projects', href: '#/projects', kind: 'page' },
   { id: 'calendar', href: '#/calendar', kind: 'page' },
   { id: 'waiting', href: '#/waiting', kind: 'overview' },
+  { id: 'pullRequests', href: '#/pull-requests', kind: 'page' },
   { id: 'capture', href: '#/capture', kind: 'page' },
   dayNotes,
   { id: 'activity', href: '#/activity', kind: 'page' },

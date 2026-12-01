@@ -9,6 +9,7 @@
   } from './detail-contract';
   import { isTaskDirty, rebaseTaskDraft, reviewTaskChanges, taskDraft, taskPatch, type TaskDraft } from './draft';
   import { watchPages } from '../watch-pages';
+  import Icon from '../ui/Icon.svelte';
   import ExternalLinks from './ExternalLinks.svelte';
   import TaskFields from './TaskFields.svelte';
   let { client, workspaceId, publicId, disabled, taskLink, onClose, onDirtyChange, onUnauthenticated,
@@ -385,7 +386,7 @@
 <div class="task-detail-editor" bind:this={editor}>
   <header class="task-detail-heading">
     <h2>Task details</h2>
-    <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={requestClose} disabled={busy}><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+    <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={requestClose} disabled={busy}><Icon name="close" /></button>
   </header>
 
   {#if taskLink && serverTask}
@@ -453,26 +454,13 @@
 
   {#if base && draft}
     {@const locked = lockWrites || taskDirty || stepDirty || linksDirty}
-    <p class="task-detail-source task-detail-provenance">Source <strong>{sourceLabel(base.source)}</strong></p>
-    <div class="task-detail-actions task-detail-lifecycle">
-      {#if base.status === 'archived'}
-        <button type="button" onclick={() => lifecycle('task.restore')} disabled={locked}>Restore task</button>
-      {:else}
-        {#if base.status === 'done'}
-          <button type="button" onclick={() => lifecycle('task.reopen')} disabled={locked}>Reopen task</button>
-        {:else}
-          <button type="button" bind:this={completeButton} aria-keyshortcuts="Control+Enter Meta+Enter"
-            title="Complete task (Ctrl+Enter or ⌘+Enter)" onclick={() => lifecycle('complete')} disabled={locked}>Complete task</button>
-        {/if}
-        <button type="button" onclick={() => lifecycle('task.archive')} disabled={locked}>Archive task</button>
-      {/if}
-    </div>
+    <p class="task-detail-source task-detail-provenance"><span>Source</span> <strong>{sourceLabel(base.source)}</strong></p>
 
     <TaskFields task={base} bind:draft {projects} {projectError} {projectsLoading} moreProjects={Boolean(projectsCursor)}
       {loadProjects} locked={lockWrites || base.status === 'archived'} discardDisabled={pending || Boolean(retry || conflict || waitingRevision)}
       dirty={taskDirty} onSave={saveTask} onReset={resetTask} />
 
-    <section class="task-detail-section">
+    <section class="task-detail-section task-detail-steps-section">
       <h3>Steps</h3>
       {#if stepsLoading}<p role="status">Loading steps…</p>{/if}
       {#if stepError}
@@ -493,10 +481,12 @@
                 <span>{step.title}</span>
               </label>
               <div class="task-detail-actions" role="group" aria-label={'Actions for ' + step.title}>
-                <button type="button" aria-label="Move up" onclick={event => moveStep(step, steps[index - 1], 'up', event.currentTarget)}
-                  disabled={lockedStepActions || index === 0}>↑</button>
-                <button type="button" aria-label="Move down" onclick={event => moveStep(step, steps[index + 1], 'down', event.currentTarget)}
-                  disabled={lockedStepActions || index + 1 === steps.length}>↓</button>
+                <button type="button" class="task-detail-step-move" aria-label="Move up" title="Move up"
+                  onclick={event => moveStep(step, steps[index - 1], 'up', event.currentTarget)}
+                  disabled={lockedStepActions || index === 0}><Icon name="left" /></button>
+                <button type="button" class="task-detail-step-move task-detail-step-down" aria-label="Move down" title="Move down"
+                  onclick={event => moveStep(step, steps[index + 1], 'down', event.currentTarget)}
+                  disabled={lockedStepActions || index + 1 === steps.length}><Icon name="left" /></button>
                 <button type="button" aria-label="Edit step" onclick={() => editStep(step)} disabled={lockedStepActions}>Edit</button>
                 <button type="button" aria-label="Delete step" onclick={() => ask({ kind: 'delete', step })} disabled={lockedStepActions}>Delete</button>
               </div>
@@ -510,7 +500,7 @@
         <button type="button" onclick={() => stepPages.loadMore()} disabled={disabled || pending || stepsLoading}>Load more steps</button>
       {/if}
       {#if stepEdit}
-        <form onsubmit={saveStep}>
+        <form class="task-detail-edit-step" onsubmit={saveStep}>
           <label>Step title <input bind:this={stepInput} bind:value={stepTitle} maxlength={titleLimit} required disabled={lockSteps} /></label>
           <div class="task-detail-actions">
             <button class="task-detail-primary" disabled={lockSteps || !stepTitle.trim() || stepTitle.trim() === stepEdit.title}>Save step</button>
@@ -519,7 +509,7 @@
         </form>
       {/if}
       {#if base.status !== 'archived' || newStep}
-        <form onsubmit={addStep}>
+        <form class="task-detail-add-step" onsubmit={addStep}>
           <label>New step <input bind:value={newStep} maxlength={titleLimit} required disabled={lockedStepActions} /></label>
           <div class="task-detail-actions">
             <button disabled={lockedStepActions || !newStep.trim()}>Add step</button>
@@ -541,6 +531,24 @@
         linksBusy = state.busy;
         linksUnconfirmed = state.unconfirmed;
       }} />
+
+    <!-- The lifecycle action closes the panel, as in the reference design; Ctrl+Enter reaches Complete from anywhere. -->
+    <div class="task-detail-actions task-detail-lifecycle">
+      {#if base.status === 'archived'}
+        <button type="button" class="task-detail-primary" onclick={() => lifecycle('task.restore')} disabled={locked}><Icon
+          name="undo" />Restore task</button>
+      {:else}
+        {#if base.status === 'done'}
+          <button type="button" class="task-detail-primary" onclick={() => lifecycle('task.reopen')} disabled={locked}><Icon
+            name="undo" />Reopen task</button>
+        {:else}
+          <button type="button" class="task-detail-primary" bind:this={completeButton} aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="Complete task (Ctrl+Enter or ⌘+Enter)" onclick={() => lifecycle('complete')} disabled={locked}><Icon
+            name="check" />Complete task</button>
+        {/if}
+        <button type="button" class="task-detail-ghost" onclick={() => lifecycle('task.archive')} disabled={locked}>Archive task</button>
+      {/if}
+    </div>
   {/if}
 
   <dialog bind:this={dialog} onclose={() => { confirmation = undefined; }} aria-labelledby={confirmationId}>

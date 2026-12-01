@@ -200,19 +200,22 @@ async function visit(t, viewport) {
 
 test('switching project area resets the page and board and preserves a draft until discarded', async t => {
   const page = await visit(t, { width: 320, height: 750 });
-  const area = page.getByLabel('Project area', { exact: true });
+  const area = page.getByRole('group', { name: 'Project area', exact: true });
+  const chooseArea = name => area.getByRole('button', { name, exact: true }).click();
   const project = name => page.getByRole('button', { name, exact: true });
-  await area.selectOption('work');
+  await chooseArea('Work');
   await page.getByText('No Work projects on this page.').waitFor();
   await project('Next project page').click();
   await project('Maintenance').click();
   await project('Board').click();
   await project('Read gauge').waitFor();
+  await project('All projects').click();
+  await project('Maintenance').and(page.locator(':focus')).waitFor();
   await project('Next project page').click();
   await project('Site inspections').waitFor();
   assert.equal(await project('Home upkeep').count(), 0);
   assert.equal(await project('Read gauge').count(), 0);
-  await area.selectOption('personal');
+  await chooseArea('Personal');
   await project('Home upkeep').click();
   await project('Clean garage').waitFor();
   assert.equal(await project('Previous project page').count(), 0);
@@ -222,9 +225,14 @@ test('switching project area resets the page and board and preserves a draft unt
   assert.equal(await page.getByLabel('Area', { exact: true }).inputValue(), 'Personal');
   assert.equal(await page.getByLabel('Draft state').textContent(), 'Clean');
   await page.getByLabel('Project name').fill('Home repairs');
-  assert.ok(await area.isDisabled());
+  assert.ok(await project('All projects').isDisabled());
   await project('Cancel').click();
-  await area.selectOption('all');
+  await project('All projects').click();
+  await project('New project').click();
+  await page.getByLabel('Project name').fill('Home repairs');
+  assert.ok(await area.getByRole('button', { name: 'All areas', exact: true }).isDisabled());
+  await project('Cancel').click();
+  await chooseArea('All areas');
   await project('Maintenance').waitFor();
   await project('Home upkeep').waitFor();
   assert.equal(await project('Clean garage').count(), 0);
@@ -316,8 +324,8 @@ test('projects are grouped by area and can be created, edited, archived and rest
 
 test('moving a project out of the selected area closes its task list', async t => {
   const page = await visit(t);
-  const area = page.getByLabel('Project area', { exact: true });
-  await area.selectOption('personal');
+  const area = page.getByRole('group', { name: 'Project area', exact: true });
+  await area.getByRole('button', { name: 'Personal', exact: true }).click();
   await page.getByRole('button', { name: 'Home upkeep' }).click();
   await page.getByRole('button', { name: 'Clean garage' }).waitFor();
   await page.getByRole('button', { name: 'Edit project' }).click();
@@ -325,10 +333,10 @@ test('moving a project out of the selected area closes its task list', async t =
   await page.getByRole('button', { name: 'Save project' }).click();
   await page.getByText('No Personal projects on this page.').waitFor();
   await page.getByText('Project updated. Choose All areas to see it.').waitFor();
-  await area.and(page.locator(':focus')).waitFor();
+  await area.getByRole('button', { name: 'All areas', exact: true }).and(page.locator(':focus')).waitFor();
   assert.equal(await page.getByRole('button', { name: 'Clean garage' }).count(), 0);
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.activeReads()), ['projects:list']);
-  await area.selectOption('all');
+  await area.getByRole('button', { name: 'All areas', exact: true }).click();
   await page.getByRole('heading', { name: 'Workshop', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Home upkeep' }).click();
   await page.getByRole('button', { name: 'Clean garage' }).waitFor();
@@ -416,7 +424,7 @@ test('an accessible project board creates a lane and retries a move with the ori
   await page.evaluate(() => globalThis.fixture.fail('organization:lanes'));
   await page.getByText('Could not load lanes.').waitFor();
   await page.evaluate(() => globalThis.fixture.fail('projects:list', 'UNAUTHENTICATED'));
-  await page.getByRole('heading', { name: 'Projects' }).waitFor({ state: 'detached' });
+  await page.getByRole('heading', { name: 'Maintenance' }).waitFor({ state: 'detached' });
   await page.evaluate(() => globalThis.fixture.resume());
   await page.getByRole('button', { name: 'Retry project change' }).click();
   await page.getByText('Task moved.').waitFor();

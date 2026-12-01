@@ -9,6 +9,8 @@
   import StartupWorkspace from './StartupWorkspace.svelte';
   import LegacyRehearsal from './LegacyRehearsal.svelte';
   import LegacyImportReview from './LegacyImportReview.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import './settings.css';
 
   let { client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, onDirtyChange, onWorkspaceCreationUncertain, onStartupWritePending, onWorkspaceLink, onUnauthenticated }: {
     client: ConvexClient;
@@ -37,19 +39,32 @@
   $effect(() => onDirtyChange(credentialDirty || reviewDirty || policyDirty || integrationDirty || backupDirty || rehearsalDirty || startupDirty));
 </script>
 
-<h1>Settings</h1>
-<StartupWorkspace {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => startupDirty = dirty} />
-<IntegrationSettings {client} {workspaceId} {workspacePublicId} {workspaceName} {disabled} {onUnauthenticated} onDirtyChange={dirty => integrationDirty = dirty} />
-<AgentCredentials {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated}
-  onDirtyChange={dirty => credentialDirty = dirty} />
-<AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => reviewDirty = dirty} />
-<AutonomyPolicy {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => policyDirty = dirty} />
-<WorkspaceExport {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated} {onWorkspaceLink}
-  onStateChange={(dirty, uncertain) => { backupDirty = dirty; restoreUncertain = uncertain; }} />
-{#if legacyImport}
-  <LegacyImportReview {client} {workspaceId} {disabled} {onUnauthenticated} />
-{:else}
-  <LegacyRehearsal {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink}
-    onDirtyChange={(dirty, uncertain) => { rehearsalDirty = dirty; rehearsalUncertain = uncertain; }} />
-{/if}
-<OwnedWorkspaces {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink} />
+<div class="k-settings">
+  <PageHeader title="Settings" subtitle="Workspace, integrations, Dot automation and your data" />
+
+  <!-- Group labels are visual only; every panel keeps its own heading and landmark. -->
+  <div class="k-settings-group" aria-hidden="true">Workspace</div>
+  <div class="k-settings-panel">
+    <StartupWorkspace {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => startupDirty = dirty} />
+    <OwnedWorkspaces {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink} />
+  </div>
+
+  <div class="k-settings-group" aria-hidden="true">Integrations</div>
+  <IntegrationSettings {client} {workspaceId} {workspacePublicId} {workspaceName} {disabled} {onUnauthenticated} onDirtyChange={dirty => integrationDirty = dirty} />
+
+  <div class="k-settings-group" aria-hidden="true">Dot and automation</div>
+  <AutonomyPolicy {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => policyDirty = dirty} />
+  <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => reviewDirty = dirty} />
+  <AgentCredentials {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated}
+    onDirtyChange={dirty => credentialDirty = dirty} />
+
+  <div class="k-settings-group" aria-hidden="true">Data</div>
+  <WorkspaceExport {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated} {onWorkspaceLink}
+    onStateChange={(dirty, uncertain) => { backupDirty = dirty; restoreUncertain = uncertain; }} />
+  {#if legacyImport}
+    <LegacyImportReview {client} {workspaceId} {disabled} {onUnauthenticated} />
+  {:else}
+    <LegacyRehearsal {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink}
+      onDirtyChange={(dirty, uncertain) => { rehearsalDirty = dirty; rehearsalUncertain = uncertain; }} />
+  {/if}
+</div>

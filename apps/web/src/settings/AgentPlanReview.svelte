@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy } from 'svelte';
+  import StatusPill from './StatusPill.svelte';
   import { unscheduledReasons, type PlanPreview } from '../calendar/calendar-contract';
   import ConfirmedPlanTasks from '../calendar/ConfirmedPlanTasks.svelte';
   import { errorCode, taskPlanReviewLimitMessage } from '../contracts';
@@ -164,8 +165,19 @@
   }
 </script>
 
-<section aria-labelledby="agent-plan-review">
-  <h2 id="agent-plan-review">Agent plan proposals</h2>
+<section class="k-settings-section" aria-labelledby="agent-plan-review">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="agent-plan-review">Agent plan proposals</h2>
+      <p class="k-settings-desc">Plans that wait for your approval before they change your calendar.</p>
+    </div>
+    {#if visible?.length}
+      <div class="k-settings-row-control">
+        <StatusPill tone="waiting" label={visible.length === 1 ? '1 pending' : visible.length + ' pending'} />
+      </div>
+    {/if}
+  </div>
+  <div class="k-settings-body">
   {#if signedOut}
     <p role="alert">Sign in again to review proposals.</p>
   {:else}
@@ -186,7 +198,7 @@
     {:else}
       {#each visible as row (row.publicId)}
         {@const approvalStale = stale.some(revision => matches(row, revision))}
-        <article>
+        <article class="proposal">
           <h3><time datetime={row.localDate}>{row.localDate}</time> · {row.timezone}</h3>
           <p>{row.agentLabel}</p>
           <p>{row.reason}</p>
@@ -237,7 +249,7 @@
             <p>Proposal expired.</p>
           {:else if current === row && selection}
             <div class="actions">
-              <button type="button" disabled={disabled} onclick={confirm}>
+              <button type="button" class="k-primary" disabled={disabled} onclick={confirm}>
                 {selection.decision === 'approve' ? 'Confirm approval' : 'Confirm rejection'}
               </button>
               <button type="button" onclick={() => selection = undefined}>Cancel</button>
@@ -253,18 +265,28 @@
       {/each}
     {/if}
   {/if}
+  </div>
 </section>
 
 <style>
   article {
-    border-block-start: 1px solid var(--planner-border, #526171);
-    margin-block-start: 1rem;
-    padding-block-start: 1rem;
+    display: grid;
+    gap: 8px;
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--planner-border, #e0e2e9);
     overflow-wrap: anywhere;
   }
 
-  article h3 {
-    margin-block-start: 0;
+  article :is(h3, h4, p, ul, ol, blockquote) { margin: 0; }
+  article h4 { margin-block-start: 4px; color: var(--planner-text-muted, #666979); font-size: 11px; font-weight: 650;
+    letter-spacing: 0.6px; text-transform: uppercase; }
+  article :is(ul, ol) { padding-inline-start: 1.2rem; }
+  blockquote {
+    padding: 8px 12px;
+    border-inline-start: 3px solid var(--planner-accent, #6553bc);
+    border-radius: 4px;
+    background: var(--planner-surface-sunken, #f7f8fa);
+    color: var(--planner-text, #252631);
   }
 
   .actions {

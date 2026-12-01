@@ -63,53 +63,68 @@
   });
 </script>
 
-<section aria-labelledby="owned-workspaces-title">
-  <h2 id="owned-workspaces-title">Your workspaces</h2>
-  {#if browse && !disabled}
-    <button onclick={() => browse = undefined}>Close workspace list</button>
-    {#if error}
-      <p role="alert">{error}</p>
-      <button onclick={() => showPage([null])}>Retry</button>
-    {:else if !result}
-      <p role="status">Loading workspaces…</p>
-    {:else}
-      {#if owned.length}
-        <ul>
-          {#each owned as row (row._id)}
-            <li>
-              <a href={'?workspace=' + encodeURIComponent(row.publicId) + '#/inbox'} onclick={onWorkspaceLink}>{row.name} <small>{row.publicId}</small></a>
-              {#if row.isStartup}<p>Opens at startup</p>{/if}
-              {#if row.rehearsal}
-                <dl>
-                  {#if row.rehearsal.state}<dt>Import outcome</dt><dd>{importOutcomes[row.rehearsal.state]}</dd>{/if}
-                  <dt>Created</dt><dd>{new Date(row.rehearsal.createdAt).toISOString()}</dd>
-                  {#if row.rehearsal.timezone}<dt>Reminder timezone</dt><dd>{row.rehearsal.timezone}</dd>{/if}
-                  <dt>Source manifest SHA-256</dt><dd>{row.rehearsal.manifestHash}</dd>
-                </dl>
-                <a href={'?workspace=' + encodeURIComponent(row.publicId) + '#/settings'} onclick={onWorkspaceLink}>Review import results</a>
-              {/if}
-            </li>
-          {/each}
-        </ul>
+<section class="k-settings-section" aria-labelledby="owned-workspaces-title">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="owned-workspaces-title">Your workspaces</h2>
+      <p class="k-settings-desc">Open another workspace you own, including restored copies and rehearsals.</p>
+    </div>
+    <div class="k-settings-row-control">
+      {#if browse && !disabled}
+        <button onclick={() => browse = undefined}>Close workspace list</button>
       {:else}
-        <p>No other owned workspaces on this page.</p>
+        <button {disabled} onclick={() => showPage([null])}>Browse workspaces</button>
       {/if}
-      {#if browse.cursors.length > 1}
-        <button onclick={() => browse && showPage(browse.cursors.slice(0, -1))}>Previous</button>
+    </div>
+  </div>
+  {#if browse && !disabled}
+    <div class="k-settings-body">
+      {#if error}
+        <p role="alert">{error}</p>
+        <div class="k-settings-actions"><button onclick={() => showPage([null])}>Retry</button></div>
+      {:else if !result}
+        <p role="status">Loading workspaces…</p>
+      {:else}
+        {#if owned.length}
+          <ul class="workspaces">
+            {#each owned as row (row._id)}
+              <li>
+                <a href={'?workspace=' + encodeURIComponent(row.publicId) + '#/inbox'} onclick={onWorkspaceLink}>{row.name} <small>{row.publicId}</small></a>
+                {#if row.isStartup}<p>Opens at startup</p>{/if}
+                {#if row.rehearsal}
+                  <dl>
+                    {#if row.rehearsal.state}<dt>Import outcome</dt><dd>{importOutcomes[row.rehearsal.state]}</dd>{/if}
+                    <dt>Created</dt><dd>{new Date(row.rehearsal.createdAt).toISOString()}</dd>
+                    {#if row.rehearsal.timezone}<dt>Reminder timezone</dt><dd>{row.rehearsal.timezone}</dd>{/if}
+                    <dt>Source manifest SHA-256</dt><dd>{row.rehearsal.manifestHash}</dd>
+                  </dl>
+                  <a href={'?workspace=' + encodeURIComponent(row.publicId) + '#/settings'} onclick={onWorkspaceLink}>Review import results</a>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p>No other owned workspaces on this page.</p>
+        {/if}
+        {#if browse.cursors.length > 1 || !result.isDone}
+          <div class="k-settings-actions">
+            {#if browse.cursors.length > 1}
+              <button onclick={() => browse && showPage(browse.cursors.slice(0, -1))}>Previous</button>
+            {/if}
+            {#if !result.isDone}
+              <button onclick={() => browse && result && showPage([...browse.cursors, result.continueCursor])}>Next</button>
+            {/if}
+          </div>
+        {/if}
       {/if}
-      {#if !result.isDone}
-        <button onclick={() => browse && result && showPage([...browse.cursors, result.continueCursor])}>Next</button>
-      {/if}
-    {/if}
-  {:else}
-    <button {disabled} onclick={() => showPage([null])}>Browse workspaces</button>
+    </div>
   {/if}
 </section>
 
 <style>
-  section { margin-block: 1rem 2rem; }
-  dl { margin: 0; }
-  dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
-  button { min-height: 44px; }
-  a { display: inline-block; padding-block: 0.5rem; overflow-wrap: anywhere; }
+  .workspaces { display: grid; margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
+  .workspaces li { display: grid; gap: 4px; padding-block: 8px; border-block-end: 1px solid var(--planner-border, #e0e2e9); }
+  .workspaces small { color: var(--planner-text-muted, #666979); font-size: 11px; }
+  dd { overflow-wrap: anywhere; }
+  a { display: inline-block; justify-self: start; padding-block: 0.4rem; overflow-wrap: anywhere; font-weight: 550; }
 </style>

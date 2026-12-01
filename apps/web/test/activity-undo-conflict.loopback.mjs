@@ -55,7 +55,7 @@ test('Activity surfaces a conflict when another planner saves after undo review'
       const reviewer = await pageFor(browser, site, url, connection);
       await reviewer.goto(entry + '#/activity');
       await signIn(reviewer, credentials.username, credentials.password);
-      await reviewer.getByRole('listitem').filter({ hasText: 'task · create' }).waitFor();
+      await reviewer.getByRole('listitem').filter({ hasText: 'Task created' }).waitFor();
       await agent.connect(new StreamableHTTPClientTransport(new URL('/mcp', siteUrl), {
         requestInit: { headers: { Authorization: 'Bearer ' + bearer }, redirect: 'error' },
       }));
@@ -67,7 +67,7 @@ test('Activity surfaces a conflict when another planner saves after undo review'
       const reviewed = await task();
       assert.equal(reviewed.title, reviewedTitle);
       assert.equal(reviewed.revision, 2);
-      const updates = reviewer.getByRole('listitem').filter({ hasText: 'task · update' });
+      const updates = reviewer.getByRole('listitem').filter({ hasText: 'Task updated' });
       await updates.getByText(reason, { exact: true }).waitFor();
       await updates.getByText('Agent - ' + agentLabel + ' · mcp ·', { exact: false }).waitFor();
       await updates.getByRole('button', { name: 'Review undo' }).click();
@@ -171,7 +171,7 @@ test('Activity replays a committed undo after the same owner signs back in', { t
       const page = await pageFor(browser, site, url, connection);
       await page.goto(entry + '#/activity');
       await signIn(page, credentials.username, credentials.password);
-      const update = page.getByRole('listitem').filter({ hasText: 'task · update' });
+      const update = page.getByRole('listitem').filter({ hasText: 'Task updated' });
       await update.getByRole('button', { name: 'Review undo' }).click();
       let committed;
       connection.beforeForward = frame => {

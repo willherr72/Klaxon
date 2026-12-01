@@ -5,6 +5,7 @@
   import { errorCode, pageSize } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { watchQuery } from '../watch-query';
+  import StatusPill from './StatusPill.svelte';
   import { projectsApi, type Page, type Project } from '../projects/contracts';
 
   type Item = { publicId: string; name: string };
@@ -240,8 +241,23 @@
   </label>
 {/snippet}
 
-<section class="settings" aria-labelledby="autonomy-heading">
-  <h2 id="autonomy-heading">Planning autonomy</h2>
+<section class="k-settings-section settings" aria-labelledby="autonomy-heading">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="autonomy-heading">Planning autonomy</h2>
+      <p class="k-settings-desc">{snapshot && !draft && !loadError
+        ? snapshot.policy.planApplication === 'automatic' ? 'Authorized agents may apply plans automatically.' : 'Agent plans require owner approval.'
+        : 'Decide when Dot and other authorized agents may change your plan.'}</p>
+    </div>
+    {#if !loadError && snapshot && !draft}
+      <div class="k-settings-row-control">
+        <StatusPill tone={snapshot.policy.planApplication === 'automatic' ? 'success' : 'waiting'}
+          label={snapshot.policy.planApplication === 'automatic' ? 'Applies automatically' : 'Owner approval'} />
+        <button type="button" disabled={disabled} onclick={edit}>Edit planning policy</button>
+      </div>
+    {/if}
+  </div>
+  <div class="k-settings-body">
   {#if loadError}
     <p role="alert">Could not load the planning policy.</p>
     <button type="button" disabled={disabled} onclick={() => refresh++}>Retry loading policy</button>
@@ -332,7 +348,7 @@
       {#if stale && !attempt}<p role="alert">Planning settings changed while you were editing.</p>{/if}
       {#if error}<p role="alert">{error}</p>{/if}
       <div class="actions">
-        <button type="submit" disabled={disabled || busy || (stale && !attempt) || savedRevision !== undefined}>
+        <button type="submit" class="k-primary" disabled={disabled || busy || (stale && !attempt) || savedRevision !== undefined}>
           {attempt ? 'Retry save' : 'Save planning policy'}
         </button>
         {#if stale && !attempt}
@@ -341,21 +357,17 @@
         <button type="button" disabled={busy || savedRevision !== undefined} onclick={cancelEdit}>Cancel</button>
       </div>
     </form>
-  {:else}
-    <p>{snapshot.policy.planApplication === 'automatic' ? 'Authorized agents may apply plans automatically.' : 'Agent plans require owner approval.'}</p>
-    <button type="button" disabled={disabled} onclick={edit}>Edit planning policy</button>
   {/if}
   {#if snapshot && notice}<p role="status">{notice}</p>{/if}
+  </div>
 </section>
 
 <style>
-  .settings { max-width: 46rem; display: grid; gap: .75rem; margin-bottom: 2rem; }
-  h2, p { margin: 0; }
   form, fieldset { display: grid; gap: .75rem; min-inline-size: 0; }
-  fieldset { border: 1px solid var(--border, currentColor); border-radius: .5rem; padding: .875rem; }
   label { display: grid; gap: .25rem; }
-  select, input, button { min-height: 44px; max-width: 100%; }
+  select, input, button { min-height: var(--planner-target, 44px); max-width: 100%; }
   .actions, .window { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
   .selection { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; }
   .selection li { display: flex; justify-content: space-between; gap: .5rem; align-items: center; overflow-wrap: anywhere; }
+  .selection button { width: fit-content; }
 </style>

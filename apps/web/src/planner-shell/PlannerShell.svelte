@@ -35,16 +35,16 @@
     sync?: SyncState;
   }
 
-  const workspaceRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting', 'activity'] as const;
+  const workspaceRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting', 'pullRequests', 'activity'] as const;
   const toolRoutes = ['capture', 'reminders', 'dayNotes'] as const;
   const preferenceRoutes = ['settings'] as const;
   const mobileRoutes = ['today', 'inbox', 'capture', 'calendar', 'projects'] as const;
-  const mobileUtilities = ['upcoming', 'waiting', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
+  const mobileUtilities = ['upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
   const themeKey = 'klaxon.planner.theme';
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
-    today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass',
+    today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
     capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
   };
 
@@ -273,6 +273,7 @@
       <div class="planner-scrim" aria-hidden="true" onclick={() => { moreOpen = false; }}></div>
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <section class="planner-sheet" id={sheetId} aria-label="More" bind:this={sheet} onkeydown={closeMore}>
+        {#if workspace}<div class="planner-workspace-card">{@render workspace()}</div>{/if}
         {#if moreRoutes.length}
           <nav aria-label="More planner destinations">{@render links(moreRoutes)}</nav>
         {/if}
