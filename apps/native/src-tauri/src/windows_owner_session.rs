@@ -425,6 +425,33 @@ mod tests {
     }
 
     #[test]
+    fn rotation_keeps_its_successor_when_the_device_clock_trails_the_issuer() {
+        let (_profile, path, mut provider) = signed_in();
+        // The issuer stamps `iat` one second after this device's clock.
+        provider.now = || Ok(0);
+        assert_eq!(
+            provider.resume(&path, None, |request| {
+                assert_eq!(
+                    request,
+                    &refresh_request("auth:refreshSession", "initial-refresh")
+                );
+                provider_reply(json!({"kind":"rotated"}), 21, "second-refresh")
+            }),
+            Ok("authenticated")
+        );
+        // The issuer redeemed the first token. Only the saved successor can continue the session.
+        assert!(provider
+            .access(&path, None, true, |request| {
+                assert_eq!(
+                    request,
+                    &refresh_request("auth:refreshSession", "second-refresh")
+                );
+                provider_reply(json!({"kind":"rotated"}), 22, "third-refresh")
+            })
+            .is_ok());
+    }
+
+    #[test]
     fn binds_the_owner_to_the_packaged_window_and_pinned_issuer() {
         let packaged = tauri::Url::parse("http://tauri.localhost/index.html").unwrap();
         assert!(is_trusted_origin("main", &packaged));

@@ -126,7 +126,7 @@ fn token_response(status: Value, owner: &str, access: String, refresh: &str) -> 
 fn future_issued_bearer_is_never_persisted() {
     let dir = TestDirectory::new();
     let mut provider = Provider {
-        now: || Ok(1699999999),
+        now: || Ok(1699999969),
         ..Default::default()
     };
     assert_eq!(sign_in(&mut provider, &dir.path()), Err("clock-behind"));
