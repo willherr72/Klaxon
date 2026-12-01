@@ -3268,3 +3268,23 @@ test('Today completes a task inline and offers Undo only when the change can be 
   await notification.getByText(`Completed “${daily.title}”. The next occurrence was added.`, { exact: true }).waitFor();
   assert.equal(await notification.getByRole('button', { name: 'Undo' }).count(), 0);
 });
+
+test('Settings Appearance chooses Dark, Light or the system theme and the top bar follows it', async t => {
+  const { page } = await openDevelopment(t, { hash: '#/settings' });
+  await signIn(page);
+  const select = page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' });
+  const scheme = () => page.getByRole('main').evaluate(element => globalThis.getComputedStyle(element).colorScheme);
+  assert.equal(await select.inputValue(), 'dark');
+  await select.selectOption('light');
+  assert.equal(await scheme(), 'light');
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  assert.equal(await select.inputValue(), 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await select.selectOption('system');
+  assert.equal(await scheme(), 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await scheme(), 'dark');
+  await page.reload();
+  await signIn(page).catch(() => {});
+  assert.equal(await page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' }).inputValue(), 'system');
+});

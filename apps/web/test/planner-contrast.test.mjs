@@ -80,13 +80,11 @@ for (const width of [1280, 390]) {
       const agenda = await fixture.agendaRequested.next();
       const item = { ...task('contrast', 'Check the instrument'), estimateMinutes: 15, description: 'Inspect the housing.' };
       agenda.respond({ planned: [item] });
-      const themeSelect = page.getByRole('combobox', { name: 'Theme' });
-      // Phones keep Theme in the More sheet; desktop keeps it in the sidebar footer.
+      // The top-bar toggle sets an explicit theme; the full choice lives in Settings.
+      const toggle = page.getByRole('button', { name: /^Switch to (light|dark) theme$/ });
+      if (await toggle.getAttribute('aria-label') !== `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`) await toggle.click();
+      assert.equal(await page.getByRole('main').evaluate(el => globalThis.getComputedStyle(el).colorScheme), theme);
       const more = page.getByRole('button', { name: 'More', exact: true });
-      if (width === 390) await more.click();
-      await themeSelect.selectOption(theme);
-      assert.equal(await themeSelect.evaluate(el => globalThis.getComputedStyle(el).colorScheme), theme);
-      if (width === 390) await more.click();
       const failures = [];
       async function check(name, locator, pseudo = null) {
         await locator.scrollIntoViewIfNeeded();
@@ -112,7 +110,6 @@ for (const width of [1280, 390]) {
       if (width === 390) await more.click();
       const identity = width === 390 ? page.getByRole('region', { name: 'More' }) : page.getByRole('complementary', { name: 'Klaxon' });
       await check('Workspace status', identity.getByText('Personal', { exact: true }));
-      await check('Theme select', themeSelect);
       if (width === 390) {
         await check('Sign out in More', page.getByRole('button', { name: 'Sign out', exact: true }));
         await more.click();

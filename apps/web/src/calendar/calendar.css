@@ -565,9 +565,11 @@
   .calendar-view { font-size: 13.5px; }
   /* The whole label (checkbox and title) is the touch target. */
   .calendar-view .calendar-check { min-block-size: 44px; align-items: center; }
-  .calendar-segmented { margin-inline-start: 0; }
-  .calendar-datecontrols { flex: 1 1 auto; }
-  .calendar-view .calendar-date-input { flex: 1 1 9rem; margin-inline-start: 0; }
+  /* Phones: arrows, Today and Day/Week share the first row; the date field fills the row below. */
+  .calendar-view .k-pagehead-actions { flex: 1 1 100%; flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+  .calendar-datecontrols { flex: 1 1 0; flex-wrap: wrap; min-inline-size: 0; }
+  .calendar-segmented { flex: none; margin-inline-start: 0; }
+  .calendar-view .calendar-date-input { flex: 1 1 100%; margin-inline-start: 0; }
   .calendar-panelhead { padding: 12px 14px; }
   .calendar-panel-actions { flex: 1 1 100%; }
   .calendar-panel-actions > button { flex: 1 1 auto; }

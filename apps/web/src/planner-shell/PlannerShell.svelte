@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte';
   import Icon from '../ui/Icon.svelte';
+  import { setTheme, theme } from '../ui/theme.svelte';
   import type { IconName } from '../ui/icons';
   import { routeLabels, type PlannerDestination, type PlannerRoute } from './routes';
   import './planner-shell.css';
 
-  type Theme = 'system' | 'light' | 'dark';
   export type SyncState = { label: string; tone: 'online' | 'offline' | 'checking' };
 
   interface Props {
@@ -40,7 +40,6 @@
   const preferenceRoutes = ['settings'] as const;
   const mobileRoutes = ['today', 'inbox', 'capture', 'calendar', 'projects'] as const;
   const mobileUtilities = ['upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
-  const themeKey = 'klaxon.planner.theme';
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
@@ -62,7 +61,6 @@
   let sheet: HTMLElement | undefined = $state();
   let moreOpen = $state(false);
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
-  let theme = $state<Theme>(readTheme());
   let systemDark = $state(typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   let previousRoute: { active?: PlannerRoute; key?: string; hasDetail: boolean } | undefined;
 
@@ -74,7 +72,7 @@
   const moreRoutes = $derived(orderedRoutes(mobileUtilities, routes));
   const moreActive = $derived(moreRoutes.some(destination => destination.id === active));
   const hasSheet = $derived(bottom.length > 0);
-  const effectiveDark = $derived(theme === 'dark' || (theme === 'system' && systemDark));
+  const effectiveDark = $derived(theme.value === 'dark' || (theme.value === 'system' && systemDark));
 
   onMount(() => {
     const media = window.matchMedia(phoneQuery);
@@ -118,30 +116,6 @@
       const destination = available.get(id);
       return destination ? [destination] : [];
     });
-  }
-
-  function readTheme(): Theme {
-    try {
-      const saved = typeof window === 'undefined' ? null : window.localStorage.getItem(themeKey);
-      // The approved Klaxon 2.0 reference is dark-first; System and Light stay one choice away.
-      return saved === 'light' || saved === 'system' ? saved : 'dark';
-    } catch {
-      return 'dark';
-    }
-  }
-
-  function setTheme(next: Theme) {
-    theme = next;
-    try {
-      window.localStorage.setItem(themeKey, theme);
-    } catch {
-      // The current page can still use the selected theme when storage is unavailable.
-    }
-  }
-
-  function changeTheme(event: Event & { currentTarget: HTMLSelectElement }) {
-    const selected = event.currentTarget.value;
-    setTheme(selected === 'light' || selected === 'system' ? selected : 'dark');
   }
 
   function navigate(event: MouseEvent, destination: PlannerDestination) {
@@ -200,19 +174,8 @@
   </ul>
 {/snippet}
 
-{#snippet themeControl()}
-  <label class="planner-theme">
-    <span class="planner-theme-label">Theme</span>
-    <select value={theme} onchange={changeTheme}>
-      <option value="dark">Dark</option>
-      <option value="light">Light</option>
-      <option value="system">System</option>
-    </select>
-  </label>
-{/snippet}
-
 <div class="planner-shell" class:planner-has-rail={destinations.length > 0}
-  class:planner-has-bottom={bottom.length > 0} data-planner-theme={theme}>
+  class:planner-has-bottom={bottom.length > 0} data-planner-theme={theme.value}>
   <a class="planner-skip" href={`#${contentId}`} onclick={skip}>Skip to content</a>
 
   {#if destinations.length > 0}
@@ -234,7 +197,6 @@
             <nav aria-label="Preferences">{@render links(preferences)}</nav>
           {/if}
           <div class="planner-rail-account">
-            {@render themeControl()}
             {@render account?.()}
           </div>
           {@render assistant?.()}
@@ -291,7 +253,6 @@
           <nav aria-label="More planner destinations">{@render links(moreRoutes)}</nav>
         {/if}
         <div class="planner-sheet-account">
-          {@render themeControl()}
           {@render account?.()}
         </div>
         {@render assistant?.()}

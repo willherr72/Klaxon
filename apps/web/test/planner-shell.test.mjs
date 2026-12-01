@@ -172,33 +172,27 @@ test('native links keep their supplied URL when the parent does not intercept na
   assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'calendar');
 });
 
-test('theme defaults to the dark reference design, persists overrides, and can follow the system', async t => {
+test('theme defaults to the dark reference design, toggles from the top bar, and follows a saved system choice', async t => {
   const page = await open(t, { colorScheme: 'light' });
-  const theme = page.getByRole('combobox', { name: 'Theme' });
-  const scheme = () => theme.evaluate(element => globalThis.getComputedStyle(element).colorScheme);
-  const background = () => theme.evaluate(element => globalThis.getComputedStyle(element).backgroundColor);
-  assert.equal(await theme.inputValue(), 'dark');
+  const main = page.getByRole('main');
+  const scheme = () => main.evaluate(element => globalThis.getComputedStyle(element).colorScheme);
+  const background = () => page.evaluate(() => globalThis.getComputedStyle(globalThis.document.querySelector('.planner-shell')).backgroundColor);
+  assert.equal(await page.getByRole('combobox', { name: 'Theme' }).count(), 0, 'the full theme choice lives in Settings');
   assert.equal(await scheme(), 'dark');
   const darkBackground = await background();
-  await theme.selectOption('light');
+  await page.getByRole('button', { name: 'Switch to light theme' }).click();
   assert.equal(await scheme(), 'light');
-  const lightBackground = await background();
-  assert.notEqual(lightBackground, darkBackground);
+  assert.notEqual(await background(), darkBackground);
   await page.reload();
-  assert.equal(await theme.inputValue(), 'light');
   assert.equal(await scheme(), 'light');
-  assert.equal(await background(), lightBackground);
-  await theme.selectOption('system');
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.reload();
+  assert.equal(await scheme(), 'dark');
+  assert.equal(await background(), darkBackground);
+  // Settings can save "system"; the shell then follows the operating system.
+  await page.evaluate(() => globalThis.localStorage.setItem('klaxon.planner.theme', 'system'));
+  await page.reload();
   assert.equal(await scheme(), 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   assert.equal(await scheme(), 'dark');
-  await page.emulateMedia({ colorScheme: 'light' });
-  assert.equal(await scheme(), 'light');
-  // The top-bar toggle switches between explicit light and dark and is persisted.
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  assert.equal(await theme.inputValue(), 'dark');
-  assert.equal(await scheme(), 'dark');
-  assert.equal(await background(), darkBackground);
-  await page.reload();
-  assert.equal(await theme.inputValue(), 'dark');
 });

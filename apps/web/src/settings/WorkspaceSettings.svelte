@@ -10,6 +10,7 @@
   import LegacyRehearsal from './LegacyRehearsal.svelte';
   import LegacyImportReview from './LegacyImportReview.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
+  import AppearanceSettings from './AppearanceSettings.svelte';
   import './settings.css';
 
   let { client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, onDirtyChange, onWorkspaceCreationUncertain, onStartupWritePending, onWorkspaceLink, onUnauthenticated }: {
@@ -40,9 +41,14 @@
 </script>
 
 <div class="k-settings">
-  <PageHeader title="Settings" subtitle="Workspace, integrations, Dot automation and your data" />
+  <PageHeader title="Settings" subtitle="Appearance, workspace, integrations, Dot automation and your data" />
 
   <!-- Group labels are visual only; every panel keeps its own heading and landmark. -->
+  <div class="k-settings-group" aria-hidden="true">Preferences</div>
+  <div class="k-settings-panel">
+    <AppearanceSettings />
+  </div>
+
   <div class="k-settings-group" aria-hidden="true">Workspace</div>
   <div class="k-settings-panel">
     <StartupWorkspace {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => startupDirty = dirty} />
