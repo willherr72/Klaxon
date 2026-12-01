@@ -41,3 +41,10 @@ test("clients can sign in, refresh, sign out, and check their session", () => {
   expect(auth.isAuthenticated.isQuery).toBe(true);
   expect(auth.isAuthenticated.isPublic).toBe(true);
 });
+
+test("owner sessions last a year and expire after 90 days without a refresh", () => {
+  const day = 24 * 60 * 60;
+  expect(auth.sessionMaxLifetimeSeconds).toBe(365 * day);
+  expect(auth.refreshInactivityTimeoutSeconds).toBe(90 * day);
+  expect(auth.refreshInactivityTimeoutSeconds).toBeLessThanOrEqual(auth.sessionMaxLifetimeSeconds);
+});
