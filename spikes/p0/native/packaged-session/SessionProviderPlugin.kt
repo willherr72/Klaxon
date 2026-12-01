@@ -20,6 +20,9 @@ abstract class SessionProviderPlugin(host: Activity) : Plugin(host) {
         const val RETRY = "retry-required"
         const val SIGNED_OUT = "signed-out"
         const val UNAVAILABLE = "unavailable"
+        // Convex signs `iat` with its own clock. A phone a few seconds behind must not discard a
+        // successor whose predecessor the issuer has already redeemed.
+        const val MAX_ISSUER_CLOCK_LEAD_SECONDS = 30L
 
         // Tauri dispatches on the UI thread. One bounded, process-wide queue owns all slot work.
         val worker = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, ArrayBlockingQueue(4)) { run ->
@@ -97,7 +100,7 @@ abstract class SessionProviderPlugin(host: Activity) : Plugin(host) {
         val expires = claims.requiredSeconds("exp")
         val now = now()
         require(issued > 0 && expires > issued && expires > now)
-        if (requireCurrentAccess) require(issued <= now)
+        if (requireCurrentAccess) require(issued <= now + MAX_ISSUER_CLOCK_LEAD_SECONDS)
         return Grant(StoredGrant(owner, claims.requiredText("sub"), refresh), access, expires)
     }
 

@@ -258,9 +258,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 28px;
+  padding-inline: 28px;
   border-block-end: 1px solid var(--planner-border);
   background: var(--planner-background);
+  /* Android draws the planner edge to edge; keep the bar clear of the status bar and camera cutout. */
+  padding-block-start: env(safe-area-inset-top, 0px);
+  min-block-size: calc(var(--planner-header) + env(safe-area-inset-top, 0px));
 }
 
 .planner-shell .planner-header-brand {
@@ -705,7 +708,7 @@
 
 @media (max-width: 50rem) {
   .planner-shell .planner-header {
-    padding: 0 var(--planner-gutter);
+    padding-inline: var(--planner-gutter);
   }
 
   .planner-shell .planner-header-brand {

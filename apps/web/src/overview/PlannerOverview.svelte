@@ -5,6 +5,8 @@
   import { api, conflictRevision, errorCode, taskPlanReviewLimitMessage, taskStatuses } from '../contracts';
   import { calendarEventLabels } from '../calendar/calendar-contract';
   import { calendarClock } from '../calendar/calendar-clock';
+  import type { Preferences } from '../calendar/calendar-contract';
+  import { adoptDeviceTimezone } from './device-timezone';
   import { watchQuery } from '../watch-query';
   import { dayNoteHref } from '../planner-route';
   import { activityIcon, activityLabel } from '../activity/labels';
@@ -66,6 +68,7 @@
   let confirmations = $state<Partial<Record<Read, { at: number; connectionCount: number }>>>({});
   let checkingTasks = $state(false);
   let denied = false;
+  let adoptedZone = false;
   let toggling = $state<string>();
   let toast = $state<{ message: string; tone?: 'error'; undo?: { eventId: string; revision: number }; key: number }>();
   let toastKey = 0;
@@ -104,6 +107,21 @@
   const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
   const formatDay = (date: string) => dateFormat.format(new Date(date + 'T12:00:00Z'));
   const formatLongDay = (date: string) => longDateFormat.format(new Date(date + 'T12:00:00Z'));
+  const shortDayFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+  /** Today, Tomorrow or Yesterday when close; otherwise a short date that fits beside the day arrows on a phone. */
+  const dayTitle = $derived(dayOffset === 0 ? 'Today' : dayOffset === 1 ? 'Tomorrow' : dayOffset === -1 ? 'Yesterday'
+    : viewDay ? shortDayFormat.format(new Date(viewDay + 'T12:00:00Z')) : 'Today');
+  /** A readable zone name such as "Central Time", falling back to the IANA name. */
+  const zoneName = $derived.by(() => {
+    if (!timezone) return '';
+    if (timezone === 'UTC' || timezone === 'Etc/UTC') return 'UTC';
+    try {
+      return new Intl.DateTimeFormat(undefined, { timeZone: timezone, timeZoneName: 'longGeneric' }).formatToParts(now)
+        .find(part => part.type === 'timeZoneName')?.value ?? timezone;
+    } catch {
+      return timezone;
+    }
+  });
   const timeline = $derived(schedule ? [
     ...schedule.blocks.map(b => ({...b, label: b.title || b.taskTitle || 'Reserved time', statusLabel: undefined, allDay: false,
       kind: (b.taskPublicId ? 'focus' : 'reserved') as 'focus' | 'reserved' | 'event', key: 'block-' + b.publicId})),
@@ -237,6 +255,8 @@
     delete errors.preferences;
     if (withoutPlannedDate) return;
     return watch(queries.preferences, {workspaceId}, 'preferences', value => {
+      // Unsaved preferences default to UTC; adopt this device's zone once so Today, Calendar and Dot agree.
+      if (!adoptedZone && value.publicId === null && adoptDeviceTimezone(client, workspaceId, value as Preferences)) adoptedZone = true;
       timezone = value.timezone;
       if (localDate(asOf, timezone) !== localDate(now, timezone)) asOf = now;
     });
@@ -472,9 +492,9 @@
 
 <section class="overview" aria-label={titles[view]}>
   {#if view === 'today'}
-    <PageHeader eyebrow="Your personal planner" title={dayOffset === 0 ? 'Today' : (viewDay ? formatLongDay(viewDay) : 'Today')}>
+    <PageHeader eyebrow="Your personal planner" title={dayTitle}>
       {#snippet meta()}
-        {#if viewDay}<p class="dateline"><time datetime={viewDay}>{formatLongDay(viewDay)}</time> <span>{timezone}</span></p>{/if}
+        {#if viewDay}<p class="dateline"><time datetime={viewDay}>{formatLongDay(viewDay)}</time>{#if zoneName}<span aria-hidden="true">·</span><span>{zoneName}</span>{/if}</p>{/if}
       {/snippet}
       {#snippet actions()}
         {#if viewDay}
@@ -482,7 +502,7 @@
         {/if}
         <div class="datecontrols" role="group" aria-label="Day">
           <button class="iconbtn" aria-label="Previous day" disabled={!viewDay} onclick={() => changeDay(dayOffset - 1)}><Icon name="left" /></button>
-          <button class="ghost" disabled={dayOffset === 0} onclick={() => changeDay(0)}>Today</button>
+          {#if dayOffset !== 0}<button class="ghost" onclick={() => changeDay(0)}>Today</button>{/if}
           <button class="iconbtn" aria-label="Next day" disabled={!viewDay} onclick={() => changeDay(dayOffset + 1)}><Icon name="right" /></button>
         </div>
       {/snippet}
@@ -740,7 +760,7 @@
 
 <style>
   .overview {color:var(--planner-text);container-type:inline-size}
-  .dateline {display:flex;gap:6px;margin:0;color:var(--planner-text-muted);font-size:12.5px}
+  .dateline {display:flex;flex-wrap:wrap;gap:0 6px;margin:0;color:var(--planner-text-muted);font-size:12.5px}
   .caption {margin:0 0 12px;color:var(--planner-text-muted);font-size:12px}
   .problem {margin:0 0 12px;padding:10px 12px;border:1px solid color-mix(in srgb,var(--planner-error) 40%,var(--planner-border));
     border-radius:8px;color:var(--planner-text);font-size:12.5px}
@@ -871,7 +891,8 @@
     .inactive {display:none}
     .activitycol {grid-column:auto}
     .note-link {display:none}
-    .datecontrols .ghost {display:none}
+    /* Keep the day arrows beside the title on phones; the title wraps instead. */
+    .overview :global(.k-pagehead) {flex-wrap:nowrap;align-items:flex-start}
     .iconbtn {inline-size:44px;block-size:44px}
     .segmented button, .ghost, .pager button {min-block-size:44px}
   }

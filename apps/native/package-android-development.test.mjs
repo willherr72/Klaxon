@@ -28,6 +28,12 @@ test("a fresh Gradle cache requires explicit dependency resolution for a CI buil
   await writeFile(wrapper, "GradleWrapperMain %*");
   await initAndroidProject(scratch.path, init, { GRADLE_USER_HOME: cache });
   assert.match(await readFile(wrapper, "utf8"), /GradleWrapperMain %\* --offline /);
+  // The Klaxon lamp launcher icon replaces Tauri's placeholder, as an adaptive icon on a black background.
+  const res = join(project, "app/src/main/res");
+  assert.deepEqual(await readFile(join(res, "mipmap-xxxhdpi/ic_launcher.png")),
+    await readFile(new URL("./android-launcher/res/mipmap-xxxhdpi/ic_launcher.png", import.meta.url)));
+  assert.match(await readFile(join(res, "mipmap-anydpi-v26/ic_launcher.xml"), "utf8"), /@mipmap\/ic_launcher_foreground/);
+  assert.match(await readFile(join(res, "values/ic_launcher_background.xml"), "utf8"), /#000000/);
 });
 
 test("each canonical Android origin has its own install and output, with exact HTTPS and WSS", () => {

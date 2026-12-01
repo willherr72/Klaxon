@@ -46,6 +46,35 @@ On November 30, 2026, the owner approved `klaxon-v2-ui.html` as the visual and i
 - On-device review of the new UI on Windows and Android.
 - Hour labels in Calendar still include minutes.
 
+### 2.0.4 owner feedback fixes
+
+After installing 2.0.3, the owner reported four issues on Android:
+
+- the app asked them to sign in every time it opened;
+- Today showed UTC and a repeated date when browsing other days, with no way back to Today on a phone;
+- the header sat under the status bar;
+- the app used the wrong Klaxon icon.
+
+**Sign-in.** Two causes were found:
+
+- Android and Windows rejected a freshly rotated token when the device clock trailed the issuer. The rejected token was already spent, and Convex Auth deletes a session after three such reuses.
+- Any temporary refresh failure ended the session.
+
+Native checks now tolerate up to 30 seconds of issuer lead. Startup resume and in-session refresh retry transient failures twice before signing out. Web, Kotlin and Rust regression tests each failed without the fix. Convex Auth still limits a session to 30 days from sign-in.
+
+**Timezone.** A workspace without saved planning preferences adopts the device timezone once, through the preferences read Today already makes. A saved choice is never overwritten.
+
+**Icon.** The Android launcher icon is installed from the v1 resources after `tauri android init`, because the Planner's generated Android project had kept Tauri's placeholder.
+
+**Verification.** All automated suites pass:
+
+| Suite | Result |
+|---|---|
+| Browser | 305 of 305 |
+| Browser planner | 4 of 4 |
+| Unit | 9 of 9 |
+| Android packaging | 7 of 7 |
+
 ## P5 local interoperability checks
 
 In installed Windows Obsidian 1.12.7, Today and Upcoming stayed mounted in separate Reading view tabs. Connecting and reconnecting with Upcoming visible produced zero task-list reads for Today. Selecting Today loaded it once. Returning to Upcoming after six simulated minutes refreshed it once. For P7-03, the owner also changed Outlook from hourly to daily refresh through planner Settings. The scheduler replaced the hourly wake and preserved the saved cursor and meeting. [Obsidian tab check](../apps/obsidian/desktop-tabs.mjs) · [Outlook cadence check](../apps/web/test/outlook-cadence.loopback.mjs) · [Cost observations](v2-operations.md#free-limits-and-headroom)

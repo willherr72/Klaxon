@@ -139,6 +139,25 @@ private fun checkCommands(cache: File, applicationId: String) {
     nextRefresh = grant("current-refresh", 200)
     expect(first::resume, "authenticated")
 
+    // The issuer has already redeemed the saved refresh token when its successor arrives. A device clock
+    // slightly behind the issuer must still keep that successor instead of dropping the rotated session.
+    System.seconds = 89
+    nextRefresh = grant("skewed-refresh", 200)
+    expect(first::refreshAccess, "access", nextRefresh[1])
+    check(refreshes.last() == "current-refresh")
+    nextRefresh = grant("interim-refresh", 200)
+    expect(first::resume, "authenticated")
+    check(refreshes.last() == "skewed-refresh")
+    // A clock far behind the issuer is still refused before the successor can be published.
+    System.seconds = 59
+    val skewed = KeystoreSessionStore.records.getValue(slot).copyOf()
+    nextRefresh = grant("distant-refresh", 200)
+    expect(first::resume, "unavailable")
+    check(refreshes.last() == "interim-refresh" && skewed.contentEquals(KeystoreSessionStore.records[slot]))
+    System.seconds = 100
+    nextRefresh = grant("current-refresh", 200)
+    expect(first::resume, "authenticated")
+
     KeystoreSessionStore.failNextMarkerWrite = true
     expect(first::revoke, "retry-required")
     check(revocations.isEmpty() && KeystoreSessionStore.markers.isEmpty())

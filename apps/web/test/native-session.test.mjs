@@ -54,7 +54,16 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
     switch (command) {
       case 'local_resume':
         if (resumeGate) await resumeGate;
+        slot.resumes = (slot.resumes ?? 0) + 1;
         if (slot.resumeError) throw new Error(slot.resumeError);
+        if (slot.resumeFailures > 0) {
+          slot.resumeFailures--;
+          throw new Error('retry-required');
+        }
+        if (slot.rotateOnResume) {
+          slot.rotateOnResume = false;
+          slot.access = transport.rotateNativeAccess();
+        }
         if (!slot.available) throw new Error('retry-required');
         if (slot.pendingRevoke) {
           slot.saved = false;
@@ -69,7 +78,11 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         return slot.revoke();
       case 'local_access':
         if (!slot.available) throw new Error('retry-required');
-        return transport.nativeGrant.accessToken;
+        if (args.forceRefresh && slot.refreshFailures > 0) {
+          slot.refreshFailures--;
+          throw new Error('retry-required');
+        }
+        return slot.access ?? transport.nativeGrant.accessToken;
       case platform + '_pending_capture_read':
       case 'windows_take_task_link':
       case 'take_android_task_link':
@@ -835,6 +848,43 @@ for (const platform of ['android', 'windows']) {
     assert.equal(await password.inputValue(), '');
     assert.equal(await visibleTask.count(), 0);
     assert.equal(await retry.count(), 0);
+  });
+}
+
+for (const platform of ['android', 'windows']) {
+  test(platform + ' keeps a saved native session through a transient refresh failure', { timeout: 60_000 }, async t => {
+    const { page, transport, slot } = await openPlanner(t, platform);
+    const row = task('transient-refresh', 'Still signed in');
+    const visibleTask = page.getByRole('link', { name: row.title, exact: true });
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    transport.publish([row]);
+    await visibleTask.waitFor();
+    const resumes = slot.resumes;
+    // A phone returning from the background can refresh before its network is ready.
+    slot.refreshFailures = 1;
+    slot.resumeFailures = 1;
+    slot.rotateOnResume = true;
+    transport.expire();
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    transport.publish([row]);
+    await visibleTask.waitFor();
+    assert.equal(slot.resumes, resumes + 2);
+    assert.equal(slot.refreshFailures, 0);
+    assert.equal(await page.getByRole('button', { name: 'Retry saved session', exact: true }).count(), 0);
+    assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('heading', { name: 'Sign in', exact: true }).count(), 0);
+  });
+
+  test(platform + ' opens a saved native session after a transient startup failure', { timeout: 60_000 }, async t => {
+    const resume = Promise.withResolvers();
+    const { page, transport, slot } = await openPlanner(t, platform, { resumeGate: resume.promise });
+    slot.resumeFailures = 2;
+    resume.resolve();
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    transport.publish([]);
+    await page.getByLabel('New task title').waitFor();
+    assert.equal(slot.resumes, 3);
+    assert.equal(await page.getByRole('button', { name: 'Retry saved session', exact: true }).count(), 0);
   });
 }
 

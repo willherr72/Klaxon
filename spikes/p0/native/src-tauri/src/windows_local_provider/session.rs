@@ -1,5 +1,9 @@
 type Reply = Result<(u16, Vec<u8>), &'static str>;
 
+// Convex signs `iat` with its own clock. A rotated grant arrives after the issuer has redeemed its
+// predecessor, so a few seconds of local clock lag must not discard the successor.
+const MAX_ISSUER_CLOCK_LEAD_SECONDS: u64 = 30;
+
 #[derive(Deserialize)]
 struct Header {
     alg: String,
@@ -70,7 +74,7 @@ impl StoredGrant {
             return Err(UNAVAILABLE);
         }
         let claims = claims(&grant.access_token)?;
-        if claims.iat > now {
+        if claims.iat > now.saturating_add(MAX_ISSUER_CLOCK_LEAD_SECONDS) {
             return Err("clock-behind");
         }
         if claims.exp <= now {

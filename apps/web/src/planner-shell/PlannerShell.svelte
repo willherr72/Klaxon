@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, type Snippet } from 'svelte';
   import Icon from '../ui/Icon.svelte';
+  import KlaxonMark from '../ui/KlaxonMark.svelte';
   import { setTheme, theme } from '../ui/theme.svelte';
   import type { IconName } from '../ui/icons';
   import { routeLabels, type PlannerDestination, type PlannerRoute } from './routes';
@@ -181,7 +182,7 @@
 
   {#if destinations.length > 0}
     <aside class="planner-rail" aria-label="Klaxon">
-      <span class="planner-brand"><span class="planner-logo" aria-hidden="true"><Icon name="bell" /></span>Klaxon</span>
+      <span class="planner-brand"><KlaxonMark size={31} />Klaxon</span>
       {#if workspace}<div class="planner-workspace-card">{@render workspace()}</div>{/if}
       {#if primary.length}
         <div class="planner-navlabel" aria-hidden="true">Workspace</div>
@@ -209,8 +210,8 @@
   <!-- While the phone More sheet is open it behaves as a modal: the page behind it is inert. -->
   <div class="planner-workspace" inert={phone && moreOpen}>
     <header class="planner-header">
-      <span class="planner-brand planner-header-brand"><span class="planner-logo" aria-hidden="true"><Icon
-        name="bell" /></span><span class="planner-brand-name">Klaxon</span></span>
+      <span class="planner-brand planner-header-brand"><KlaxonMark size={26} /><span
+        class="planner-brand-name">Klaxon</span></span>
       {#if active && destinations.length}
         <div class="planner-crumb"><span>Workspace</span><span aria-hidden="true">/</span><b>{routeLabels[active]}</b></div>
       {/if}

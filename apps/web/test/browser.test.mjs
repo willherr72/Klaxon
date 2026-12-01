@@ -126,12 +126,12 @@ async function buildDevelopment() {
   return output;
 }
 
-async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, touch = false } = {}) {
+async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, touch = false, timezoneId } = {}) {
   const output = await (developmentBuild ??= buildDevelopment());
   const entry = (await serveDist(t, output)) + mount;
   const browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
   t.after(() => browser.close());
-  const context = await browser.newContext({ serviceWorkers: 'block', viewport, isMobile: touch, hasTouch: touch });
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport, isMobile: touch, hasTouch: touch, timezoneId });
   const transport = await interceptDevelopment(context, t, entry);
   if (native) await context.addInitScript(() => Object.defineProperty(globalThis, '__TAURI_INTERNALS__', { value: {} }));
   const page = await context.newPage();
@@ -3287,4 +3287,27 @@ test('Settings Appearance chooses Dark, Light or the system theme and the top ba
   await page.reload();
   await signIn(page).catch(() => {});
   assert.equal(await page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' }).inputValue(), 'system');
+});
+
+test('a workspace without saved planning preferences adopts this device timezone once', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/today', timezoneId: 'America/Chicago' });
+  const reads = transport.controlOverviewReads();
+  await signIn(page);
+  const defaults = { publicId: null, revision: 0, timezone: 'UTC', workHours: [], breaks: [], bufferMinutes: 0,
+    discretionaryMinutes: 0, lockManuallyMovedBlocks: true };
+  (await reads['planning:getPreferences'].next()).respond(defaults);
+  const write = await transport.writes.next();
+  assert.equal(write.name, 'planning:updatePreferences');
+  assert.equal(write.args.expectedRevision, 0);
+  assert.deepEqual(write.args.preferences, { timezone: 'America/Chicago', workHours: [], breaks: [], bufferMinutes: 0,
+    discretionaryMinutes: 0, lockManuallyMovedBlocks: true });
+  // A saved choice is never overwritten, even when it differs from this device.
+  const second = await openDevelopment(t, { hash: '#/today', timezoneId: 'America/Chicago' });
+  const secondReads = second.transport.controlOverviewReads();
+  await signIn(second.page);
+  (await secondReads['planning:getPreferences'].next()).respond({ ...defaults, publicId: 'saved', revision: 3, timezone: 'Europe/Berlin' });
+  await second.page.getByText('Central European', { exact: false }).first().waitFor();
+  const extra = await Promise.race([second.transport.writes.next().then(() => 'write'),
+    new Promise(resolve => setTimeout(() => resolve('none'), 800))]);
+  assert.equal(extra, 'none');
 });

@@ -88,7 +88,7 @@ export async function openNativeSession(events: Events, resume: boolean, credent
       }
     } else {
       try {
-        if (await nativeInvoke('local_resume') === 'signed-out') throw 'signed-out';
+        if (await retryTransient(() => nativeInvoke('local_resume')) === 'signed-out') throw 'signed-out';
       } catch (error) {
         if (error !== 'signed-out') throw error;
         if (resume) return undefined;
@@ -108,24 +108,84 @@ export async function openNativeSession(events: Events, resume: boolean, credent
   return createSession(nativeSession.origin, owner, events,
     forceRefresh => nativeInvoke<string>('local_access', { forceRefresh }),
     async () => { await nativeInvoke('local_revoke'); },
+    // A failed native refresh drops its in-process binding. Resume re-reads the protected grant.
+    async () => await nativeInvoke('local_resume') !== 'signed-out',
   );
+}
+
+// A refresh can fail transiently, for example while a phone reconnects after leaving the background
+// or when a reply is lost. Each attempt may present the saved refresh token once more. Convex Auth
+// revokes a session after three issued successors go unredeemed, so retry at most twice.
+const transientRetryDelaysMs = [500, 2_000];
+
+function transientFailure(error: unknown) {
+  const code = error instanceof Error ? error.message : error;
+  return code === 'retry-required' || code === 'unavailable';
+}
+
+function pause(ms: number, wake?: (resume: () => void) => void) {
+  return new Promise<void>(resolve => {
+    const timer = setTimeout(resolve, ms);
+    wake?.(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+}
+
+async function retryTransient<T>(operation: () => Promise<T>) {
+  for (const delay of transientRetryDelaysMs) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (!transientFailure(error)) throw error;
+    }
+    await pause(delay);
+  }
+  return operation();
 }
 
 function createSession(
   origin: string, userId: string, events: Events,
   access: (forceRefresh: boolean) => Promise<string | null>, revoke: () => Promise<void>,
+  recover?: () => Promise<boolean>,
 ) {
   let active = true;
   let refreshing: Promise<string | null> | undefined;
   let signingOut = false;
   let unsubscribe: (() => void) | undefined;
+  let wakeRecovery: (() => void) | undefined;
   const client = new ConvexClient(origin, { logger: false, expectAuth: true, initialAuthTokenReuse: true });
 
   function dispose() {
     if (!active) return;
     active = false;
+    wakeRecovery?.();
     unsubscribe?.();
     void client.close();
+  }
+
+  async function refreshAccess() {
+    try {
+      return await access(true);
+    } catch (error) {
+      if (!recover || !transientFailure(error)) throw error;
+      let failure = error;
+      for (const delay of transientRetryDelaysMs) {
+        await pause(delay, wake => { wakeRecovery = wake; });
+        wakeRecovery = undefined;
+        if (!active || signingOut) return null;
+        try {
+          // A definitive signed-out resume ends the session; null expires it below.
+          if (!await recover()) return null;
+          return active && !signingOut ? await access(false) : null;
+        } catch (retryError) {
+          if (!transientFailure(retryError)) throw retryError;
+          failure = retryError;
+        }
+      }
+      throw failure;
+    }
   }
 
   function expire(message = 'Session expired. Sign in again.') {
@@ -139,7 +199,7 @@ function createSession(
     if (signingOut || !active) return null;
     try {
       if (!forceRefreshToken) return await access(false);
-      refreshing ??= access(true).finally(() => { refreshing = undefined; });
+      refreshing ??= refreshAccess().finally(() => { refreshing = undefined; });
       const token = await refreshing;
       if (!token && !signingOut) expire();
       return active ? token : null;
@@ -184,6 +244,7 @@ function createSession(
     dispose,
     async signOut(clearDelivery: () => Promise<boolean>) {
       signingOut = true;
+      wakeRecovery?.();
       try {
         const cleared = await clearDelivery();
         // Revoke the current refresh token even if rotation was already in flight.
