@@ -9,6 +9,7 @@
   import LinearFilters from './LinearFilters.svelte';
   import LinearIssueWebhook from './LinearIssueWebhook.svelte';
   import ProviderSignIn from './ProviderSignIn.svelte';
+  import LinearApiKey from './LinearApiKey.svelte';
   import StatusPill from './StatusPill.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -416,6 +417,10 @@
             {#key row.revision}
               <ProviderSignIn {client} {workspaceId} publicId={row.publicId} provider={signInProvider} revision={row.revision}
                 disabled={rowBlocked(row) || !!confirmation} {onUnauthenticated} />
+              {#if signInProvider === 'linear'}
+                <LinearApiKey {client} {workspaceId} publicId={row.publicId} revision={row.revision}
+                  disabled={rowBlocked(row) || !!confirmation} {onUnauthenticated} />
+              {/if}
             {/key}
           {/if}
           {#if canInspectConsent(row)}

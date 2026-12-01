@@ -76,3 +76,10 @@ test.each([200, 400])("cancels oversized streamed JSON at HTTP %i without a cont
     .toEqual({ kind: "transient" });
   expect(cancelled).toBe(true);
 });
+
+test("a saved personal API key reads issues with Linear's bare key header", async () => {
+  const key = "lin_api_" + "Fixture0".repeat(5);
+  const requests: Request[] = [];
+  await linearHttpReader(async request => { requests.push(request); return Response.json(page); })(scope, key);
+  expect(requests[0].headers.get("authorization")).toBe(key);
+});

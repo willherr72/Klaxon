@@ -1,5 +1,6 @@
 import { readBoundedJson } from "./agentHttp";
 import type { ReadAssignedIssues } from "./linearAssignedPoll";
+import { linearAuthorizationHeader } from "./linearApiKeyHttp";
 
 const endpoint = "https://api.linear.app/graphql";
 const query = `query KlaxonAssignedIssues($first: Int!, $after: String, $filter: IssueFilter!) {
@@ -45,7 +46,7 @@ export function linearHttpReader(send: (request: Request) => Promise<Response>):
     try {
       response = await send(new Request(endpoint, {
         method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(15_000),
-        headers: { Authorization: "Bearer " + accessToken, Accept: "application/json", "Content-Type": "application/json" },
+        headers: { Authorization: linearAuthorizationHeader(accessToken), Accept: "application/json", "Content-Type": "application/json" },
         body: JSON.stringify({ query, variables: { first, after, filter: { team: { id: { eq: teamId } } } } }),
       }));
       const { status, headers } = response;
