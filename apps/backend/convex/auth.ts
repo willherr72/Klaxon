@@ -8,7 +8,12 @@ import type { Id } from "./_generated/dataModel";
 import { internalMutation, mutation, type MutationCtx } from "./_generated/server";
 import { sha256 } from "./model/operations";
 
-const auth = setupConvexAuth({ component: components.auth });
+const day = 24 * 60 * 60;
+// Owner devices keep their session in the Android Keystore or Windows DPAPI. Sign-in lasts up to a year,
+// and a session that has not refreshed for 90 days (a lost or retired device) expires sooner.
+export const sessionMaxLifetimeSeconds = 365 * day;
+export const refreshInactivityTimeoutSeconds = 90 * day;
+const auth = setupConvexAuth({ component: components.auth, sessionMaxLifetimeSeconds, refreshInactivityTimeoutSeconds });
 export const { signOut, refreshSession, isAuthenticated } = auth;
 
 const passwordAuth = setupUsernamePassword(auth, {
