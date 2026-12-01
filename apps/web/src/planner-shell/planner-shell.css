@@ -1,62 +1,75 @@
 /*
- * Klaxon planner shell: tokens, navigation chrome and the shared control vocabulary.
- * Components keep their own layout rules and inherit these tokens and base controls.
+ * Klaxon 2.0 planner shell: design tokens, navigation chrome and the shared control vocabulary.
+ * Visual source of truth: the approved klaxon-v2-ui.html reference (dark-first, teal accent,
+ * fine separators, compact rows). Components keep their own layout and inherit these tokens.
  */
 .planner-shell {
-  color-scheme: light;
-  /* A white list canvas with a lightly tinted sidebar; dark mode keeps the same two steps. */
-  --planner-background: light-dark(#ffffff, #18191c);
-  --planner-surface: light-dark(#ffffff, #18191c);
-  --planner-sidebar: light-dark(#f6f6f8, #1f2024);
-  --planner-hover: light-dark(#f2f2f5, #24262a);
+  color-scheme: dark;
+  /* Surfaces: page, sidebar, raised panel and hover step. */
+  --planner-background: light-dark(#f7f8fa, #141519);
+  --planner-sidebar: light-dark(#ffffff, #17181d);
+  --planner-surface: light-dark(#ffffff, #1b1d23);
+  --planner-surface-raised: light-dark(#ffffff, #1f2128);
+  --planner-hover: light-dark(#eef0f5, #22242b);
   --planner-surface-active: light-dark(#e0f0f1, #173539);
-  --planner-surface-disabled: light-dark(#eef0f2, #26282c);
-  --planner-text: light-dark(#1b1d21, #e8e9ec);
-  --planner-text-muted: light-dark(#5f646c, #a4aab2);
-  --planner-border: light-dark(#ececef, #2a2c31);
-  --planner-control-border: light-dark(#8b9199, #6d757e);
+  --planner-surface-disabled: light-dark(#eef0f3, #202228);
+  --planner-surface-sunken: light-dark(#f7f8fa, #141519);
+  /* Text: primary, secondary and muted. Muted is tuned to keep 4.5:1 on every surface. */
+  --planner-text: light-dark(#252631, #e9e9ef);
+  --planner-text-secondary: light-dark(#515567, #b9bbc7);
+  --planner-text-muted: light-dark(#666979, #9295a4);
+  /* Lines: hairline separators, and control outlines that keep 3:1 against their surface. */
+  --planner-border: light-dark(#e0e2e9, #2c2e36);
+  --planner-control-border: light-dark(#8a8d9b, #5f6270);
+  /* One accent, plus semantic status colours. */
   --planner-accent: light-dark(#0e6a73, #72cfd2);
+  --planner-accent-strong: light-dark(#0a5860, #8ddcde);
   --planner-on-accent: light-dark(#ffffff, #042a2e);
   --planner-focus: var(--planner-accent);
-  --planner-success: light-dark(#1d6b42, #7fd6a3);
-  --planner-progress: light-dark(#1f5bbd, #8fb8ff);
-  --planner-waiting: light-dark(#8a4f00, #f3c06a);
-  --planner-warning: light-dark(#7a4300, #ffcf8d);
-  --planner-error: light-dark(#b0202b, #ff8a75);
-  --planner-scrim: light-dark(rgb(27 29 33 / 0.32), rgb(0 0 0 / 0.55));
-  --planner-target: max(44px, 2.75rem);
-  --planner-row: max(52px, 3.25rem);
-  --planner-header: 48px;
-  --planner-mobile-bar: max(56px, 3.5rem);
-  --planner-gutter: 16px;
-  --planner-radius: 0.5rem;
-  --planner-caption: 0.8125rem;
-  --planner-font: "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
+  --planner-success: light-dark(#207d58, #67c89b);
+  --planner-progress: light-dark(#336ccb, #79a8fa);
+  --planner-info: var(--planner-progress);
+  --planner-waiting: light-dark(#8f5f14, #e4b36b);
+  --planner-warning: light-dark(#8f5f14, #e4b36b);
+  --planner-error: light-dark(#b84a4c, #e98788);
+  --planner-scrim: light-dark(rgb(37 38 49 / 0.32), rgb(0 0 0 / 0.55));
+  --planner-shadow: light-dark(0 14px 40px #28294012, 0 14px 40px #0000004d);
+  /* Geometry. Touch targets stay 44px on phones; desktop pointer rows are compact. */
+  --planner-target: 2.25rem;
+  --planner-row: 2.75rem;
+  --planner-header: 58px;
+  --planner-mobile-bar: 60px;
+  --planner-gutter: 30px;
+  --planner-radius: 7px;
+  --planner-caption: 0.75rem;
+  --planner-font: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, system-ui, sans-serif;
 
   min-block-size: 100vh;
-  min-block-size: 100svh;
+  min-block-size: 100dvh;
   background: var(--planner-background);
   color: var(--planner-text);
   font-family: var(--planner-font);
-  font-size: 1rem;
-  line-height: 1.45;
+  font-size: 0.875rem;
+  line-height: 1.5;
   -webkit-tap-highlight-color: transparent;
 }
 
-.planner-shell[data-planner-theme='dark'] {
-  color-scheme: dark;
+.planner-shell[data-planner-theme='light'] {
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
+@media (prefers-color-scheme: light) {
   .planner-shell[data-planner-theme='system'] {
-    color-scheme: dark;
+    color-scheme: light;
   }
 }
 
-@media (min-width: 40rem) {
+@media (max-width: 50rem) {
   .planner-shell {
-    --planner-gutter: clamp(1.25rem, 2.5vw, 2rem);
-    --planner-header: 56px;
+    --planner-target: max(44px, 2.75rem);
+    --planner-row: max(52px, 3.25rem);
+    --planner-header: 54px;
+    --planner-gutter: 15px;
   }
 }
 
@@ -64,12 +77,17 @@
 :where(.planner-shell) :where(button, select, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), textarea) {
   box-sizing: border-box;
   min-block-size: var(--planner-target);
-  padding: 0.45rem 0.75rem;
-  border: 1px solid var(--planner-control-border);
+  padding: 0.4rem 0.75rem;
+  border: 1px solid var(--planner-border);
   border-radius: var(--planner-radius);
   background: var(--planner-surface);
   color: var(--planner-text);
   font: inherit;
+}
+
+:where(.planner-shell) :where(select, input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']), textarea) {
+  border-color: var(--planner-control-border);
+  background: var(--planner-surface-sunken);
 }
 
 :where(.planner-shell) :where(button, select, summary):not(:disabled) {
@@ -77,6 +95,7 @@
 }
 
 :where(.planner-shell) :where(button) {
+  color: var(--planner-text-secondary);
   font-weight: 550;
 }
 
@@ -94,9 +113,36 @@
   font-variant-numeric: tabular-nums;
 }
 
+:where(.planner-shell) :where(input[type='checkbox'], input[type='radio']) {
+  accent-color: var(--planner-accent);
+}
+
 @media (hover: hover) {
   :where(.planner-shell) :where(button):not(:disabled):hover {
-    border-color: var(--planner-accent);
+    background: var(--planner-hover);
+    color: var(--planner-text);
+  }
+}
+
+/* The primary action: accent fill, used once per view. */
+.planner-shell :is(.k-primary, button[type='submit'].primary, .planner-primary-action > button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--planner-radius);
+  background: var(--planner-accent);
+  color: var(--planner-on-accent);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .planner-shell :is(.k-primary, button[type='submit'].primary, .planner-primary-action > button):not(:disabled):hover {
+    background: var(--planner-accent-strong);
+    color: var(--planner-on-accent);
   }
 }
 
@@ -112,16 +158,22 @@
 /* One title and heading scale for every planner page. */
 .planner-shell .planner-view h1 {
   margin-block-start: 0;
-  font-size: 1.625rem;
-  font-weight: 700;
-  letter-spacing: -0.012em;
+  font-size: 30px;
+  font-weight: 680;
+  letter-spacing: -1.1px;
   line-height: 1.2;
 }
 
 .planner-shell .planner-view h2 {
-  font-size: 1.125rem;
+  font-size: 15px;
+  font-weight: 640;
+  letter-spacing: -0.2px;
+  line-height: 1.3;
+}
+
+.planner-shell .planner-view h3 {
+  font-size: 13px;
   font-weight: 650;
-  line-height: 1.25;
 }
 
 .planner-shell :focus-visible {
@@ -134,9 +186,18 @@
   outline-offset: -2px;
 }
 
+.planner-shell .planner-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .planner-shell .planner-skip {
   position: fixed;
-  z-index: 6;
+  z-index: 60;
   inset-block-start: 0.5rem;
   inset-inline-start: 0.5rem;
   padding: 0.65rem 1rem;
@@ -149,129 +210,195 @@
   clip-path: inset(50%);
 }
 
-/* Brand: a small lamp, the one decorative mark in the planner. */
+/* Brand: the bell mark on an accent tile. */
 .planner-shell .planner-brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 10px;
   color: var(--planner-text);
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 19px;
+  font-weight: 720;
+  letter-spacing: -0.6px;
 }
 
-.planner-shell .planner-mark {
-  inline-size: 0.875rem;
-  block-size: 0.875rem;
+.planner-shell .planner-logo {
+  display: grid;
+  place-items: center;
+  inline-size: 31px;
+  block-size: 31px;
   flex: none;
-  border-radius: 50%;
-  background: var(--planner-accent);
-  box-shadow: 0 0 0 3px var(--planner-surface-active);
+  border-radius: 9px;
+  background: #72cfd2;
+  color: #042a2e;
+}
+
+.planner-shell .planner-logo .k-icon {
+  inline-size: 20px;
+  block-size: 20px;
+  stroke-width: 2;
 }
 
 .planner-shell .planner-icon {
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.75;
-}
-
-.planner-shell .planner-icon[data-icon='more'] {
-  stroke-width: 3.25;
+  inline-size: 18px;
+  block-size: 18px;
 }
 
 .planner-shell .planner-rail {
   display: none;
 }
 
-/* Header: one 48px row on phones; status messages wrap below it. */
+/* Top bar. */
 .planner-shell .planner-header {
   position: sticky;
-  z-index: 3;
+  z-index: 10;
   inset-block-start: 0;
   display: flex;
   box-sizing: border-box;
   min-block-size: var(--planner-header);
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem 0.75rem;
-  padding: 0.25rem var(--planner-gutter);
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 28px;
   border-block-end: 1px solid var(--planner-border);
-  background: var(--planner-surface);
+  background: var(--planner-background);
 }
 
 .planner-shell .planner-header-brand {
-  flex: none;
+  display: none;
 }
 
-.planner-shell .planner-status {
-  display: contents;
-  color: var(--planner-text-muted);
-  font-size: 0.875rem;
-}
-
-/* The first status item names the workspace; later items are notices on their own line. */
-.planner-shell .planner-status > :first-child {
+.planner-shell .planner-crumb {
+  display: flex;
   min-inline-size: 0;
-  flex: 1 1 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  align-items: center;
+  gap: 8px;
+  color: var(--planner-text-muted);
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
-.planner-shell .planner-status > :not(:first-child) {
-  order: 2;
-  flex-basis: 100%;
-  margin-block: 0.125rem;
-  overflow-wrap: anywhere;
-}
-
-/* Workspace identity extras share one quiet line instead of stacking. */
-.planner-shell .planner-status > :is(small, a) {
-  flex-basis: auto;
-  font-size: var(--planner-caption);
+.planner-shell .planner-crumb b {
+  overflow: hidden;
+  color: var(--planner-text);
+  font-weight: 550;
+  text-overflow: ellipsis;
 }
 
 .planner-shell .planner-header-controls {
   display: flex;
   min-inline-size: 0;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: 8px;
   margin-inline-start: auto;
 }
 
-.planner-shell .planner-header-controls > button {
-  border-color: transparent;
-  background: transparent;
+.planner-shell .planner-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--planner-text-muted);
-  font-weight: 550;
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 
-.planner-shell .planner-sheet-account > button {
-  border-color: var(--planner-border);
-  background: var(--planner-surface);
-  font-weight: 550;
+.planner-shell .planner-dot {
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--planner-success);
+}
+
+.planner-shell .planner-sync[data-tone='offline'] .planner-dot {
+  background: var(--planner-error);
+}
+
+.planner-shell .planner-sync[data-tone='checking'] .planner-dot {
+  background: var(--planner-warning);
+}
+
+.planner-shell .planner-iconbtn,
+.planner-shell .planner-header-controls .palette-trigger {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  min-block-size: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--planner-radius);
+  background: transparent;
+  color: var(--planner-text-secondary);
+}
+
+.planner-shell .planner-header-controls .palette-trigger > span {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.planner-shell .planner-header-controls .palette-trigger > svg {
+  inline-size: 18px;
+  block-size: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.planner-shell .planner-primary-action {
+  display: contents;
+}
+
+.planner-shell .planner-primary-action > button {
+  min-block-size: 34px;
+  padding: 7px 13px;
+}
+
+/* Notices strip: offline, route warnings and workspace identity notes. */
+.planner-shell .planner-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 8px 28px;
+  border-block-end: 1px solid var(--planner-border);
+  background: var(--planner-sidebar);
+  color: var(--planner-text-secondary);
+  font-size: 12.5px;
+}
+
+.planner-shell .planner-status:not(:has(> *)) {
+  display: none;
+}
+
+.planner-shell .planner-status > * {
+  margin: 0;
+}
+
+.planner-shell .planner-status :is(small, a) {
+  font-size: 12px;
 }
 
 .planner-shell .planner-theme {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--planner-text-muted);
-  font-size: 0.875rem;
+  font-size: 12.5px;
 }
 
 .planner-shell .planner-theme select {
-  min-block-size: var(--planner-target);
-  padding-inline: 0.625rem;
-  border: 1px solid var(--planner-control-border);
-  border-radius: var(--planner-radius);
+  min-block-size: 30px;
+  padding: 2px 8px;
+  border: 1px solid var(--planner-border);
+  border-radius: 6px;
   background: var(--planner-surface);
   color: var(--planner-text);
   cursor: pointer;
@@ -281,7 +408,7 @@
 /* Navigation links. */
 .planner-shell .planner-links {
   display: grid;
-  gap: 0.125rem;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -291,14 +418,14 @@
   position: relative;
   display: flex;
   box-sizing: border-box;
-  min-block-size: var(--planner-target);
+  min-block-size: 36px;
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.375rem 0.75rem;
+  gap: 10px;
+  padding: 8px 10px;
   border-radius: var(--planner-radius);
-  color: var(--planner-text-muted);
-  font-size: 0.9375rem;
-  font-weight: 550;
+  color: var(--planner-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
   text-decoration: none;
 }
 
@@ -315,6 +442,23 @@
   }
 }
 
+.planner-shell .planner-count {
+  margin-inline-start: auto;
+  color: var(--planner-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.planner-shell .planner-navlabel {
+  margin: 9px 0 6px;
+  padding: 0 10px;
+  color: var(--planner-text-muted);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+
 .planner-shell .planner-main,
 .planner-shell .planner-workspace,
 .planner-shell .planner-view,
@@ -322,13 +466,16 @@
   min-inline-size: 0;
 }
 
-.planner-shell .planner-view,
-.planner-shell .planner-detail {
+.planner-shell .planner-view {
   box-sizing: border-box;
-  padding: var(--planner-gutter);
+  max-inline-size: 1530px;
+  margin-inline: auto;
+  padding: 28px var(--planner-gutter) 48px;
 }
 
 .planner-shell .planner-detail {
+  box-sizing: border-box;
+  padding: 22px;
   background: var(--planner-surface);
 }
 
@@ -353,12 +500,11 @@
 
 .planner-shell .planner-bottom {
   position: relative;
-  z-index: 5;
+  z-index: 15;
   display: flex;
-  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
-  padding-block-end: env(safe-area-inset-bottom, 0px);
+  padding: 6px max(6px, env(safe-area-inset-right, 0px)) max(6px, env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
   border-block-start: 1px solid var(--planner-border);
-  background: var(--planner-surface);
+  background: var(--planner-sidebar);
 }
 
 .planner-shell .planner-bottom .planner-links {
@@ -373,19 +519,31 @@
   position: relative;
   display: flex;
   box-sizing: border-box;
-  min-block-size: var(--planner-mobile-bar);
+  min-block-size: 48px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.125rem;
-  padding: 0.375rem 0.125rem 0.25rem;
+  gap: 3px;
+  padding: 4px 2px;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--planner-radius);
   background: transparent;
   color: var(--planner-text-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
+  font-size: 10.5px;
+  font-weight: 550;
   line-height: 1.2;
+}
+
+.planner-shell .planner-bottom .planner-icon {
+  inline-size: 20px;
+  block-size: 20px;
+}
+
+.planner-shell .planner-bottom a[href='#/capture'] .planner-icon,
+.planner-shell .planner-bottom a[href$='route=capture'] .planner-icon {
+  inline-size: 26px;
+  block-size: 26px;
+  color: var(--planner-accent);
 }
 
 .planner-shell .planner-bottom .planner-more {
@@ -398,18 +556,7 @@
 .planner-shell .planner-bottom .planner-more[aria-expanded='true'] {
   background: transparent;
   color: var(--planner-accent);
-}
-
-/* Active destination: a bar on the top edge, next to the content it controls. */
-.planner-shell .planner-bottom a[aria-current='page']::before,
-.planner-shell .planner-bottom .planner-more[data-active]::before {
-  position: absolute;
-  inset-block-start: -1px;
-  inset-inline: 22%;
-  block-size: 3px;
-  border-radius: 0 0 3px 3px;
-  background: var(--planner-accent);
-  content: '';
+  font-weight: 650;
 }
 
 .planner-shell .planner-bottom :is(a, button):focus-visible {
@@ -419,31 +566,40 @@
 /* More sheet: full width, directly above the bottom bar. */
 .planner-shell .planner-scrim {
   position: fixed;
-  z-index: 4;
+  z-index: 13;
   inset: 0;
   background: var(--planner-scrim);
 }
 
 .planner-shell .planner-sheet {
   position: fixed;
-  z-index: 5;
+  z-index: 14;
   inset-inline: 0;
   inset-block-end: calc(var(--planner-mobile-bar) + env(safe-area-inset-bottom, 0px));
   display: grid;
   box-sizing: border-box;
   max-block-size: calc(100dvh - var(--planner-mobile-bar) - env(safe-area-inset-bottom, 0px) - 2rem);
-  gap: 0.75rem;
+  gap: 12px;
   overflow: auto;
-  padding: 0.75rem var(--planner-gutter) 1rem;
-  padding-inline: max(var(--planner-gutter), env(safe-area-inset-left, 0px)) max(var(--planner-gutter), env(safe-area-inset-right, 0px));
+  padding: 12px max(var(--planner-gutter), env(safe-area-inset-right, 0px)) 16px max(var(--planner-gutter), env(safe-area-inset-left, 0px));
   border-block-start: 1px solid var(--planner-border);
-  border-radius: 0.875rem 0.875rem 0 0;
+  border-radius: 14px 14px 0 0;
   background: var(--planner-surface);
+  box-shadow: var(--planner-shadow);
+}
+
+.planner-shell .planner-sheet .planner-theme select {
+  min-block-size: 44px;
+}
+
+.planner-shell .planner-sheet .planner-workspace-card {
+  margin: 0;
 }
 
 .planner-shell .planner-sheet .planner-links a {
   min-block-size: 48px;
   color: var(--planner-text);
+  font-size: 14px;
 }
 
 .planner-shell .planner-sheet .planner-links a[aria-current='page'] {
@@ -455,8 +611,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 0.75rem;
-  padding-block-start: 0.75rem;
+  gap: 8px 12px;
+  padding-block-start: 12px;
   border-block-start: 1px solid var(--planner-border);
 }
 
@@ -468,28 +624,146 @@
   flex: 0 0 auto;
 }
 
-/* Phone header: the theme word is visually hidden while the select keeps its name. */
-@media (max-width: 39.99rem) {
-  .planner-shell .planner-header .planner-theme-label {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+/* Sidebar cards: workspace identity and assistant status. */
+.planner-shell .planner-workspace-card,
+.planner-shell .k-assistant-card {
+  box-sizing: border-box;
+  border: 1px solid var(--planner-border);
+  border-radius: 8px;
+  background: var(--planner-surface);
+}
+
+.planner-shell .planner-workspace-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 2px 18px;
+  padding: 9px;
+  font-size: 12.5px;
+}
+
+.planner-shell .workspace-avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 26px;
+  block-size: 26px;
+  flex: none;
+  border-radius: 7px;
+  background: var(--planner-surface-active);
+  color: var(--planner-accent);
+  font-weight: 700;
+}
+
+.planner-shell .workspace-name {
+  display: grid;
+  min-inline-size: 0;
+  color: var(--planner-text);
+}
+
+.planner-shell .workspace-name > span,
+.planner-shell .workspace-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.planner-shell .workspace-name small {
+  color: var(--planner-text-muted);
+  font-size: 11px;
+}
+
+.planner-shell .k-assistant-card {
+  display: grid;
+  gap: 3px;
+  margin: 8px 2px 0;
+  padding: 11px 12px;
+  color: var(--planner-text-muted);
+  font-size: 11.5px;
+  text-decoration: none;
+}
+
+.planner-shell .k-assistant-card b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--planner-text);
+  font-size: 12.5px;
+}
+
+@media (hover: hover) {
+  .planner-shell .k-assistant-card:hover {
+    border-color: color-mix(in srgb, var(--planner-accent) 40%, var(--planner-border));
   }
 }
 
-@media (min-width: 40rem) {
+.planner-shell .assistant-dot {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--planner-accent);
+}
+
+@media (max-width: 50rem) {
+  .planner-shell .planner-header {
+    padding: 0 var(--planner-gutter);
+  }
+
+  .planner-shell .planner-header-brand {
+    display: inline-flex;
+    gap: 8px;
+    font-size: 18px;
+    letter-spacing: -0.5px;
+  }
+
+  .planner-shell .planner-header-brand .planner-logo {
+    inline-size: 26px;
+    block-size: 26px;
+  }
+
+  .planner-shell .planner-header-brand .planner-logo .k-icon {
+    inline-size: 17px;
+    block-size: 17px;
+  }
+
+  .planner-shell .planner-crumb,
+  .planner-shell .planner-sync,
+  .planner-shell .planner-primary-action {
+    display: none;
+  }
+
+  .planner-shell .planner-header-controls {
+    gap: 2px;
+  }
+
+  .planner-shell .planner-iconbtn,
+  .planner-shell .planner-header-controls .palette-trigger {
+    inline-size: 44px;
+    block-size: 44px;
+  }
+
+  .planner-shell .planner-status {
+    padding-inline: var(--planner-gutter);
+  }
+
+  .planner-shell .planner-view {
+    padding: 20px var(--planner-gutter) 32px;
+  }
+
+  .planner-shell .planner-detail {
+    padding: 16px var(--planner-gutter) 32px;
+  }
+}
+
+@media (min-width: 50.01rem) {
   .planner-shell.planner-has-rail {
     display: grid;
-    grid-template-columns: clamp(11rem, 18vw, 13rem) minmax(0, 1fr);
+    grid-template-columns: 224px minmax(0, 1fr);
   }
 
   .planner-shell.planner-has-bottom {
     block-size: auto;
     min-block-size: 100vh;
-    min-block-size: 100svh;
+    min-block-size: 100dvh;
     grid-template-rows: auto;
   }
 
@@ -503,83 +777,44 @@
     display: flex;
     box-sizing: border-box;
     block-size: 100vh;
-    block-size: 100svh;
+    block-size: 100dvh;
     flex-direction: column;
-    gap: 0.75rem;
     overflow: auto;
-    padding: 1rem 0.625rem 0.75rem;
+    padding: 22px 14px 16px;
+    border-inline-end: 1px solid var(--planner-border);
     background: var(--planner-sidebar);
   }
 
-  .planner-shell .planner-rail .planner-brand {
-    padding: 0.25rem 0.625rem 0.5rem;
-    font-size: 0.9375rem;
+  .planner-shell .planner-rail > .planner-brand {
+    padding: 1px 10px 22px;
   }
 
-  .planner-shell .planner-rail .planner-mark {
-    inline-size: 0.625rem;
-    block-size: 0.625rem;
-    box-shadow: none;
-  }
-
-  /* Desktop pointer rows are compact; 40px still exceeds the 24px pointer target minimum. */
-  .planner-shell .planner-rail .planner-links a {
-    min-block-size: 2.5rem;
-    gap: 0.625rem;
-    padding-inline: 0.625rem;
-    font-size: 0.9375rem;
-    font-weight: 500;
-  }
-
-  .planner-shell .planner-rail .planner-links a[aria-current='page'] {
-    font-weight: 600;
-  }
-
-  .planner-shell .planner-rail .planner-icon {
-    inline-size: 1.125rem;
-    block-size: 1.125rem;
-  }
-
-  .planner-shell .planner-rail nav + nav {
-    padding-block-start: 0.75rem;
-    border-block-start: 1px solid var(--planner-border);
+  .planner-shell .planner-rail-footer {
+    display: grid;
+    gap: 6px;
+    margin-block-start: auto;
+    padding-block-start: 12px;
   }
 
   .planner-shell .planner-rail-account {
     display: grid;
-    gap: 0.375rem;
-    margin-block-start: auto;
-    padding: 0.75rem 0.25rem 0;
-    border-block-start: 1px solid var(--planner-border);
-    font-size: 0.875rem;
+    gap: 6px;
+    padding: 4px 10px 0;
+    font-size: 12.5px;
   }
 
-  .planner-shell .planner-rail-account .planner-theme {
-    justify-content: space-between;
-    padding-inline: 0.375rem;
-  }
-
-  .planner-shell .planner-rail-account :is(select, button) {
-    min-block-size: 2.25rem;
-    padding-block: 0.25rem;
+  .planner-shell .planner-rail-account > button {
+    min-block-size: 32px;
+    padding: 4px 10px;
     border-color: transparent;
-    background: var(--planner-sidebar);
+    background: transparent;
     color: var(--planner-text-muted);
-    font-size: 0.875rem;
-    font-weight: 550;
+    font-size: 12.5px;
     text-align: start;
   }
 
-  @media (hover: hover) {
-    .planner-shell .planner-rail-account :is(select, button):not(:disabled):hover {
-      border-color: transparent;
-      background: var(--planner-hover);
-      color: var(--planner-text);
-    }
-  }
-
   .planner-shell .planner-rail-account p {
-    margin-block: 0.25rem;
+    margin-block: 4px;
   }
 
   .planner-shell .planner-rail-account .account-actions button {
@@ -587,50 +822,61 @@
     color: var(--planner-text);
   }
 
-  .planner-shell.planner-has-rail .planner-header-brand,
   .planner-shell .planner-bottom {
     display: none;
   }
 
-  /* Desktop header: no bar, just quiet workspace identity and search above the list. */
-  .planner-shell .planner-header {
-    position: static;
-    min-block-size: 3.25rem;
-    padding-block: 0.375rem;
-    border-block-end: 0;
-    background: var(--planner-background);
-  }
-
-  .planner-shell .planner-status > :first-child {
-    color: var(--planner-text-muted);
-    font-size: 0.875rem;
-    font-weight: 500;
-  }
-
-}
-
-@media (min-width: 60rem) {
-  .planner-shell .planner-has-detail {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 40%);
-  }
-
+  /* Task details open as a side panel over the plan, as in the reference design. */
   .planner-shell .planner-has-detail .planner-view {
     display: block;
   }
 
   .planner-shell .planner-detail {
-    position: sticky;
-    inset-block-start: 0;
-    max-block-size: 100vh;
-    max-block-size: 100svh;
-    align-self: start;
+    position: fixed;
+    z-index: 20;
+    inset-block: 0;
+    inset-inline-end: 0;
+    inline-size: min(440px, 100%);
     overflow: auto;
     border-inline-start: 1px solid var(--planner-border);
+    box-shadow: var(--planner-shadow);
+  }
+}
+
+/* Mid widths: details take the content column, so the drawer never hides focused content (WCAG 2.4.11). */
+@media (min-width: 50.01rem) and (max-width: 70rem) {
+  .planner-shell .planner-has-detail .planner-view {
+    display: none;
   }
 
+  .planner-shell .planner-detail {
+    position: static;
+    inline-size: auto;
+    min-block-size: calc(100dvh - var(--planner-header));
+    border-inline-start: 0;
+    box-shadow: none;
+    animation: none;
+  }
+}
+
+/* Wide screens: the plan stays visible beside the docked drawer instead of underneath it. */
+@media (min-width: 70.01rem) {
   .planner-shell .planner-has-detail .planner-view {
-    max-inline-size: none;
+    padding-inline-end: calc(440px + var(--planner-gutter));
+  }
+}
+
+@media (max-width: 68.75rem) and (min-width: 50.01rem) {
+  .planner-shell.planner-has-rail {
+    grid-template-columns: 196px minmax(0, 1fr);
+  }
+
+  .planner-shell {
+    --planner-gutter: 20px;
+  }
+
+  .planner-shell .planner-header {
+    padding-inline: 20px;
   }
 }
 
@@ -638,10 +884,18 @@
   .planner-shell .planner-sheet {
     animation: planner-sheet-in 160ms ease-out;
   }
+
+  .planner-shell .planner-detail {
+    animation: planner-detail-in 160ms ease-out;
+  }
 }
 
 @keyframes planner-sheet-in {
   from { transform: translateY(0.75rem); }
+}
+
+@keyframes planner-detail-in {
+  from { transform: translateX(1rem); }
 }
 
 @media (forced-colors: active) {
@@ -653,7 +907,7 @@
     text-decoration: underline;
   }
 
-  .planner-shell .planner-mark {
-    background: CanvasText;
+  .planner-shell .planner-logo {
+    border: 1px solid CanvasText;
   }
 }

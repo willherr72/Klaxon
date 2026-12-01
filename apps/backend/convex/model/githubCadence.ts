@@ -6,6 +6,7 @@ import { authorize } from "./access";
 import { validGrantedScopes, validGithubRepositories } from "./connectionPolicy";
 import { cancelPendingJob, createRefreshCheckpoint, nextUsageCheck, prepareCadenceEdit, scheduleCadenceWake, type Cadence } from "./integrationCadenceJobs";
 import { requireExpectedRevision } from "./operations";
+import { queueGithubDiscovery, stopGithubDiscovery } from "./githubDiscovery";
 
 const prefix = "github:auto:";
 const hour = 3_600_000;
@@ -56,6 +57,7 @@ async function stop(ctx: MutationCtx, row: Checkpoint, fromWake = false) {
   const cadence = row.githubCadence;
   if (!cadence?.intervalHours) return;
   if (!fromWake) await cancelPendingJob(ctx, cadence.wakeJobId);
+  await stopGithubDiscovery(ctx, row);
   // Pending and in-flight automatic link reads recheck this exact revision.
   await ctx.db.patch(row._id, { githubCadence: { intervalHours: 0, revision: cadence.revision + 1,
     connectionRevision: cadence.connectionRevision, ownerId: cadence.ownerId } });
@@ -79,7 +81,11 @@ async function schedule(ctx: MutationCtx, connection: Connection, repository: st
   const cooling = retryAt !== undefined && retryAt > now;
   const nextAt = heldUntil ?? (cooling ? retryAt : now + cadence.intervalHours * hour);
   await scheduleCadenceWake(ctx, "github", checkpointId, { ...cadence, usageDeferred: heldUntil === undefined ? undefined : true }, nextAt);
-  if (readPage && heldUntil === undefined && !cooling) await advancePage(ctx, connection, repository, checkpointId, cursor, cadence.revision);
+  if (readPage && heldUntil === undefined && !cooling) {
+    await advancePage(ctx, connection, repository, checkpointId, cursor, cadence.revision);
+    // One owner-PR discovery read per automatic interval, under the same cadence revision.
+    await queueGithubDiscovery(ctx, connection, repository, checkpointId, cadence.revision);
+  }
 }
 
 export async function setRepositoryCadence(ctx: MutationCtx, connection: Connection, repository: string,

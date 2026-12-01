@@ -15,9 +15,29 @@ type Task = Doc<"tasks">;
 
 function summary(task: Task) {
   const { publicId, title, status, priority, revision, projectId, plannedDate, deadline, estimateMinutes,
-    followUpDate, waitingPerson, waitingReason, rank } = task;
+    followUpDate, waitingPerson, waitingReason, rank, source, repeat } = task;
+  // Expose where a task came from without leaking internal IDs. Integration providers are resolved by withSources.
+  const origin = source ? { kind: source.kind, ...(source.kind === "legacy" && { label: source.source }) } : undefined;
   return { publicId, title, status, priority, revision, projectId, plannedDate, deadline, estimateMinutes,
-    followUpDate, waitingPerson, waitingReason, rank };
+    followUpDate, waitingPerson, waitingReason, rank, ...(origin && { origin }),
+    // Completing a repeating task creates its successor, which cannot be undone from the agenda.
+    ...(repeat && { repeats: true as const }) };
+}
+
+type Summary = ReturnType<typeof summary> & { originProvider?: string };
+
+/** Attach the provider name to integration-sourced rows, reading each connection once. */
+async function withSources(db: DatabaseReader, tasks: Task[], rows: Summary[]) {
+  const connections = new Map<string, Promise<string | undefined>>();
+  const byPublicId = new Map(tasks.map(task => [task.publicId, task]));
+  for (const row of rows) {
+    const source = byPublicId.get(row.publicId)?.source;
+    if (source?.kind !== "integration") continue;
+    const key = source.connectionId;
+    if (!connections.has(key)) connections.set(key, db.get("integrationConnections", source.connectionId).then(c => c?.provider));
+    const provider = await connections.get(key);
+    if (provider) row.originProvider = provider;
+  }
 }
 
 function section(slices: Task[][], compareIds = (a: string, b: string) => a.localeCompare(b)) {
@@ -26,7 +46,7 @@ function section(slices: Task[][], compareIds = (a: string, b: string) => a.loca
   return { items: rows.slice(0, groupLimit).map(summary), partial: rows.length > groupLimit };
 }
 
-async function focusSection(db: DatabaseReader, workspaceId: Task["workspaceId"], ids: Task["_id"][]) {
+async function focusSection(db: DatabaseReader, workspaceId: Task["workspaceId"], ids: Task["_id"][], seen: Task[] = []) {
   const items: ReturnType<typeof summary>[] = [];
   const prefix = [...new Set(ids.slice(0, focusScanLimit))];
   const batchSize = groupLimit + 1;
@@ -35,6 +55,7 @@ async function focusSection(db: DatabaseReader, workspaceId: Task["workspaceId"]
     for (const task of tasks) {
       if (!task || task.workspaceId !== workspaceId || task.status === "archived" || task.status === "done") continue;
       if (items.length === groupLimit) return { items, partial: true };
+      seen.push(task);
       items.push(summary(task));
     }
   }
@@ -144,13 +165,17 @@ export const today = query({
       visibleDayPlan(ctx.db, workspaceId, userId, localDate),
       readEarlierPlannedPage(ctx.db, workspaceId, localDate, groupLimit, workspaceId, earlierCursor),
     ]);
+    // Tasks finished from today's plan, for the Today progress summary.
+    const completed = await ctx.db.query("tasks").withIndex("by_workspace_status_planned_date", q =>
+      q.eq("workspaceId", workspaceId).eq("status", "done").eq("plannedDate", localDate)).take(size);
+    const focusDocs: Task[] = [];
     const [focus, reviewTasks] = await Promise.all([
-      focusSection(ctx.db, workspaceId, dayPlan?.focusTaskIds ?? []),
+      focusSection(ctx.db, workspaceId, dayPlan?.focusTaskIds ?? [], focusDocs),
       planReviewTasks(ctx.db, dayPlan),
     ]);
     // Each timed slice starts at its earliest deadline. The visible rows are sorted by priority.
     const nextDeadlineAt = Math.min(...sections.map(s => s.nextDeadlineAt ?? endAt));
-    return {
+    const result = {
       localDate, timezone: clock.timezone, briefing: dayPlan?.briefing, needsReplan: dayPlan?.needsReplan ?? false,
       ...(reviewTasks && { reviewTasks }),
       ...(nextDeadlineAt < endAt && { nextDeadlineAt }),
@@ -159,6 +184,29 @@ export const today = query({
       planned: section(sections.map(s => s.planned), compareValues), unplanned: section(sections.map(s => s.unplanned), compareValues),
       overdue: section(sections.map(s => s.overdue)), dueToday: section(sections.map(s => s.dueToday)),
       followUps: section([followUps]),
+      completed: section([completed]),
     };
+    const read = [...sections.flatMap(s => [...s.planned, ...s.unplanned, ...s.overdue, ...s.dueToday]), ...followUps, ...completed,
+      ...earlier.items];
+    const rows: Summary[] = [result.focus, result.earlierPlanned, result.planned, result.unplanned, result.overdue,
+      result.dueToday, result.followUps, result.completed].flatMap(group => group.items);
+    await withSources(ctx.db, [...read, ...focusDocs], rows);
+    return result;
+  },
+});
+
+const countLimit = 99;
+
+/** Bounded badge counts for navigation. A count above the limit is reported as partial. */
+export const navCounts = query({
+  args: { workspaceId: v.id("workspaces") },
+  handler: async (ctx, { workspaceId }) => {
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    await authorize(ctx.db, workspaceId, userId, "read");
+    const [inbox, waiting] = await Promise.all((["inbox", "waiting"] as const).map(status =>
+      ctx.db.query("tasks").withIndex("by_workspace_status", q => q.eq("workspaceId", workspaceId).eq("status", status))
+        .take(countLimit + 1)));
+    const count = (rows: Task[]) => ({ count: Math.min(rows.length, countLimit), partial: rows.length > countLimit });
+    return { inbox: count(inbox), waiting: count(waiting) };
   },
 });

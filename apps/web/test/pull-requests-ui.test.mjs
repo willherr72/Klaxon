@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join, posix } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+
+const webRoot = fileURLToPath(new URL('..', import.meta.url));
+const origin = 'https://pull-requests.test';
+const appPath = '/klaxon/';
+let browser;
+let assets;
+
+before(async () => {
+  const scratch = await mkdtemp(join(webRoot, '.verification-pull-requests-'));
+  try {
+    await Promise.all([
+      writeFile(join(scratch, 'index.html'), `<!doctype html><html lang="en"><head>
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Pull requests</title><style>body { margin: 0 }</style></head>
+        <body><div id="app"></div><script type="module" src="./main.js"></script></body></html>`),
+      writeFile(join(scratch, 'main.js'), `import { mount } from 'svelte';
+        import '../src/planner-shell/planner-shell.css';
+        import Fixture from './Fixture.svelte';
+        mount(Fixture, { target: document.querySelector('#app') });`),
+      writeFile(join(scratch, 'Fixture.svelte'), `<script>
+        import { ConvexError } from 'convex/values';
+        import PullRequestsView from '../src/pull-requests/PullRequestsView.svelte';
+        const scenario = new URLSearchParams(location.search).get('scenario') ?? 'data';
+        const minute = 60_000;
+        const task = (publicId, title, status = 'ready') => ({ publicId, title, status });
+        const verified = (n, label, pullRequest, taskRow) => ({ publicId: 'pr-' + n, label,
+          canonicalUrl: 'https://github.com/Test-Org/Demo/pull/' + n, reference: 'Test-Org/Demo#' + n, repository: 'Test-Org/Demo',
+          number: n, task: taskRow, verification: 'verified', pullRequest: { sourceUpdatedAt: Date.now() - 5 * minute, ...pullRequest } });
+        const rows = [
+          verified(11, 'Fix reboot recovery', { state: 'open', review: 'changes_requested', checks: 'failed', followUp: 'changes_requested' }, task('t1', 'Review reboot recovery')),
+          verified(12, undefined, { state: 'open', review: 'required', followUp: 'review_required' }, task('t2', 'Verify firmware changes')),
+          verified(13, 'Ready to merge', { state: 'open', review: 'approved', checks: 'passed', followUp: null }, task('t3', 'Ship shell', 'in_progress')),
+          verified(14, 'Old redesign', { state: 'merged', review: 'approved', followUp: 'merged', sourceUpdatedAt: Date.now() - 3 * 24 * 60 * minute }, task('t4', 'Redesign', 'done')),
+          verified(15, 'Abandoned', { state: 'closed', followUp: 'closed' }, task('t5', 'Spike')),
+          { publicId: 'pr-16', canonicalUrl: 'https://github.com/Other/Repo/pull/16', reference: 'Other/Repo#16', repository: 'Other/Repo',
+            number: 16, task: task('t6', 'External fix', 'waiting'), verification: 'unverified' },
+        ];
+        let attempts = 0;
+        let opened = $state('');
+        let signedOut = $state(false);
+        const client = {
+          onUpdate(_query, args, receive, fail) {
+            attempts++;
+            queueMicrotask(() => {
+              if (scenario === 'error' && attempts === 1) fail(new ConvexError({ code: 'INTERNAL' }));
+              else if (scenario === 'signed-out') fail(new ConvexError('UNAUTHENTICATED'));
+              else receive({ page: scenario === 'empty' ? [] : rows, isDone: true, continueCursor: 'end' });
+            });
+            const stop = () => {};
+            stop.getCurrentValue = () => undefined;
+            return stop;
+          },
+        };
+      </script>
+      <div class="planner-shell" data-planner-theme="system" style="background: var(--planner-background); padding: 16px; min-height: 100vh; box-sizing: border-box">
+        <PullRequestsView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1} disabled={false}
+          onOpenTask={id => opened = id} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
+        <output aria-label="Opened task">{opened}</output>
+        <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
+      </div>`),
+    ]);
+    const result = await build({
+      root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
+      build: { write: false, modulePreload: false },
+    });
+    assets = new Map(result.output.map(file => [posix.join(appPath, file.fileName), file.source ?? file.code]));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
+});
+
+after(() => browser?.close());
+
+async function open(t, { width = 1200, colorScheme = 'light', scenario = 'data' } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme });
+  t.after(() => context.close());
+  await context.route('**/*', async route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname === appPath ? `${appPath}index.html` : url.pathname;
+    const body = assets.get(path);
+    if (url.origin !== origin || body === undefined) return route.abort();
+    const contentType = path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html';
+    await route.fulfill({ body, contentType });
+  });
+  const page = await context.newPage();
+  await page.goto(`${origin}${appPath}?scenario=${scenario}`);
+  await page.getByRole('heading', { name: 'Pull requests', level: 1 }).waitFor();
+  return page;
+}
+
+function panel(page, name) {
+  return page.getByRole('region', { name, exact: true });
+}
+
+for (const colorScheme of ['light', 'dark']) {
+  test(`groups tracked PRs by follow-up with text status and safe links (${colorScheme})`, async t => {
+    const page = await open(t, { colorScheme });
+    await panel(page, 'Needs attention').waitFor();
+    assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(),
+      ['Needs attention', 'Open', 'No live status', 'Recently merged or closed']);
+    const attention = panel(page, 'Needs attention');
+    assert.deepEqual(await attention.getByRole('listitem').filter({ has: page.locator('.title') }).locator('.title').allTextContents(),
+      ['Fix reboot recovery', 'Test-Org/Demo#12']);
+    assert.deepEqual(await attention.getByRole('list', { name: 'Status' }).first().getByRole('listitem').allTextContents(),
+      ['Changes requested', 'Checks failing']);
+    assert.match(await attention.locator('time').first().textContent(), /^Updated 5 minutes ago$/);
+    assert.deepEqual(await panel(page, 'Open').getByRole('list', { name: 'Status' }).getByRole('listitem').allTextContents(),
+      ['Approved', 'Checks passing']);
+    assert.deepEqual(await panel(page, 'Recently merged or closed').locator('.title').allTextContents(), ['Abandoned', 'Old redesign']);
+    const unverified = panel(page, 'No live status');
+    assert.equal(await unverified.locator('time').count(), 0);
+    const link = page.getByRole('link', { name: 'Open Test-Org/Demo#11 on GitHub (opens in a new tab)' });
+    assert.equal(await link.getAttribute('href'), 'https://github.com/Test-Org/Demo/pull/11');
+    assert.equal(await link.getAttribute('target'), '_blank');
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+    await page.getByRole('button', { name: 'Open task Verify firmware changes' }).click();
+    assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't2');
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 1200);
+    if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `prs-${colorScheme}.png`), fullPage: true });
+  });
+}
+
+test('phone layout keeps 44px targets and no horizontal scroll', async t => {
+  const page = await open(t, { width: 375, colorScheme: 'dark' });
+  await panel(page, 'Needs attention').waitFor();
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 375);
+  for (const control of [...await page.locator('.prs').getByRole('button').all(), ...await page.locator('.prs').getByRole('link').all()]) {
+    const box = await control.boundingBox();
+    assert.ok(box.height >= 44 && box.width >= 44, `target ${box.width}x${box.height}`);
+    // Panels clip overflow, so scrollWidth alone cannot catch a control pushed past the edge.
+    assert.ok(box.x >= 16 && box.x + box.width <= 375 - 16, `control at ${box.x}+${box.width} is clipped`);
+  }
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'prs-phone.png'), fullPage: true });
+});
+
+test('empty, failed, offline and signed-out reads each explain themselves', async t => {
+  const empty = await open(t, { scenario: 'empty' });
+  await empty.getByRole('heading', { name: 'No pull requests tracked yet' }).waitFor();
+  assert.match(await empty.locator('.emptystate').textContent(), /add its GitHub pull request link in the task details[\s\S]*Connect GitHub in Settings/);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await empty.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'prs-empty.png') });
+
+  const failed = await open(t, { scenario: 'error' });
+  await failed.getByRole('alert').filter({ hasText: 'Could not load pull requests.' }).waitFor();
+  await failed.getByRole('button', { name: 'Retry' }).click();
+  await panel(failed, 'Needs attention').waitFor();
+  assert.equal(await failed.getByRole('alert').count(), 0);
+
+  const offline = await open(t, { scenario: 'offline' });
+  assert.equal(await offline.getByRole('status').filter({ hasText: 'Offline. Pull requests load when you reconnect.' }).count(), 1);
+
+  const signedOut = await open(t, { scenario: 'signed-out' });
+  await signedOut.getByRole('status', { name: 'Signed out' }).filter({ hasText: 'yes' }).waitFor();
+});

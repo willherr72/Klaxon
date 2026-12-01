@@ -98,7 +98,7 @@ export const request = mutation({
   },
 });
 
-async function ownsWorkspace(db: DatabaseReader, workspaceId: Id<"workspaces">, userId: Id<"users">) {
+export async function ownsWorkspace(db: DatabaseReader, workspaceId: Id<"workspaces">, userId: Id<"users">) {
   const [workspace, membership] = await Promise.all([db.get(workspaceId),
     db.query("memberships").withIndex("by_workspace_user", q => q.eq("workspaceId", workspaceId).eq("userId", userId)).unique()]);
   return workspace?.ownerId === userId && membership?.role === "owner";
@@ -106,11 +106,11 @@ async function ownsWorkspace(db: DatabaseReader, workspaceId: Id<"workspaces">, 
 
 // Identifies the exact installation token used for an outbound read. A credential-wide
 // provider response can remain relevant even when the task link changes mid-request.
-const grant = v.object({workspaceId: v.id("workspaces"), ownerId: v.id("users"), connectionId: v.id("integrationConnections"),
+export const grant = v.object({workspaceId: v.id("workspaces"), ownerId: v.id("users"), connectionId: v.id("integrationConnections"),
   connectionRevision: v.number(), accountId: v.string(), repository: v.string(), secretId: v.id("integrationSecrets"),
   secretRevision: v.number(), includeChecks: v.optional(v.boolean())});
 
-async function grantConnection(db: DatabaseReader, proof: Infer<typeof grant>) {
+export async function grantConnection(db: DatabaseReader, proof: Infer<typeof grant>) {
   const source = await db.get(proof.connectionId);
   if (!source || source.workspaceId !== proof.workspaceId || source.userId !== proof.ownerId ||
       source.revision !== proof.connectionRevision || source.accountId !== proof.accountId || source.provider !== "github" ||
@@ -193,7 +193,7 @@ async function authorizedRead(ctx: MutationCtx, args: Job, proof: Grant, committ
   return {selected, secret: credential.secret};
 }
 
-function holdsRenewal(secret: Doc<"integrationSecrets">, claimId: string) {
+export function holdsRenewal(secret: Doc<"integrationSecrets">, claimId: string) {
   return secret.githubRenewal?.claimId === claimId && secret.githubRenewal.expiresAt > Date.now();
 }
 
@@ -228,26 +228,31 @@ export const commitRenewal = internalMutation({
   handler: async (ctx, {grant, claimId, iv, sealed, ...args}): Promise<boolean> => {
     const authorized = await authorizedRead(ctx, args, grant, {iv, sealed});
     if (!authorized) return false;
-    const {selected, secret} = authorized;
-    // A lost reply can replay the identical ciphertext after the claim has been consumed.
-    if (secret.revision === grant.secretRevision + 1) return true;
-    if (!holdsRenewal(secret, claimId)) return false;
-    const revision = secret.revision + 1;
-    const [prior, successor] = await Promise.all([
-      openProviderTokens(selected.connection, secret.revision, secret),
-      openProviderTokens(selected.connection, revision, {iv, sealed}),
-    ]);
-    const now = Date.now();
-    if (!prior.githubInstallation || !prior.expiresAt || prior.expiresAt > now ||
-      !successor.expiresAt || successor.expiresAt <= now || successor.expiresAt > now + 61 * 60_000 ||
-      prior.accessToken === successor.accessToken ||
-      JSON.stringify(prior.githubInstallation) !== JSON.stringify(successor.githubInstallation)) {
-      throw new ConvexError("INVALID_GITHUB_RENEWAL");
-    }
-    await ctx.db.patch(secret._id, {revision, iv, sealed, githubRenewal: undefined});
-    return true;
+    return commitInstallationRenewal(ctx.db, authorized.selected.connection, authorized.secret, grant.secretRevision, claimId, {iv, sealed});
   },
 });
+
+/** Replace an expired installation token with its verified successor under the holder's renewal lease. */
+export async function commitInstallationRenewal(db: DatabaseWriter, connection: Doc<"integrationConnections">,
+  secret: Doc<"integrationSecrets">, grantedRevision: number, claimId: string, {iv, sealed}: {iv: string; sealed: string}) {
+  // A lost reply can replay the identical ciphertext after the claim has been consumed.
+  if (secret.revision === grantedRevision + 1) return true;
+  if (!holdsRenewal(secret, claimId)) return false;
+  const revision = secret.revision + 1;
+  const [prior, successor] = await Promise.all([
+    openProviderTokens(connection, secret.revision, secret),
+    openProviderTokens(connection, revision, {iv, sealed}),
+  ]);
+  const now = Date.now();
+  if (!prior.githubInstallation || !prior.expiresAt || prior.expiresAt > now ||
+    !successor.expiresAt || successor.expiresAt <= now || successor.expiresAt > now + 61 * 60_000 ||
+    prior.accessToken === successor.accessToken ||
+    JSON.stringify(prior.githubInstallation) !== JSON.stringify(successor.githubInstallation)) {
+    throw new ConvexError("INVALID_GITHUB_RENEWAL");
+  }
+  await db.patch(secret._id, {revision, iv, sealed, githubRenewal: undefined});
+  return true;
+}
 
 const refreshObservation = v.object({...prView.fields, checks: v.optional(v.union(githubChecks, v.null())), headOid: v.optional(v.string())});
 

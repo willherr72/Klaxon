@@ -6,6 +6,9 @@
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { errorCode, pageSize, taskStatuses, titleLimit } from '../contracts';
   import StatusMark from '../planner-shell/StatusMark.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Panel from '../ui/Panel.svelte';
   import {
     projectsApi, type Command, type LanePage, type Page, type Project, type ProjectArea, type ProjectPatch,
     type ProjectsProps, type ProjectTask, type Write,
@@ -40,13 +43,16 @@
   let laneInput = $state<HTMLInputElement>();
   let projectPanel = $state<HTMLElement>();
   let projectHeading = $state<HTMLHeadingElement>();
-  let areaSelect: HTMLSelectElement;
+  let directoryHeading = $state<HTMLHeadingElement>();
+  let directory = $state<HTMLElement>();
+  let areaGroup = $state<HTMLElement>();
   let createButton = $state<HTMLButtonElement>();
   let destroyed = false;
 
   const selected = $derived(projects?.page.find(project => project._id === projectId));
   const visibleProjectId = $derived(selected?._id);
   const areaLabels = { all: '', work: 'Work', personal: 'Personal' };
+  const areaOptions = [['all', 'All areas'], ['work', 'Work'], ['personal', 'Personal']] as const;
   const newProjectArea = $derived(areaLabels[directoryArea]);
   const projectDirty = $derived(Boolean(draft && (draft.name !== (draft.original?.name ?? '')
     || draft.area !== (draft.original ? draft.original.area ?? '' : newProjectArea))));
@@ -187,6 +193,29 @@
     writeError = '';
     confirmation = '';
     void tick().then(() => projectHeading?.focus());
+  }
+
+  /** Returns from a project's drill-down to the directory and puts focus back on that project's card. */
+  function showDirectory() {
+    if (dirty) return;
+    const previous = selected?.publicId;
+    projectId = undefined;
+    draft = undefined;
+    showLaneEditor = false;
+    board = false;
+    taskCursors = [null];
+    writeError = '';
+    confirmation = '';
+    void tick().then(() => {
+      if (destroyed) return;
+      const card = previous ? directory?.querySelector<HTMLButtonElement>(`[data-project-card="${CSS.escape(previous)}"]:enabled`) : undefined;
+      (card ?? directoryHeading)?.focus();
+    });
+  }
+
+  function areaSummary(project: Project) {
+    const area = areaLabels[areaView(project.area)] || project.area?.trim() || 'No area';
+    return project.archivedAt === undefined ? area : `${area} · Archived`;
   }
 
   function showDirectoryPage(cursors: (string | null)[]) {
@@ -337,8 +366,13 @@
         const savedArea = command.kind === 'project.create' ? command.area ?? null
           : command.kind === 'project.update' ? command.patch.area : undefined;
         if (savedArea !== undefined && directoryArea !== 'all' && areaView(savedArea) !== directoryArea) {
-          confirmation += ` Choose ${areaLabels[areaView(savedArea)] || 'All areas'} to see it.`;
-          void tick().then(() => { if (!destroyed && document.activeElement === document.body) areaSelect.focus(); });
+          const target = areaView(savedArea);
+          confirmation += ` Choose ${areaLabels[target] || 'All areas'} to see it.`;
+          void tick().then(() => {
+            if (!destroyed && document.activeElement === document.body) {
+              areaGroup?.querySelector<HTMLButtonElement>(`[data-area="${target}"]`)?.focus();
+            }
+          });
         }
       }
     } catch (error) {
@@ -364,14 +398,17 @@
   }
 </script>
 
+
 {#snippet taskRow(task: ProjectTask)}
-  <li class="task-row" data-status={task.status}>
-    <StatusMark status={task.status} decorative />
-    <button class="item" onclick={() => onOpenTask(task.publicId)} disabled={disabled || dirty || !current('projects') || !tasksReady}>{task.title}</button>
-    <small>{taskStatuses[task.status]}</small>
+  <li class="ptask" class:ptask-done={task.status === 'done'} data-status={task.status}>
+    <span class="ptask-mark"><StatusMark status={task.status} decorative /></span>
+    <div class="ptask-main">
+      <button class="ptask-title" onclick={() => onOpenTask(task.publicId)} disabled={disabled || dirty || !current('projects') || !tasksReady}>{task.title}</button>
+      <div class="ptask-meta">{taskStatuses[task.status]}</div>
+    </div>
     {#if board && lanes && task.status !== 'archived' && selected?.archivedAt === undefined}
-      <select data-move-task={task.publicId} aria-label={`Move ${task.title} to lane`} value={task.laneId ?? ''} disabled={!canWrite || !lanesReady || !tasksReady || dirty}
-        onchange={event => moveTask(event, task)}>
+      <select class="lane-select" data-move-task={task.publicId} aria-label={`Move ${task.title} to lane`} value={task.laneId ?? ''}
+        disabled={!canWrite || !lanesReady || !tasksReady || dirty} onchange={event => moveTask(event, task)}>
         <option value="">No lane</option>
         {#if task.laneId && !lanes.lanes.some(lane => lane._id === task.laneId)}
           <option value={task.laneId} disabled>Current lane</option>
@@ -384,214 +421,352 @@
 
 {#snippet column(label: string, items: ProjectTask[])}
   <section class="lane" aria-label={label}>
-    <h3>{label}</h3>
+    <header class="lanehead"><h3>{label}</h3><span class="pill">{items.length}<span class="sr"> {items.length === 1 ? 'task' : 'tasks'}</span></span></header>
     {#if items.length}
-      <ul>{#each items as task (task.publicId)}{@render taskRow(task)}{/each}</ul>
+      <ul class="rows">{#each items as task (task.publicId)}{@render taskRow(task)}{/each}</ul>
     {:else}
-      <p class="muted">No tasks on this page.</p>
+      <p class="empty">No tasks on this page.</p>
     {/if}
   </section>
 {/snippet}
 
-<section class="projects" aria-labelledby={`${id}-title`}>
-  <header class="controls heading">
-    <h1 id={`${id}-title`}>Projects</h1>
-    <button bind:this={createButton} onclick={() => openProjectEditor(undefined)} disabled={!canWrite || dirty}>New project</button>
-  </header>
-  {#if staleAt}
-    <p role="status">Last confirmed <time datetime={staleAt.toISOString()}>{staleAt.toLocaleString()}</time>.
-      {#if !connected}Offline.{:else}Checking project updates…{/if}</p>
+{#snippet newProjectButton()}
+  <button class="k-primary" bind:this={createButton} onclick={() => openProjectEditor(undefined)} disabled={!canWrite || dirty}>
+    <Icon name="plus" />New project
+  </button>
+{/snippet}
+
+<section class="projects" aria-label="Projects">
+  {#if selected}
+    <PageHeader eyebrow="Projects" title={selected.name} headingId={`${id}-project`} bind:heading={projectHeading}
+      subtitle={areaSummary(selected)} actions={newProjectButton} />
+  {:else}
+    <PageHeader eyebrow="Workspace" title="Projects" subtitle="Organize tasks by area of responsibility" headingId={`${id}-title`}
+      bind:heading={directoryHeading} actions={newProjectButton} />
   {/if}
 
-  {#if attempt && !pending}
-    {@const retry = attempt}
-    <div class="notice">
-      <p role="alert">Could not confirm the project change. You can safely retry it.</p>
-      <div class="controls">
-        <button onclick={() => apply(retry)} disabled={writeBlocked || !readyFor(retry)}>Retry project change</button>
-        <button onclick={() => { attempt = undefined; }}>Discard retry</button>
+  <div class="notices">
+    {#if staleAt}
+      <p class="notice" role="status"><Icon name="clock" /><span>Last confirmed <time datetime={staleAt.toISOString()}>{staleAt.toLocaleString()}</time>.
+        {#if !connected}Offline.{:else}Checking project updates…{/if}</span></p>
+    {/if}
+    {#if attempt && !pending}
+      {@const retry = attempt}
+      <div class="notice notice-problem">
+        <Icon name="alert" />
+        <div class="notice-body">
+          <p role="alert">Could not confirm the project change. You can safely retry it.</p>
+          <div class="controls">
+            <button class="ghost" onclick={() => apply(retry)} disabled={writeBlocked || !readyFor(retry)}>Retry project change</button>
+            <button class="ghost" onclick={() => { attempt = undefined; }}>Discard retry</button>
+          </div>
+        </div>
       </div>
-    </div>
-  {:else if writeError}
-    <div class="notice">
-      <p role="alert">{writeError}</p>
-      {#if reviewRequired && draft?.original && selected && selected.revision > draft.original.revision}
-        <p>Latest project: {selected.name}{selected.area ? ` · ${selected.area}` : ''}</p>
-        <button onclick={reviewLatestProject} disabled={!canWrite}>Use latest revision</button>
-      {/if}
-    </div>
-  {/if}
-  {#if pending || confirmation}<p role="status">{pending ? 'Saving…' : confirmation}</p>{/if}
+    {:else if writeError}
+      <div class="notice notice-problem">
+        <Icon name="alert" />
+        <div class="notice-body">
+          <p role="alert">{writeError}</p>
+          {#if reviewRequired && draft?.original && selected && selected.revision > draft.original.revision}
+            <p>Latest project: {selected.name}{selected.area ? ` · ${selected.area}` : ''}</p>
+            <div class="controls"><button class="ghost" onclick={reviewLatestProject} disabled={!canWrite}>Use latest revision</button></div>
+          {/if}
+        </div>
+      </div>
+    {/if}
+    {#if pending || confirmation}<p class="notice" role="status"><Icon name={pending ? 'clock' : 'checkcircle'} /><span>{pending ? 'Saving…' : confirmation}</span></p>{/if}
+  </div>
 
   {#if draft}
-    <form class="editor" onsubmit={saveProject}>
-      <label for={`${id}-name`}>Project name</label>
-      <input id={`${id}-name`} bind:this={projectInput} bind:value={draft.name} maxlength={titleLimit} required disabled={!canWrite} />
-      <label for={`${id}-area`}>Area</label>
-      <input id={`${id}-area`} bind:value={draft.area} list={`${id}-areas`} maxlength={titleLimit} disabled={!canWrite} />
-      <datalist id={`${id}-areas`}><option value="Work"></option><option value="Personal"></option></datalist>
-      <div class="controls">
-        <button class="primary" disabled={!canWrite || !draft.name.trim() || !projectDirty || reviewRequired}>
-          {draft.original ? 'Save project' : 'Create project'}
-        </button>
-        <button type="button" onclick={cancelProjectEditor} disabled={Boolean(attempt)}>Cancel</button>
-      </div>
-    </form>
+    <Panel title={draft.original ? 'Edit project' : 'New project'} class="editor-panel">
+      <form class="editor" onsubmit={saveProject}>
+        <div class="fields">
+          <div class="field">
+            <label for={`${id}-name`}>Project name</label>
+            <input id={`${id}-name`} bind:this={projectInput} bind:value={draft.name} maxlength={titleLimit} required disabled={!canWrite} />
+          </div>
+          <div class="field">
+            <label for={`${id}-area`}>Area</label>
+            <input id={`${id}-area`} bind:value={draft.area} list={`${id}-areas`} maxlength={titleLimit} disabled={!canWrite} />
+            <datalist id={`${id}-areas`}><option value="Work"></option><option value="Personal"></option></datalist>
+          </div>
+        </div>
+        <div class="controls">
+          <button class="k-primary" disabled={!canWrite || !draft.name.trim() || !projectDirty || reviewRequired}>
+            {draft.original ? 'Save project' : 'Create project'}
+          </button>
+          <button class="ghost" type="button" onclick={cancelProjectEditor} disabled={Boolean(attempt)}>Cancel</button>
+        </div>
+      </form>
+    </Panel>
   {/if}
 
-  <div class="layout">
-    <aside aria-label="Project directory" class="directory">
-      <div class="controls">
-        <label for={`${id}-directory-area`}>Project area</label>
-        <select id={`${id}-directory-area`} bind:this={areaSelect} value={directoryArea} onchange={event => changeArea(event.currentTarget.value)} disabled={disabled || dirty || accessDenied}>
-          <option value="all">All areas</option>
-          <option value="work">Work</option>
-          <option value="personal">Personal</option>
-        </select>
-      </div>
-      {#if readErrors.projects}
-        <p role="alert">Could not load projects.</p>
-        <button onclick={() => { accessDenied = false; readAttempts.projects++; }} {disabled}>Retry loading projects</button>
-      {:else if !projects}
-        <p role="status">Loading projects…</p>
-      {:else if !groups.length}
-        <p>{directoryArea === 'all' ? 'No projects on this page.' : `No ${newProjectArea} projects on this page.`}</p>
-      {:else}
-        {#each groups as [area, items] (area)}
-          <section>
-            <h2>{area}</h2>
-            <ul>
-              {#each items as project (project.publicId)}
-                <li class="project-row">
-                  <button class="item" aria-pressed={project._id === projectId} onclick={() => chooseProject(project)} disabled={disabled || !current('projects') || dirty}>{project.name}</button>
-                  {#if project.archivedAt !== undefined}<small>Archived</small>{/if}
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/each}
-      {/if}
-      {#if projectCursors.length > 1 || (projects && !projects.isDone)}
-        <nav class="controls" aria-label="Project pages">
-          <button onclick={() => changePage('projects', -1)} disabled={disabled || dirty || projectCursors.length === 1}>Previous project page</button>
-          <button onclick={() => changePage('projects', 1)} disabled={disabled || dirty || !projects || projects.isDone}>Next project page</button>
-        </nav>
-      {/if}
-    </aside>
-
-    {#if selected}
-      <section class="project" aria-labelledby={`${id}-project`} bind:this={projectPanel}>
-        <h2 id={`${id}-project`} tabindex="-1" bind:this={projectHeading}>{selected.name}</h2>
-        <details>
-          <summary>Project public ID</summary>
-          <input aria-label="Project public ID" value={selected.publicId} readonly />
-        </details>
-        <div class="controls">
-          <button aria-pressed={!board} onclick={() => { board = false; showLaneEditor = false; }} disabled={dirty}>List</button>
-          <button aria-pressed={board} onclick={() => { board = true; }} disabled={dirty}>Board</button>
+  {#if selected}
+    <div class="project-view" bind:this={projectPanel}>
+      <div class="toolbar">
+        <button class="ghost" onclick={showDirectory} disabled={dirty}><Icon name="left" />All projects</button>
+        <div class="segmented" role="group" aria-label="Project layout">
+          <button aria-pressed={!board} onclick={() => { board = false; showLaneEditor = false; }} disabled={dirty}><Icon name="list" />List</button>
+          <button aria-pressed={board} onclick={() => { board = true; }} disabled={dirty}><Icon name="layers" />Board</button>
+        </div>
+        <div class="toolbar-end">
           {#if selected.archivedAt === undefined}
-            <button onclick={() => openProjectEditor(selected)} disabled={!canWrite || dirty}>Edit project</button>
-            <button onclick={() => selected && change({ kind: 'project.archive', publicId: selected.publicId, expectedRevision: selected.revision })}
+            {#if board}<button class="ghost" onclick={newLane} disabled={!canWrite || !lanesReady || dirty}><Icon name="plus" />New lane</button>{/if}
+            <button class="ghost" onclick={() => openProjectEditor(selected)} disabled={!canWrite || dirty}>Edit project</button>
+            <button class="ghost" onclick={() => selected && change({ kind: 'project.archive', publicId: selected.publicId, expectedRevision: selected.revision })}
               disabled={!canWrite || dirty}>Archive project</button>
-            {#if board}<button onclick={newLane} disabled={!canWrite || !lanesReady || dirty}>New lane</button>{/if}
           {:else}
-            <button onclick={() => selected && change({ kind: 'project.restore', publicId: selected.publicId, expectedRevision: selected.revision })}
+            <button class="ghost" onclick={() => selected && change({ kind: 'project.restore', publicId: selected.publicId, expectedRevision: selected.revision })}
               disabled={!canWrite || dirty}>Restore project</button>
           {/if}
         </div>
+      </div>
+      {#if selected.archivedAt !== undefined}
+        <p class="notice"><Icon name="lock" /><span>This project is archived. Restore it to change its lanes or move its tasks.</span></p>
+      {/if}
 
-        {#if board && showLaneEditor}
+      {#if board && showLaneEditor}
+        <Panel title="New lane" class="editor-panel">
           <form class="editor" onsubmit={saveLane}>
-            <label for={`${id}-lane`}>Lane name</label>
-            <input id={`${id}-lane`} bind:this={laneInput} bind:value={laneName} maxlength={titleLimit} required disabled={!canWrite || !lanesReady} />
+            <div class="field">
+              <label for={`${id}-lane`}>Lane name</label>
+              <input id={`${id}-lane`} bind:this={laneInput} bind:value={laneName} maxlength={titleLimit} required disabled={!canWrite || !lanesReady} />
+            </div>
             <div class="controls">
-              <button class="primary" disabled={!canWrite || !lanesReady || !laneName.trim() || selected.archivedAt !== undefined}>Add lane</button>
-              <button type="button" onclick={() => { laneName = ''; showLaneEditor = false; }} disabled={Boolean(attempt)}>Cancel</button>
+              <button class="k-primary" disabled={!canWrite || !lanesReady || !laneName.trim() || selected.archivedAt !== undefined}>Add lane</button>
+              <button class="ghost" type="button" onclick={() => { laneName = ''; showLaneEditor = false; }} disabled={Boolean(attempt)}>Cancel</button>
             </div>
           </form>
-        {/if}
+        </Panel>
+      {/if}
 
-        {#if readErrors.tasks}
-          <p role="alert">Could not load project tasks.</p>
-          <button onclick={() => { readAttempts.tasks++; }} {disabled}>Retry loading tasks</button>
-        {:else if !tasks}
-          <p role="status">Loading tasks…</p>
-        {:else if board}
-          {#if readErrors.lanes}
-            <p role="alert">Could not load lanes.</p>
-            <button onclick={() => { readAttempts.lanes++; }} {disabled}>Retry loading lanes</button>
-          {:else if !lanes}
-            <p role="status">Loading lanes…</p>
-          {:else}
-            {#if lanes.partial}<p class="muted">Showing the first {lanes.lanes.length} lanes.</p>{/if}
-            <div class="board">
-              {@render column('No lane', rows.filter(task => !task.laneId))}
-              {#each lanes.lanes as lane (lane._id)}
-                {@render column(lane.name, rows.filter(task => task.laneId === lane._id))}
-              {/each}
-              {#if otherLaneRows.length}{@render column('Other lanes', otherLaneRows)}{/if}
-            </div>
-          {/if}
-        {:else if rows.length}
-          <ul aria-label="Project tasks">{#each rows as task (task.publicId)}{@render taskRow(task)}{/each}</ul>
+      {#if readErrors.tasks}
+        <div class="state-box"><p role="alert">Could not load project tasks.</p>
+          <button class="ghost" onclick={() => { readAttempts.tasks++; }} {disabled}>Retry loading tasks</button></div>
+      {:else if !tasks}
+        <p class="state-box" role="status">Loading tasks…</p>
+      {:else if board}
+        {#if readErrors.lanes}
+          <div class="state-box"><p role="alert">Could not load lanes.</p>
+            <button class="ghost" onclick={() => { readAttempts.lanes++; }} {disabled}>Retry loading lanes</button></div>
+        {:else if !lanes}
+          <p class="state-box" role="status">Loading lanes…</p>
         {:else}
-          <p>No tasks on this page.</p>
+          {#if lanes.partial}<p class="caption">Showing the first {lanes.lanes.length} lanes.</p>{/if}
+          <div class="board">
+            {@render column('No lane', rows.filter(task => !task.laneId))}
+            {#each lanes.lanes as lane (lane._id)}
+              {@render column(lane.name, rows.filter(task => task.laneId === lane._id))}
+            {/each}
+            {#if otherLaneRows.length}{@render column('Other lanes', otherLaneRows)}{/if}
+          </div>
         {/if}
+      {:else}
+        <Panel title="Tasks" subtitle="All statuses, in project order" count={taskCursors.length === 1 && tasks.isDone ? rows.length : undefined}>
+          {#if rows.length}
+            <ul class="rows" aria-label="Project tasks">{#each rows as task (task.publicId)}{@render taskRow(task)}{/each}</ul>
+          {:else}
+            <p class="empty">No tasks on this page.</p>
+          {/if}
+        </Panel>
+      {/if}
 
-        {#if taskCursors.length > 1 || (tasks && !tasks.isDone)}
-          <nav class="controls" aria-label="Project task pages">
-            <button onclick={() => changePage('tasks', -1)} disabled={disabled || dirty || taskCursors.length === 1}>Previous task page</button>
-            <button onclick={() => changePage('tasks', 1)} disabled={disabled || dirty || !tasks || tasks.isDone}>Next task page</button>
-          </nav>
-        {/if}
-      </section>
-    {/if}
-  </div>
+      {#if taskCursors.length > 1 || (tasks && !tasks.isDone)}
+        <nav class="pager" aria-label="Project task pages">
+          <button class="ghost" onclick={() => changePage('tasks', -1)} disabled={disabled || dirty || taskCursors.length === 1}><Icon name="left" />Previous task page</button>
+          <button class="ghost" onclick={() => changePage('tasks', 1)} disabled={disabled || dirty || !tasks || tasks.isDone}>Next task page<Icon name="right" /></button>
+        </nav>
+      {/if}
+
+      <details class="public-id">
+        <summary>Project public ID</summary>
+        <input aria-label="Project public ID" value={selected.publicId} readonly />
+      </details>
+    </div>
+  {:else}
+    <div class="directory" bind:this={directory}>
+      <div class="toolbar">
+        <div class="segmented" role="group" aria-label="Project area" bind:this={areaGroup}>
+          {#each areaOptions as [value, label] (value)}
+            <button data-area={value} aria-pressed={directoryArea === value} onclick={() => changeArea(value)}
+              disabled={disabled || dirty || accessDenied}>{label}</button>
+          {/each}
+        </div>
+      </div>
+      {#if readErrors.projects}
+        <div class="state-box"><p role="alert">Could not load projects.</p>
+          <button class="ghost" onclick={() => { accessDenied = false; readAttempts.projects++; }} {disabled}>Retry loading projects</button></div>
+      {:else if !projects}
+        <p class="state-box" role="status">Loading projects…</p>
+      {:else if !groups.length}
+        <p class="state-box">{directoryArea === 'all' ? 'No projects on this page.' : `No ${newProjectArea} projects on this page.`}</p>
+      {:else}
+        {#each groups as [area, items] (area)}
+          <div class="group">
+            <div class="grouphead"><h2>{area}</h2><span class="pill">{items.length}<span class="sr"> {items.length === 1 ? 'project' : 'projects'}</span></span></div>
+            <ul class="projectgrid">
+              {#each items as project (project.publicId)}
+                <li class="project-card" class:archived={project.archivedAt !== undefined}>
+                  <span class="folder"><Icon name="folder" /></span>
+                  <div class="card-main">
+                    <button class="card-link" data-project-card={project.publicId} onclick={() => chooseProject(project)}
+                      disabled={disabled || !current('projects') || dirty}>{project.name}</button>
+                    <p class="card-summary">{#if project.archivedAt !== undefined}<Icon name="lock" />Archived{:else}Active project{/if}</p>
+                  </div>
+                  <span class="chevron"><Icon name="right" /></span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/each}
+      {/if}
+      {#if projectCursors.length > 1 || (projects && !projects.isDone)}
+        <nav class="pager" aria-label="Project pages">
+          <button class="ghost" onclick={() => changePage('projects', -1)} disabled={disabled || dirty || projectCursors.length === 1}><Icon name="left" />Previous project page</button>
+          <button class="ghost" onclick={() => changePage('projects', 1)} disabled={disabled || dirty || !projects || projects.isDone}>Next project page<Icon name="right" /></button>
+        </nav>
+      {/if}
+    </div>
+  {/if}
 </section>
 
 <style>
-  .projects { min-inline-size: 0; overflow-wrap: anywhere; }
-  h1, h2, h3 { margin: 0; line-height: 1.2; }
-  h1 { font-size: clamp(1.55rem, 5vw, 2rem); }
-  h2 { font-size: 1.25rem; }
-  h3 { font-size: 1rem; }
-  .heading { justify-content: space-between; }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
-  .layout, .board, .editor { display: grid; gap: 0.75rem; margin-block-start: 1rem; }
-  .layout { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
-  .directory { display: grid; gap: 0.75rem; align-content: start; }
-  .project { min-inline-size: 0; }
-  .project > details { margin-block: 0.5rem 0.75rem; }
-  .editor { max-inline-size: 40rem; margin-block-end: 1rem; }
-  .board { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
-  .lane { padding: 0.75rem; background: var(--planner-surface); border: 1px solid var(--planner-border); border-radius: var(--planner-radius); }
-  .lane p { margin-block-end: 0; }
-  ul { list-style: none; margin-block: 0.5rem; padding: 0; }
-  .project-row, .task-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.65rem; border-block-end: 1px solid var(--planner-border); }
-  .task-row select { max-inline-size: 100%; }
-  button, input, select {
-    box-sizing: border-box;
-    min-block-size: var(--planner-target);
-    min-inline-size: 0;
-    padding: 0.45rem 0.6rem;
-    border: 1px solid var(--planner-control-border);
-    border-radius: var(--planner-radius);
-    color: var(--planner-text);
-    background: var(--planner-surface);
-    font: inherit;
+  .projects { min-inline-size: 0; overflow-wrap: anywhere; color: var(--planner-text); container-type: inline-size; }
+  h2, h3, p { margin: 0; }
+  ul { margin: 0; padding: 0; list-style: none; }
+  .sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* Small controls shared by the directory and the drill-down. */
+  .ghost {
+    display: inline-flex; align-items: center; gap: 6px; min-block-size: 32px; padding: 5px 10px;
+    border: 1px solid var(--planner-border); border-radius: 6px; background: transparent;
+    color: var(--planner-text-secondary); font-size: 12px; font-weight: 550; white-space: nowrap;
   }
-  button:not(:disabled) { cursor: pointer; }
-  button:disabled, input:disabled, select:disabled { opacity: 0.65; }
-  button[aria-pressed='true'] { background: var(--planner-surface-active); }
-  .item { border-color: transparent; background: transparent; color: var(--planner-text); font-weight: 500; text-align: start; }
-  .item[aria-pressed='true'] { border-color: transparent; color: var(--planner-accent); font-weight: 650; }
-  .task-row { min-block-size: var(--planner-row); }
-  .task-row .item { flex: 1 1 12rem; padding-inline: 0; }
-  .task-row[data-status='done'] .item { color: var(--planner-text-muted); }
-  small { font-size: var(--planner-caption); }
-  .item:hover:not(:disabled) { text-decoration: underline; }
-  .primary { background: var(--planner-accent); color: var(--planner-on-accent); border-color: var(--planner-accent); }
-  .notice { margin-block: 0.75rem; border-inline-start: 0.2rem solid var(--planner-error); padding-inline-start: 0.75rem; }
-  .notice p { margin-block: 0.25rem; }
-  small, .muted { color: var(--planner-text-muted); }
+  .ghost :global(.k-icon) { inline-size: 14px; block-size: 14px; }
+  .k-primary :global(.k-icon) { inline-size: 15px; block-size: 15px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pill {
+    font-size: 11px; border-radius: 5px; background: var(--planner-hover); padding: 2px 7px;
+    color: var(--planner-text-secondary); border: 1px solid var(--planner-border); font-variant-numeric: tabular-nums;
+  }
+  .segmented { display: inline-flex; padding: 2px; border: 1px solid var(--planner-border); border-radius: 8px; background: var(--planner-surface); }
+  .segmented button {
+    display: inline-flex; align-items: center; gap: 6px; min-block-size: 30px; padding: 4px 11px;
+    border: 0; border-radius: 6px; background: transparent; color: var(--planner-text-secondary); font-size: 12px;
+  }
+  .segmented button :global(.k-icon) { inline-size: 14px; block-size: 14px; }
+  .segmented button[aria-pressed='true'] { background: var(--planner-surface-active); color: var(--planner-accent); font-weight: 650; }
+  .segmented.segmented button:disabled { border: 0; background: transparent; }
+  .segmented.segmented button[aria-pressed='true']:disabled { background: var(--planner-surface-active); color: var(--planner-text-secondary); }
+
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-block-end: 15px; }
+  .toolbar-end { display: flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+
+  /* Status and problem messages. Icons and words carry the meaning; colour only reinforces it. */
+  .notices { display: grid; gap: 8px; }
+  .notices:not(:empty) { margin-block-end: 15px; }
+  .notice {
+    display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border: 1px solid var(--planner-border);
+    border-radius: 8px; background: var(--planner-surface); color: var(--planner-text); font-size: 12.5px;
+  }
+  .project-view > .notice { margin-block-end: 15px; }
+  .notice > :global(.k-icon) { inline-size: 16px; block-size: 16px; margin-block-start: 1px; color: var(--planner-text-muted); }
+  .notice-problem { border-color: color-mix(in srgb, var(--planner-error) 45%, var(--planner-border)); }
+  .notice-problem > :global(.k-icon) { color: var(--planner-error); }
+  .notice-body { display: grid; gap: 8px; min-inline-size: 0; }
+  .state-box {
+    display: grid; justify-items: center; gap: 10px; padding: 25px 16px; border: 1px dashed var(--planner-border);
+    border-radius: 10px; color: var(--planner-text-muted); font-size: 13px; text-align: center;
+  }
+  .caption { margin-block-end: 10px; color: var(--planner-text-muted); font-size: 12px; }
+  .empty { padding: 22px 16px; color: var(--planner-text-muted); font-size: 13px; text-align: center; }
+
+  /* Editor forms. */
+  .projects :global(.editor-panel) { margin-block-end: 15px; }
+  .editor { display: grid; gap: 14px; padding: 16px; }
+  .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 12px; }
+  .field { display: grid; gap: 5px; min-inline-size: 0; }
+  .field label { color: var(--planner-text-secondary); font-size: 12px; font-weight: 600; }
+  .field input { inline-size: 100%; }
+
+  /* Project directory. */
+  .group + .group { margin-block-start: 20px; }
+  .grouphead { display: flex; align-items: center; gap: 8px; margin-block-end: 9px; }
+  .grouphead.grouphead h2 {
+    color: var(--planner-text-muted); font-size: 11px; font-weight: 650; letter-spacing: 0.65px; text-transform: uppercase;
+  }
+  .grouphead .pill { font-size: 10.5px; padding: 0 6px; }
+  .projectgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .project-card {
+    position: relative; display: flex; align-items: flex-start; gap: 11px; min-inline-size: 0; padding: 16px 17px;
+    border: 1px solid var(--planner-border); border-radius: 10px; background: var(--planner-surface);
+  }
+  @media (hover: hover) {
+    .project-card:has(.card-link:enabled):hover { background: var(--planner-hover); }
+    .project-card:has(.card-link:enabled):hover .chevron { color: var(--planner-accent); }
+  }
+  .project-card:has(.card-link:focus-visible) { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
+  .folder {
+    display: grid; place-items: center; flex: none; inline-size: 32px; block-size: 32px; border-radius: 8px;
+    background: var(--planner-surface-active); color: var(--planner-accent);
+  }
+  .archived .folder { background: var(--planner-hover); color: var(--planner-text-muted); }
+  .card-main { flex: 1; min-inline-size: 0; }
+  .project-card .card-link {
+    display: block; inline-size: 100%; min-block-size: 0; padding: 0; border: 0; background: none;
+    color: var(--planner-text); font-size: 14.5px; font-weight: 640; letter-spacing: -0.2px; line-height: 1.35; text-align: start;
+  }
+  /* The whole card is the pointer target; the button keeps the keyboard path and accessible name. */
+  .card-link::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+  .card-link:focus-visible { outline: none; }
+  .project-card .card-link:disabled { border: 0; background: none; color: var(--planner-text-muted); }
+  .card-summary { display: flex; align-items: center; gap: 5px; margin-block-start: 4px; color: var(--planner-text-muted); font-size: 12px; }
+  .card-summary :global(.k-icon) { inline-size: 13px; block-size: 13px; }
+  .chevron { flex: none; align-self: center; color: var(--planner-text-muted); }
+  .chevron :global(.k-icon) { inline-size: 16px; block-size: 16px; }
+  .pager { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 15px; }
+
+  /* Drill-down rows mirror the shared TaskRow layout; titles stay real buttons that pause with the connection. */
+  .ptask {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-inline-size: 0; padding: 10px 15px;
+    border-block-end: 1px solid var(--planner-border);
+  }
+  .ptask:last-child { border-block-end: 0; }
+  @media (hover: hover) { .ptask:hover { background: var(--planner-hover); } }
+  .ptask-mark { display: inline-grid; place-items: center; inline-size: 18px; flex: none; }
+  .ptask-main { flex: 1 1 10rem; min-inline-size: 0; }
+  .ptask .ptask-title {
+    display: block; inline-size: 100%; min-block-size: 0; padding: 0; border: 0; background: none;
+    color: var(--planner-text); font-size: 13.5px; font-weight: 550; line-height: 1.4; text-align: start;
+  }
+  @media (hover: hover) { .ptask .ptask-title:enabled:hover { background: none; text-decoration: underline; text-underline-offset: 0.18em; } }
+  .ptask .ptask-title:disabled { border: 0; background: none; color: var(--planner-text-secondary); }
+  .ptask-done .ptask-title.ptask-title { color: var(--planner-text-muted); text-decoration: line-through; }
+  .ptask-meta { margin-block-start: 3px; color: var(--planner-text-muted); font-size: 11.5px; }
+  .lane-select { flex: 0 1 11rem; min-inline-size: 0; max-inline-size: 100%; min-block-size: 32px; padding-block: 4px; font-size: 12px; }
+
+  .board { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 12px; align-items: start; }
+  .lane { min-inline-size: 0; overflow: hidden; border: 1px solid var(--planner-border); border-radius: 10px; background: var(--planner-surface); }
+  .lanehead { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-block-end: 1px solid var(--planner-border); }
+  .lanehead h3 { font-size: 13px; font-weight: 650; }
+  .lane .ptask { padding: 10px 12px; }
+  .lane .lane-select { flex-basis: 100%; }
+  .lane .empty { padding: 16px 12px; font-size: 12.5px; }
+
+  .public-id { margin-block-start: 18px; color: var(--planner-text-muted); font-size: 12px; }
+  .public-id summary { inline-size: fit-content; min-block-size: 32px; display: flex; align-items: center; }
+  .public-id input { margin-block-start: 6px; inline-size: min(100%, 24rem); font-family: ui-monospace, monospace; font-size: 12px; }
+
+  @container (max-width: 40rem) {
+    .projectgrid { grid-template-columns: minmax(0, 1fr); }
+    .toolbar-end { margin-inline-start: 0; }
+  }
+  @media (max-width: 50rem) {
+    .ghost, .segmented button, .lane-select, .public-id summary { min-block-size: 44px; }
+    .ghost { padding-inline: 12px; font-size: 12.5px; }
+    .segmented button { padding-inline: 13px; font-size: 12.5px; }
+    .ptask { padding: 12px 13px; min-block-size: 52px; }
+    .ptask .ptask-title { min-block-size: 28px; font-size: 14px; }
+    .project-card { padding: 14px; }
+  }
 </style>

@@ -53,9 +53,9 @@
 
 <style>
   section, dl { display: grid; gap: .45rem; }
-  section { border-block-start: 1px solid currentColor; padding-block: .65rem; }
+  section { border-block-start: 1px solid var(--planner-border, #e0e2e9); padding-block: .65rem; }
   h4, p, dl, dd, ul { margin: 0; }
   dt { font-weight: 600; }
   dd { overflow-wrap: anywhere; }
-  button { min-height: 44px; width: fit-content; }
+  button { min-height: var(--planner-target, 44px); width: fit-content; }
 </style>

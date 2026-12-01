@@ -1,182 +1,164 @@
+/*
+ * Klaxon 2.0 task details: the side-panel drawer from the approved reference design. A header row
+ * ("Task details" + close), the project eyebrow, a large editable title, label/control property rows,
+ * quiet steps and linked context, and one accent lifecycle action. Inside the planner shell the
+ * --planner-* tokens apply; the fallbacks keep the editor legible when it is mounted on its own.
+ * No opacity, gradients or filters: text keeps solid AA contrast on every surface.
+ */
 .task-detail-editor {
+  --td-text: var(--planner-text, #252631);
+  --td-secondary: var(--planner-text-secondary, #515567);
+  --td-muted: var(--planner-text-muted, #666979);
+  --td-border: var(--planner-border, #e0e2e9);
+  --td-control: var(--planner-control-border, #8a8d9b);
+  --td-surface: var(--planner-surface, #ffffff);
+  --td-sunken: var(--planner-surface-sunken, #f7f8fa);
+  --td-hover: var(--planner-hover, #eef0f5);
+  --td-disabled: var(--planner-surface-disabled, #eef0f3);
+  --td-accent: var(--planner-accent, #0e6a73);
+  --td-accent-strong: var(--planner-accent-strong, #0a5860);
+  --td-on-accent: var(--planner-on-accent, #ffffff);
+  --td-focus: var(--planner-focus, #0e6a73);
+  --td-radius: var(--planner-radius, 7px);
+  --td-target: var(--planner-target, 44px);
+
+  display: grid;
+  gap: 14px;
   min-inline-size: 0;
-  color: var(--planner-text, #242320);
-  font: 0.875rem/1.45 system-ui, sans-serif;
+  color: var(--td-text);
+  font: 0.875rem/1.5 var(--planner-font, system-ui, sans-serif);
   overflow-wrap: anywhere;
 }
 
-.task-detail-editor .task-detail-heading,
-.task-detail-editor .task-detail-actions,
-.task-detail-editor .task-detail-project {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.task-detail-editor .task-detail-heading { justify-content: space-between; }
 .task-detail-editor :is(h2, h3, p) { margin: 0; }
-.task-detail-editor h2 { font-size: 1.25rem; }
-.task-detail-editor h3 { font-size: 1rem; }
 
-.task-detail-editor,
 .task-detail-editor :is(form, fieldset, .task-detail-section) {
   display: grid;
-  gap: 0.75rem;
+  gap: 12px;
+  min-inline-size: 0;
 }
 
 .task-detail-editor fieldset {
-  min-inline-size: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.task-detail-editor .task-detail-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
-  gap: 0.75rem;
+.task-detail-editor .task-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-.task-detail-editor label {
-  display: grid;
-  min-inline-size: 0;
-  gap: 0.25rem;
-  font-weight: 600;
-}
-
-.task-detail-editor :is(input, select, button, textarea, summary) {
+/* Controls: compact, outlined at 3:1, and never faded when disabled. */
+.task-detail-editor :is(input, select, button, textarea) {
   box-sizing: border-box;
-  min-block-size: var(--planner-target, 44px);
+  min-block-size: var(--td-target);
   min-inline-size: 0;
   max-inline-size: 100%;
-  border: 1px solid var(--planner-control-border, #847f75);
-  border-radius: var(--planner-radius, 0.4rem);
-  padding: 0.45rem 0.6rem;
-  background: var(--planner-surface, #fff);
-  color: inherit;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--td-control);
+  border-radius: var(--td-radius);
+  background: var(--td-surface);
+  color: var(--td-text);
   font: inherit;
 }
 
-.task-detail-editor :is(input:not([type="checkbox"]), select, textarea) { inline-size: 100%; }
-.task-detail-editor input::placeholder { color: var(--planner-text-muted, #5d5a54); }
+.task-detail-editor :is(input:not([type='checkbox']), select, textarea) { inline-size: 100%; }
+.task-detail-editor :is(input, textarea)::placeholder { color: var(--td-muted); opacity: 1; }
 .task-detail-editor textarea { resize: vertical; }
-.task-detail-editor :is(button, summary, input[type="checkbox"]):not(:disabled) { cursor: pointer; }
-.task-detail-editor :is(input, select, button, textarea):disabled { opacity: 0.65; }
+.task-detail-editor :is(button, summary, select, input[type='checkbox']):not(:disabled) { cursor: pointer; }
+
+/* Secondary buttons: the reference "ghost" style. */
+.task-detail-editor button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0.35rem 0.75rem;
+  border-color: var(--td-border);
+  background: transparent;
+  color: var(--td-secondary);
+  font-size: 0.8125rem;
+  font-weight: 550;
+}
+
+@media (hover: hover) {
+  .task-detail-editor button:not(:disabled):hover {
+    background: var(--td-hover);
+    color: var(--td-text);
+  }
+}
+
+.task-detail-editor :is(input, select, button, textarea):disabled {
+  border-color: var(--td-border);
+  background: var(--td-disabled);
+  color: var(--td-muted);
+  cursor: default;
+}
+
 .task-detail-editor :focus-visible {
-  outline: 2px solid var(--planner-focus, #a65100);
+  outline: 2px solid var(--td-focus);
   outline-offset: 2px;
 }
 
+.task-detail-editor .k-icon {
+  inline-size: 16px;
+  block-size: 16px;
+}
+
+/* The one accent action in view: Complete/Reopen/Restore, or Save task while editing. */
 .task-detail-editor button.task-detail-primary {
-  background: var(--planner-accent, #a65100);
-  border-color: var(--planner-accent, #a65100);
-  color: var(--planner-on-accent, #fff);
-}
-
-.task-detail-editor .task-detail-destructive { color: var(--planner-error, #a1222a); }
-.task-detail-editor .task-detail-project-field { flex: 1 1 12rem; min-inline-size: 0; }
-.task-detail-editor .task-detail-project-field label { margin-block-end: 0.25rem; }
-.task-detail-editor .task-detail-project button { align-self: end; }
-.task-detail-editor summary { display: list-item; }
-.task-detail-editor details[open] > :not(summary) { margin-block-start: 0.75rem; }
-
-.task-detail-editor .task-detail-section {
-  border-block-start: 1px solid var(--planner-border, #d6d3cc);
-  padding-block-start: 0.75rem;
-}
-
-.task-detail-editor :is(.task-detail-steps, .task-detail-links) {
-  display: grid;
-  gap: 0.5rem;
-  margin: 0;
-  padding-inline-start: 1.5rem;
-}
-
-.task-detail-editor :is(.task-detail-steps, .task-detail-links) li {
-  min-inline-size: 0;
-  border-block-end: 1px solid var(--planner-border, #d6d3cc);
-  padding-block-end: 0.5rem;
-}
-
-.task-detail-editor label.task-detail-check {
-  display: flex;
-  min-block-size: var(--planner-target, 44px);
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.task-detail-editor .task-detail-check input {
-  inline-size: 1.125rem;
-  min-block-size: 1.125rem;
-  flex: none;
-  margin: 0;
-  accent-color: var(--planner-accent, #a65100);
-}
-
-.task-detail-editor .task-detail-steps button { min-inline-size: var(--planner-target, 44px); }
-.task-detail-editor .task-detail-source { color: var(--planner-text-muted, #5d5a54); }
-.task-detail-editor .task-detail-feedback { color: var(--planner-success, #246348); }
-.task-detail-editor .task-detail-feedback:empty { display: block; block-size: 0; }
-.task-detail-editor .task-detail-notice {
-  display: grid;
-  gap: 0.5rem;
-  border: 1px solid var(--planner-warning, #794500);
-  border-radius: var(--planner-radius, 0.4rem);
-  padding: 0.75rem;
-}
-
-.task-detail-editor .task-detail-comparison { margin: 0; }
-.task-detail-editor .task-detail-comparison dd { margin-inline-start: 0; white-space: pre-wrap; }
-.task-detail-editor .task-detail-comparison dt { font-weight: 650; }
-
-.task-detail-editor dialog {
-  box-sizing: border-box;
-  max-inline-size: min(28rem, calc(100vw - 2rem));
-  padding: 1rem;
-  border: 1px solid var(--planner-control-border, #847f75);
-  border-radius: var(--planner-radius, 0.4rem);
-  background: var(--planner-surface, #fff);
-  color: inherit;
-}
-
-.task-detail-editor dialog :is(p, .task-detail-actions) { margin-block-start: 0.75rem; }
-.task-detail-editor dialog::backdrop { background: rgb(0 0 0 / 45%); }
-
-.task-detail-editor .task-detail-links a {
-  display: inline-flex;
-  min-block-size: var(--planner-target, 44px);
-  align-items: center;
-  color: var(--planner-accent, #a65100);
-}
-
-/*
- * Minimal reading layout: the title and notes read as the task itself, properties sit in a quieter
- * secondary grid, and chrome (heading, freshness, source) is small and muted.
- */
-.task-detail-editor .task-detail-heading h2 {
-  color: var(--planner-text-muted, #5d5a54);
-  font-size: 0.8125rem;
+  border-color: transparent;
+  background: var(--td-accent);
+  color: var(--td-on-accent);
   font-weight: 650;
 }
 
+@media (hover: hover) {
+  .task-detail-editor button.task-detail-primary:not(:disabled):hover {
+    background: var(--td-accent-strong);
+    color: var(--td-on-accent);
+  }
+}
+
+.task-detail-editor button.task-detail-primary:disabled {
+  border-color: var(--td-border);
+  background: var(--td-disabled);
+  color: var(--td-muted);
+}
+
+.task-detail-editor .task-detail-destructive { color: var(--planner-error, #b84a4c); }
+
+/* Header row: a small "Task details" label and the close icon button. */
+.task-detail-editor .task-detail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block-end: 10px;
+  border-block-end: 1px solid var(--td-border);
+}
+
+.task-detail-editor .task-detail-heading h2 {
+  color: var(--td-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
 .task-detail-editor button.task-detail-close {
-  display: grid;
-  place-items: center;
-  inline-size: var(--planner-target, 44px);
+  inline-size: var(--td-target);
   padding: 0;
   border-color: transparent;
   background: transparent;
-  color: var(--planner-text-muted, #5d5a54);
+  color: var(--td-secondary);
 }
 
-.task-detail-editor .task-detail-close svg {
-  inline-size: 1.25rem;
-  block-size: 1.25rem;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
+.task-detail-editor button.task-detail-close .k-icon {
+  inline-size: 18px;
+  block-size: 18px;
 }
 
 .task-detail-editor .task-detail-sr {
@@ -188,85 +170,362 @@
   white-space: nowrap;
 }
 
+/* Project eyebrow, then the title and notes, which read as the task itself. */
+.task-detail-editor .task-detail-eyebrow {
+  min-block-size: 1.5em;
+  margin-block-end: -10px;
+  color: var(--td-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+
+.task-detail-editor :is(.task-detail-title, .task-detail-notes) { display: grid; }
+
 .task-detail-editor .task-detail-title textarea {
   field-sizing: content;
-  resize: none;
+  min-block-size: 2.5rem;
+  margin-inline: -0.4rem;
+  inline-size: calc(100% + 0.8rem);
+  max-inline-size: none;
+  padding: 0.15rem 0.4rem;
   overflow: hidden;
-  min-block-size: 3rem;
-  padding-inline: 0.5rem;
+  resize: none;
   border-color: transparent;
-  font-size: 1.25rem;
+  background: transparent;
+  font-size: 1.4375rem;
   font-weight: 650;
+  letter-spacing: -0.4px;
   line-height: 1.3;
 }
 
 .task-detail-editor .task-detail-notes textarea {
-  min-block-size: 5.5rem;
-  padding-inline: 0.5rem;
+  field-sizing: content;
+  min-block-size: 3.25rem;
+  max-block-size: 22rem;
+  margin-block-start: -8px;
+  margin-inline: -0.4rem;
+  inline-size: calc(100% + 0.8rem);
+  max-inline-size: none;
+  padding: 0.35rem 0.4rem;
   border-color: transparent;
-  font-size: 0.9375rem;
-  line-height: 1.5;
+  background: transparent;
+  color: var(--td-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.55;
 }
 
-.task-detail-editor :is(.task-detail-title textarea, .task-detail-notes textarea):hover:not(:disabled) {
-  border-color: var(--planner-border, #d6d3cc);
+.task-detail-editor :is(.task-detail-title, .task-detail-notes) textarea:disabled {
+  border-color: transparent;
+  background: transparent;
 }
 
-.task-detail-editor :is(.task-detail-title textarea, .task-detail-notes textarea):focus-visible {
-  border-color: var(--planner-control-border, #847f75);
+@media (hover: hover) {
+  .task-detail-editor :is(.task-detail-title, .task-detail-notes) textarea:hover:not(:disabled) {
+    border-color: var(--td-border);
+  }
+}
+
+.task-detail-editor :is(.task-detail-title, .task-detail-notes) textarea:focus-visible {
+  border-color: var(--td-control);
   outline: none;
-  box-shadow: 0 0 0 1px var(--planner-focus, #a65100);
+  box-shadow: 0 0 0 1px var(--td-focus);
 }
 
-.task-detail-editor .task-detail-properties {
-  padding-block-start: 0.75rem;
-  border-block-start: 1px solid var(--planner-border, #d6d3cc);
+/* Property rows. Phones stack the label above its control; desktop sets them side by side. */
+.task-detail-editor .task-detail-rows {
+  display: grid;
+  border-block-start: 1px solid var(--td-border);
 }
 
-.task-detail-editor .task-detail-properties label,
-.task-detail-editor .task-detail-properties > div > label,
-.task-detail-editor .task-detail-project-field label {
-  color: var(--planner-text-muted, #5d5a54);
+.task-detail-editor .task-detail-row {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  padding-block: 9px;
+  border-block-end: 1px solid var(--td-border);
+  font-size: 0.75rem;
+}
+
+.task-detail-editor .task-detail-label {
+  color: var(--td-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.task-detail-editor .task-detail-row :is(input, select, textarea) {
+  font-size: 0.8125rem;
+}
+
+.task-detail-editor .task-detail-hint {
+  color: var(--td-muted);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+
+.task-detail-editor a.task-detail-hint { color: var(--td-accent); justify-self: start; }
+.task-detail-editor button.task-detail-hint { justify-self: start; }
+.task-detail-editor .task-detail-error { color: var(--planner-error, #b84a4c); }
+
+@media (min-width: 50.01rem) {
+  .task-detail-editor .task-detail-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 13rem);
+    align-items: center;
+    column-gap: 16px;
+  }
+
+  .task-detail-editor .task-detail-row > .task-detail-hint,
+  .task-detail-editor .task-detail-row-wide > * {
+    grid-column: 1 / -1;
+  }
+
+  .task-detail-editor .task-detail-row :is(input, select) {
+    min-block-size: 32px;
+    padding: 0.25rem 0.5rem;
+  }
+}
+
+/* Waiting details: a quiet disclosure under the rows. */
+.task-detail-editor .task-detail-waiting > summary {
+  display: list-item;
+  min-block-size: var(--td-target);
+  padding-block: 0.45rem;
+  color: var(--td-secondary);
   font-size: 0.8125rem;
   font-weight: 550;
 }
 
-.task-detail-editor .task-detail-properties :is(input, select) {
-  color: var(--planner-text, #242320);
-  font-weight: 450;
-}
+.task-detail-editor details[open] > :not(summary) { margin-block-start: 6px; }
+.task-detail-editor .task-detail-waiting .task-detail-rows { border-block-start: 0; }
+.task-detail-editor .task-detail-save { margin-block-start: -2px; }
 
-.task-detail-editor .task-detail-properties small,
-.task-detail-editor .task-detail-source {
-  color: var(--planner-text-muted, #5d5a54);
-  font-size: 0.8125rem;
-}
-
-.task-detail-editor .task-detail-source strong { font-weight: 550; }
-.task-detail-editor .task-detail-freshness.stale { color: var(--planner-warning, #794500); }
-
-/* Provenance and a current freshness stamp are reference details: they sit at the foot of the panel.
-   A stale stamp stays at the top, where it warns before editing. */
-.task-detail-editor > :is(.task-detail-provenance, .task-detail-freshness:not(.stale)) { order: 1; }
-.task-detail-editor .task-detail-grid { align-items: start; }
-
-.task-detail-editor .task-detail-lifecycle button {
-  min-block-size: 2.5rem;
-  border-color: var(--planner-border, #d6d3cc);
-  font-size: 0.875rem;
-  font-weight: 550;
+/* Steps and linked context: secondary sections with fine separators. */
+.task-detail-editor .task-detail-section {
+  gap: 10px;
+  padding-block-start: 8px;
 }
 
 .task-detail-editor .task-detail-section h3 {
-  color: var(--planner-text-muted, #5d5a54);
+  color: var(--td-text);
   font-size: 0.8125rem;
   font-weight: 650;
 }
 
-.task-detail-editor .task-detail-steps button,
-.task-detail-editor .task-detail-steps + button {
+.task-detail-editor .task-detail-section > p:not([role='alert']) {
+  color: var(--td-muted);
+  font-size: 0.8125rem;
+}
+
+.task-detail-editor .task-detail-steps,
+.task-detail-editor .task-detail-links {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--td-border);
+}
+
+.task-detail-editor .task-detail-steps > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-inline-size: 0;
+  padding-block: 2px;
+  border-block-end: 1px solid var(--td-border);
+}
+
+.task-detail-editor label.task-detail-check {
+  display: flex;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--td-target);
+  min-inline-size: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.task-detail-editor .task-detail-check input {
+  inline-size: 17px;
+  block-size: 17px;
+  min-block-size: 17px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--planner-success, #207d58);
+}
+
+.task-detail-editor .task-detail-check input:checked + span {
+  color: var(--td-muted);
+  text-decoration: line-through;
+}
+
+.task-detail-editor .task-detail-steps .task-detail-actions { gap: 0; }
+
+.task-detail-editor .task-detail-steps button {
+  min-inline-size: var(--td-target);
+  padding-inline: 0.45rem;
   border-color: transparent;
   background: transparent;
-  color: var(--planner-text-muted, #5d5a54);
+  color: var(--td-muted);
+  font-size: 0.75rem;
 }
-.task-detail-editor { font-family: var(--planner-font, system-ui, sans-serif); }
+
+.task-detail-editor .task-detail-steps button:disabled {
+  border-color: transparent;
+  background: transparent;
+}
+
+.task-detail-editor .task-detail-step-move .k-icon { transform: rotate(90deg); }
+.task-detail-editor .task-detail-step-down .k-icon { transform: rotate(-90deg); }
+
+.task-detail-editor :is(.task-detail-add-step, .task-detail-edit-step) label {
+  display: grid;
+  gap: 4px;
+  color: var(--td-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.task-detail-editor :is(.task-detail-add-step, .task-detail-edit-step) input { color: var(--td-text); font-size: 0.8125rem; }
+
+/* Linked context rows (ExternalLinks). */
+.task-detail-editor .task-detail-links > li {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  padding-block: 10px;
+  border-block-end: 1px solid var(--td-border);
+  color: var(--td-secondary);
+  font-size: 0.8125rem;
+}
+
+.task-detail-editor .task-detail-links a {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 7px;
+  min-block-size: var(--td-target);
+  color: var(--td-accent);
+  font-weight: 550;
+  text-underline-offset: 0.18em;
+}
+
+.task-detail-editor .task-detail-links a .k-icon { inline-size: 15px; block-size: 15px; }
+
+.task-detail-editor .task-detail-links .task-detail-actions button {
+  min-block-size: 32px;
+  font-size: 0.75rem;
+}
+
+.task-detail-editor .task-detail-link-form label {
+  display: grid;
+  gap: 4px;
+  color: var(--td-muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.task-detail-editor .task-detail-link-form input { color: var(--td-text); font-size: 0.8125rem; }
+
+/* The lifecycle action ends the panel, as "Complete task" does in the reference design. */
+.task-detail-editor .task-detail-lifecycle {
+  padding-block-start: 6px;
+}
+
+.task-detail-editor .task-detail-lifecycle button { min-block-size: max(var(--td-target), 36px); }
+
+/* Status, notices and reference details. */
+.task-detail-editor .task-detail-feedback { color: var(--planner-success, #207d58); font-size: 0.8125rem; }
+.task-detail-editor .task-detail-feedback:empty { block-size: 0; margin-block-start: -14px; }
+.task-detail-editor .task-detail-section .task-detail-feedback:empty { margin-block-start: -10px; }
+
+.task-detail-editor .task-detail-notice {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--td-border);
+  border-inline-start: 3px solid var(--planner-warning, #8f5f14);
+  border-radius: var(--td-radius);
+  background: var(--td-sunken);
+}
+
+.task-detail-editor .task-detail-notice > .task-detail-actions,
+.task-detail-editor .task-detail-notice > button { justify-self: start; }
+
+.task-detail-editor .task-detail-comparison {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0;
+  font-size: 0.8125rem;
+}
+
+.task-detail-editor .task-detail-comparison dt { color: var(--td-muted); font-weight: 550; }
+.task-detail-editor .task-detail-comparison dd { margin: 0; white-space: pre-wrap; }
+
+.task-detail-editor .task-detail-source {
+  color: var(--td-muted);
+  font-size: 0.75rem;
+}
+
+.task-detail-editor .task-detail-source strong { color: var(--td-secondary); font-weight: 550; }
+.task-detail-editor .task-detail-freshness.stale { color: var(--planner-warning, #8f5f14); }
+
+.task-detail-editor .task-detail-provenance {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--td-border);
+}
+
+/* Provenance and a current freshness stamp are reference details at the foot of the panel.
+   A stale stamp stays at the top, where it warns before editing. */
+.task-detail-editor > :is(.task-detail-provenance, .task-detail-freshness:not(.stale)) { order: 1; }
+.task-detail-editor > .task-detail-freshness:not(.stale) { margin-block-start: -8px; }
+
+.task-detail-editor > details > summary {
+  min-block-size: var(--td-target);
+  padding-block: 0.45rem;
+  color: var(--td-secondary);
+  font-size: 0.8125rem;
+}
+
+.task-detail-editor .task-detail-empty { color: var(--td-muted); }
+
+/* Confirmation dialog: the reference .dialog surface. */
+.task-detail-editor dialog {
+  box-sizing: border-box;
+  inline-size: min(26rem, calc(100vw - 2rem));
+  padding: 22px;
+  border: 1px solid var(--td-border);
+  border-radius: 13px;
+  background: var(--td-surface);
+  box-shadow: var(--planner-shadow, 0 14px 40px #28294012);
+  color: var(--td-text);
+}
+
+.task-detail-editor dialog h3 { font-size: 1.0625rem; font-weight: 650; }
+.task-detail-editor dialog p { margin-block-start: 8px; color: var(--td-secondary); font-size: 0.8125rem; }
+.task-detail-editor dialog .task-detail-actions { justify-content: flex-end; margin-block-start: 18px; }
+.task-detail-editor dialog::backdrop { background: var(--planner-scrim, rgb(37 38 49 / 0.32)); }
+
+/* Desktop drawer: the header row spans the panel edge to edge, like the reference panelhead. */
+@media (min-width: 50.01rem) {
+  [data-planner-detail] > * > .task-detail-editor > .task-detail-heading,
+  [data-planner-detail] > .task-detail-editor > .task-detail-heading {
+    margin: -22px -22px 0;
+    padding: 10px 12px 10px 22px;
+  }
+}
+
+@media (max-width: 50rem) {
+  .task-detail-editor .task-detail-title textarea { font-size: 1.3125rem; }
+}
+
+@media (forced-colors: active) {
+  .task-detail-editor button.task-detail-primary { border-color: ButtonText; }
+}

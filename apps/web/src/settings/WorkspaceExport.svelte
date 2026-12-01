@@ -108,37 +108,44 @@
   }
 </script>
 
-<section aria-labelledby="workspace-backup-title">
-  <h2 id="workspace-backup-title">Workspace backup</h2>
-  <p>Save your planning data as a readable JSON file.</p>
-  <button disabled={disabled || Boolean(stop) || saving} onclick={start}>{stop ? 'Preparing export…' : 'Export workspace'}</button>
-  {#if status}<p role="status">{status}</p>{/if}
-  {#if details}
-    {@const record = details}
-    <details>
-      <summary>Download details</summary>
-      <dl>
-        <dt>Source workspace ID</dt><dd>{record.workspacePublicId}</dd>
-        <dt>Requested at (UTC)</dt><dd><time datetime={record.requestedAt}>{record.requestedAt}</time></dd>
-        <dt>Suggested filename</dt><dd>{record.filename}</dd>
-        <dt>File SHA-256</dt>
-        <dd>
-          {#await record.sha256}Calculating…
-          {:then digest}
-            <span>{digest}</span>
-            <button disabled={saving} onclick={() => saveDetails(record, digest)}>Save download details</button>
-          {:catch}Unavailable. Check the saved file locally.{/await}
-        </dd>
-      </dl>
-    </details>
+<section class="k-settings-section" aria-labelledby="workspace-backup-title">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="workspace-backup-title">Workspace backup</h2>
+      <p class="k-settings-desc">Save your planning data as a readable JSON file.</p>
+    </div>
+    <div class="k-settings-row-control">
+      <button disabled={disabled || Boolean(stop) || saving} onclick={start}>{stop ? 'Preparing export…' : 'Export workspace'}</button>
+    </div>
+  </div>
+  {#if status || details || error}
+    <div class="k-settings-body">
+      {#if status}<p role="status">{status}</p>{/if}
+      {#if details}
+        {@const record = details}
+        <details>
+          <summary>Download details</summary>
+          <dl>
+            <dt>Source workspace ID</dt><dd>{record.workspacePublicId}</dd>
+            <dt>Requested at (UTC)</dt><dd><time datetime={record.requestedAt}>{record.requestedAt}</time></dd>
+            <dt>Suggested filename</dt><dd>{record.filename}</dd>
+            <dt>File SHA-256</dt>
+            <dd>
+              {#await record.sha256}Calculating…
+              {:then digest}
+                <span>{digest}</span>
+                <button disabled={saving} onclick={() => saveDetails(record, digest)}>Save download details</button>
+              {:catch}Unavailable. Check the saved file locally.{/await}
+            </dd>
+          </dl>
+        </details>
+      {/if}
+      {#if error}<p role="alert">{error}</p>{/if}
+    </div>
   {/if}
-  {#if error}<p role="alert">{error}</p>{/if}
   <WorkspaceRestore {client} {disabled} {onUnauthenticated} {onStateChange} {onWorkspaceLink} />
 </section>
 
 <style>
-  section { margin-block: 1rem 2rem; }
-  button { min-height: 44px; }
-  dd { margin: .2rem 0 .7rem; overflow-wrap: anywhere; }
-  dd button { display: block; margin-top: .5rem; }
+  dd button { display: flex; margin-block-start: 0.5rem; }
 </style>

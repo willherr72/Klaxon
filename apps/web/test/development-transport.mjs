@@ -354,6 +354,11 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                     }]);
                   },
                 });
+              } else if (modification.udfPath === 'agenda:navCounts') {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value: fixture.navCounts ?? {
+                  inbox: { count: 0, partial: false }, waiting: { count: 0, partial: false } } });
               } else if (modification.udfPath === 'agenda:upcomingPage') {
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);
@@ -383,6 +388,9 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   'reminders:get': null,
                   'delivery:status': { available: false, enabled: false, grantRevision: 0, device: null },
                 };
+                if (modification.udfPath === 'calendar:list' && fixture.schedule) {
+                  Object.assign(emptyPages['calendar:list'], fixture.schedule(args));
+                }
                 const value = Object.hasOwn(emptyPages,modification.udfPath) ? emptyPages[modification.udfPath]
                   : { page: fixture.detailPages?.[modification.udfPath] ?? [], isDone: true, continueCursor: 'end' };
                 updates.push({ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] });

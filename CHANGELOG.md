@@ -5,6 +5,16 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.3] — 2026-11-30
+
+### Klaxon Planner
+
+- New look throughout: a dark-first design with a teal accent, a sidebar with Inbox and Waiting counts, and a top bar with search, a light/dark toggle and **New task**. Choose Dark, Light or Match system in **Settings → Appearance**.
+- **Today** shows Dot's briefing, Remaining, Completed and Waiting counts, your priorities with one-tap completion and Undo, follow-ups due, an hour-by-hour schedule and recent activity. Step to the previous or next day.
+- New **Pull requests** page lists the GitHub PRs linked to your tasks by what needs attention. When GitHub refresh is on for a repository, open PRs you opened or were asked to review appear in Inbox automatically.
+- **New task** dialog plans a task for Inbox, today or tomorrow with a priority and project.
+- On a phone, the bottom bar holds Today, Inbox, Capture, Calendar and More; Projects and the other pages are under **More**. Task details open full screen on phones and beside the plan on wide screens.
+
 ## [2.0.2] — 2026-11-30
 
 ### Klaxon Planner

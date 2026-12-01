@@ -157,9 +157,9 @@
 
 <style>
   section, form, label { display: grid; gap: .45rem; }
-  section { padding-block: .65rem; border-block-start: 1px solid currentColor; }
+  section { padding-block: .65rem; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
   h4, p, dl, dd { margin: 0; }
   dd { overflow-wrap: anywhere; }
   input { min-width: 0; }
-  button { min-height: 44px; width: fit-content; }
+  button { min-height: var(--planner-target, 44px); width: fit-content; }
 </style>

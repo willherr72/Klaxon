@@ -144,3 +144,40 @@ test("Today separates planned work, overdue deadlines, waiting follow-ups and un
     .rejects.toThrow(/INVALID_ARGUMENT/);
   await expect(owner.query(anyApi.agenda.today, { ...args, earlierCursor: "broken" })).rejects.toThrow(/INVALID_ARGUMENT/);
 });
+
+test("Today reports completed planned work and task origins, and navigation counts stay bounded", async () => {
+  const t = convexTest({ schema, modules: {
+    "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
+    "../convex/agenda.ts": () => import("../convex/agenda"),
+    "../convex/workspaces.ts": () => import("../convex/workspaces"),
+  } });
+  const [a, b] = await t.run(async ({ db }) => [await db.insert("users", {}), await db.insert("users", {})]);
+  const owner = t.withIdentity({ subject: a });
+  const outsider = t.withIdentity({ subject: b });
+  const { _id: workspaceId } = await owner.mutation(anyApi.workspaces.ensurePersonal, {});
+  const localDate = "2026-11-01";
+  const args = { workspaceId, localDate, timezone: "UTC", asOf: Date.parse(localDate + "T10:00:00Z") };
+  await t.run(async ({ db }) => {
+    const connectionId = await db.insert("integrationConnections", { workspaceId, userId: a, publicId: "linear-connection",
+      accountId: "private-account", provider: "linear", state: "active", scopeIds: [], metadataPolicy: "busy_only", ...recordVersion });
+    await db.insert("tasks", taskRecord(workspaceId, "imported", { plannedDate: localDate, source: { kind: "integration", connectionId } }));
+    await db.insert("tasks", taskRecord(workspaceId, "migrated", { plannedDate: localDate, source: { kind: "legacy", source: "Klaxon v1" } }));
+    await db.insert("tasks", taskRecord(workspaceId, "daily", { plannedDate: localDate, repeat: "daily" }));
+    await db.insert("tasks", taskRecord(workspaceId, "finished", { plannedDate: localDate, status: "done", source: { kind: "manual" } }));
+    await db.insert("tasks", taskRecord(workspaceId, "finished-yesterday", { plannedDate: "2026-10-31", status: "done" }));
+    for (let n = 0; n < 101; n++) await db.insert("tasks", taskRecord(workspaceId, "inbox-" + n, { status: "inbox" }));
+    await db.insert("tasks", taskRecord(workspaceId, "waiting", { status: "waiting" }));
+  });
+  const today = await owner.query(anyApi.agenda.today, args);
+  expect(today.completed).toMatchObject({ partial: false, items: [{ publicId: "finished", origin: { kind: "manual" } }] });
+  const planned = Object.fromEntries(today.planned.items.map((row: { publicId: string }) => [row.publicId, row]));
+  expect(planned.imported).toMatchObject({ origin: { kind: "integration" }, originProvider: "linear" });
+  expect(planned.imported.origin).not.toHaveProperty("connectionId");
+  expect(planned.migrated).toMatchObject({ origin: { kind: "legacy", label: "Klaxon v1" } });
+  expect(planned.daily.repeats).toBe(true);
+  expect(planned.migrated).not.toHaveProperty("repeats");
+  expect(await owner.query(anyApi.agenda.navCounts, { workspaceId })).toEqual({
+    inbox: { count: 99, partial: true }, waiting: { count: 1, partial: false },
+  });
+  await expect(outsider.query(anyApi.agenda.navCounts, { workspaceId })).rejects.toThrow(/WORKSPACE_UNAVAILABLE/);
+});

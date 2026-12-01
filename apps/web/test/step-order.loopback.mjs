@@ -71,7 +71,7 @@ test('Task Detail moves tied steps, reviews concurrent edits and tracks changes 
       await first.context().close();
 
       const activity = await openPlanner('activity');
-      const moved = activity.getByRole('listitem').filter({ hasText: 'step · move' });
+      const moved = activity.getByRole('listitem').filter({ hasText: 'Step moved' });
       await moved.getByRole('button', { name: 'Review undo' }).click();
       const review = activity.getByRole('region', { name: 'Undo review' });
       await review.getByText('step.move · step-2 · Revision 2', { exact: true }).waitFor();
@@ -91,7 +91,7 @@ test('Task Detail moves tied steps, reviews concurrent edits and tracks changes 
       await draft.fill(ownerTitle);
 
       const reviewer = await openPlanner('activity');
-      const latestMove = reviewer.getByRole('listitem').filter({ hasText: 'step · move' }).first();
+      const latestMove = reviewer.getByRole('listitem').filter({ hasText: 'Step moved' }).first();
       await latestMove.getByRole('button', { name: 'Review undo' }).click();
       const staleReview = reviewer.getByRole('region', { name: 'Undo review' });
       const target = (await readSteps()).find(step => step.publicId === 'step-2');

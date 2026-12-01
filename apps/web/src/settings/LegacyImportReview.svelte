@@ -103,12 +103,22 @@
   });
 </script>
 
-<section aria-labelledby="legacy-import-review">
-  <h2 id="legacy-import-review">Legacy import review</h2>
-  {#if !visible}
-    <button {disabled} onclick={open}>Review import results</button>
-  {:else}
-    <button onclick={() => review = undefined}>Close import review</button>
+<section class="k-settings-section" aria-labelledby="legacy-import-review">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="legacy-import-review">Legacy import review</h2>
+      <p class="k-settings-desc">Counts, held records and issue codes from this rehearsal’s import run.</p>
+    </div>
+    <div class="k-settings-row-control">
+      {#if !visible}
+        <button {disabled} onclick={open}>Review import results</button>
+      {:else}
+        <button onclick={() => review = undefined}>Close import review</button>
+      {/if}
+    </div>
+  </div>
+  {#if visible}
+  <div class="k-settings-body">
     {#if failed}
       <p role="alert">Import results could not be loaded.</p>
       <button onclick={open}>Retry import review</button>
@@ -197,17 +207,17 @@
         {/if}
       {/if}
     {/if}
+  </div>
   {/if}
 </section>
 
 <style>
-  section { min-width: 0; margin-block: 1rem 2rem; overflow-wrap: anywhere; }
-  dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
-  dd { margin: 0; }
-  .scroll { max-width: 100%; overflow-x: auto; margin-block: 1rem; }
-  table { border-collapse: collapse; }
-  caption { text-align: start; font-weight: bold; margin-block-end: 0.5rem; }
-  th, td { padding: 0.35rem 0.5rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--planner-border, #526171); }
+  section { min-width: 0; overflow-wrap: anywhere; }
+  .scroll { max-width: 100%; overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 12.5px; }
+  caption { text-align: start; font-weight: 650; margin-block-end: 0.5rem; color: var(--planner-text, #252631); }
+  th, td { padding: 0.35rem 0.6rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--planner-border, #e0e2e9); }
+  th { color: var(--planner-text-muted, #666979); font-weight: 600; }
   td ul { list-style: none; margin: 0; padding: 0; }
-  select, button { min-height: 44px; }
+  select, button { min-height: var(--planner-target, 44px); }
 </style>

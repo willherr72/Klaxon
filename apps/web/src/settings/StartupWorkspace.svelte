@@ -86,37 +86,44 @@
   }
 </script>
 
-<section aria-labelledby="startup-workspace-heading">
-  <h2 id="startup-workspace-heading">Startup workspace</h2>
+<section class="k-settings-section" aria-labelledby="startup-workspace-heading">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="startup-workspace-heading">Startup workspace</h2>
+      <p class="k-settings-desc">Choose which workspace Klaxon opens when it starts.</p>
+    </div>
+    {#if !open}
+      <div class="k-settings-row-control">
+        <button {disabled} onclick={() => open = true}>Manage startup workspace</button>
+      </div>
+    {/if}
+  </div>
   {#if open}
-    {#if readingFailed}
-      <p role="alert">Could not load your startup setting.</p>
-      <button {disabled} onclick={() => refresh++}>Retry loading startup setting</button>
-    {:else if current}
-      <p role="status">{current.isStartup ? 'This workspace opens at startup.' : 'Another workspace opens at startup.'}</p>
-    {:else if !disabled}
-      <p role="status">Loading your startup setting…</p>
-    {/if}
-    {#if attempt}
-      <button disabled={disabled || busy || !current} onclick={save}>
-        {busy ? 'Saving startup change…' : 'Retry startup change'}
-      </button>
-      {#if !busy}
-        <button onclick={() => { attempt = undefined; message = ''; }}>Discard startup retry</button>
+    <div class="k-settings-body">
+      {#if readingFailed}
+        <p role="alert">Could not load your startup setting.</p>
+        <div class="k-settings-actions"><button {disabled} onclick={() => refresh++}>Retry loading startup setting</button></div>
+      {:else if current}
+        <p role="status">{current.isStartup ? 'This workspace opens at startup.' : 'Another workspace opens at startup.'}</p>
+      {:else if !disabled}
+        <p role="status">Loading your startup setting…</p>
       {/if}
-    {:else}
-      {#if current && !current.isStartup}
-        <button {disabled} onclick={save}>{current.isPersonal ? 'Use Personal at startup' : 'Use this workspace at startup'}</button>
-      {/if}
-      <button onclick={() => { open = false; message = ''; }}>Close startup settings</button>
-    {/if}
-    {#if message}<p role="alert">{message}</p>{/if}
-  {:else}
-    <button {disabled} onclick={() => open = true}>Manage startup workspace</button>
+      <div class="k-settings-actions">
+        {#if attempt}
+          <button disabled={disabled || busy || !current} onclick={save}>
+            {busy ? 'Saving startup change…' : 'Retry startup change'}
+          </button>
+          {#if !busy}
+            <button onclick={() => { attempt = undefined; message = ''; }}>Discard startup retry</button>
+          {/if}
+        {:else}
+          {#if current && !current.isStartup}
+            <button class="k-primary" {disabled} onclick={save}>{current.isPersonal ? 'Use Personal at startup' : 'Use this workspace at startup'}</button>
+          {/if}
+          <button onclick={() => { open = false; message = ''; }}>Close startup settings</button>
+        {/if}
+      </div>
+      {#if message}<p role="alert">{message}</p>{/if}
+    </div>
   {/if}
 </section>
-
-<style>
-  section { margin-block: 1rem 2rem; }
-  button { min-height: 44px; }
-</style>

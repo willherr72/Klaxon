@@ -233,8 +233,14 @@
   }
 </script>
 
-<section aria-labelledby="legacy-rehearsal-title">
-  <h2 id="legacy-rehearsal-title">Legacy import rehearsal</h2>
+<section class="k-settings-section" aria-labelledby="legacy-rehearsal-title">
+  <div class="k-settings-row">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="legacy-rehearsal-title">Legacy import rehearsal</h2>
+      <p class="k-settings-desc">Try a Klaxon 1 export in a separate workspace before you move to it.</p>
+    </div>
+  </div>
+  <div class="k-settings-body">
   {#if batch}
     <h3>Rehearsal progress</h3>
     <dl>
@@ -243,8 +249,10 @@
     </dl>
     <p role="status">Saved {batch.completedBatches} of {batch.totalBatches} batches.</p>
     {#if !writing}
-      <button {disabled} onclick={submit}>Resume rehearsal</button>
-      <button onclick={cancel}>Leave rehearsal</button>
+      <div class="k-settings-actions">
+        <button class="k-primary" {disabled} onclick={submit}>Resume rehearsal</button>
+        <button onclick={cancel}>Leave rehearsal</button>
+      </div>
     {/if}
   {:else if reviewed && selection}
     <h3 tabindex="-1" bind:this={reviewHeading}>Review legacy import</h3>
@@ -258,10 +266,12 @@
     </dl>
     <p>Imported reminders stay dormant.</p>
     {#if selection.batched}<p>This export will be saved in batches. You can resume an unfinished rehearsal from this workspace.</p>{/if}
-    <button disabled={disabled || writing} onclick={submit}>
-      {writing ? 'Creating rehearsal…' : operationId ? 'Retry rehearsal' : 'Create rehearsal'}
-    </button>
-    <button disabled={writing} onclick={cancel}>{operationId ? 'Discard rehearsal retry' : 'Cancel rehearsal'}</button>
+    <div class="k-settings-actions">
+      <button class="k-primary" disabled={disabled || writing} onclick={submit}>
+        {writing ? 'Creating rehearsal…' : operationId ? 'Retry rehearsal' : 'Create rehearsal'}
+      </button>
+      <button disabled={writing} onclick={cancel}>{operationId ? 'Discard rehearsal retry' : 'Cancel rehearsal'}</button>
+    </div>
   {:else}
     <p>Select manifest.json, projection.json and report.json from one schema-17 export. Each rehearsal supports up to 1 MiB total, 2,000 projected rows and review entries combined, and 8 source labels.</p>
     <label>Legacy export files <input type="file" bind:this={picker} multiple accept=".json,application/json"
@@ -270,10 +280,12 @@
     {#if selection}<p>Selected manifest.json, projection.json and report.json.</p>{/if}
     <label>Rehearsal timezone <input bind:this={zoneInput} bind:value={timezone} {disabled}
       spellcheck="false" placeholder="America/Chicago" /></label>
-    <button disabled={disabled || !selection || reading} onclick={review}>Review rehearsal</button>
-    {#if selection || timezone !== defaultTimezone}
-      <button disabled={reading} onclick={cancel}>Cancel rehearsal</button>
-    {/if}
+    <div class="k-settings-actions">
+      <button disabled={disabled || !selection || reading} onclick={review}>Review rehearsal</button>
+      {#if selection || timezone !== defaultTimezone}
+        <button disabled={reading} onclick={cancel}>Cancel rehearsal</button>
+      {/if}
+    </div>
     {#if !selection && !reading && timezone === defaultTimezone}
       <PendingRehearsals {client} {workspaceId} {disabled} {onUnauthenticated} onResume={resume} />
     {/if}
@@ -281,14 +293,13 @@
   {#if error}<p role="alert">{error}</p>{/if}
   {#if result}<p role="status">Rehearsal created. <a bind:this={resultLink} href={result} onclick={onWorkspaceLink}>Open rehearsal</a></p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
+  </div>
 </section>
 
 <style>
-  section { margin-block: 1rem 2rem; }
-  label { display: grid; gap: .25rem; margin-block: .75rem; }
-  button, input { min-height: 44px; }
+  label { display: grid; gap: .25rem; }
+  button, input { min-height: var(--planner-target, 44px); }
   input { max-width: 100%; box-sizing: border-box; }
-  dt { font-weight: bold; }
-  dd { margin: .125rem 0 .625rem; }
+  ul { margin: 0; padding-inline-start: 1.2rem; }
   .digest { overflow-wrap: anywhere; }
 </style>

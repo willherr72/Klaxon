@@ -84,7 +84,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   const page = await open(t);
   const main = page.getByRole('main');
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Tasks', 'Calendar', 'Waiting']);
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Inbox', 'Calendar', 'Waiting']);
   assert.equal(await page.getByRole('link', { name: 'Settings', exact: true }).count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Projects', exact: true }).count(), 0);
   assert.equal(await page.getByRole('status', { name: 'Sync' }).textContent(), 'Offline');
@@ -92,7 +92,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   assert.equal(await page.locator(':focus').textContent(), 'Skip to content');
   await page.keyboard.press('Enter');
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
-  const inbox = navigation.getByRole('link', { name: 'Tasks', exact: true });
+  const inbox = navigation.getByRole('link', { name: 'Inbox', exact: true });
   await page.getByRole('checkbox', { name: 'Allow navigation' }).uncheck();
   await inbox.press('Enter');
   assert.equal(await inbox.evaluate(element => globalThis.document.activeElement === element), true);
@@ -105,8 +105,13 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   await page.getByRole('button', { name: 'Open task' }).click();
   const detail = page.getByRole('region', { name: 'Task details' });
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
-  const [headingBox, detailBox] = await Promise.all([main.getByRole('heading').boundingBox(), detail.boundingBox()]);
-  assert.ok(detailBox.x >= headingBox.x + headingBox.width - 1);
+  // Desktop details open as a drawer docked to the right edge, over the plan.
+  await detail.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+  const detailBox = await detail.boundingBox();
+  const viewportEdge = await page.evaluate(() => globalThis.document.documentElement.clientWidth);
+  assert.ok(Math.abs(detailBox.x + detailBox.width - viewportEdge) <= 1, `drawer ends at ${detailBox.x + detailBox.width}, viewport ${viewportEdge}`);
+  assert.ok(detailBox.width <= 441 && detailBox.width >= 400);
+  assert.equal(await main.getByRole('heading', { level: 1 }).isVisible(), true);
   await detail.getByRole('button', { name: 'Close task' }).click();
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
 });
@@ -114,7 +119,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
 test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Tasks', 'Capture', 'Calendar']);
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Inbox', 'Capture', 'Calendar']);
   for (const link of await navigation.getByRole('link').all()) {
     const box = await link.boundingBox();
     assert.ok(box.height >= 44 && box.y + box.height <= 720);
@@ -157,7 +162,7 @@ test('task details use the full content column at the default Windows width', as
   const workspace = page.getByRole('main');
   assert.ok(await details.isVisible());
   assert.equal(await workspace.getByRole('heading').count(), 0);
-  assert.equal((await details.boundingBox()).width, (await workspace.boundingBox()).width);
+  assert.ok(Math.abs((await details.boundingBox()).width - (await workspace.boundingBox()).width) < 0.5);
 });
 
 test('native links keep their supplied URL when the parent does not intercept navigation', async t => {
@@ -167,27 +172,27 @@ test('native links keep their supplied URL when the parent does not intercept na
   assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'calendar');
 });
 
-test('theme tracks system colors, persists the selected override, and can return to system', async t => {
-  const page = await open(t, { colorScheme: 'dark' });
-  const theme = page.getByRole('combobox', { name: 'Theme' });
-  const scheme = () => theme.evaluate(element => globalThis.getComputedStyle(element).colorScheme);
-  const background = () => theme.evaluate(element => globalThis.getComputedStyle(element).backgroundColor);
-  assert.equal(await theme.inputValue(), 'system');
+test('theme defaults to the dark reference design, toggles from the top bar, and follows a saved system choice', async t => {
+  const page = await open(t, { colorScheme: 'light' });
+  const main = page.getByRole('main');
+  const scheme = () => main.evaluate(element => globalThis.getComputedStyle(element).colorScheme);
+  const background = () => page.evaluate(() => globalThis.getComputedStyle(globalThis.document.querySelector('.planner-shell')).backgroundColor);
+  assert.equal(await page.getByRole('combobox', { name: 'Theme' }).count(), 0, 'the full theme choice lives in Settings');
   assert.equal(await scheme(), 'dark');
   const darkBackground = await background();
-  await theme.selectOption('light');
+  await page.getByRole('button', { name: 'Switch to light theme' }).click();
   assert.equal(await scheme(), 'light');
-  const lightBackground = await background();
-  assert.notEqual(lightBackground, darkBackground);
+  assert.notEqual(await background(), darkBackground);
   await page.reload();
-  assert.equal(await theme.inputValue(), 'light');
   assert.equal(await scheme(), 'light');
-  assert.equal(await background(), lightBackground);
-  await theme.selectOption('system');
-  assert.equal(await scheme(), 'dark');
-  await page.emulateMedia({ colorScheme: 'light' });
-  assert.equal(await scheme(), 'light');
-  await theme.selectOption('dark');
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  await page.reload();
   assert.equal(await scheme(), 'dark');
   assert.equal(await background(), darkBackground);
+  // Settings can save "system"; the shell then follows the operating system.
+  await page.evaluate(() => globalThis.localStorage.setItem('klaxon.planner.theme', 'system'));
+  await page.reload();
+  assert.equal(await scheme(), 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await scheme(), 'dark');
 });

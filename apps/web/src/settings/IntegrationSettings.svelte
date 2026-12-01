@@ -9,6 +9,9 @@
   import LinearFilters from './LinearFilters.svelte';
   import LinearIssueWebhook from './LinearIssueWebhook.svelte';
   import ProviderSignIn from './ProviderSignIn.svelte';
+  import StatusPill from './StatusPill.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
 
   type Connection = {
     publicId: string; revision: number; provider: string; state: 'active'|'paused'|'reauthorization_required'|'disconnected';
@@ -46,6 +49,8 @@
   const githubRepositories = makeFunctionReference<'query', { workspaceId: string; publicId: string }, GithubRepository[]>('connections:githubRepositories');
   const names: Record<string, string> = { linear: 'Linear', outlook: 'Outlook', github: 'GitHub' };
   const states = { active: 'Active', paused: 'Paused', reauthorization_required: 'Sign-in required', disconnected: 'Disconnected' };
+  const stateTones = { active: 'success', paused: 'waiting', reauthorization_required: 'warning', disconnected: 'muted' } as const;
+  const providerIcons: Record<string, IconName> = { linear: 'layers', outlook: 'calendar', github: 'github' };
   const succeeded = { pause: 'Connection paused.', resume: 'Connection resumed.', retry: 'Retry limit reset. The saved sync position was preserved.',
     disconnect: 'Connection disconnected.', purgePage: 'Metadata removal batch processed.', refreshLinearTeam: 'Team refresh requested.',
     refreshOutlook: 'Calendar refresh requested.', setLinearCadence: 'Automatic refresh updated.', setGithubCadence: 'Automatic refresh updated.',
@@ -348,8 +353,20 @@
   {/if}
 {/snippet}
 
-<section aria-labelledby="integrations-heading">
-  <h2 id="integrations-heading" bind:this={heading} tabindex="-1">Integrations</h2>
+<section class="k-settings-section" aria-labelledby="integrations-heading">
+  <div class="k-settings-row k-settings-head">
+    <div class="k-settings-row-text">
+      <h2 class="k-settings-title" id="integrations-heading" bind:this={heading} tabindex="-1">Integrations</h2>
+      <p class="k-settings-desc">Linear, Outlook and GitHub connections. Stored credentials are never shown here.</p>
+    </div>
+    {#if page && !loadFailed && !consentOpen}
+      <div class="k-settings-row-control">
+        <button class="k-primary" bind:this={consentOpener} disabled={blocked || !!confirmation}
+          onclick={() => { error = notice = ''; consentOpen = true; }}><Icon name="plus" />Add connection</button>
+      </div>
+    {/if}
+  </div>
+  <div class="k-settings-body">
   {#if page?.automaticImportsDeferred}
     <div role="status">
       <p>Automatic provider refreshes are on hold to reduce deployment usage.</p>
@@ -367,25 +384,28 @@
     <p role="alert">Connection status unavailable.</p><button onclick={() => reload++}>Reload connections</button>
   {:else if !page}
     <p role="status">Loading connections…</p>
-  {:else}
-    {#if !consentOpen}
-      <button bind:this={consentOpener} disabled={blocked || !!confirmation}
-        onclick={() => { error = notice = ''; consentOpen = true; }}>Add connection</button>
-    {/if}
+  {/if}
+  </div>
+  {#if page && !loadFailed}
     {#each page.page as row (row.publicId)}
       {@const signInProvider = row.provider === 'linear' && row.requestedScopes.includes('read') ? 'linear' :
         row.provider === 'outlook' && row.requestedScopes.includes('Calendars.ReadBasic') ? 'outlook' :
         row.provider === 'github' && row.requestedScopes.includes('pull_requests:read') ? 'github' : undefined}
       {@const needsSignIn = signInProvider &&
         (row.state === 'reauthorization_required' || (row.state === 'active' && !row.grantedScopes.length))}
-      <article>
-        <h3>{names[row.provider] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
-        <p>{needsSignIn ? states.reauthorization_required : states[row.state]}</p>
-        {#if row.state !== 'disconnected'}
-          <p>{row.resourceCount} selected {row.resourceCount === 1 ? 'resource' : 'resources'} · {row.metadataPolicy === 'busy_only' ? 'Busy time only' : 'Minimal metadata'}</p>
-          {#if row.grantedScopes.length}<p>Granted scopes · {row.grantedScopes.join(', ')}</p>
-          {:else if row.requestedScopes.length}<p>Requested scopes · {row.requestedScopes.join(', ')}</p>{/if}
-        {/if}
+      <article class="k-settings-item">
+        <div class="k-settings-item-head">
+          <div>
+            <h3 class="k-settings-title"><span class="provider" aria-hidden="true"><Icon name={providerIcons[row.provider] ?? 'link'} /></span>{names[row.provider] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
+            {#if row.state !== 'disconnected'}
+              <p class="k-settings-meta">{row.resourceCount} selected {row.resourceCount === 1 ? 'resource' : 'resources'} · {row.metadataPolicy === 'busy_only' ? 'Busy time only' : 'Minimal metadata'}</p>
+              {#if row.grantedScopes.length}<p class="k-settings-meta">Granted scopes · {row.grantedScopes.join(', ')}</p>
+              {:else if row.requestedScopes.length}<p class="k-settings-meta">Requested scopes · {row.requestedScopes.join(', ')}</p>{/if}
+            {/if}
+          </div>
+          <StatusPill tone={needsSignIn ? 'warning' : stateTones[row.state]}
+            label={needsSignIn ? states.reauthorization_required : states[row.state]} />
+        </div>
         {#if needsSignIn && signInProvider === 'outlook'}
           <p id={'identity-' + row.publicId}>Microsoft uses OpenID and profile to verify your mailbox identity. Calendars.ReadBasic is the only Microsoft Graph permission requested.</p>
         {:else if needsSignIn && signInProvider === 'github'}
@@ -425,10 +445,14 @@
         {#if row.state === 'disconnected' && row.purgeComplete}<p>Imported metadata removed.</p>{/if}
         {#if confirmation?.publicId === row.publicId}
           {@const action = confirmation.action}
-          <p>{action === 'disconnect' ? 'Disconnecting stops sync and removes the stored credential. Imported metadata stays available for separate removal.' :
-              'Remove the next batch of imported metadata? This removes cached provider records and managed links. Tasks remain, and unchanged imported titles are cleared.'}</p>
-          <button disabled={blocked} onclick={() => change(row, action)}>{action === 'disconnect' ? 'Confirm disconnect' : 'Confirm removal'}</button>
-          <button onclick={cancel}>Cancel</button>
+          <div class="k-settings-callout">
+            <p>{action === 'disconnect' ? 'Disconnecting stops sync and removes the stored credential. Imported metadata stays available for separate removal.' :
+                'Remove the next batch of imported metadata? This removes cached provider records and managed links. Tasks remain, and unchanged imported titles are cleared.'}</p>
+            <div class="controls">
+              <button disabled={blocked} onclick={() => change(row, action)}>{action === 'disconnect' ? 'Confirm disconnect' : 'Confirm removal'}</button>
+              <button onclick={cancel}>Cancel</button>
+            </div>
+          </div>
         {/if}
         {#if details === row.publicId}
           {#if linearId === row.publicId}
@@ -571,26 +595,52 @@
           {/if}
         {/if}
       </article>
-    {:else}<p>No connections on this page.</p>{/each}
-    <div class="controls">
-      {#if pages.length > 1}<button disabled={blocked || !!confirmation} onclick={() => pages = pages.slice(0, -1)}>Previous connections</button>{/if}
-      {#if !page.isDone}<button disabled={blocked || !!confirmation} onclick={() => { if (page) pages = [...pages, page.continueCursor]; }}>Next connections</button>{/if}
-    </div>
+    {:else}<p class="k-settings-item empty">No connections on this page.</p>{/each}
+    {#if pages.length > 1 || !page.isDone}
+      <div class="controls pages">
+        {#if pages.length > 1}<button disabled={blocked || !!confirmation} onclick={() => pages = pages.slice(0, -1)}>Previous connections</button>{/if}
+        {#if !page.isDone}<button disabled={blocked || !!confirmation} onclick={() => { if (page) pages = [...pages, page.continueCursor]; }}>Next connections</button>{/if}
+      </div>
+    {/if}
   {/if}
   {#if filterTarget}
-    {#key filterTarget}
-      <LinearFilters {client} {workspaceId} publicId={filterTarget} {disabled} {onUnauthenticated}
-        onDirtyChange={dirty => filtersDirty = dirty} onClose={closeFilters} />
-    {/key}
+    <div class="k-settings-body filters">
+      {#key filterTarget}
+        <LinearFilters {client} {workspaceId} publicId={filterTarget} {disabled} {onUnauthenticated}
+          onDirtyChange={dirty => filtersDirty = dirty} onClose={closeFilters} />
+      {/key}
+    </div>
   {/if}
 </section>
 
 <style>
-  section, article, .stream { display: grid; gap: .45rem; }
-  section { margin-block: 1rem 2rem; }
-  article, .stream { padding-block: .65rem; border-block-start: 1px solid currentColor; }
+  article, .stream { display: grid; gap: .5rem; }
+  article > p, article > div > p { color: var(--planner-text-secondary, #515567); font-size: 12.5px; }
   p, h3 { margin: 0; }
-  .stream { overflow-wrap: anywhere; }
-  .controls { display: flex; gap: .45rem; flex-wrap: wrap; }
-  button, select { min-height: 44px; width: fit-content; max-width: 100%; }
+  .stream {
+    padding: .7rem .85rem;
+    border: 1px solid var(--planner-border, #e0e2e9);
+    border-radius: var(--planner-radius, 7px);
+    overflow-wrap: anywhere;
+    color: var(--planner-text-secondary, #515567);
+    font-size: 12.5px;
+  }
+  .stream strong { color: var(--planner-text, #252631); font-size: 12.5px; }
+  .controls { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+  .pages { padding: 12px 16px; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
+  .empty { color: var(--planner-text-muted, #666979); font-size: 13px; }
+  .filters { padding-block-start: 14px; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
+  .provider {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 26px;
+    block-size: 26px;
+    flex: none;
+    border: 1px solid var(--planner-border, #e0e2e9);
+    border-radius: 7px;
+    color: var(--planner-text-secondary, #515567);
+  }
+  .provider :global(.k-icon) { inline-size: 15px; block-size: 15px; }
+  article :global(.k-settings-meta) { margin-inline-start: 34px; }
+  button, select { width: fit-content; max-width: 100%; }
 </style>

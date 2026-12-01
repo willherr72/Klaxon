@@ -67,8 +67,7 @@ html {
   font-size: clamp(1.55rem, 5vw, 2rem);
 }
 
-.development .sign-in form,
-.development .edit {
+.development .sign-in form {
   display: grid;
   gap: 0.55rem;
   margin-top: 1.25rem;
@@ -136,50 +135,9 @@ html {
   margin-top: 0.35rem;
 }
 
-.development .app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--line);
-  padding: 0.65rem clamp(1rem, 4vw, 3rem);
-  background: var(--surface);
-}
-
-.development .workspace {
-  max-width: 51rem;
-}
-
-.development .workspace-name {
-  margin: 0 0 0.45rem;
-  color: var(--muted);
-  font-size: 0.9rem;
-}
-
-.development .task-header,
-.development .capture,
-.development .actions,
-.development .pager {
-  display: flex;
-  align-items: center;
-  gap: 0.55rem;
-}
-
-.development .task-header,
-.development .pager {
-  justify-content: space-between;
-}
-
-.development .task-form,
-.development .notice,
-.development .pager {
-  margin-block: 1rem;
-}
-
-.development .capture input {
-  flex: 1;
-}
-
+/* Sign-in and account recovery notices. Planner pages style themselves with the --planner-* tokens. */
 .development .notice {
+  margin-block: 1rem;
   border-inline-start: 0.2rem solid currentColor;
   padding: 0.55rem 0.85rem;
   background: var(--surface);
@@ -194,53 +152,8 @@ html {
   margin: 0;
 }
 
-.development .notice .actions,
 .development .notice p + button {
   margin-top: 0.5rem;
-}
-
-.development .change-review {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 0.25rem 0.75rem;
-  color: var(--text);
-}
-
-.development .change-review dt {
-  font-weight: 600;
-}
-
-.development .change-review dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.development .confirmation,
-.development .list-message {
-  color: var(--muted);
-}
-
-.development ul {
-  list-style: none;
-  padding: 0;
-}
-
-.development li {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.75rem;
-  min-height: 2.75rem;
-  border-top: 1px solid var(--line);
-  padding-block: 0.35rem;
-}
-
-.development li:last-child {
-  border-bottom: 1px solid var(--line);
-}
-
-.development .task-title {
-  overflow-wrap: anywhere;
 }
 
 .development .sr-only {

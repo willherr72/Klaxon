@@ -5,6 +5,9 @@
   import { errorCode, pageSize, titleLimit } from '../contracts';
   import { taskHref } from '../planner-route';
   import { watchQuery } from '../watch-query';
+  import Icon from '../ui/Icon.svelte';
+  import PageHeader from '../ui/PageHeader.svelte';
+  import Panel from '../ui/Panel.svelte';
   import { nativeSession, nativeInvoke } from '../native-development';
   import { captureCreate, confirmsCapture, type CaptureScope, type PendingCapture } from './pending-capture';
   import {
@@ -327,7 +330,7 @@
     const editButton = publicId && list?.querySelector<HTMLButtonElement>(
       `button[data-capture-edit="${CSS.escape(publicId)}"]:enabled`,
     );
-    (editButton || createInput || heading)?.focus();
+    (editButton || createInput || heading || document.getElementById(`${id}-heading`))?.focus();
   }
 
   function discard() {
@@ -434,116 +437,141 @@
   }
 </script>
 
-<section class="captures" aria-labelledby={`${id}-heading`}>
-  {#if mode === 'capture'}
-    <h1 id={`${id}-heading`} tabindex="-1" bind:this={heading}>Capture</h1>
-  {:else}
-    <h2 id={`${id}-heading`} tabindex="-1" bind:this={heading}>Captures</h2>
-    <form class="search" onsubmit={event => { event.preventDefault(); changeSearch(searchInput); }}>
-      <label class="sr-only" for={`${id}-search`}>Search captures</label>
-      <div class="controls">
-        <input id={`${id}-search`} type="search" placeholder="Search captures" bind:value={searchInput} maxlength={captureSearchLimit} disabled={lockPages} />
-        <button disabled={lockPages}>Search</button>
-        {#if searchText}
-          <button type="button" disabled={lockPages} onclick={() => { searchInput = ''; changeSearch(''); }}>Clear search</button>
-        {/if}
-      </div>
-    </form>
-  {/if}
-
+{#snippet notices()}
   {#if draft?.attempt && !pending}
     {@const attempt = draft.attempt}
-    <div class="notice">
-      <p role="alert">Could not confirm the capture change. You can safely retry it.</p>
-      <div class="controls">
-        <button onclick={() => apply(attempt)} disabled={!connected || disabled || Boolean(slotAction)
-          || (attempt.command.kind === 'capture.create' ? !slotFree : !pageCurrent)}>Retry capture change</button>
-        <button onclick={discard} {disabled}>Discard capture draft</button>
+    <div class="notice error">
+      <Icon name="alert" />
+      <div>
+        <p role="alert">Could not confirm the capture change. You can safely retry it.</p>
+        <div class="controls">
+          <button class="strong" onclick={() => apply(attempt)} disabled={!connected || disabled || Boolean(slotAction)
+            || (attempt.command.kind === 'capture.create' ? !slotFree : !pageCurrent)}>Retry capture change</button>
+          <button onclick={discard} {disabled}>Discard capture draft</button>
+        </div>
       </div>
     </div>
   {:else if writeError}
-    <div class="notice">
-      <p role="alert">{writeError}</p>
-      {#if conflict && latestCapture}
-        <dl>
-          <dt>Latest saved text</dt>
-          <dd class="capture-body">{latestCapture.body}</dd>
-          <dt>Latest saved tags</dt>
-          <dd class="capture-body">{tagsText(latestCapture) || 'None'}</dd>
-        </dl>
-        <button onclick={useLatest} disabled={!canChange}>Use latest revision</button>
-      {:else if conflict && editor}
-        {#if conflictReadFailed}<p>Could not load the latest capture.</p>
-        {:else if reviewed === null || (reviewed && !canTriage(reviewed))}<p>This capture is no longer available to edit.</p>
-        {:else if lookupId && reviewed === undefined}<p role="status">Loading the latest capture…</p>{/if}
-      {/if}
+    <div class="notice error">
+      <Icon name="alert" />
+      <div>
+        <p role="alert">{writeError}</p>
+        {#if conflict && latestCapture}
+          <dl>
+            <dt>Latest saved text</dt>
+            <dd class="capture-body">{latestCapture.body}</dd>
+            <dt>Latest saved tags</dt>
+            <dd class="capture-body">{tagsText(latestCapture) || 'None'}</dd>
+          </dl>
+          <div class="controls"><button class="strong" onclick={useLatest} disabled={!canChange}>Use latest revision</button></div>
+        {:else if conflict && editor}
+          {#if conflictReadFailed}<p>Could not load the latest capture.</p>
+          {:else if reviewed === null || (reviewed && !canTriage(reviewed))}<p>This capture is no longer available to edit.</p>
+          {:else if lookupId && reviewed === undefined}<p role="status">Loading the latest capture…</p>{/if}
+        {/if}
+      </div>
     </div>
   {/if}
 
   {#if scopeKey && !disabled}
     {#if slotReadError}
-      <div class="notice">
-        <p role="alert">Could not check this device for a pending capture.</p>
-        <button onclick={() => slotRefresh++}>Retry loading pending capture</button>
+      <div class="notice error">
+        <Icon name="alert" />
+        <div>
+          <p role="alert">Could not check this device for a pending capture.</p>
+          <div class="controls"><button onclick={() => slotRefresh++}>Retry loading pending capture</button></div>
+        </div>
       </div>
     {:else if currentEntry}
       {@const entry = currentEntry}
-      <div class="notice">
-        <p role="status">Pending capture on this device.</p>
-        <p class="capture-body">{entry.body}</p>
-        <div class="controls">
-          <button onclick={() => resolvePending()} disabled={!connected || Boolean(slotAction || draft?.attempt)}>
-            Sync pending capture
-          </button>
-          {#if discardId !== entry.operationId}
-            <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => discardId = entry.operationId}>Discard pending capture</button>
+      <div class="notice pending">
+        <Icon name="clock" />
+        <div>
+          <p role="status">Pending capture on this device.</p>
+          <p class="capture-body">{entry.body}</p>
+          <div class="controls">
+            <button class="strong" onclick={() => resolvePending()} disabled={!connected || Boolean(slotAction || draft?.attempt)}>
+              Sync pending capture
+            </button>
+            {#if discardId !== entry.operationId}
+              <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => discardId = entry.operationId}>Discard pending capture</button>
+            {/if}
+          </div>
+          {#if discardId === entry.operationId}
+            <p>Remove the local copy? An earlier sync may have already saved a copy in the workspace.</p>
+            <div class="controls">
+              <button onclick={() => discardId = ''}>Keep pending capture</button>
+              <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => resolvePending(true)}>Confirm discard</button>
+            </div>
           {/if}
         </div>
-        {#if discardId === entry.operationId}
-          <p>Remove the local copy? An earlier sync may have already saved a copy in the workspace.</p>
-          <div class="controls">
-            <button onclick={() => discardId = ''}>Keep pending capture</button>
-            <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => resolvePending(true)}>Confirm discard</button>
-          </div>
-        {/if}
       </div>
     {/if}
-    {#if slotAction}<p role="status">{slotAction === 'save' ? 'Saving on this device…' : slotAction === 'sync' ? 'Syncing capture…' : 'Discarding capture…'}</p>{/if}
-    {#if slotMessage}<p role="alert">{slotMessage}</p>{/if}
+    {#if slotAction}<p class="status-line" role="status">{slotAction === 'save' ? 'Saving on this device…' : slotAction === 'sync' ? 'Syncing capture…' : 'Discarding capture…'}</p>{/if}
+    {#if slotMessage}<p class="status-line problem" role="alert">{slotMessage}</p>{/if}
   {/if}
 
   {#if pending || confirmation}
-    <p role="status">{pending ? 'Saving capture…' : confirmation}</p>
-    {#if promotedPublicId}
-      {@const publicId = promotedPublicId}
-      <a href={taskHref(publicId)} onclick={event => onOpenTask(event, publicId)}>Open created task</a>
-    {/if}
+    <p class="status-line" role="status">
+      {#if !pending}<Icon name="check" />{/if}<span>{pending ? 'Saving capture…' : confirmation}</span>
+      {#if promotedPublicId}
+        {@const publicId = promotedPublicId}
+        <a href={taskHref(publicId)} onclick={event => onOpenTask(event, publicId)}>Open created task</a>
+      {/if}
+    </p>
   {/if}
+{/snippet}
 
-  {#if mode === 'capture'}
-    <form class="editor" onsubmit={event => { event.preventDefault(); submitCreate(); }}>
-      <label for={`${id}-body`}>Capture text</label>
-      <textarea id={`${id}-body`} data-quick-capture bind:this={createInput} rows="5" maxlength={captureBodyLimit} required
-        value={draft?.body ?? ''} readonly={checkingSlot} disabled={!canCreate && !canSaveOffline && !checkingSlot}
-        oninput={event => updateDraft({ body: event.currentTarget.value })}
-        onkeydown={event => {
-          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
-            event.preventDefault();
-            submitCreate();
-          }
-        }}></textarea>
-      <div class="controls">
-        <button class="primary" disabled={(!canCreate && !canSaveOffline) || !draft?.body?.trim()}>
-          {scopeKey && !connected ? 'Save on this device' : 'Save capture'}
-        </button>
-        {#if draft?.body && !draft.attempt}
-          <button type="button" disabled={disabled || pending || Boolean(slotAction)} onclick={discard}>Discard capture draft</button>
-        {/if}
+{#if mode === 'capture'}
+  <section class="captures capture-mode" aria-labelledby={`${id}-heading`}>
+    <PageHeader eyebrow="Workspace" title="Capture" subtitle="Get it out of your head. Sort it later from the Inbox."
+      headingId={`${id}-heading`} bind:heading />
+    <Panel title="Quick capture" subtitle="Free text only. No project, date or time block needed.">
+      {@render notices()}
+      <form class="editor" onsubmit={event => { event.preventDefault(); submitCreate(); }}>
+        <label for={`${id}-body`}>Capture text</label>
+        <textarea id={`${id}-body`} data-quick-capture bind:this={createInput} rows="6" maxlength={captureBodyLimit} required
+          placeholder="What’s on your mind?" aria-describedby={`${id}-shortcut`}
+          value={draft?.body ?? ''} readonly={checkingSlot} disabled={!canCreate && !canSaveOffline && !checkingSlot}
+          oninput={event => updateDraft({ body: event.currentTarget.value })}
+          onkeydown={event => {
+            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+              event.preventDefault();
+              submitCreate();
+            }
+          }}></textarea>
+        <div class="editor-foot">
+          <small id={`${id}-shortcut`}>{scopeKey && !connected ? 'Offline: saves on this device and syncs later.' : 'Ctrl+Enter saves.'}</small>
+          <div class="controls">
+            {#if draft?.body && !draft.attempt}
+              <button type="button" disabled={disabled || pending || Boolean(slotAction)} onclick={discard}>Discard capture draft</button>
+            {/if}
+            <button class="primary" disabled={(!canCreate && !canSaveOffline) || !draft?.body?.trim()}>
+              <Icon name="capture" />{scopeKey && !connected ? 'Save on this device' : 'Save capture'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Panel>
+  </section>
+{:else}
+  <Panel title="Captures" subtitle="Thoughts and shares waiting to become tasks" headingId={`${id}-heading`} class="captures">
+    <form class="search" role="search" onsubmit={event => { event.preventDefault(); changeSearch(searchInput); }}>
+      <label class="sr-only" for={`${id}-search`}>Search captures</label>
+      <div class="search-field">
+        <Icon name="search" />
+        <input id={`${id}-search`} type="search" placeholder="Search captures" bind:value={searchInput} maxlength={captureSearchLimit} disabled={lockPages} />
       </div>
+      <button disabled={lockPages}>Search</button>
+      {#if searchText}
+        <button type="button" disabled={lockPages} onclick={() => { searchInput = ''; changeSearch(''); }}>Clear search</button>
+      {/if}
     </form>
-  {:else}
+
+    {@render notices()}
+
     {#if editor}
-      <form class="editor" onsubmit={submitEditor}>
+      <form class="editor inline" onsubmit={submitEditor}>
         {#if editor.kind === 'edit'}
           <label for={`${id}-body`}>Capture text</label>
           <textarea id={`${id}-body`} bind:this={editorInput} rows="4" maxlength={captureBodyLimit} required
@@ -557,12 +585,12 @@
           <input id={`${id}-title`} bind:this={editorInput} maxlength={titleLimit} required value={editor.title}
             disabled={!canChange} oninput={event => updateDraft({ editor: { ...editor, title: event.currentTarget.value } })} />
         {/if}
-        <div class="controls">
+        <div class="controls end">
+          {#if !draft?.attempt}<button type="button" onclick={discard}>Cancel capture edit</button>{/if}
           <button class="primary" disabled={!canChange || conflict || !hasCaptureDraft(draft)
             || !(editor.kind === 'edit' ? editor.body.trim() : editor.title.trim())}>
             {editor.kind === 'edit' ? 'Save changes' : 'Create task'}
           </button>
-          {#if !draft?.attempt}<button type="button" onclick={discard}>Cancel capture edit</button>{/if}
         </div>
       </form>
     {/if}
@@ -572,14 +600,18 @@
         {#if !connected}Offline.{:else if !pageCurrent}Checking for updates…{/if}</p>
     {/if}
     {#if readError}
-      <div class="notice">
-        <p role="alert">Could not load captures.</p>
-        <button onclick={() => reload++} disabled={!connected || denied}>Retry loading captures</button>
+      <div class="notice error">
+        <Icon name="alert" />
+        <div>
+          <p role="alert">Could not load captures.</p>
+          <div class="controls"><button onclick={() => reload++} disabled={!connected || denied}>Retry loading captures</button></div>
+        </div>
       </div>
     {:else if !page}
-      {#if connected}<p role="status">Loading captures…</p>{/if}
+      {#if connected}<p class="empty" role="status">Loading captures…</p>
+      {:else}<p class="empty" role="status">Offline. Captures load when you reconnect.</p>{/if}
     {:else if !page.page.length}
-      <p role="status">{searchText ? 'No matching captures.' : 'No captures to triage.'}</p>
+      <p class="empty" role="status">{searchText ? 'No matching captures.' : 'No captures to triage.'}</p>
     {:else}
       <ul aria-label="Captures" bind:this={list}>
         {#each page.page as capture, rowIndex (capture.publicId)}
@@ -587,8 +619,8 @@
             <p class="capture-body" id={`${id}-result-${rowIndex}`}>{capture.body}</p>
             <div class="metadata">
               <!-- Manual is the common case; only unusual provenance earns a label on every row. -->
-              {#if capture.source?.kind !== 'manual'}<span>{sourceLabel(capture.source)}</span>{/if}
-              {#each capture.tags as tag, index (index)}<span>{tag}</span>{/each}
+              {#if capture.source?.kind !== 'manual'}<span class="origin">{sourceLabel(capture.source)}</span>{/if}
+              {#each capture.tags as tag, index (index)}<span class="tag">{tag}</span>{/each}
               {#if capture.promotedTaskPublicId}
                 {@const publicId = capture.promotedTaskPublicId}
                 <a href={taskHref(publicId)} aria-describedby={`${id}-result-${rowIndex}`}
@@ -610,79 +642,170 @@
     {/if}
 
     {#if pageIndex > 0 || (page && !page.isDone)}
-      <nav class="controls" aria-label="Capture pages">
+      <nav class="pager" aria-label="Capture pages">
         <button onclick={() => goToPage(-1)} disabled={lockPages || pageIndex === 0}>Previous capture page</button>
         <button onclick={() => goToPage(1)} disabled={lockPages || !page || page.isDone}>Next capture page</button>
       </nav>
     {/if}
-  {/if}
-</section>
+  </Panel>
+{/if}
 
 <style>
-  .captures { min-inline-size: 0; }
-  h1, h2 { margin: 0; line-height: 1.15; }
-  h1 { font-size: clamp(1.55rem, 5vw, 2rem); }
-  /* In the Tasks page this is a secondary section: a small heading and quiet controls. */
-  h2 { font-size: 0.9375rem; font-weight: 650; color: var(--planner-text-muted); }
-  .search { display: block; margin-block: 0.5rem; }
-  .search .controls { flex-wrap: nowrap; }
-  .editor, li { display: grid; gap: 0.375rem; }
-  .editor, .notice { margin-block: 1rem; }
-  .controls, .metadata { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .metadata { color: var(--planner-text-muted); font-size: 0.8125rem; overflow-wrap: anywhere; }
-  .metadata:empty { display: none; }
-  label { font-size: 0.9rem; font-weight: 600; }
+  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .capture-mode { max-inline-size: 900px; }
+  label { color: var(--planner-text-secondary); font-size: 12px; font-weight: 550; }
   input, textarea, button {
     box-sizing: border-box;
-    min-block-size: var(--planner-target);
     min-inline-size: 0;
-    padding: 0.5rem 0.65rem;
-    border: 1px solid var(--planner-control-border);
-    border-radius: var(--planner-radius);
-    background: var(--planner-surface);
-    color: var(--planner-text);
     font: inherit;
   }
-  input[type='search'] { flex: 1 1 9rem; border-color: transparent; background: var(--planner-hover); }
-  input[type='search']:focus-visible { border-color: var(--planner-control-border); }
-  .search button, .row-actions button {
-    border-color: transparent;
+  textarea {
+    inline-size: 100%;
+    max-inline-size: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--planner-border);
+    border-radius: 8px;
+    background: var(--planner-surface-sunken);
+    color: var(--planner-text);
+    font-size: 13.5px;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  textarea:focus-visible, input:focus-visible { border-color: var(--planner-accent); }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .controls.end { justify-content: flex-end; }
+  .controls button, .pager button, .search button {
+    min-block-size: 32px;
+    padding: 5px 11px;
+    border: 1px solid var(--planner-border);
+    border-radius: 6px;
     background: transparent;
-    color: var(--planner-text-muted);
-    font-size: 0.875rem;
+    color: var(--planner-text-secondary);
+    font-size: 12.5px;
     font-weight: 550;
   }
-  .row-actions { gap: 0.125rem; margin-inline-start: -0.65rem; }
-  /* A fine pointer at any width floats the actions over the row's end on hover or keyboard focus,
-     so they reserve no space beneath each capture. Touch keeps them as a visible row. */
+  .controls button.strong:enabled { border-color: transparent; background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 650; }
+  .controls .primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-color: transparent;
+    background: var(--planner-accent);
+    color: var(--planner-on-accent);
+    font-weight: 650;
+  }
+  .controls .primary :global(.k-icon) { inline-size: 15px; block-size: 15px; }
+  @media (hover: hover) {
+    .controls :is(.primary, .strong):not(:disabled):hover { background: var(--planner-accent-strong); color: var(--planner-on-accent); }
+  }
+  a { color: var(--planner-accent); font-weight: 550; }
+
+  /* Capture page: one roomy field, the save action under it. */
+  .editor { display: grid; gap: 6px; padding: 14px 16px 16px; }
+  .editor.inline {
+    border-block-end: 1px solid var(--planner-border);
+    background: color-mix(in srgb, var(--planner-surface-active) 35%, var(--planner-surface));
+  }
+  .editor input {
+    min-block-size: 36px;
+    padding: 6px 10px;
+    border: 1px solid var(--planner-border);
+    border-radius: 7px;
+    background: var(--planner-surface-sunken);
+    color: var(--planner-text);
+    font-size: 13.5px;
+  }
+  .editor-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-block-start: 4px; }
+  .editor-foot small { color: var(--planner-text-muted); font-size: 11.5px; }
+
+  /* Inbox search: a toolbar under the panel head. */
+  .search { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-block-end: 1px solid var(--planner-border); }
+  .search-field { display: flex; flex: 1 1 9rem; align-items: center; gap: 6px; min-inline-size: 0; padding-inline: 9px;
+    border: 1px solid var(--planner-border); border-radius: 7px; background: var(--planner-surface-sunken); color: var(--planner-text-muted); }
+  .search-field:focus-within { border-color: var(--planner-accent); }
+  .search-field :global(.k-icon) { inline-size: 14px; block-size: 14px; }
+  .search-field input { flex: 1; min-block-size: 32px; padding: 4px 0; border: 0; background: transparent; color: var(--planner-text); font-size: 12.5px; outline: none; }
+  .search-field input:disabled { border: 0; background: transparent; }
+  .search button { border-color: transparent; }
+
+  /* Notices: recovery and device-pending states stay next to the list they affect. */
+  .notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin: 12px 16px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--planner-border);
+    border-radius: 8px;
+    color: var(--planner-text);
+    font-size: 12.5px;
+  }
+  .notice > :global(.k-icon) { inline-size: 16px; block-size: 16px; margin-block-start: 1px; color: var(--planner-warning); }
+  .notice.error { border-color: color-mix(in srgb, var(--planner-error) 40%, var(--planner-border)); }
+  .notice.error > :global(.k-icon) { color: var(--planner-error); }
+  .notice > div { display: grid; gap: 8px; min-inline-size: 0; }
+  .notice p, .notice dl { margin: 0; }
+  .notice dt { color: var(--planner-text-muted); }
+  .notice dd { margin: 0 0 4px; }
+  .status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 16px 0; color: var(--planner-text-muted); font-size: 12.5px; }
+  .status-line :global(.k-icon) { inline-size: 14px; block-size: 14px; color: var(--planner-success); }
+  .status-line.problem { color: var(--planner-error); }
+  .stale { margin: 10px 16px 0; color: var(--planner-warning); font-size: 12px; }
+  .empty { margin: 0; padding: 25px 16px; color: var(--planner-text-muted); font-size: 13px; text-align: center; }
+
+  /* Capture rows: the body carries the row; provenance and tags are a quiet metadata line. */
+  ul { margin: 0; padding: 0; list-style: none; }
+  li {
+    --row-background: var(--planner-surface);
+    display: grid;
+    gap: 6px;
+    padding: 10px 16px;
+    border-block-end: 1px solid var(--planner-border);
+    background: var(--row-background);
+  }
+  li:last-child { border-block-end: 0; }
+  .capture-body { margin: 0; color: var(--planner-text); font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .metadata { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--planner-text-muted); font-size: 11.5px; overflow-wrap: anywhere; }
+  .metadata:empty { display: none; }
+  .metadata .tag { padding: 0 6px; border: 1px solid var(--planner-border); border-radius: 5px; background: var(--planner-hover); }
+  .row-actions { gap: 2px; margin-inline-start: -8px; }
+  .row-actions button { border-color: transparent; color: var(--planner-text-muted); }
+  :global(.k-panel.captures) { container-type: inline-size; }
   @media (hover: hover) and (pointer: fine) {
-    li { position: relative; }
-    li .row-actions {
-      position: absolute;
-      inset-block-start: 0.25rem;
-      inset-inline-end: 0;
-      flex-wrap: nowrap;
-      margin: 0;
-      padding-inline-start: 1.5rem;
-      background: linear-gradient(to right, transparent, var(--planner-background) 1.5rem);
+    li:hover { --row-background: var(--planner-hover); }
+  }
+  /* In a wide panel a fine pointer floats the actions over the row's end on hover or keyboard focus,
+     so they reserve no space beneath each capture. Touch and the narrow Inbox column keep a visible row. */
+  @container (min-width: 36rem) {
+    @media (hover: hover) and (pointer: fine) {
+      li { position: relative; }
+      li .row-actions {
+        position: absolute;
+        inset-block-start: 5px;
+        inset-inline-end: 8px;
+        flex-wrap: nowrap;
+        margin: 0;
+        padding-inline-start: 24px;
+        background: linear-gradient(to right, transparent, var(--row-background) 24px);
+      }
+      li:not(:hover, :focus-within) .row-actions { opacity: 0; }
     }
-    li:not(:hover, :focus-within) .row-actions { opacity: 0; }
   }
   @media (hover: hover) {
-    .search button:not(:disabled):hover, .row-actions button:not(:disabled):hover { background: var(--planner-hover); color: var(--planner-text); border-color: transparent; }
-    .row-actions button { min-block-size: 2.25rem; }
+    .controls button:not(:disabled, .primary, .strong):hover, .search button:not(:disabled):hover {
+      background: var(--planner-hover); color: var(--planner-text);
+    }
+    li:hover .row-actions button:not(:disabled):hover { background: var(--planner-surface); border-color: var(--planner-border); }
   }
-  textarea { max-inline-size: 100%; resize: vertical; }
-  button:not(:disabled) { cursor: pointer; }
-  button:disabled { opacity: 0.6; }
-  .primary { border-color: var(--planner-accent); background: var(--planner-accent); color: var(--planner-on-accent); }
-  a { color: var(--planner-accent); }
-  ul { list-style: none; margin-block: 0.5rem; padding: 0; }
-  li { padding-block: 0.625rem 0.375rem; border-block-start: 1px solid var(--planner-border); }
-  li:last-child { border-block-end: 1px solid var(--planner-border); }
-  .capture-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .stale { color: var(--planner-warning); font-size: var(--planner-caption); }
-  .notice { border-inline-start: 0.2rem solid var(--planner-error); padding-inline-start: 0.75rem; }
-  .notice p { margin: 0 0 0.5rem; }
-  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .pager { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--planner-border); }
+
+  @media (max-width: 50rem) {
+    .controls button, .pager button, .search button { min-block-size: var(--planner-target); }
+    .search-field input, .editor input { min-block-size: var(--planner-target); font-size: 16px; }
+    textarea { font-size: 16px; }
+    .editor { padding: 12px 13px 14px; }
+    .editor-foot .controls { flex: 1; justify-content: flex-end; }
+    li { padding: 11px 13px; }
+    .notice, .status-line, .stale { margin-inline: 13px; }
+  }
 </style>

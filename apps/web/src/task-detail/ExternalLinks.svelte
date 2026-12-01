@@ -7,6 +7,7 @@
   import { conflictRevision, errorCode } from '../contracts';
   import { nativeSession, nativeInvoke } from '../native-development';
   import { watchPages, type Page } from '../watch-pages';
+  import Icon from '../ui/Icon.svelte';
   import { detailPageSize } from './detail-contract';
   import { formatObsidianNote, localObsidianNoteUrl, parseObsidianNote, validVaultAlias } from './obsidian-note';
   import { isT3ThreadCandidate, t3ThreadUrl } from './t3-thread';
@@ -428,7 +429,7 @@
   }
 </script>
 
-<section class="task-detail-section" aria-labelledby={headingId}>
+<section class="task-detail-section task-detail-linked" aria-labelledby={headingId}>
   <h3 id={headingId}>External links</h3>
   {#if loading}<p role="status">Loading links…</p>{/if}
   {#if readError}
@@ -493,7 +494,7 @@
                 <p role="alert">Could not open Obsidian. Check that it’s installed on this device, then try again.</p>
               {/if}
             {:else if href}
-              <a {href} rel="noreferrer">Open in Obsidian</a>
+              <a {href} rel="noreferrer"><Icon name="note" />Open in Obsidian</a>
             {:else}
               <p>Map this vault to open the note on this device.</p>
             {/if}
@@ -515,7 +516,7 @@
               </button>
             {/if}
           {:else if href}
-            <a {href} target="_blank" rel="noopener noreferrer">{session
+            <a {href} target="_blank" rel="noopener noreferrer"><Icon name={session ? 'activity' : 'link'} />{session
               ? ('Open T3 session' + (link.label ? ' “' + link.label + '”' : '')) : text}</a>
           {:else}
             <p>{text}</p>
@@ -597,7 +598,7 @@
     <button type="button" onclick={() => linkPages.loadMore()} disabled={disabled || loading || pending}>Load more links</button>
   {/if}
   {#if !readOnly || formDirty}
-    <form onsubmit={submit}>
+    <form class="task-detail-link-form" onsubmit={submit}>
       <fieldset disabled={locked || loading} aria-label={editing ? 'Edit external link' : 'Add external link'}>
         {#if noteDraft}
           <label>Vault alias <input bind:value={noteDraft.vaultAlias} maxlength="128" required /></label>
@@ -626,8 +627,10 @@
   .source-details {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
-    gap: 0.25rem 0.75rem;
-    margin: 0.5rem 0;
+    gap: 0.2rem 0.75rem;
+    margin: 0;
+    font-size: 0.75rem;
   }
-  .source-details dd { margin: 0; }
+  .source-details dt { color: var(--planner-text-muted, #666979); }
+  .source-details dd { margin: 0; color: var(--planner-text-secondary, #515567); }
 </style>

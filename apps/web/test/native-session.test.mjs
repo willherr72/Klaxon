@@ -161,7 +161,7 @@ test('Android Settings reports a document saved only after the picker confirms t
   await backup.getByRole('alert').filter({ hasText: 'Could not save the workspace backup.' }).waitFor();
   assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
   await prepare();
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   await backup.waitFor({ state: 'detached' });
   result.resolve(true);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -387,7 +387,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(write.args.command.body, 'Candidate tray draft');
     write.succeed();
     await page.getByText('Capture saved.').waitFor();
-    await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+    await page.getByRole('link', { name: 'Inbox', exact: true }).click();
     requestStartupCapture();
     await page.reload();
     await body.waitFor();
@@ -531,7 +531,7 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
   assert.equal(await body.inputValue(), '');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   androidIntents.take_android_share = 'Share from Android';
   // A foregrounded Activity can recover an intent whose readiness signal was missed.
   await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
@@ -616,7 +616,7 @@ test('a queued Android share survives a transient bridge failure, with bounded r
   assert.equal(await body.inputValue(), 'Shared during a transient outage');
   assert.equal(transport.captureWrites.count, 0);
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
 
   attempts = 0;
   failures = Infinity;

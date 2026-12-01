@@ -1,10 +1,11 @@
 export const routeLabels = {
   today: 'Today',
-  inbox: 'Tasks',
+  inbox: 'Inbox',
   upcoming: 'Upcoming',
   calendar: 'Calendar',
   projects: 'Projects',
   waiting: 'Waiting',
+  pullRequests: 'Pull requests',
   capture: 'Capture',
   dayNotes: 'Day notes',
   activity: 'Activity',

@@ -164,7 +164,7 @@ test('Settings handles a denied export and cancels a pending export on navigatio
   await button.click();
   const pending = await transport.exportReads.next();
   assert.ok(await section.getByRole('button', { name: 'Preparing export…' }).isDisabled());
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   await section.waitFor({ state: 'detached' });
   await assert.doesNotReject(pending.removed(), 'unsubscribe when leaving Settings');
   assert.deepEqual(downloads, []);
@@ -208,7 +208,7 @@ test('Settings retains an unconfirmed restore only for its owner and retries the
   (await transport.restoreWrites.next()).fail();
   await page.getByRole('button', { name:'Discard restore retry' }).click();
   await page.getByText('Check Your workspaces for the copy before starting another restore.').waitFor();
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   assert.equal(new URL(page.url()).hash, '#/inbox');
 });
 
@@ -1324,7 +1324,7 @@ test('Projects and Calendar open from planner navigation with the authenticated 
 test('keyboard command search opens the matching task and quick capture from the planner', {timeout:120_000}, async t => {
   const {page,transport} = await openDevelopment(t);
   await signIn(page);
-  await page.getByRole('heading',{name:'Tasks',exact:true}).waitFor();
+  await page.getByRole('heading',{name:'Inbox',exact:true,level:1}).waitFor();
   await page.getByRole('button',{name:'Search and commands'}).focus();
   await page.keyboard.press('Control+k');
   const dialog = page.getByRole('dialog',{name:'Search and commands'});
@@ -1701,7 +1701,7 @@ test('an update conflict keeps the draft and requires explicit review of the lat
   });
   retry.succeed([]);
   await page.getByText('Task updated.').waitFor();
-  const heading = page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 });
+  const heading = page.getByRole('heading', { name: 'Inbox', exact: true, level: 1 });
   assert.ok(await heading.evaluate(element => element === element.ownerDocument.activeElement));
 });
 
@@ -1711,7 +1711,7 @@ test('Tasks keeps a stable title, pins Inbox Ready and Done, and reveals the oth
   await transport.queryAdded.next();
   transport.publish([task('first', 'Original')]);
   await page.getByRole('link', { name: 'Original', exact: true }).waitFor();
-  const heading = page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 });
+  const heading = page.getByRole('heading', { name: 'Inbox', exact: true, level: 1 });
   const group = page.getByRole('group', { name: 'Task status filter' });
   const filter = name => group.getByRole('button', { name, exact: true });
   assert.deepEqual(await group.getByRole('button').allTextContents().then(names => names.map(name => name.trim())),
@@ -1799,6 +1799,57 @@ test('sign-out asks for explicit confirmation while a save outcome is unknown', 
   assert.equal(await page.getByRole('button', { name: 'Retry change' }).count(), 0);
 });
 
+test('New task opens a labelled dialog, plans a task, and retries the exact create after an unconfirmed save', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t);
+  await signIn(page);
+  await transport.queryAdded.next();
+  transport.publish([]);
+  const opener = page.getByRole('button', { name: 'New task', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'New task' });
+  const title = dialog.getByLabel('Task title');
+  await opener.click();
+  await title.and(page.locator(':focus')).waitFor();
+  // Escape discards an unsent draft and returns focus to the opener.
+  await title.fill('Thrown away');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await opener.and(page.locator(':focus')).waitFor();
+
+  await opener.click();
+  assert.equal(await title.inputValue(), '');
+  const create = dialog.getByRole('button', { name: 'Create task' });
+  assert.ok(await create.isDisabled(), 'a title is required');
+  // Quick capture needs only a title: Plan defaults to the Inbox and priority to none.
+  assert.equal(await dialog.getByLabel('Plan').inputValue(), 'inbox');
+  assert.equal(await dialog.getByLabel('Priority').inputValue(), 'none');
+  await title.fill('Call the inspector');
+  await dialog.getByText('Loading your timezone…').waitFor({ state: 'hidden' });
+  await dialog.getByLabel('Plan').selectOption('tomorrow');
+  await dialog.getByLabel('Priority').selectOption('high');
+  await create.click();
+  const write = await transport.writes.next();
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  assert.match(write.args.operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(write.args.command, {
+    kind: 'task.create', publicId: write.args.command.publicId, title: 'Call the inspector',
+    status: 'ready', plannedDate: tomorrow, priority: 'high',
+  });
+  write.fail();
+  await dialog.getByRole('alert').getByText(/may already have been created/).waitFor();
+  // An unconfirmed create cannot be dismissed by accident, and leaving the page asks first.
+  await page.keyboard.press('Escape');
+  assert.ok(await dialog.isVisible());
+  assert.ok(await title.isDisabled());
+  assert.equal(await title.inputValue(), 'Call the inspector');
+  await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
+  const retry = await transport.writes.next();
+  assert.deepEqual(retry.args, write.args);
+  retry.succeed([]);
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByRole('status').filter({ hasText: 'Task planned for tomorrow' }).waitFor();
+  assert.equal(transport.writes.count, 2);
+});
+
 test('a native webview keeps the offline headline even with a Development build', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { native: true, hash: '' });
   await page.getByRole('heading', { name: 'Klaxon', exact: true }).waitFor();
@@ -1830,7 +1881,7 @@ test('Capture saves a free-text thought and Inbox searches, edits, and promotes 
   creation.succeed();
   await page.getByText('Capture saved.').waitFor();
   assert.equal(await body.inputValue(), '');
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   const { args: list } = await transport.captureQueries.next();
   assert.deepEqual(list, { workspaceId: 'personal-workspace', paginationOpts: { cursor: null, numItems: 25 } });
   const created = capture(creation.args.command.publicId, creation.args.command.body);
@@ -2149,7 +2200,7 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   await page.getByRole('button', { name: 'Discard capture draft' }).click();
   await page.evaluate(() => globalThis.history.back());
   await page.waitForURL('**/#/inbox');
-  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Inbox', exact: true, level: 1 }).waitFor();
   await page.evaluate(() => globalThis.history.forward());
   await page.waitForURL('**/#/capture');
   assert.equal(await page.getByLabel('Capture text').inputValue(), '');
@@ -2163,9 +2214,9 @@ test('a direct task permalink survives sign-in at mobile width', { timeout: 120_
   requested.respond(task('from/link', 'Opened from link'));
   const detail = page.getByRole('region', { name: 'Task details' });
   assert.equal(await detail.getByLabel('Title', { exact: true }).inputValue(), 'Opened from link');
-  assert.ok(await page.getByRole('heading', { name: 'Tasks', exact: true }).isHidden());
+  assert.ok(await page.getByRole('heading', { name: 'Inbox', exact: true, level: 1 }).isHidden());
   await detail.getByRole('button', { name: /close task/i }).click();
-  await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Inbox', exact: true, level: 1 }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/inbox');
 });
 
@@ -2966,7 +3017,7 @@ test('Waiting is reachable from mobile More and opens a task with its follow-up 
   await detail.getByRole('button', { name: 'Close task' }).click();
   await page.waitForURL('**/#/waiting');
   await page.getByRole('button', { name: waiting.title }).waitFor();
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   const inbox = await transport.queryAdded.next();
   assert.equal(inbox.args.filter.status, 'inbox');
   assert.equal(transport.activeQueries(), 1);
@@ -3019,7 +3070,8 @@ for (const view of [
     transport.calendarTray = view.route === 'calendar';
     const field = page.getByLabel(view.field, { exact: true });
     await signIn(page);
-    if (view.route === 'projects') await page.getByLabel('Project area', { exact: true }).selectOption('personal');
+    const personalArea = page.getByRole('group', { name: 'Project area', exact: true }).getByRole('button', { name: 'Personal', exact: true });
+    if (view.route === 'projects') await personalArea.click();
     await page.getByRole('button', { name: view.edit, exact: true }).click();
     await field.fill(view.value);
     if (view.route === 'reminders') await page.getByLabel('Due date and time').fill('2099-03-08T10:30');
@@ -3033,7 +3085,7 @@ for (const view of [
     assert.equal(await field.count(), 0);
     await signIn(page);
     assert.equal(await field.inputValue(), view.value);
-    if (view.route === 'projects') assert.equal(await page.getByLabel('Project area', { exact: true }).inputValue(), 'personal');
+    if (view.route === 'projects') assert.equal(await personalArea.getAttribute('aria-pressed'), 'true');
     await page.getByRole('button', { name: view.retry, exact: true }).click();
     const retry = await transport.writes.next();
     assert.equal(retry.name, view.mutation);
@@ -3160,7 +3212,7 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   await signIn(page, 'inert-password', 'test-other');
   await page.getByLabel('Legacy export files').waitFor();
   assert.equal(await button('Retry rehearsal').count(), 0);
-  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
   await page.waitForURL('**/#/inbox');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await button('Browse workspaces').click();
@@ -3183,4 +3235,56 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   retry.succeed();
   await page.getByRole('link', { name: 'Open rehearsal' }).waitFor();
   assert.equal(await unloadGuarded(), false);
+});
+
+test('Today completes a task inline and offers Undo only when the change can be undone', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/today' });
+  await signIn(page);
+  const agenda = await transport.agendaRequested.next();
+  const once = { ...task('inline-once', 'File the expense report', 'ready'), plannedDate: agenda.args.localDate };
+  const daily = { ...task('inline-daily', 'Water the plants', 'ready'), plannedDate: agenda.args.localDate, repeats: true };
+  agenda.respond({ planned: [once, daily] });
+  const tasks = page.getByRole('region', { name: 'Tasks', exact: true });
+  const completeButton = title => tasks.getByRole('listitem').filter({ hasText: title })
+    .getByRole('button', { name: 'Complete task', exact: true });
+
+  await completeButton(once.title).focus();
+  await page.keyboard.press('Enter');
+  const first = await transport.writes.next();
+  assert.equal(first.args.command.publicId, once.publicId);
+  assert.equal(first.args.command.expectedRevision, once.revision);
+  assert.deepEqual(first.args.command.patch, { status: 'done' });
+  first.succeed([{ ...once, status: 'done', revision: once.revision + 1 }]);
+  const notification = page.getByRole('group', { name: 'Notification' });
+  await notification.getByText(`Completed “${once.title}”`, { exact: true }).waitFor();
+  await notification.getByRole('button', { name: 'Undo', exact: true }).waitFor();
+  // The confirmation is announced through a live region that exists before the message arrives.
+  await page.getByRole('status').filter({ hasText: `Completed “${once.title}”` }).first().waitFor({ state: 'attached' });
+
+  await completeButton(daily.title).click();
+  const second = await transport.writes.next();
+  assert.equal(second.args.command.publicId, daily.publicId);
+  second.succeed([{ ...daily, status: 'done', revision: daily.revision + 1 }]);
+  await notification.getByText(`Completed “${daily.title}”. The next occurrence was added.`, { exact: true }).waitFor();
+  assert.equal(await notification.getByRole('button', { name: 'Undo' }).count(), 0);
+});
+
+test('Settings Appearance chooses Dark, Light or the system theme and the top bar follows it', async t => {
+  const { page } = await openDevelopment(t, { hash: '#/settings' });
+  await signIn(page);
+  const select = page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' });
+  const scheme = () => page.getByRole('main').evaluate(element => globalThis.getComputedStyle(element).colorScheme);
+  assert.equal(await select.inputValue(), 'dark');
+  await select.selectOption('light');
+  assert.equal(await scheme(), 'light');
+  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  assert.equal(await select.inputValue(), 'dark');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await select.selectOption('system');
+  assert.equal(await scheme(), 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  assert.equal(await scheme(), 'dark');
+  await page.reload();
+  await signIn(page).catch(() => {});
+  assert.equal(await page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' }).inputValue(), 'system');
 });

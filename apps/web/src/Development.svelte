@@ -11,10 +11,18 @@
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
   import PlannerOverview from './overview/PlannerOverview.svelte';
+  import { queries as overviewQueries, type NavCounts } from './overview/queries';
+  import Icon from './ui/Icon.svelte';
+  import PageHeader from './ui/PageHeader.svelte';
+  import Panel from './ui/Panel.svelte';
+  import Toast from './ui/Toast.svelte';
+  import { taskOrigin, type TaskOrigin } from './ui/task-origin';
+  import NewTaskDialog, { type CreatedTask, type NewTaskState } from './inbox/NewTaskDialog.svelte';
   import CommandPalette from './organization/CommandPalette.svelte';
   import ProjectsView from './projects/ProjectsView.svelte';
   import CalendarView from './calendar/CalendarView.svelte';
   import ActivityView from './activity/ActivityView.svelte';
+  import PullRequestsView from './pull-requests/PullRequestsView.svelte';
   import PwaControls from './pwa/PwaControls.svelte';
   import RemindersView from './reminders/RemindersView.svelte';
   import AndroidReminders from './reminders/AndroidReminders.svelte';
@@ -121,9 +129,33 @@
   const pinnedFilters: TaskStatus[] = ['inbox', 'ready', 'done'];
   const overflowFilters: TaskStatus[] = ['in_progress', 'waiting', 'archived'];
   let moreFiltersOpen = $state(false);
+  const filterSubtitles: Record<TaskStatus, string> = {
+    inbox: 'New captures and imported tickets waiting for triage',
+    ready: 'Clarified and ready to plan',
+    in_progress: 'Work already under way',
+    waiting: 'Delegated or blocked',
+    done: 'Completed work',
+    archived: 'Set aside and out of your plan',
+  };
   function sourceCaption(task: Task) {
     if (task.source?.kind === 'integration') return 'Imported by integration';
     if (task.source?.kind === 'legacy') return 'Imported from Klaxon 1';
+  }
+  /** Visible provenance for every non-manual row, so imports never pass for manual capture. */
+  function rowOrigin(task: Task) {
+    const source = task.source;
+    if (!source || source.kind === 'manual') return undefined;
+    const origin: TaskOrigin = source.kind === 'legacy' ? { kind: 'legacy', label: 'Klaxon 1' } : { kind: source.kind };
+    return taskOrigin(origin);
+  }
+  // The shell's New task button opens a dialog that works from any view without leaving it.
+  let newTaskOpen = $state(false);
+  let newTaskState = $state<NewTaskState>('clean');
+  let toast = $state.raw<CreatedTask>();
+  const noteDateFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+  function openNewTask() {
+    if (!workspace || accountBusy || document.querySelector('dialog:modal')) return;
+    newTaskOpen = true;
   }
   let cursors = $state<(string | null)[]>([null]);
   let pageIndex = $state(0);
@@ -154,6 +186,20 @@
   let startupOwnerTaskLink: string | null = null;
 
   const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
+  let navCounts = $state.raw<NavCounts>();
+  const shellCounts = $derived(navCounts ? {
+    // Numbers, not strings, so the shell can hide an empty (0) badge; a partial count reads "99+".
+    inbox: navCounts.inbox.partial ? navCounts.inbox.count + '+' : navCounts.inbox.count,
+    waiting: navCounts.waiting.partial ? navCounts.waiting.count + '+' : navCounts.waiting.count,
+  } : {});
+  $effect(() => {
+    navCounts = undefined;
+    const active = session;
+    const current = workspace;
+    if (!active || !current) return;
+    // Badge counts are a convenience; a failed read only hides them.
+    return watchQuery(active.client, overviewQueries.navCounts, { workspaceId: current._id }, value => { navCounts = value; }, () => {});
+  });
   const offline = $derived(!networkAvailable || connection?.isWebSocketConnected === false
     && (connection.hasEverConnected || connection.connectionRetries > 0));
   const pageCurrent = $derived(connected && pageConfirmation !== undefined
@@ -172,8 +218,9 @@
     && !accountBusy && !detailId && !captureDirty));
   const editDirty = $derived(Boolean(editing && (editTitle !== editing.title || editStatus !== editing.status)));
   const hasTaskDraft = $derived(Boolean(pending || recovery || editDirty || newTitle));
-  const hasDraft = $derived(hasTaskDraft || captureDirty || detailDirty || pageDirty);
-  const uncertainWrite = $derived(Boolean(pending || recovery?.kind === 'unconfirmed' || captureDraft?.attempt || workspaceCreationUncertain || startupWritePending));
+  const hasDraft = $derived(hasTaskDraft || captureDirty || detailDirty || pageDirty || newTaskState !== 'clean');
+  const uncertainWrite = $derived(Boolean(pending || recovery?.kind === 'unconfirmed' || captureDraft?.attempt || workspaceCreationUncertain
+    || startupWritePending || newTaskState === 'uncertain'));
   const navigationLocked = $derived(!connected || Boolean(pending || detailId) || editDirty || captureDirty || confirmSignOut);
   const tasks = $derived.by(() => {
     const rows = page?.page ?? [];
@@ -1049,7 +1096,8 @@
   onpopstate={historyChanged} onhashchange={historyChanged} />
 
 {#snippet tasksView()}
-  <section class="development workspace task-list-view" aria-label="Tasks">
+  {@const count = page && pageIndex === 0 ? tasks.length + (page.isDone ? '' : '+') : undefined}
+  <Panel title="Tasks" subtitle={filterSubtitles[filter]} {count} class="task-panel">
     <div class="status-strip" role="group" aria-label="Task status filter">
       {#each pinnedFilters as status (status)}
         <button aria-pressed={status === filter} disabled={navigationLocked} onclick={() => changeFilter(status)}>
@@ -1064,77 +1112,84 @@
         {/if}
       {/each}
       <button class="more-statuses" aria-expanded={moreFiltersOpen} disabled={navigationLocked}
-        onclick={() => { moreFiltersOpen = !moreFiltersOpen; }}>More statuses<svg viewBox="0 0 24 24" aria-hidden="true"
-          focusable="false"><path d={moreFiltersOpen ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'} /></svg></button>
+        onclick={() => { moreFiltersOpen = !moreFiltersOpen; }}>More statuses<Icon name={moreFiltersOpen ? 'left' : 'right'} /></button>
     </div>
 
     {#if readError}
-      <div class="notice error" role="alert">
-        <p>{readError}</p>
-        <button onclick={watchPage} disabled={!connected}>Retry loading tasks</button>
+      <div class="inline-notice error" role="alert">
+        <Icon name="alert" />
+        <div><p>{readError}</p>
+          <div class="actions"><button onclick={watchPage} disabled={!connected}>Retry loading tasks</button></div></div>
       </div>
     {/if}
 
     {#if recovery?.kind === 'unconfirmed'}
       {@const attempt = recovery.attempt}
-      <div class="notice error" role="alert">
-        <p>Could not confirm the change. It may already have been applied. You can safely retry.</p>
-        <div class="actions">
-          <button onclick={() => apply(attempt)} disabled={!pageCurrent || confirmSignOut}>Retry change</button>
-          <button onclick={clearRecovery} disabled={confirmSignOut}>Discard retry</button>
+      <div class="inline-notice error" role="alert">
+        <Icon name="alert" />
+        <div>
+          <p>Could not confirm the change. It may already have been applied. You can safely retry.</p>
+          <div class="actions">
+            <button class="strong" onclick={() => apply(attempt)} disabled={!pageCurrent || confirmSignOut}>Retry change</button>
+            <button onclick={clearRecovery} disabled={confirmSignOut}>Discard retry</button>
+          </div>
         </div>
       </div>
     {:else if recovery?.kind === 'conflict'}
       {@const { patch } = recovery.attempt.operation.command}
-      <div class="notice error" role="alert">
-        <p>{recovery.code === 'NOT_FOUND' ? 'This task could not be found.' : 'This task changed elsewhere.'}</p>
-        <dl class="change-review">
-          {#if patch.title !== undefined}<dt>Your draft title</dt><dd>{patch.title}</dd>{/if}
-          {#if patch.status !== undefined}<dt>Your draft status</dt><dd>{taskStatuses[patch.status]}</dd>{/if}
-          {#if latestTask}
-            <dt>Latest title</dt><dd>{latestTask.title}</dd>
-            <dt>Latest status</dt><dd>{taskStatuses[latestTask.status]}</dd>
-            <dt>Latest revision</dt><dd>{latestTask.revision}</dd>
+      <div class="inline-notice error" role="alert">
+        <Icon name="alert" />
+        <div>
+          <p>{recovery.code === 'NOT_FOUND' ? 'This task could not be found.' : 'This task changed elsewhere.'}</p>
+          <dl class="change-review">
+            {#if patch.title !== undefined}<dt>Your draft title</dt><dd>{patch.title}</dd>{/if}
+            {#if patch.status !== undefined}<dt>Your draft status</dt><dd>{taskStatuses[patch.status]}</dd>{/if}
+            {#if latestTask}
+              <dt>Latest title</dt><dd>{latestTask.title}</dd>
+              <dt>Latest status</dt><dd>{taskStatuses[latestTask.status]}</dd>
+              <dt>Latest revision</dt><dd>{latestTask.revision}</dd>
+            {/if}
+          </dl>
+          {#if reviewError}
+            <p>{reviewError}</p>
+          {:else if latestTask === null}
+            <p>This task is no longer available.</p>
+          {:else if latestTask?.status === 'archived'}
+            <p>This task is archived.</p>
           {/if}
-        </dl>
-        {#if reviewError}
-          <p>{reviewError}</p>
-        {:else if latestTask === null}
-          <p>This task is no longer available.</p>
-        {:else if latestTask?.status === 'archived'}
-          <p>This task is archived.</p>
-        {/if}
-        <div class="actions">
-          {#if latestTask && latestTask.status !== 'archived'}
-            <button onclick={continueEditing} disabled={!page || !connected || confirmSignOut}>Continue editing</button>
-          {:else}
-            <button onclick={reviewLatest} disabled={!connected || reviewingConflict || confirmSignOut}>
-              {reviewingConflict ? 'Loading latest task…' : 'Review latest task'}
-            </button>
-          {/if}
-          <button onclick={() => {
-            if (recovery?.kind !== 'conflict') return;
-            const { publicId } = recovery.attempt.operation.command;
-            clearRecovery();
-            void restoreEditFocus(publicId);
-          }} disabled={confirmSignOut}>Discard draft</button>
+          <div class="actions">
+            {#if latestTask && latestTask.status !== 'archived'}
+              <button class="strong" onclick={continueEditing} disabled={!page || !connected || confirmSignOut}>Continue editing</button>
+            {:else}
+              <button class="strong" onclick={reviewLatest} disabled={!connected || reviewingConflict || confirmSignOut}>
+                {reviewingConflict ? 'Loading latest task…' : 'Review latest task'}
+              </button>
+            {/if}
+            <button onclick={() => {
+              if (recovery?.kind !== 'conflict') return;
+              const { publicId } = recovery.attempt.operation.command;
+              clearRecovery();
+              void restoreEditFocus(publicId);
+            }} disabled={confirmSignOut}>Discard draft</button>
+          </div>
         </div>
       </div>
     {:else if changeError}
-      <div class="notice error" role="alert"><p>{changeError}</p></div>
+      <div class="inline-notice error" role="alert"><Icon name="alert" /><p>{changeError}</p></div>
     {/if}
     {#if pending || confirmation}
       <p class="confirmation" role="status">
+        {#if pending}<span class="saving-dot" aria-hidden="true"></span>{:else}<Icon name="check" />{/if}
         <span>{pending ? 'Saving…' : confirmation}</span>
         {#if pending?.operation.command.kind === 'task.create' && !tasks.some(row => row.publicId === pending?.operation.command.publicId)}
-          <span>{pending.operation.command.title}</span>
+          <span class="pending-title">{pending.operation.command.title}</span>
         {/if}
       </p>
     {/if}
 
     {#if pageConfirmation && !pageCurrent}
       <!-- Freshness only matters when this page may be stale: offline or reconnecting. -->
-      <p class="list-message caption stale">
+      <p class="list-message stale">
         Last confirmed <time datetime={pageConfirmation.at.toISOString()}>{pageConfirmation.at.toLocaleString()}</time>
         {#if connected}<span role="status">· Checking for task updates…</span>{/if}
       </p>
@@ -1142,24 +1197,30 @@
 
     {#if editing}
       <form class="task-form edit" onsubmit={submitEdit}>
-        <label for="edit-title">Task title</label>
-        <input id="edit-title" bind:this={editInput} bind:value={editTitle} maxlength={titleLimit} required disabled={!readyToEdit} />
-        <label for="edit-status">Task status</label>
-        <select id="edit-status" bind:value={editStatus} disabled={!readyToEdit}>
-          {#each editableStatuses as status (status)}
-            <option value={status}>{taskStatuses[status]}</option>
-          {/each}
-        </select>
+        <div class="edit-fields">
+          <div class="edit-field edit-title">
+            <label for="edit-title">Task title</label>
+            <input id="edit-title" bind:this={editInput} bind:value={editTitle} maxlength={titleLimit} required disabled={!readyToEdit} />
+          </div>
+          <div class="edit-field">
+            <label for="edit-status">Task status</label>
+            <select id="edit-status" bind:value={editStatus} disabled={!readyToEdit}>
+              {#each editableStatuses as status (status)}
+                <option value={status}>{taskStatuses[status]}</option>
+              {/each}
+            </select>
+          </div>
+        </div>
         <div class="actions">
-          <button class="primary" disabled={!readyToEdit || !editTitle.trim()
-            || (editTitle.trim() === editing.title && editStatus === editing.status)}>Save</button>
           <button type="button" onclick={cancelEdit}>Cancel</button>
+          <button class="strong" disabled={!readyToEdit || !editTitle.trim()
+            || (editTitle.trim() === editing.title && editStatus === editing.status)}>Save</button>
         </div>
         {#if editDirty}<p class="list-message">Save or cancel your edit to switch tasks or pages.</p>{/if}
       </form>
     {:else if filter !== 'archived' && filter !== 'done'}
-      <form class="task-form quick-add" onsubmit={submitNewTask}>
-        <svg class="quick-add-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+      <form class="quick-add" onsubmit={submitNewTask}>
+        <Icon name="plus" />
         <label class="sr-only" for="new-title">New task title</label>
         <input id="new-title" placeholder={'Add task to ' + taskStatuses[filter]} bind:value={newTitle} maxlength={titleLimit}
           required disabled={!readyToEdit} enterkeyhint="done" autocomplete="off" />
@@ -1168,9 +1229,10 @@
     {/if}
 
     {#if !page}
-      {#if !readError && !offline}<p class="list-message" role="status">Loading tasks…</p>{/if}
+      {#if !readError && !offline}<p class="list-message empty" role="status">Loading tasks…</p>{/if}
+      {#if !readError && offline}<p class="list-message empty" role="status">Offline. Tasks load when you reconnect.</p>{/if}
     {:else if tasks.length === 0}
-      <p class="list-message" role="status">
+      <p class="list-message empty" role="status">
         {offline ? 'No cached tasks on this page.' : `No ${taskStatuses[filter].toLowerCase()} tasks.`}
       </p>
     {:else}
@@ -1178,12 +1240,14 @@
         {#each tasks as task, i (task.publicId)}
           {@const source = sourceCaption(task)}
           {@const sourceId = source ? 'inbox-task-source-' + i : undefined}
+          {@const origin = rowOrigin(task)}
           <li data-status={task.status}>
-            <StatusMark status={task.status} />
+            <span class="row-mark"><StatusMark status={task.status} /></span>
             <div class="task-summary">
               <a class="task-title" data-task-link={task.publicId} href={taskHref(task.publicId)}
                 aria-describedby={sourceId} onclick={event => openTask(event, task.publicId)}>{task.title}</a>
-              <!-- Provenance repeats on every imported row; it stays in the accessible description and in details. -->
+              <!-- The visible origin is paired with a fuller accessible description on imported rows. -->
+              {#if origin}<span class="task-meta" aria-hidden={sourceId ? 'true' : undefined}><Icon name={origin.icon} />{origin.label}</span>{/if}
               {#if sourceId}<small class="sr-only" id={sourceId}>{source}</small>{/if}
             </div>
             {#if task.status !== 'archived'}
@@ -1198,11 +1262,12 @@
 
     {#if pageIndex > 0 || (page && !page.isDone)}
       <nav class="pager" aria-label="Task pages">
-        <button onclick={() => goToPage(-1)} disabled={pageIndex === 0 || navigationLocked}>Previous page</button>
-        <button onclick={() => goToPage(1)} disabled={!page || page.isDone || navigationLocked}>Next page</button>
+        <button onclick={() => goToPage(-1)} disabled={pageIndex === 0 || navigationLocked}><Icon name="left" />Previous page</button>
+        <span aria-live="polite">Page {pageIndex + 1}</span>
+        <button onclick={() => goToPage(1)} disabled={!page || page.isDone || navigationLocked}>Next page<Icon name="right" /></button>
       </nav>
     {/if}
-  </section>
+  </Panel>
 {/snippet}
 
 {#snippet signInView()}
@@ -1264,7 +1329,7 @@
 
 {#snippet inboxView(active: Session, personal: Workspace)}
   <div class="inbox">
-    <h1 id="tasks-heading" tabindex="-1" bind:this={taskHeading}>Tasks</h1>
+    <PageHeader eyebrow="Workspace" title="Inbox" subtitle="Capture now. Organize later." headingId="tasks-heading" bind:heading={taskHeading} />
     <div class="inbox-columns">
       {@render tasksView()}
       {@render captureView('inbox', active, personal)}
@@ -1290,6 +1355,15 @@
     onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTask} onUnauthenticated={active.expire} />
 {/snippet}
 
+{#snippet pullRequestsPage(active: Session, personal: Workspace)}
+  {#key [active.client, personal._id]}
+    <PullRequestsView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
+      connectionCount={connected ? connection?.connectionCount : undefined}
+      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+      onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
+  {/key}
+{/snippet}
+
 {#snippet activityPage(active: Session, personal: Workspace)}
   {#key [active.client, personal._id]}
     <ActivityView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
@@ -1300,24 +1374,33 @@
 {/snippet}
 
 {#snippet dayNotesPage(active: Session, personal: Workspace)}
-  <section class="workspace day-notes-page" aria-label="Day notes">
-    <h1>Day notes</h1>
-    <label>Note date
-      <input type="date" value={route.localDate ?? ''} disabled={pageDirty || accountBusy || Boolean(detailId)}
-        onchange={event => {
-          const input = event.currentTarget;
-          if (validDate(input.value)) navigate(dayNoteHref(input.value));
-          input.value = route.localDate ?? '';
-        }} />
-    </label>
+  <section class="day-notes-page" aria-labelledby="day-notes-heading">
+    <PageHeader eyebrow="Workspace" title="Day notes" subtitle="One running note for each day." headingId="day-notes-heading">
+      {#snippet actions()}
+        <label class="note-date">Note date
+          <input type="date" value={route.localDate ?? ''} disabled={pageDirty || accountBusy || Boolean(detailId)}
+            onchange={event => {
+              const input = event.currentTarget;
+              if (validDate(input.value)) navigate(dayNoteHref(input.value));
+              input.value = route.localDate ?? '';
+            }} />
+        </label>
+      {/snippet}
+    </PageHeader>
     {#if route.localDate}
-      <DayNoteEditor client={active.client} workspaceId={personal._id} localDate={route.localDate}
-        connectionCount={connected ? connection?.connectionCount : undefined}
-        disabled={!connected || accountBusy || Boolean(detailId)}
-        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+      <Panel title={noteDateFormat.format(new Date(route.localDate + 'T12:00:00Z'))} subtitle="Saved to this workspace and synced across your devices">
+        <div class="panel-body">
+          <DayNoteEditor client={active.client} workspaceId={personal._id} localDate={route.localDate}
+            connectionCount={connected ? connection?.connectionCount : undefined}
+            disabled={!connected || accountBusy || Boolean(detailId)}
+            onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+            onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+        </div>
+      </Panel>
     {:else}
-      <p>Choose a date to read or write its note.</p>
+      <Panel label="Day note">
+        <p class="panel-empty"><Icon name="note" />Choose a date to read or write its note.</p>
+      </Panel>
     {/if}
   </section>
 {/snippet}
@@ -1331,6 +1414,14 @@
       disabled={!connected || accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
       onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
   {/key}
+{/snippet}
+
+{#snippet workspaceCard()}
+  {#if workspace}
+    <span class="workspace-avatar" aria-hidden="true">{workspace.name.trim().charAt(0).toUpperCase() || 'K'}</span>
+    <div class="workspace-name"><span>{workspace.name}</span>
+      <small>{selectedPublicId !== null || startupSelection?.publicId ? 'Workspace ID ' + workspace.publicId : 'Work & personal'}</small></div>
+  {/if}
 {/snippet}
 
 {#snippet taskDetail()}
@@ -1365,14 +1456,20 @@
 {:else}
   {@const active = session}
   {@const views = { inbox: inboxView, capture: capturePage, projects: projectsPage, calendar: calendarPage,
-    reminders: remindersPage, activity: activityPage, settings: settingsPage, dayNotes: dayNotesPage }}
+    reminders: remindersPage, activity: activityPage, pullRequests: pullRequestsPage, settings: settingsPage, dayNotes: dayNotesPage }}
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id} routeKey={routeHref(route)}
-    onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}>
+    onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
+    counts={shellCounts} workspace={workspace ? workspaceCard : undefined}
+    sync={!workspace ? undefined : offline ? { label: 'Offline', tone: 'offline' }
+      : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
+    {#snippet assistant()}
+      <a class="k-assistant-card" href="#/settings"><b><span class="assistant-dot" aria-hidden="true"></span>Dot · Chief of staff</b>
+        <span>Planning, briefings and automation settings</span></a>
+    {/snippet}
+    {#snippet primaryAction()}
+      {#if workspace}<button onclick={openNewTask} disabled={accountBusy} aria-haspopup="dialog"><Icon name="plus" />New task</button>{/if}
+    {/snippet}
     {#snippet status()}
-      {#if workspace}
-        <span>{workspace.name}</span>
-        {#if selectedPublicId !== null || startupSelection?.publicId}<small class="workspace-id">Workspace ID {workspace.publicId}</small>{/if}
-      {/if}
       {#if selectedPublicId !== null || startupSelection?.publicId || (workspaceError && !personalEntry)}
         <a class="personal-link" href={personalHref} onclick={guardWorkspaceLink}>Return to personal workspace</a>
       {/if}
@@ -1436,7 +1533,7 @@
         {#if primaryView.kind === 'overview'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
-            <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id}
+            <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}
               connectionCount={connected ? connection?.connectionCount : undefined}
               onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
@@ -1445,6 +1542,19 @@
           {@render views[primaryView.id](active, workspace)}
         {/if}
       </div>
+      {#key [active, workspace._id]}
+        {@const selectedWorkspace = workspace}
+        <NewTaskDialog client={active.client} workspaceId={selectedWorkspace._id} {connected} open={newTaskOpen}
+          onClose={() => { newTaskOpen = false; }} onStateChange={state => { newTaskState = state; }}
+          onCreated={created => { toast = created; }} onUnauthenticated={active.expire}
+          onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)}
+          onRecovered={() => { newTaskOpen = true; }} />
+      {/key}
+      {#if toast}
+        {@const created = toast}
+        <Toast message={created.message} actionLabel="Open" onAction={() => { toast = undefined; openTaskFrom(created.publicId); }}
+          onDismiss={() => { toast = undefined; }} />
+      {/if}
     {:else if !offline}
       <p role="status">Loading workspace…</p>
     {/if}
@@ -1453,174 +1563,261 @@
 
 <style>
   :global(body) { margin: 0; }
-  .workspace {
-    min-block-size: 0;
-    --surface: var(--planner-surface);
-    --text: var(--planner-text);
-    --muted: var(--planner-text-muted);
-    --line: var(--planner-control-border);
-    --accent: var(--planner-accent);
-    --action: var(--planner-accent);
-    --action-text: var(--planner-on-accent);
-    --warning: var(--planner-warning);
-    --error: var(--planner-error);
+  /* Inbox: page header, then the task list and captured thoughts as two panels. */
+  .inbox { container-type: inline-size; }
+  .inbox-columns { display: grid; gap: 17px; align-items: start; }
+  .inbox-columns > :global(*) { min-inline-size: 0; }
+  @container (min-width: 64rem) {
+    .inbox-columns { grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.85fr); }
   }
-  .workspace h2 { font-size: 1.25rem; }
-  /* Status filter: a quiet segmented row. Pressed state is shape (underline) plus weight, not colour alone. */
+  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .actions button {
+    min-block-size: 32px;
+    padding: 5px 11px;
+    border: 1px solid var(--planner-border);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--planner-text-secondary);
+    font-size: 12.5px;
+    font-weight: 550;
+  }
+  .actions button.strong:enabled { border-color: transparent; background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 650; }
+  @media (hover: hover) {
+    .actions button.strong:not(:disabled):hover { background: var(--planner-accent-strong); color: var(--planner-on-accent); }
+  }
+
+  /* Status filter: a segmented toolbar under the panel head. Pressed is fill plus weight, not colour alone. */
   .status-strip {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.25rem;
-    margin-block: 0 0.5rem;
+    gap: 2px;
+    padding: 8px 12px;
+    border-block-end: 1px solid var(--planner-border);
   }
   .status-strip button {
-    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
     flex: none;
-    min-block-size: 2.5rem;
-    padding: 0 0.75rem;
-    border: 0;
-    border-radius: 999px;
+    min-block-size: 30px;
+    padding: 3px 10px;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: var(--planner-text-muted);
-    font-size: 0.9375rem;
+    font-size: 12.5px;
     font-weight: 550;
     white-space: nowrap;
   }
-  .status-strip button:disabled { background: transparent; }
+  .status-strip button:disabled { border-color: transparent; background: transparent; }
   .status-strip button[aria-pressed='true'] {
+    border-color: color-mix(in srgb, var(--planner-accent) 22%, transparent);
     background: var(--planner-surface-active);
     color: var(--planner-accent);
     font-weight: 650;
   }
-  .status-strip .more-statuses { display: inline-flex; align-items: center; gap: 0.125rem; padding-inline-end: 0.5rem; }
-  .status-strip .more-statuses svg { inline-size: 1rem; block-size: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .status-strip .more-statuses { margin-inline-start: auto; padding-inline-end: 6px; }
+  .status-strip .more-statuses :global(.k-icon) { inline-size: 14px; block-size: 14px; }
   .status-strip button:focus-visible { outline-offset: -2px; }
   @media (hover: hover) {
     .status-strip button:not(:disabled):not([aria-pressed='true']):hover { background: var(--planner-hover); color: var(--planner-text); }
   }
-  @media (max-width: 39.99rem) {
-    .status-strip button { min-block-size: var(--planner-target); }
-  }
 
-  /* Quick add: one soft field; Enter submits and the touch button arms once there is text. */
-  .development .quick-add {
-    position: relative;
+  /* Notices sit inside the panel, between the toolbar and the list, so recovery stays next to the rows it affects. */
+  .inline-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin: 12px 16px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--planner-border);
+    border-radius: 8px;
+    color: var(--planner-text);
+    font-size: 12.5px;
+  }
+  .inline-notice.error { border-color: color-mix(in srgb, var(--planner-error) 40%, var(--planner-border)); }
+  .inline-notice > :global(.k-icon) { inline-size: 16px; block-size: 16px; margin-block-start: 1px; color: var(--planner-error); }
+  .inline-notice > div { display: grid; gap: 8px; min-inline-size: 0; }
+  .inline-notice p { margin: 0; }
+  .change-review {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 3px 12px;
+    margin: 0;
+    color: var(--planner-text-secondary);
+  }
+  .change-review dt { color: var(--planner-text-muted); }
+  .change-review dd { margin: 0; overflow-wrap: anywhere; }
+  .confirmation {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
-    margin-block: 0.25rem 0.5rem;
-    padding-inline: 0.75rem 0.25rem;
-    border-radius: var(--planner-radius);
-    background: var(--planner-hover);
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 16px 0;
+    color: var(--planner-text-muted);
+    font-size: 12.5px;
   }
-  .development .quick-add:focus-within { box-shadow: inset 0 0 0 1px var(--planner-control-border); }
-  .quick-add-icon { inline-size: 1.125rem; block-size: 1.125rem; flex: none; fill: none; stroke: var(--planner-text-muted); stroke-width: 2; stroke-linecap: round; }
-  .development .quick-add input {
+  .confirmation :global(.k-icon) { inline-size: 14px; block-size: 14px; color: var(--planner-success); }
+  .saving-dot { inline-size: 7px; block-size: 7px; border-radius: 50%; background: var(--planner-warning); }
+  .pending-title { color: var(--planner-text); font-weight: 550; overflow-wrap: anywhere; }
+  .list-message { margin: 0; color: var(--planner-text-muted); font-size: 12.5px; }
+  .list-message.empty { padding: 25px 16px; text-align: center; font-size: 13px; }
+  .stale { margin: 10px 16px 0; color: var(--planner-warning); font-size: 12px; }
+
+  /* Inline edit: a compact two-field form at the top of the list. */
+  .edit {
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px;
+    border-block-end: 1px solid var(--planner-border);
+    background: color-mix(in srgb, var(--planner-surface-active) 35%, var(--planner-surface));
+  }
+  .edit-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(9rem, auto); gap: 10px; }
+  .edit-field { display: grid; gap: 4px; min-inline-size: 0; }
+  .edit label { color: var(--planner-text-secondary); font-size: 12px; font-weight: 550; }
+  .edit input, .edit select { min-block-size: 36px; padding: 6px 10px; font-size: 13.5px; }
+  .edit .actions { justify-content: flex-end; }
+
+  /* Create row: the prototype's add-row, made an inline field. Enter submits; the button arms once there is text. */
+  .quick-add {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 8px 4px 15px;
+    border-block-end: 1px solid var(--planner-border);
+    color: var(--planner-text-muted);
+  }
+  .quick-add:focus-within { background: var(--planner-hover); }
+  .quick-add > :global(.k-icon) { inline-size: 15px; block-size: 15px; }
+  .quick-add:focus-within > :global(.k-icon) { color: var(--planner-accent); }
+  .quick-add input {
     flex: 1;
     min-inline-size: 0;
+    min-block-size: 36px;
+    padding: 6px 0;
     border: 0;
     background: transparent;
+    color: var(--planner-text);
+    font-size: 13px;
     outline: none;
   }
-  .development .quick-add input:disabled { background: transparent; }
-  .development .quick-add .add-task {
+  .quick-add input:disabled { background: transparent; border: 0; }
+  .quick-add .add-task {
     flex: none;
-    min-block-size: 2.25rem;
-    border-color: transparent;
+    min-block-size: 30px;
+    padding: 3px 10px;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: transparent;
     color: var(--planner-text-muted);
-    font-size: 0.875rem;
-    opacity: 1;
+    font-size: 12px;
   }
-  .development .quick-add .add-task:disabled { background: transparent; border-color: transparent; }
-  .development .quick-add .add-task.armed { background: var(--planner-accent); color: var(--planner-on-accent); }
-  .development .quick-add:has(input:focus-visible) { outline: 2px solid var(--planner-focus); outline-offset: 1px; }
+  .quick-add .add-task:disabled { border-color: transparent; background: transparent; }
+  .quick-add .add-task.armed:enabled { background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 650; }
+  .quick-add:has(input:focus-visible) { outline: 2px solid var(--planner-focus); outline-offset: -2px; }
 
-  /* Rows: hairline separators, the title carries the row; the rename action appears on hover or focus. */
-  .development .task-rows { margin-block: 0; }
-  .development .task-rows li {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    min-block-size: 2.75rem;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0 0.25rem 0 0.5rem;
-    border-block: 0;
-    border-block-end: 1px solid var(--planner-border);
-    border-radius: 0;
-  }
-  .development .task-rows li:last-child { border-block-end: 1px solid var(--planner-border); }
-  @media (hover: hover) {
-    .development .task-rows li:hover { background: var(--planner-hover); }
-  }
-  .task-summary { display: grid; flex: 1; min-inline-size: 0; }
-  .task-title {
+  /* Rows match TaskRow: 10px/15px rhythm, hairlines, title plus a quiet origin line. */
+  .task-rows { margin: 0; padding: 0; list-style: none; }
+  .task-rows li {
     display: flex;
-    min-block-size: 2.75rem;
     align-items: center;
-    padding-block: 0.375rem;
-    box-sizing: border-box;
+    gap: 10px;
+    min-inline-size: 0;
+    padding: 4px 8px 4px 15px;
+    border-block-end: 1px solid var(--planner-border);
+  }
+  .task-rows li:last-child { border-block-end: 0; }
+  @media (hover: hover) {
+    .task-rows li:hover { background: var(--planner-hover); }
+  }
+  .row-mark { display: inline-grid; place-items: center; inline-size: 18px; flex: none; }
+  .task-summary { display: grid; flex: 1; min-inline-size: 0; padding-block: 6px; }
+  .task-title {
     color: var(--planner-text);
-    font-weight: 450;
-    line-height: 1.35;
+    font-size: 13.5px;
+    font-weight: 550;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
     text-decoration: none;
   }
-  .task-title:hover { text-decoration: none; }
-  .task-title:focus-visible { outline-offset: -2px; }
+  .task-title:hover { text-decoration: underline; text-decoration-color: var(--planner-border); }
+  .task-title:focus-visible { outline-offset: 2px; border-radius: 2px; }
   li[data-status='done'] .task-title { color: var(--planner-text-muted); text-decoration: line-through; text-decoration-color: var(--planner-border); }
-  .development .row-action {
+  .task-meta { display: inline-flex; align-items: center; gap: 4px; margin-block-start: 2px; color: var(--planner-text-muted); font-size: 11.5px; }
+  .task-meta :global(.k-icon) { inline-size: 12px; block-size: 12px; }
+  .row-action {
     display: grid;
     place-items: center;
-    inline-size: 2.25rem;
-    min-block-size: 2.25rem;
+    flex: none;
+    inline-size: 32px;
+    min-block-size: 32px;
     padding: 0;
-    border-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
     background: transparent;
     color: var(--planner-text-muted);
   }
-  .row-action svg { inline-size: 1.125rem; block-size: 1.125rem; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
-  .development .row-action:disabled { border-color: transparent; background: transparent; }
+  .row-action svg { inline-size: 16px; block-size: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .row-action:disabled { border-color: transparent; background: transparent; }
   @media (hover: hover) {
-    .development .row-action:not(:disabled):hover { background: var(--planner-surface); color: var(--planner-text); border-color: var(--planner-border); }
-    .development .task-rows li:not(:hover, :focus-within) .row-action { opacity: 0; }
+    .row-action:not(:disabled):hover { background: var(--planner-surface); color: var(--planner-text); border-color: var(--planner-border); }
+    .task-rows li:not(:hover, :focus-within) .row-action { opacity: 0; }
   }
-  @media (max-width: 39.99rem) {
-    .development .task-rows li { min-block-size: var(--planner-row); padding-inline-start: 0.25rem; }
-    .development .row-action { inline-size: var(--planner-target); min-block-size: var(--planner-target); }
+
+  /* Paging is secondary to the list: quiet controls in a footer row. */
+  .pager {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-block-start: 1px solid var(--planner-border);
   }
-  /* Paging is secondary to the list: quiet text controls that still keep a full touch target. */
-  .development .pager { margin-block: 0.5rem 1rem; }
-  .development .pager button {
-    min-block-size: var(--planner-target);
-    padding-inline: 0.75rem;
-    border-color: transparent;
+  .pager span { color: var(--planner-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .pager button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-block-size: 30px;
+    padding: 3px 10px;
+    border: 1px solid var(--planner-border);
+    border-radius: 6px;
     background: transparent;
-    color: var(--planner-text-muted);
-    font-size: 0.875rem;
-    font-weight: 550;
+    color: var(--planner-text-secondary);
+    font-size: 12px;
   }
-  .development .pager button:enabled { color: var(--planner-text); }
-  .development .pager button:first-child::before { content: '‹\00a0' / ''; }
-  .development .pager button:last-child::after { content: '\00a0›' / ''; }
-  @media (hover: hover) {
-    .development .pager button:not(:disabled):hover { background: var(--planner-hover); color: var(--planner-text); border-color: transparent; }
+  .pager button:last-child { margin-inline-start: auto; }
+  .pager :global(.k-icon) { inline-size: 14px; block-size: 14px; }
+
+  /* Phones: every control keeps a 44px target. */
+  @media (max-width: 50rem) {
+    .status-strip { gap: 4px; padding: 8px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+    .status-strip button, .quick-add .add-task, .pager button, .actions button { min-block-size: var(--planner-target); }
+    .quick-add input { min-block-size: var(--planner-target); font-size: 16px; }
+    .task-rows li { min-block-size: var(--planner-row); padding-inline-start: 13px; }
+    .task-title { font-size: 14px; }
+    .row-action { inline-size: var(--planner-target); min-block-size: var(--planner-target); }
+    .edit-fields { grid-template-columns: minmax(0, 1fr); }
+    .edit input, .edit select { min-block-size: var(--planner-target); font-size: 16px; }
+    .inline-notice, .confirmation, .stale { margin-inline: 13px; }
   }
-  .stale { color: var(--planner-warning); }
-  .caption { font-size: var(--planner-caption); }
-  .inbox { container-type: inline-size; }
-  .inbox h1 { margin: 0.25rem 0 0.75rem; }
-  /* One dominant list. Captures follow it as a secondary section instead of a competing column. */
-  .inbox-columns { display: grid; gap: 2.5rem; }
-  .inbox-columns > :global(*) { min-inline-size: 0; }
-  .capture-page { max-inline-size: 46rem; }
-  .day-notes-page { display: grid; gap: 1rem; }
-  .day-notes-page h1 { margin: 0; }
-  .day-notes-page > label { display: grid; justify-items: start; gap: .3rem; }
-  .day-notes-page input { font: inherit; color: var(--text); background: var(--surface);
-    min-height: var(--planner-target); border: 1px solid var(--line); border-radius: var(--planner-radius); padding-inline: .65rem; }
+
+  .capture-page { max-inline-size: 900px; }
+
+  /* Day notes: header with the date picker, then one panel holding the editor. */
+  .day-notes-page { max-inline-size: 900px; }
+  .note-date { display: grid; gap: 3px; color: var(--planner-text-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
+  .note-date input { min-block-size: 34px; padding: 4px 10px; font-size: 13px; }
+  .panel-body { padding: 14px 16px 16px; }
+  .panel-empty { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 25px 16px;
+    color: var(--planner-text-muted); font-size: 13px; }
+  .panel-empty :global(.k-icon) { inline-size: 16px; block-size: 16px; }
+  @media (max-width: 50rem) {
+    .note-date input { min-block-size: var(--planner-target); font-size: 16px; }
+    .panel-body { padding: 12px 13px 14px; }
+  }
   .connection, .route-warning { margin-block: 0.25rem; }
-  .workspace-id { display: block; overflow-wrap: anywhere; }
   .personal-link { color: var(--planner-accent); }
   .connection { color: var(--planner-warning); }
   .route-warning, .account-confirm p { color: var(--planner-error); }
