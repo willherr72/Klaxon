@@ -38,8 +38,9 @@
   const workspaceRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting', 'pullRequests', 'activity'] as const;
   const toolRoutes = ['capture', 'reminders', 'dayNotes'] as const;
   const preferenceRoutes = ['settings'] as const;
-  const mobileRoutes = ['today', 'inbox', 'capture', 'calendar', 'projects'] as const;
-  const mobileUtilities = ['upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
+  // Phones keep four destinations plus More in the bottom bar.
+  const mobileRoutes = ['today', 'inbox', 'capture', 'calendar'] as const;
+  const mobileUtilities = ['projects', 'upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
