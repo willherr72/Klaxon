@@ -497,6 +497,9 @@
 }
 
 .planner-shell.planner-has-bottom .planner-workspace {
+  /* Contain absolutely positioned descendants (visually hidden labels) so they cannot stretch the document
+     and add a second, page-level scrollbar beside the workspace's own. */
+  position: relative;
   overflow: auto;
   scroll-padding-block: calc(var(--planner-header) + 0.5rem) 0.5rem;
 }

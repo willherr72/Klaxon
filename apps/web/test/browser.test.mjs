@@ -2278,6 +2278,11 @@ test('Today shows the original date of earlier planned work and opens its task o
   agenda.respond(summary);
   await noTasks.waitFor();
   assert.ok(await heading.isHidden());
+  // Only the workspace scrolls on phones; a second, document-level scrollbar means something leaks past the shell.
+  assert.deepEqual(await page.evaluate(() => {
+    const root = globalThis.document.documentElement;
+    return [root.scrollHeight - root.clientHeight, root.scrollWidth - root.clientWidth];
+  }), [0, 0]);
   agenda.respond({ ...summary, earlierPlanned: { items: [earlier], partial: true } });
   await heading.waitFor();
   const opener = tasks.getByRole('button', { name: earlier.title });
