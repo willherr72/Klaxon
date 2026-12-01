@@ -42,7 +42,7 @@ export type ProjectSummary = { _id: string; publicId: string; name: string };
 export type ActivityEntry = { eventId: string; actor: string; origin: string; action: string; createdAt: number; reason?: string;
   targetKind: string; targetPublicId: string };
 export const queries = {
-  preferences: makeFunctionReference<'query', Workspace, {timezone: string}>('planning:getPreferences'),
+  preferences: makeFunctionReference<'query', Workspace, {timezone: string; publicId?: string | null; revision?: number}>('planning:getPreferences'),
   today: makeFunctionReference<'query', Day & { asOf: number; earlierCursor?: string }, Today>('agenda:today'),
   schedule: makeFunctionReference<'query', Day & {view: 'day'}, Schedule>('calendar:list'),
   upcoming: makeFunctionReference<'query', Workspace & {from: string; timezone: string; cursor: string | null}, Upcoming>('agenda:upcomingPage'),

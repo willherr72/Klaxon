@@ -107,15 +107,10 @@
   textarea {
     box-sizing: border-box;
     width: 100%;
-    padding: 0.6rem;
-    border: 1px solid var(--line);
-    border-radius: 0.35rem;
-    color: var(--text);
-    background: var(--surface);
-    font: 1rem/1.4 monospace;
+    font: 13px/1.5 ui-monospace, 'Cascadia Mono', Consolas, monospace !important;
     overflow-wrap: anywhere;
     resize: vertical;
   }
   .code-saved { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; }
-  .code-saved input { min-height: 0; width: 1.2rem; height: 1.2rem; }
+  .code-saved input { min-height: 0; width: 1.2rem; height: 1.2rem; accent-color: var(--planner-accent); }
 </style>

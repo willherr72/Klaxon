@@ -13,6 +13,9 @@
   import PlannerOverview from './overview/PlannerOverview.svelte';
   import { queries as overviewQueries, type NavCounts } from './overview/queries';
   import Icon from './ui/Icon.svelte';
+  import KlaxonMark from './ui/KlaxonMark.svelte';
+  import { theme } from './ui/theme.svelte';
+  import './auth.css';
   import PageHeader from './ui/PageHeader.svelte';
   import Panel from './ui/Panel.svelte';
   import Toast from './ui/Toast.svelte';
@@ -75,6 +78,7 @@
   let readError = $state('');
   let username = $state('');
   let password = $state('');
+  let showPassword = $state(false);
   let signInMessage = $state('');
   let accountMode = $state<'register' | 'recover'>();
   let accountNotice = $state('');
@@ -1271,44 +1275,58 @@
 {/snippet}
 
 {#snippet signInView()}
-  <main class="development account">
-    <section class="sign-in" aria-labelledby="klaxon-title">
-      <h1 id="klaxon-title">Klaxon</h1>
-      {#if accountMode && publicAccountsAvailable && publicAccountOrigin}
-        <PublicAccountForm mode={accountMode} origin={publicAccountOrigin} initialUsername={username} available={networkAvailable}
-          onReturn={returnToSignIn} />
-      {:else}
-      <h2>Sign in</h2>
-      {#if !networkAvailable}<p class="notice" role="status">Offline. Reconnect to sign in.</p>{/if}
-      {#if accountNotice}<p class="notice" role="status">{accountNotice}</p>{/if}
-      {#if signInMessage}<div class="notice error" role="alert"><p>{signInMessage}</p></div>{/if}
-      {#if resumeRetry}
-        <button class="primary" disabled={signingIn || !networkAvailable}
-          onclick={() => openSession(true, resumeRetry?.launchLink)}>{signingIn ? 'Checking saved session…' : 'Retry saved session'}</button>
-      {:else}
-        <form onsubmit={submitSignIn}>
-          {#if nativeOwner}
-            <p>Sign in to {nativeOwner.origin}.</p>
-          {:else if standaloneNativeSignIn}
-            <p>Use a Development account enrolled on {nativeServerLabel}.</p>
+  <main class="planner-shell k-auth" data-planner-theme={theme.value}>
+    <section class="k-auth-card" aria-labelledby="klaxon-title">
+      <div class="k-auth-brand">
+        <KlaxonMark size={52} />
+        <h1 id="klaxon-title">Klaxon</h1>
+        <p>Your tasks, schedule, reminders and Dot in one planner.</p>
+      </div>
+      <div class="k-auth-panel">
+        {#if accountMode && publicAccountsAvailable && publicAccountOrigin}
+          <PublicAccountForm mode={accountMode} origin={publicAccountOrigin} initialUsername={username} available={networkAvailable}
+            onReturn={returnToSignIn} />
+        {:else}
+          <h2>Sign in</h2>
+          {#if !networkAvailable}<p class="k-auth-notice" role="status"><Icon name="alert" />Offline. Reconnect to sign in.</p>{/if}
+          {#if accountNotice}<p class="k-auth-notice" role="status"><Icon name="checkcircle" />{accountNotice}</p>{/if}
+          {#if signInMessage}<div class="k-auth-notice k-auth-error" role="alert"><Icon name="alert" /><p>{signInMessage}</p></div>{/if}
+          {#if resumeRetry}
+            <button class="k-primary k-auth-submit" disabled={signingIn || !networkAvailable}
+              onclick={() => openSession(true, resumeRetry?.launchLink)}>{signingIn ? 'Checking saved session…' : 'Retry saved session'}</button>
+          {:else}
+            <form class="k-auth-form" onsubmit={submitSignIn}>
+              {#if standaloneNativeSignIn && !nativeOwner}
+                <p class="k-auth-hint">Use a Development account enrolled on {nativeServerLabel}.</p>
+              {/if}
+              {#if showSignInFields}
+                <label for="username">Username</label>
+                <input id="username" autocomplete={interactiveSignIn ? 'off' : 'username'} autocapitalize="none" spellcheck="false"
+                  bind:value={username} required disabled={signingIn || signingOut} />
+                <label for="password">Password</label>
+                <div class="k-auth-password">
+                  <input id="password" type={showPassword ? 'text' : 'password'} autocomplete={interactiveSignIn ? 'off' : 'current-password'}
+                    bind:value={password} required disabled={signingIn || signingOut} />
+                  <button type="button" class="k-auth-reveal" aria-pressed={showPassword} aria-controls="password"
+                    onclick={() => { showPassword = !showPassword; }}>{showPassword ? 'Hide' : 'Show'}</button>
+                </div>
+              {/if}
+              <button class="k-primary k-auth-submit" disabled={signingIn || signingOut || !networkAvailable}>
+                {signingIn ? 'Signing in…' : 'Sign in'}
+              </button>
+            </form>
+            {#if publicAccountsAvailable}
+              <nav class="k-auth-options" aria-label="Account options">
+                <button class="k-auth-link" disabled={!networkAvailable} onclick={() => enterAccountForm('register')}>Create account</button>
+                <span aria-hidden="true">·</span>
+                <button class="k-auth-link" disabled={!networkAvailable} onclick={() => enterAccountForm('recover')}>Recover account</button>
+              </nav>
+            {/if}
           {/if}
-          {#if showSignInFields}
-            <label for="username">Username</label>
-            <input id="username" autocomplete={interactiveSignIn ? 'off' : 'username'} bind:value={username} required disabled={signingIn || signingOut} />
-            <label for="password">Password</label>
-            <input id="password" type="password" autocomplete={interactiveSignIn ? 'off' : 'current-password'} bind:value={password} required disabled={signingIn || signingOut} />
-          {/if}
-          <button class="primary" disabled={signingIn || signingOut || !networkAvailable}>
-            {signingIn ? 'Signing in…' : 'Sign in'}
-          </button>
-        </form>
-        {#if publicAccountsAvailable}
-          <nav class="account-options" aria-label="Account options">
-            <button disabled={!networkAvailable} onclick={() => enterAccountForm('register')}>Create account</button>
-            <button disabled={!networkAvailable} onclick={() => enterAccountForm('recover')}>Recover account</button>
-          </nav>
         {/if}
-      {/if}
+      </div>
+      {#if nativeOwner}
+        <p class="k-auth-footer">Signing in to <span>{new URL(nativeOwner.origin).hostname}</span>. You stay signed in on this device until you sign out.</p>
       {/if}
     </section>
   </main>
