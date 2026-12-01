@@ -5,6 +5,16 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.4] — 2026-11-30
+
+### Klaxon Planner
+
+- Stay signed in: a saved session survives a phone or PC clock that runs slightly behind and reopening the app while the network is still reconnecting.
+- Today on other days shows **Tomorrow**, **Yesterday** or a short date with a **Today** button to come back, and names your time zone instead of repeating the date. A workspace without saved planning preferences now uses this device's time zone instead of UTC.
+- The phone header no longer sits under the Android status bar.
+- Redesigned sign-in, create account and recovery screens, with a Show password option.
+- The Klaxon lamp is back as the app logo, favicon and Android launcher icon.
+
 ## [2.0.3] — 2026-11-30
 
 ### Klaxon Planner
