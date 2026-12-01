@@ -291,7 +291,7 @@ export const consent = mutation({
 // Detached user references retain their URL; source-owned mirrors and cached provider fields are removed.
 async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
   const max = 32;
-  const [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs] = await Promise.all([
+  const [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs, discovered] = await Promise.all([
     ctx.db.query("calendarEvents").withIndex("by_workspace_connection_external_id", q =>
       q.eq("workspaceId", row.workspaceId).eq("connectionId", row._id)).take(max + 1),
     ctx.db.query("externalLinks").withIndex("by_workspace_connection_external_id", q =>
@@ -306,11 +306,14 @@ async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
       q.eq("workspaceId", row.workspaceId).eq("githubPullRequest.connectionId", row._id)).take(max + 1),
     row.provider === "github" ? ctx.db.query("externalLinks").withIndex("by_workspace_github_refresh_connection", q =>
       q.eq("workspaceId", row.workspaceId).eq("githubRefreshJob.connectionId", row._id)).take(max + 1) : [],
+    row.provider === "github" ? ctx.db.query("githubDiscoveredPullRequests").withIndex("by_workspace_connection", q =>
+      q.eq("workspaceId", row.workspaceId).eq("connectionId", row._id)).take(max + 1) : [],
   ]);
   for (const event of events.slice(0, max)) await ctx.db.delete(event._id);
   for (const checkpoint of checkpoints.slice(0, max)) await ctx.db.delete(checkpoint._id);
   for (const issue of issues.slice(0, max)) await ctx.db.delete(issue._id);
   for (const meeting of meetings.slice(0, max)) await ctx.db.delete(meeting._id);
+  for (const seen of discovered.slice(0, max)) await ctx.db.delete(seen._id);
   const preferences = await preferenceRow(ctx.db, row.workspaceId, row.userId);
   if (preferences?.importFilters.some(filter => filter.connectionId === row._id)) {
     await ctx.db.patch(preferences._id, { importFilters: preferences.importFilters.filter(filter => filter.connectionId !== row._id),
@@ -332,7 +335,7 @@ async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
     } else await ctx.db.patch(link._id, { connectionId: undefined, cached: undefined, refreshedAt: undefined,
       revision: link.revision + 1, updatedAt: now });
   }
-  return [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs].every(page => page.length <= max);
+  return [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs, discovered].every(page => page.length <= max);
 }
 
 function transition(action: "pause" | "resume" | "disconnect" | "purgePage") {

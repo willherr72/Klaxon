@@ -21,6 +21,15 @@ const cadence = v.object({
   usageDeferred: v.optional(v.literal(true)),
   stopReason: v.optional(v.literal("read_failed")),
 });
+// One discovery read per automatic repository wake. The job is bound to the cadence and connection revision.
+const githubDiscovery = v.object({
+  operationId: v.optional(v.string()), jobId: v.optional(v.id("_scheduled_functions")),
+  ownerId: v.id("users"), connectionRevision: v.number(), cadenceRevision: v.number(),
+  started: v.optional(v.literal(true)), leaseUntil: v.optional(instant),
+  lastResult: v.optional(v.union(v.literal("success"), v.literal("rate_limited"), v.literal("transient"),
+    v.literal("unavailable"), v.literal("malformed"))),
+  lastResultAt: v.optional(instant), lastCreated: v.optional(v.number()),
+});
 const refreshJob = v.object({
   id: v.id("_scheduled_functions"), connectionRevision: v.number(), checkpointRevision: v.number(),
   automatic: v.optional(v.literal(true)),
@@ -75,6 +84,8 @@ export const integrationTables = {
     .index("by_workspace_removed_task", ["workspaceId", "removedAt", "taskId"])
     .index("by_workspace_url_removed", ["workspaceId", "canonicalUrl", "removedAt"])
     .index("by_workspace_github_pr_removed", ["workspaceId", "githubPrKey", "removedAt"])
+    // Workspace-wide PR list: live links first, then only rows that carry a GitHub PR key.
+    .index("by_workspace_removed_github_pr", ["workspaceId", "removedAt", "githubPrKey"])
     .index("by_workspace_github_connection", ["workspaceId", "githubPullRequest.connectionId"])
     .index("by_workspace_github_refresh_connection", ["workspaceId", "githubRefreshJob.connectionId"])
     .index("by_workspace_task_reference", ["workspaceId", "taskId", "provider", "relationship", "connectionId", "removedAt"])
@@ -129,6 +140,8 @@ export const integrationTables = {
     requestedScopes: v.optional(v.array(v.string())),
     grantedScopes: v.optional(v.array(v.string())),
     githubRateLimitedUntil: v.optional(instant),
+    // Absent means PR discovery is on for this GitHub connection.
+    githubDiscoveryDisabled: v.optional(v.literal(true)),
     secretRef: v.optional(v.string()),
     purgeComplete: v.optional(v.boolean()),
     state: v.union(
@@ -204,6 +217,7 @@ export const integrationTables = {
     linearCadence: v.optional(cadence),
     githubCadence: v.optional(cadence),
     githubCadenceCursor: v.optional(v.string()),
+    githubDiscovery: v.optional(githubDiscovery),
     linearScan: v.optional(v.object({
       connectionRevision: v.number(), inProgress: v.boolean(), lastCompleteAt: v.optional(instant),
     })),
@@ -226,6 +240,19 @@ export const integrationTables = {
     .index("by_workspace_connection_stream", ["workspaceId", "connectionId", "stream"])
     .index("by_workspace_connection_cadence_stream", ["workspaceId", "connectionId", "githubCadence.revision", "stream"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
+
+  // Every PR key discovery has acted on, so a dismissed (archived, unlinked) PR is never recreated.
+  // Holds only the repository, number and task; purged with the connection.
+  githubDiscoveredPullRequests: defineTable({
+    workspaceId: v.id("workspaces"),
+    connectionId: v.id("integrationConnections"),
+    key: v.string(),
+    disposition: v.union(v.literal("created"), v.literal("existing")),
+    taskId: v.optional(v.id("tasks")),
+    createdAt: instant,
+  })
+    .index("by_workspace_key", ["workspaceId", "key"])
+    .index("by_workspace_connection", ["workspaceId", "connectionId"]),
 
   pushDeliveryGrants: defineTable({
     workspaceId: v.id("workspaces"), userId: v.id("users"), enabled: v.boolean(),
