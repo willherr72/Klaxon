@@ -41,6 +41,9 @@ before(async () => {
       }, mutation(ref, args) {
         return new Promise((resolve,reject) => writes.push({name:getFunctionName(ref),args,
           url:authorizationUrl => resolve({authorizationUrl}), fail:code => reject(code ? new ConvexError(code) : new Error())}));
+      }, action(ref, args) {
+        return new Promise((resolve,reject) => writes.push({name:getFunctionName(ref),args,
+          done:() => resolve(null), fail:code => reject(code ? new ConvexError({code}) : new Error())}));
       }};
       globalThis.fixture = {writes, publish: changes => publish(changes)};
       mount(Integrations, {target:document.querySelector('main'), props:{client,workspaceId:'workspace-a',
@@ -290,6 +293,40 @@ test('GitHub sign-in explains how to replace legacy saved consent and closes pen
   assert.match(await page.locator('#' + accountHint).innerText(), /positive integer/i);
   await page.evaluate(url => globalThis.fixture.writes[1].url(url), github);
   assert.equal(await button.isDisabled(), true);
+  assert.equal(page.context().pages().length, 1);
+  assert.deepEqual(outside, []);
+});
+
+test('a Linear personal API key connects the saved consent without a sign-in tab', async t => {
+  const { page, outside } = await open(t);
+  const key = 'lin_api_' + 'Fixture0'.repeat(5);
+  await page.getByRole('button', { name:'Use a personal API key', exact:true }).click();
+  const field = page.getByLabel('API key', { exact:true });
+  assert.equal(await field.evaluate(element => globalThis.document.activeElement === element), true);
+  assert.equal(await field.getAttribute('type'), 'password');
+  const connect = page.getByRole('button', { name:'Connect', exact:true });
+  await field.fill('not-a-key');
+  await connect.click();
+  await page.getByRole('alert').filter({ hasText:'starts with lin_api_' }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+
+  await field.fill(' ' + key + ' ');
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  await page.getByRole('status').filter({ hasText:'Checking the key with Linear' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => { const { name, args } = globalThis.fixture.writes[0]; return { name, args }; }),
+    { name:'linearApiKey:connect', args:{ workspaceId:'workspace-a', publicId:'linear-test', expectedRevision:3, apiKey:key } });
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('LINEAR_API_KEY_ACCOUNT_MISMATCH'));
+  await page.getByRole('alert').filter({ hasText:'different Linear account' }).waitFor();
+  assert.equal(await field.inputValue(), ' ' + key + ' ');
+
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.evaluate(() => globalThis.fixture.writes[1].done());
+  await field.waitFor({ state:'detached' });
+  await page.evaluate(() => globalThis.fixture.publish({ state:'active', revision:4, grantedScopes:['read'] }));
+  await page.getByText('Granted scopes · read').waitFor();
+  await page.getByRole('button', { name:'Use a personal API key', exact:true }).waitFor({ state:'detached' });
   assert.equal(page.context().pages().length, 1);
   assert.deepEqual(outside, []);
 });
