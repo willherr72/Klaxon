@@ -30,15 +30,17 @@ before(async () => {
         import PullRequestsView from '../src/pull-requests/PullRequestsView.svelte';
         const scenario = new URLSearchParams(location.search).get('scenario') ?? 'data';
         const minute = 60_000;
+        // One clock reading, so rows meant to share an update time sort by reference instead of by millisecond drift.
+        const now = Date.now();
         const task = (publicId, title, status = 'ready') => ({ publicId, title, status });
         const verified = (n, label, pullRequest, taskRow) => ({ publicId: 'pr-' + n, label,
           canonicalUrl: 'https://github.com/Test-Org/Demo/pull/' + n, reference: 'Test-Org/Demo#' + n, repository: 'Test-Org/Demo',
-          number: n, task: taskRow, verification: 'verified', pullRequest: { sourceUpdatedAt: Date.now() - 5 * minute, ...pullRequest } });
+          number: n, task: taskRow, verification: 'verified', pullRequest: { sourceUpdatedAt: now - 5 * minute, ...pullRequest } });
         const rows = [
           verified(11, 'Fix reboot recovery', { state: 'open', review: 'changes_requested', checks: 'failed', followUp: 'changes_requested' }, task('t1', 'Review reboot recovery')),
           verified(12, undefined, { state: 'open', review: 'required', followUp: 'review_required' }, task('t2', 'Verify firmware changes')),
           verified(13, 'Ready to merge', { state: 'open', review: 'approved', checks: 'passed', followUp: null }, task('t3', 'Ship shell', 'in_progress')),
-          verified(14, 'Old redesign', { state: 'merged', review: 'approved', followUp: 'merged', sourceUpdatedAt: Date.now() - 3 * 24 * 60 * minute }, task('t4', 'Redesign', 'done')),
+          verified(14, 'Old redesign', { state: 'merged', review: 'approved', followUp: 'merged', sourceUpdatedAt: now - 3 * 24 * 60 * minute }, task('t4', 'Redesign', 'done')),
           verified(15, 'Abandoned', { state: 'closed', followUp: 'closed' }, task('t5', 'Spike')),
           { publicId: 'pr-16', canonicalUrl: 'https://github.com/Other/Repo/pull/16', reference: 'Other/Repo#16', repository: 'Other/Repo',
             number: 16, task: task('t6', 'External fix', 'waiting'), verification: 'unverified' },
