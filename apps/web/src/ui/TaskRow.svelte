@@ -93,8 +93,9 @@
     color: var(--planner-on-accent);
     position: relative;
   }
-  /* Keep a 40px pointer target around the small circle without moving the layout. */
+  /* Keep a 40px pointer target (44px on phones) around the small circle without moving the layout. */
   .k-check::after { content: ''; position: absolute; inset: -11px; }
+  @media (max-width: 50rem) { .k-check::after { inset: -13px; } }
   @media (hover: hover) { .k-check:not(:disabled):hover { border-color: var(--planner-accent); } }
   .k-check-done { background: var(--planner-success); border-color: var(--planner-success); color: var(--planner-surface); }
   .k-check :global(.k-icon) { inline-size: 12px; block-size: 12px; stroke-width: 2.3; }

@@ -88,7 +88,9 @@ export type SelectedDiscovery = NonNullable<Awaited<ReturnType<typeof currentDis
 
 function taskTitle(pr: DiscoveredPullRequest, authored: boolean) {
   // Titles are untrusted display text: strip controls and bound the stored length.
-  const title = pr.title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, titleLength).trim() ||
+  // Lone surrogates are replaced and the length is cut by code point, so the stored title is always well-formed.
+  const cleaned = pr.title.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/gu, " ").trim();
+  const title = Array.from(cleaned).slice(0, titleLength).join("").trim() ||
     "Pull request #" + pr.number;
   return authored ? title : "Review: " + title;
 }

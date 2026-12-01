@@ -563,6 +563,8 @@
 
 @media (max-width: 50rem) {
   .calendar-view { font-size: 13.5px; }
+  /* The whole label (checkbox and title) is the touch target. */
+  .calendar-view .calendar-check { min-block-size: 44px; align-items: center; }
   .calendar-segmented { margin-inline-start: 0; }
   .calendar-datecontrols { flex: 1 1 auto; }
   .calendar-view .calendar-date-input { flex: 1 1 9rem; margin-inline-start: 0; }

@@ -110,7 +110,8 @@ for (const width of [1280, 390]) {
       await check('Today heading', page.getByRole('heading', { name: 'Today', exact: true }));
       // Phones show the workspace card in the More sheet; desktop shows it in the sidebar.
       if (width === 390) await more.click();
-      await check('Workspace status', page.getByText('Personal', { exact: true }));
+      const identity = width === 390 ? page.getByRole('region', { name: 'More' }) : page.getByRole('complementary', { name: 'Klaxon' });
+      await check('Workspace status', identity.getByText('Personal', { exact: true }));
       await check('Theme select', themeSelect);
       if (width === 390) {
         await check('Sign out in More', page.getByRole('button', { name: 'Sign out', exact: true }));

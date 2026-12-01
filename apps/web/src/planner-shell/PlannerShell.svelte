@@ -163,6 +163,16 @@
     sheet?.querySelector<HTMLElement>('a, button, select')?.focus();
   }
 
+  /** Escape closes task details through its own close control, so unsaved-change guards still apply. */
+  function detailKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !detailPanel) return;
+    if (event.target instanceof Element && event.target.closest('dialog, select, [role="listbox"], [aria-expanded="true"]')) return;
+    const close = detailPanel.querySelector<HTMLButtonElement>('.task-detail-close');
+    if (!close || close.disabled) return;
+    event.preventDefault();
+    close.click();
+  }
+
   function closeMore(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !moreOpen) return;
     event.preventDefault();
@@ -233,7 +243,8 @@
     </aside>
   {/if}
 
-  <div class="planner-workspace">
+  <!-- While the phone More sheet is open it behaves as a modal: the page behind it is inert. -->
+  <div class="planner-workspace" inert={phone && moreOpen}>
     <header class="planner-header">
       <span class="planner-brand planner-header-brand"><span class="planner-logo" aria-hidden="true"><Icon
         name="bell" /></span><span class="planner-brand-name">Klaxon</span></span>
@@ -260,7 +271,9 @@
     <main class="planner-main" class:planner-has-detail={detail} id={contentId} tabindex="-1" bind:this={main}>
       <div class="planner-view">{@render children()}</div>
       {#if detail}
-        <section class="planner-detail" data-planner-detail aria-label={detailLabel} tabindex="-1" bind:this={detailPanel}>
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <section class="planner-detail" data-planner-detail aria-label={detailLabel} tabindex="-1" bind:this={detailPanel}
+          onkeydown={detailKey}>
           {@render detail()}
         </section>
       {/if}

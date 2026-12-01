@@ -313,7 +313,14 @@ async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
   for (const checkpoint of checkpoints.slice(0, max)) await ctx.db.delete(checkpoint._id);
   for (const issue of issues.slice(0, max)) await ctx.db.delete(issue._id);
   for (const meeting of meetings.slice(0, max)) await ctx.db.delete(meeting._id);
-  for (const seen of discovered.slice(0, max)) await ctx.db.delete(seen._id);
+  for (const seen of discovered.slice(0, max)) {
+    // Discovered PR tasks carry only plain reference links, so the link pass below never reaches them.
+    const task = seen.taskId && await ctx.db.get(seen.taskId);
+    if (task && task.workspaceId === row.workspaceId && task.source?.kind === "integration" && task.source.connectionId === row._id) {
+      await ctx.db.patch(task._id, { source: { kind: "manual" }, updatedAt: now, revision: task.revision + 1 });
+    }
+    await ctx.db.delete(seen._id);
+  }
   const preferences = await preferenceRow(ctx.db, row.workspaceId, row.userId);
   if (preferences?.importFilters.some(filter => filter.connectionId === row._id)) {
     await ctx.db.patch(preferences._id, { importFilters: preferences.importFilters.filter(filter => filter.connectionId !== row._id),

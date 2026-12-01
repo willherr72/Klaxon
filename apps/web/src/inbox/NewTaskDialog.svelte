@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
+  import { recoverDraft } from '../draft-recovery';
   import type { ConvexClient } from 'convex/browser';
   import { api, errorCode, taskPlanReviewLimitMessage, titleLimit, type TaskCommand } from '../contracts';
   import { addDays, localDate, queries, type ProjectSummary } from '../overview/queries';
@@ -10,7 +11,8 @@
   type Plan = 'inbox' | 'today' | 'tomorrow';
   // task.create also accepts planning fields; the shared contract only names the ones the Inbox list sends.
   type CreateCommand = Extract<TaskCommand, { kind: 'task.create' }> & { plannedDate?: string; priority?: Priority; projectId?: string };
-  type Attempt = { operationId: string; command: CreateCommand };
+  type Attempt = { operationId: string; command: CreateCommand; plan: Plan };
+  type Draft = { title: string; plan: Plan; priority: Priority; projectId: string; attempt?: Attempt; unconfirmed: boolean };
   export type NewTaskState = 'clean' | 'draft' | 'uncertain';
   export type CreatedTask = { publicId: string; title: string; message: string };
 
@@ -25,9 +27,12 @@
     onStateChange: (state: NewTaskState) => void;
     onUnauthenticated: () => void;
     onWorkspaceUnavailable: () => void;
+    /** Asks the parent to reopen the dialog for a draft recovered after the session was renewed. */
+    onRecovered?: () => void;
   }
 
-  let { client, workspaceId, connected, open, onClose, onCreated, onStateChange, onUnauthenticated, onWorkspaceUnavailable }: Props = $props();
+  let { client, workspaceId, connected, open, onClose, onCreated, onStateChange, onUnauthenticated, onWorkspaceUnavailable,
+    onRecovered }: Props = $props();
   const id = $props.id();
   const priorityLabels: Record<Priority, string> = { none: 'No priority', low: 'Low', normal: 'Normal', high: 'High', urgent: 'Urgent' };
   const planToasts: Record<Plan, string> = { inbox: 'Task added to Inbox', today: 'Task planned for today', tomorrow: 'Task planned for tomorrow' };
@@ -46,12 +51,26 @@
   let error = $state('');
   let destroyed = false;
 
+  // Whether Today/Tomorrow can be offered. The date itself is read at submit time so a long-open app never plans yesterday.
   const today = $derived(timezone ? localDate(Date.now(), timezone) : undefined);
   const locked = $derived(saving || unconfirmed);
   const canSubmit = $derived(connected && !locked && Boolean(title.trim()) && (plan === 'inbox' || Boolean(today)));
   const draftState = $derived<NewTaskState>(locked ? 'uncertain' : open && title.trim() ? 'draft' : 'clean');
 
   $effect(() => onStateChange(draftState));
+
+  // Keep a typed draft or an unconfirmed create (with its operation ID) across a session renewal, like other editors.
+  const recovered = recoverDraft<Draft>('new-task', () => open && (title.trim() || attempt)
+    ? { title, plan, priority, projectId, attempt, unconfirmed: unconfirmed || saving } : undefined);
+  if (recovered) {
+    title = recovered.title;
+    plan = recovered.plan;
+    priority = recovered.priority;
+    projectId = recovered.projectId;
+    attempt = recovered.attempt;
+    unconfirmed = recovered.unconfirmed && Boolean(recovered.attempt);
+    queueMicrotask(() => { if (!destroyed) onRecovered?.(); });
+  }
 
   onDestroy(() => {
     destroyed = true;
@@ -107,10 +126,11 @@
     const command: CreateCommand = {
       kind: 'task.create', publicId: crypto.randomUUID(), title: title.trim(), status: plan === 'inbox' ? 'inbox' : 'ready',
     };
-    if (plan !== 'inbox' && today) command.plannedDate = plan === 'today' ? today : addDays(today, 1);
+    const current = timezone ? localDate(Date.now(), timezone) : undefined;
+    if (plan !== 'inbox' && current) command.plannedDate = plan === 'today' ? current : addDays(current, 1);
     if (priority !== 'none') command.priority = priority;
     if (projectId) command.projectId = projectId;
-    void send({ operationId: crypto.randomUUID(), command });
+    void send({ operationId: crypto.randomUUID(), command, plan: command.plannedDate ? plan : 'inbox' });
   }
 
   /** A retry repeats the exact operation, so the server applies it at most once. */
@@ -121,9 +141,9 @@
     unconfirmed = false;
     error = '';
     try {
-      await client.mutation(api.applyTask, { workspaceId, ...next });
+      await client.mutation(api.applyTask, { workspaceId, operationId: next.operationId, command: next.command });
       if (destroyed || attempt !== next) return;
-      const created = { publicId: next.command.publicId, title: next.command.title, message: planToasts[planOf(next.command)] };
+      const created = { publicId: next.command.publicId, title: next.command.title, message: planToasts[next.plan] };
       saving = false;
       reset();
       onClose();
@@ -140,11 +160,6 @@
     } finally {
       if (!destroyed && attempt === next) saving = false;
     }
-  }
-
-  function planOf(command: CreateCommand): Plan {
-    if (!command.plannedDate || !today) return 'inbox';
-    return command.plannedDate === today ? 'today' : 'tomorrow';
   }
 
   function cancelled(event: Event) {

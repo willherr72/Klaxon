@@ -588,6 +588,10 @@
   box-shadow: var(--planner-shadow);
 }
 
+.planner-shell .planner-sheet .planner-theme select {
+  min-block-size: 44px;
+}
+
 .planner-shell .planner-sheet .planner-workspace-card {
   margin: 0;
 }
@@ -836,6 +840,29 @@
     overflow: auto;
     border-inline-start: 1px solid var(--planner-border);
     box-shadow: var(--planner-shadow);
+  }
+}
+
+/* Mid widths: details take the content column, so the drawer never hides focused content (WCAG 2.4.11). */
+@media (min-width: 50.01rem) and (max-width: 70rem) {
+  .planner-shell .planner-has-detail .planner-view {
+    display: none;
+  }
+
+  .planner-shell .planner-detail {
+    position: static;
+    inline-size: auto;
+    min-block-size: calc(100dvh - var(--planner-header));
+    border-inline-start: 0;
+    box-shadow: none;
+    animation: none;
+  }
+}
+
+/* Wide screens: the plan stays visible beside the docked drawer instead of underneath it. */
+@media (min-width: 70.01rem) {
+  .planner-shell .planner-has-detail .planner-view {
+    padding-inline-end: calc(440px + var(--planner-gutter));
   }
 }
 

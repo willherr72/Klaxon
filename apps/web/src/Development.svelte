@@ -188,7 +188,7 @@
   const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
   let navCounts = $state.raw<NavCounts>();
   const shellCounts = $derived(navCounts ? {
-    // Numbers, not strings, so the shell can hide an empty (0) badge; a partial count reads "25+".
+    // Numbers, not strings, so the shell can hide an empty (0) badge; a partial count reads "99+".
     inbox: navCounts.inbox.partial ? navCounts.inbox.count + '+' : navCounts.inbox.count,
     waiting: navCounts.waiting.partial ? navCounts.waiting.count + '+' : navCounts.waiting.count,
   } : {});
@@ -1547,7 +1547,8 @@
         <NewTaskDialog client={active.client} workspaceId={selectedWorkspace._id} {connected} open={newTaskOpen}
           onClose={() => { newTaskOpen = false; }} onStateChange={state => { newTaskState = state; }}
           onCreated={created => { toast = created; }} onUnauthenticated={active.expire}
-          onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
+          onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)}
+          onRecovered={() => { newTaskOpen = true; }} />
       {/key}
       {#if toast}
         {@const created = toast}

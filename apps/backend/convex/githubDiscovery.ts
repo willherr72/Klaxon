@@ -153,26 +153,37 @@ export const finish = internalMutation({
       selected.repository === grant.repository ? selected : undefined;
     if (!credential) {
       if (current) await releaseDiscovery(ctx.db, current.row, "unavailable");
+      else await release(ctx, args);
       return null;
     }
     const { source: connection, secret } = credential;
     if (secret.revision !== grant.secretRevision) {
       if (current) await releaseDiscovery(ctx.db, current.row, "transient");
+      else await release(ctx, args);
       return null;
-    }
-    if (claimId !== undefined) {
-      if (!holdsRenewal(secret, claimId)) return null;
-      await ctx.db.patch(secret._id, { githubRenewal: undefined });
     }
     const now = Date.now();
     if (outcome.kind === "rate_limited") {
       const hint = outcome.retryAfterMs ?? 0;
       if (!Number.isSafeInteger(hint) || hint < 0) throw new ConvexError("INVALID_RETRY_DELAY");
       // The installation's limit is shared with link refreshes. Back off at least 30 seconds.
+      // Recorded for any current grant, even a stale run: the backoff only ever moves later.
       const until = Math.max(connection.githubRateLimitedUntil ?? 0, Math.min(lastDateInstant, now + Math.max(30_000, hint)));
       await ctx.db.patch(connection._id, { githubRateLimitedUntil: until });
     }
-    if (!current) return null;
+    if (claimId !== undefined) {
+      if (!holdsRenewal(secret, claimId)) {
+        if (current) await releaseDiscovery(ctx.db, current.row, outcome.kind === "rate_limited" ? "rate_limited" : "transient");
+        else await release(ctx, args);
+        return null;
+      }
+      await ctx.db.patch(secret._id, { githubRenewal: undefined });
+    }
+    if (!current) {
+      // A withdrawn run still holds its lease; free it so status does not report it as running.
+      await release(ctx, args);
+      return null;
+    }
     if (outcome.kind !== "success") {
       await releaseDiscovery(ctx.db, current.row, outcome.kind === "unauthorized" ? "unavailable" : outcome.kind);
       return null;

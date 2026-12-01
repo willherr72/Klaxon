@@ -3236,3 +3236,35 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   await page.getByRole('link', { name: 'Open rehearsal' }).waitFor();
   assert.equal(await unloadGuarded(), false);
 });
+
+test('Today completes a task inline and offers Undo only when the change can be undone', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/today' });
+  await signIn(page);
+  const agenda = await transport.agendaRequested.next();
+  const once = { ...task('inline-once', 'File the expense report', 'ready'), plannedDate: agenda.args.localDate };
+  const daily = { ...task('inline-daily', 'Water the plants', 'ready'), plannedDate: agenda.args.localDate, repeats: true };
+  agenda.respond({ planned: [once, daily] });
+  const tasks = page.getByRole('region', { name: 'Tasks', exact: true });
+  const completeButton = title => tasks.getByRole('listitem').filter({ hasText: title })
+    .getByRole('button', { name: 'Complete task', exact: true });
+
+  await completeButton(once.title).focus();
+  await page.keyboard.press('Enter');
+  const first = await transport.writes.next();
+  assert.equal(first.args.command.publicId, once.publicId);
+  assert.equal(first.args.command.expectedRevision, once.revision);
+  assert.deepEqual(first.args.command.patch, { status: 'done' });
+  first.succeed([{ ...once, status: 'done', revision: once.revision + 1 }]);
+  const notification = page.getByRole('group', { name: 'Notification' });
+  await notification.getByText(`Completed “${once.title}”`, { exact: true }).waitFor();
+  await notification.getByRole('button', { name: 'Undo', exact: true }).waitFor();
+  // The confirmation is announced through a live region that exists before the message arrives.
+  await page.getByRole('status').filter({ hasText: `Completed “${once.title}”` }).first().waitFor({ state: 'attached' });
+
+  await completeButton(daily.title).click();
+  const second = await transport.writes.next();
+  assert.equal(second.args.command.publicId, daily.publicId);
+  second.succeed([{ ...daily, status: 'done', revision: daily.revision + 1 }]);
+  await notification.getByText(`Completed “${daily.title}”. The next occurrence was added.`, { exact: true }).waitFor();
+  assert.equal(await notification.getByRole('button', { name: 'Undo' }).count(), 0);
+});

@@ -162,6 +162,7 @@ test("Today reports completed planned work and task origins, and navigation coun
       accountId: "private-account", provider: "linear", state: "active", scopeIds: [], metadataPolicy: "busy_only", ...recordVersion });
     await db.insert("tasks", taskRecord(workspaceId, "imported", { plannedDate: localDate, source: { kind: "integration", connectionId } }));
     await db.insert("tasks", taskRecord(workspaceId, "migrated", { plannedDate: localDate, source: { kind: "legacy", source: "Klaxon v1" } }));
+    await db.insert("tasks", taskRecord(workspaceId, "daily", { plannedDate: localDate, repeat: "daily" }));
     await db.insert("tasks", taskRecord(workspaceId, "finished", { plannedDate: localDate, status: "done", source: { kind: "manual" } }));
     await db.insert("tasks", taskRecord(workspaceId, "finished-yesterday", { plannedDate: "2026-10-31", status: "done" }));
     for (let n = 0; n < 101; n++) await db.insert("tasks", taskRecord(workspaceId, "inbox-" + n, { status: "inbox" }));
@@ -173,6 +174,8 @@ test("Today reports completed planned work and task origins, and navigation coun
   expect(planned.imported).toMatchObject({ origin: { kind: "integration" }, originProvider: "linear" });
   expect(planned.imported.origin).not.toHaveProperty("connectionId");
   expect(planned.migrated).toMatchObject({ origin: { kind: "legacy", label: "Klaxon v1" } });
+  expect(planned.daily.repeats).toBe(true);
+  expect(planned.migrated).not.toHaveProperty("repeats");
   expect(await owner.query(anyApi.agenda.navCounts, { workspaceId })).toEqual({
     inbox: { count: 99, partial: true }, waiting: { count: 1, partial: false },
   });

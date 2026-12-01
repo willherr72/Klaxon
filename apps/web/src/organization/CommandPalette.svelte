@@ -207,7 +207,7 @@
   @media (hover: hover) {.palette-trigger:not(:disabled):hover {background:var(--planner-hover);color:var(--planner-text)}}
   @media (max-width: 50rem) {
     dialog { margin-block-start: max(0.75rem, 4svh); }
-    [data-palette-item] { min-block-size: 44px; }
+    [data-palette-item], header .close { min-block-size: 44px; }
     footer { display: none; }
   }
 </style>

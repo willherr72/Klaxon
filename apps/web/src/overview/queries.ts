@@ -7,7 +7,7 @@ export type View = 'today' | 'upcoming' | 'waiting';
 type AgendaTask = Task & {
   estimateMinutes?: number; priority?: 'none' | 'low' | 'normal' | 'high' | 'urgent'; waitingPerson?: string; waitingReason?: string; followUpDate?: string; plannedDate?: string;
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
-  projectId?: string; origin?: TaskOrigin; originProvider?: string;
+  projectId?: string; origin?: TaskOrigin; originProvider?: string; repeats?: true;
 };
 type Section = { items: AgendaTask[]; partial: boolean };
 export const sections = {

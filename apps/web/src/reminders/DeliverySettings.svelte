@@ -164,7 +164,11 @@
       }
     } catch {
       if (current() && status?.device?.active) receiptError = true;
-    } finally { checking = false; }
+    } finally {
+      checking = false;
+      // Display only: once a check finishes (even early or with an error), stop showing "Checking…".
+      if (current()) browserChecked = true;
+    }
   }
 
   function startReview(kind: Review) {

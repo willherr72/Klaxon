@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
-  import { api, conflictRevision, errorCode, taskStatuses } from '../contracts';
+  import { api, conflictRevision, errorCode, taskPlanReviewLimitMessage, taskStatuses } from '../contracts';
   import { calendarEventLabels } from '../calendar/calendar-contract';
   import { calendarClock } from '../calendar/calendar-clock';
   import { watchQuery } from '../watch-query';
@@ -67,7 +67,13 @@
   let checkingTasks = $state(false);
   let denied = false;
   let toggling = $state<string>();
-  let toast = $state<{ message: string; tone?: 'error'; undo?: { eventId: string; revision: number } }>();
+  let toast = $state<{ message: string; tone?: 'error'; undo?: { eventId: string; revision: number }; key: number }>();
+  let toastKey = 0;
+  let toastFocus = $state(false);
+  function notify(next: Omit<NonNullable<typeof toast>, 'key'>, focus = false) {
+    toast = { ...next, key: ++toastKey };
+    toastFocus = focus;
+  }
   let undoing = $state(false);
   const viewReads = $derived<Read[]>(view === 'today' ? ['tasks', 'schedule'] : [withoutPlannedDate ? 'unplanned' : view]);
   const readProblem = $derived([!withoutPlannedDate && errors.preferences, ...viewReads.map(name => errors[name])].filter(Boolean).join(' '));
@@ -347,6 +353,12 @@
     document.getElementById('overview-tab-' + tab)?.focus();
   }
 
+  /** Section names follow the day being viewed, so another day never says "today". */
+  function sectionLabel(key: keyof typeof sections) {
+    if (dayOffset === 0) return sections[key];
+    return key === 'planned' ? 'Planned for this day' : key === 'dueToday' ? 'Due this day' : sections[key];
+  }
+
   function changeDay(offset: number) {
     dayOffset = offset;
   }
@@ -370,23 +382,32 @@
     return items;
   }
 
-  async function toggle(task: { publicId: string; title: string; status?: string; revision?: number }) {
+  async function toggle(task: { publicId: string; title: string; status?: string; revision?: number; repeats?: true }) {
     if (toggling || connectionCount === undefined || task.revision === undefined) return;
     toggling = task.publicId;
     const status = task.status === 'done' ? 'ready' : 'done';
+    const control = document.activeElement;
     try {
       const result = await client.mutation(api.applyTask, { workspaceId, operationId: crypto.randomUUID(), command: {
         kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status },
       } });
-      toast = { message: status === 'done' ? `Completed “${task.title}”` : `Reopened “${task.title}”`,
-        undo: { eventId: result.activityEventId, revision: result.revision } };
+      // Completing a repeating task also creates its next occurrence, which the server cannot undo from here.
+      const undoable = !(status === 'done' && task.repeats);
+      await tick();
+      // The completed row moves to another group; keep keyboard users next to the result instead of on <body>.
+      const lostFocus = control instanceof HTMLElement && !control.isConnected;
+      notify({ message: status === 'done'
+        ? `Completed “${task.title}”${undoable ? '' : '. The next occurrence was added.'}` : `Reopened “${task.title}”`,
+        undo: undoable ? { eventId: result.activityEventId, revision: result.revision } : undefined }, lostFocus);
     } catch (error) {
       const code = errorCode(error);
       if (code === 'UNAUTHENTICATED') onUnauthenticated();
       else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
-      else toast = { tone: 'error', message: conflictRevision(error) !== undefined
+      else notify({ tone: 'error', message: conflictRevision(error) !== undefined
         ? 'This task changed on another device. Open it to review the latest version.'
-        : 'Could not update the task. Your plan is unchanged.' };
+        : code === 'TASK_PLAN_REVIEW_LIMIT' ? taskPlanReviewLimitMessage
+        : code ? 'The workspace rejected this change. Your plan is unchanged.'
+        : 'Could not confirm the change. Check the task before trying again.' });
     } finally {
       toggling = undefined;
     }
@@ -399,10 +420,17 @@
     try {
       await client.mutation(queries.undo, { workspaceId, eventId: change.eventId, expectedRevision: change.revision,
         operationId: crypto.randomUUID() });
-      toast = { message: 'Change undone' };
+      notify({ message: 'Change undone' }, true);
     } catch (error) {
-      if (errorCode(error) === 'UNAUTHENTICATED') onUnauthenticated();
-      else toast = { tone: 'error', message: 'Could not undo. The task changed again; review it in Activity.' };
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED') onUnauthenticated();
+      else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
+      else notify({ tone: 'error', message: conflictRevision(error) !== undefined
+        ? 'Could not undo. The task changed again; review it in Activity.'
+        : code === 'UNDO_UNAVAILABLE' ? 'This change can no longer be undone here. Review it in Activity.'
+        : code === 'TASK_PLAN_REVIEW_LIMIT' ? taskPlanReviewLimitMessage
+        : code ? 'Could not undo this change. Review it in Activity.'
+        : 'Could not confirm the undo. Check Activity before trying again.' }, true);
     } finally {
       undoing = false;
     }
@@ -498,7 +526,7 @@
 
     <div class="layout">
       <section class="taskcol" id="overview-Tasks" class:inactive={tab !== 'Tasks'} aria-label="Tasks">
-        <Panel title="Today’s priorities" subtitle="Ordered by your daily plan" region={false}>
+        <Panel title={dayOffset === 0 ? 'Today’s priorities' : 'Priorities for this day'} subtitle="Ordered by your daily plan" region={false}>
           {#snippet actions()}
             <a class="iconbtn" href="#/inbox" aria-label="Add task in Inbox"><Icon name="plus" /></a>
           {/snippet}
@@ -508,8 +536,8 @@
           {:else}
             {#each visibleSections as { key, section } (key)}
               {@const tally = ` · ${section.items.length}${section.partial ? '+' : ''}`}
-              {#if key === 'earlierPlanned'}<h3 class="grouphead" id="earlier-planned-heading" tabindex="-1">{sections[key]}<span aria-hidden="true">{tally}</span></h3>
-              {:else}<h3 class="grouphead">{sections[key]}<span aria-hidden="true">{tally}</span></h3>{/if}
+              {#if key === 'earlierPlanned'}<h3 class="grouphead" id="earlier-planned-heading" tabindex="-1">{sectionLabel(key)}<span aria-hidden="true">{tally}</span></h3>
+              {:else}<h3 class="grouphead">{sectionLabel(key)}<span aria-hidden="true">{tally}</span></h3>{/if}
               {#if section.items.length}
                 <ul class="rows">{#each section.items as task (task.publicId)}
                   <TaskRow title={task.title} status={task.status} priority={task.priority} meta={metaFor(task, key)}
@@ -700,9 +728,14 @@
   {/if}
 </section>
 
+<!-- A persistent live region, so the confirmation is announced even though the toast is created with its text. -->
+<div class="sr" role="status" aria-live="polite">{toast && toast.tone !== 'error' ? toast.message : ''}</div>
+{#if toast?.tone === 'error'}<div class="sr" role="alert">{toast.message}</div>{/if}
 {#if toast}
-  <Toast message={toast.message} tone={toast.tone} actionLabel={toast.undo ? 'Undo' : undefined} actionBusy={undoing}
-    onAction={toast.undo ? undoLast : undefined} onDismiss={() => { toast = undefined; }} />
+  {#key toast.key}
+    <Toast message={toast.message} tone={toast.tone} actionLabel={toast.undo ? 'Undo' : undefined} actionBusy={undoing}
+      onAction={toast.undo ? undoLast : undefined} onDismiss={() => { toast = undefined; }} focus={toastFocus} announce={false} />
+  {/key}
 {/if}
 
 <style>
@@ -820,7 +853,7 @@
   .pager span {color:var(--planner-text-muted);font-size:12.5px;font-variant-numeric:tabular-nums}
 
   .tabs {display:none}
-  .tabs button {position:relative;min-block-size:40px;padding:8px 4px 10px;border:0;border-radius:0;background:transparent;
+  .tabs button {position:relative;min-block-size:44px;padding:8px 4px 10px;border:0;border-radius:0;background:transparent;
     color:var(--planner-text-muted);font-size:12.5px;font-weight:550}
   .tabs button[aria-selected='true'] {color:var(--planner-accent);font-weight:650}
   .tabs button[aria-selected='true']::after {content:'';position:absolute;inset-inline:0;inset-block-end:-1px;block-size:2px;background:var(--planner-accent)}
@@ -840,5 +873,6 @@
     .note-link {display:none}
     .datecontrols .ghost {display:none}
     .iconbtn {inline-size:44px;block-size:44px}
+    .segmented button, .ghost, .pager button {min-block-size:44px}
   }
 </style>

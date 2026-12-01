@@ -239,9 +239,42 @@ test.each(["revision", "disabled"] as const)("a response arriving after a %s cha
   const records = [{ number: 61, url: "https://github.com/Fixture/Planner/pull/61", title: "Late", updatedAt: "2026-11-30T10:00:00Z",
     authorId: me, reviewerIds: [] }];
   expect(await h.t.mutation(api.stillAuthorized, { ...job, grant: prepared.grant })).toBe(false);
+  expect((await h.status()).repositories[0].running).toBe(true);
   expect(await h.t.mutation(api.finish, { ...job, grant: prepared.grant, outcome: { kind: "success", records } })).toBeNull();
   expect(await h.tasks()).toHaveLength(0);
   expect(await h.seen()).toHaveLength(0);
+  // The withdrawn run frees its lease instead of reporting itself as running until it expires.
+  expect((await h.discovery())!.operationId).toBeUndefined();
+  expect((await h.status()).repositories[0].running).toBe(false);
+});
+
+test("a rate-limited response is recorded even after the run's renewal lease has expired", async () => {
+  const h = await fixture();
+  expect(await h.queue()).toBe(true);
+  const job = await h.job();
+  const { grant } = await h.t.mutation(api.start, job);
+  const claimId = await h.t.mutation(api.claimRenewal, { ...job, grant });
+  expect(typeof claimId).toBe("string");
+  vi.setSystemTime(Date.now() + 40_000);
+  const started = Date.now();
+  expect(await h.t.mutation(api.finish, { ...job, grant, claimId, outcome: { kind: "rate_limited", retryAfterMs: 600_000 } })).toBeNull();
+  expect((await h.connection())!.githubRateLimitedUntil).toBeGreaterThanOrEqual(started + 600_000);
+  expect(await h.discovery()).toMatchObject({ lastResult: "rate_limited" });
+  expect((await h.discovery())!.operationId).toBeUndefined();
+  expect(await h.queue()).toBe(false);
+});
+
+test("a title cut at the length limit never splits a character, and the rest of the page is still created", async () => {
+  const h = await fixture();
+  const straddling = "a".repeat(255) + "\u{1F680}" + " tail";
+  provider.fetch.mockImplementation(async () => page(pr(201, { title: straddling }), pr(202, { title: "lone \uD800 surrogate" }), pr(203)));
+  await h.discover();
+  expect(await h.discovery()).toMatchObject({ lastResult: "success", lastCreated: 3 });
+  const titles = (await h.tasks()).map(task => task.title);
+  expect(titles).toHaveLength(3);
+  for (const title of titles) expect(/\p{Cs}/u.test(title)).toBe(false);
+  expect(titles).toContain("a".repeat(255) + "\u{1F680}");
+  expect(titles).toContain("lone surrogate");
 });
 
 test.each([
@@ -368,7 +401,9 @@ test("purging a disconnected connection forgets its discovered PR keys", async (
   await write("disconnect", 1);
   await write("purgePage", 2);
   expect(await h.seen()).toHaveLength(0);
-  // The task and its plain reference link are the owner's and stay.
-  expect(await h.tasks()).toHaveLength(1);
+  // The task and its plain reference link are the owner's and stay, no longer attributed to the purged connection.
+  const tasks = await h.tasks();
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0]).toMatchObject({ source: { kind: "manual" }, revision: 2, title: "PR 95", status: "inbox" });
   expect((await h.links())[0].removedAt).toBeUndefined();
 });

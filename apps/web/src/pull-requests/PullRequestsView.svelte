@@ -52,11 +52,16 @@
     const workspace = workspaceId;
     if (generation === undefined) return;
     let active = true;
+    // watchPages publishes an empty list before reporting a failure; keep the last confirmed list instead.
+    let failed = false;
     loadError = '';
     const watcher = watchPages<TrackedPullRequest>(pageSize, (paginationOpts, receive, fail) =>
-      client.onUpdate(pullRequestQueries.list, { workspaceId: workspace, paginationOpts }, receive, fail),
+      client.onUpdate(pullRequestQueries.list, { workspaceId: workspace, paginationOpts }, receive, error => {
+        failed = true;
+        fail(error);
+      }),
     (rows, cursor, waiting) => {
-      if (!active) return;
+      if (!active || failed) return;
       loadingMore = waiting && rows.length > 0;
       // The first page is still in flight: keep showing the last confirmed list.
       if (waiting && !rows.length) return;
