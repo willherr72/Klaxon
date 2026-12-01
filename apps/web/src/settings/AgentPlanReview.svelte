@@ -283,7 +283,7 @@
   article :is(ul, ol) { padding-inline-start: 1.2rem; }
   blockquote {
     padding: 8px 12px;
-    border-inline-start: 3px solid var(--planner-accent, #6553bc);
+    border-inline-start: 3px solid var(--planner-accent, #0e6a73);
     border-radius: 4px;
     background: var(--planner-surface-sunken, #f7f8fa);
     color: var(--planner-text, #252631);

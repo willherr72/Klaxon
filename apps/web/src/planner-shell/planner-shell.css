@@ -1,6 +1,6 @@
 /*
  * Klaxon 2.0 planner shell: design tokens, navigation chrome and the shared control vocabulary.
- * Visual source of truth: the approved klaxon-v2-ui.html reference (dark-first, violet accent,
+ * Visual source of truth: the approved klaxon-v2-ui.html reference (dark-first, teal accent,
  * fine separators, compact rows). Components keep their own layout and inherit these tokens.
  */
 .planner-shell {
@@ -11,7 +11,7 @@
   --planner-surface: light-dark(#ffffff, #1b1d23);
   --planner-surface-raised: light-dark(#ffffff, #1f2128);
   --planner-hover: light-dark(#eef0f5, #22242b);
-  --planner-surface-active: light-dark(#eeebfc, #29263d);
+  --planner-surface-active: light-dark(#e0f0f1, #173539);
   --planner-surface-disabled: light-dark(#eef0f3, #202228);
   --planner-surface-sunken: light-dark(#f7f8fa, #141519);
   /* Text: primary, secondary and muted. Muted is tuned to keep 4.5:1 on every surface. */
@@ -22,9 +22,9 @@
   --planner-border: light-dark(#e0e2e9, #2c2e36);
   --planner-control-border: light-dark(#8a8d9b, #5f6270);
   /* One accent, plus semantic status colours. */
-  --planner-accent: light-dark(#6553bc, #a79bfa);
-  --planner-accent-strong: light-dark(#5443a8, #b9affb);
-  --planner-on-accent: light-dark(#ffffff, #201a37);
+  --planner-accent: light-dark(#0e6a73, #72cfd2);
+  --planner-accent-strong: light-dark(#0a5860, #8ddcde);
+  --planner-on-accent: light-dark(#ffffff, #042a2e);
   --planner-focus: var(--planner-accent);
   --planner-success: light-dark(#207d58, #67c89b);
   --planner-progress: light-dark(#336ccb, #79a8fa);
@@ -228,8 +228,8 @@
   block-size: 31px;
   flex: none;
   border-radius: 9px;
-  background: #a99bfa;
-  color: #211b3a;
+  background: #72cfd2;
+  color: #042a2e;
 }
 
 .planner-shell .planner-logo .k-icon {

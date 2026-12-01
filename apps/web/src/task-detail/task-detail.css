@@ -15,10 +15,10 @@
   --td-sunken: var(--planner-surface-sunken, #f7f8fa);
   --td-hover: var(--planner-hover, #eef0f5);
   --td-disabled: var(--planner-surface-disabled, #eef0f3);
-  --td-accent: var(--planner-accent, #6553bc);
-  --td-accent-strong: var(--planner-accent-strong, #5443a8);
+  --td-accent: var(--planner-accent, #0e6a73);
+  --td-accent-strong: var(--planner-accent-strong, #0a5860);
   --td-on-accent: var(--planner-on-accent, #ffffff);
-  --td-focus: var(--planner-focus, #6553bc);
+  --td-focus: var(--planner-focus, #0e6a73);
   --td-radius: var(--planner-radius, 7px);
   --td-target: var(--planner-target, 44px);
 

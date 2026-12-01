@@ -142,8 +142,8 @@
     inline-size: 26px;
     block-size: 26px;
     border-radius: 7px;
-    background: light-dark(#eeebfc, #29263d);
-    color: light-dark(#6553bc, #a79bfa);
+    background: light-dark(#e0f0f1, #173539);
+    color: light-dark(#0e6a73, #72cfd2);
   }
   .pwa-mark :global(.k-icon) { inline-size: 15px; block-size: 15px; }
   button {
@@ -158,8 +158,8 @@
   }
   button.pwa-primary {
     border-color: transparent;
-    background: light-dark(#6553bc, #a79bfa);
-    color: light-dark(#ffffff, #201a37);
+    background: light-dark(#0e6a73, #72cfd2);
+    color: light-dark(#ffffff, #042a2e);
     font-weight: 650;
   }
   button:not(:disabled) { cursor: pointer; }
@@ -168,7 +168,7 @@
     background: light-dark(#eef0f3, #202228);
     color: light-dark(#666979, #9295a4);
   }
-  button:focus-visible { outline: 2px solid light-dark(#6553bc, #a79bfa); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid light-dark(#0e6a73, #72cfd2); outline-offset: 2px; }
   @media (max-width: 50rem) {
     button { min-block-size: max(44px, 2.75rem); }
   }
