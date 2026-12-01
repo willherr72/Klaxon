@@ -49,7 +49,7 @@ beforeEach(() => {
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllEnvs(); });
 
-async function fixture(tokens: ProviderTokens = live()) {
+async function fixture(tokens: ProviderTokens = live(), accountId = proof.installationId) {
   const t = convexTest({ schema, modules: {
     "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
     "../convex/connections.ts": () => import("../convex/connections"),
@@ -66,7 +66,7 @@ async function fixture(tokens: ProviderTokens = live()) {
     const workspaceId = (await ensurePersonalWorkspace(db, ownerId))._id;
     await db.insert("memberships", { ...recordVersion, publicId: "reader", workspaceId, userId: readerId, role: "reader" });
     const connectionId = await db.insert("integrationConnections", { workspaceId, ...recordVersion, userId: ownerId,
-      provider: "github", state: "active", scopeIds: [repository], accountId: proof.installationId, publicId: "github",
+      provider: "github", state: "active", scopeIds: [repository], accountId, publicId: "github",
       requestedScopes: ["pull_requests:read"], grantedScopes: ["pull_requests:read"] });
     const binding = (await db.get(connectionId))!;
     const secretId = await db.insert("integrationSecrets", { connectionId, revision: 1, ...await sealProviderTokens(binding, 1, tokens) });
@@ -145,6 +145,16 @@ test("authored and review-requested PRs each become one Inbox task with a refere
   expect(view.page.map((row: { reference: string }) => row.reference).sort()).toEqual(["Fixture/Planner#11", "Fixture/Planner#12"]);
   expect(await h.status()).toEqual({ enabled: true, repositories: [{ repository, running: false, lastResult: "success",
     lastResultAt: expect.any(Number), lastCreated: 2 }] });
+});
+
+test("a personal access token connection decides relevance by the GitHub user verified at connect time", async () => {
+  const h = await fixture({ accessToken: "github_pat_fixture", githubUser: { id: me, login: "Owner" } }, "owner");
+  provider.fetch.mockImplementation(async () => page(pr(21), pr(22, { author: someoneElse, reviewers: [me] }),
+    pr(23, { author: someoneElse })));
+  await h.discover();
+  expect((provider.fetch.mock.calls[0][0] as Request).headers.get("authorization")).toBe("Bearer github_pat_fixture");
+  expect((await h.tasks()).map(task => task.title).sort()).toEqual(["PR 21", "Review: PR 22"]);
+  expect(provider.renew).not.toHaveBeenCalled();
 });
 
 test("a second run over the same PRs is idempotent", async () => {

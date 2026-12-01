@@ -10,6 +10,7 @@
   import LinearIssueWebhook from './LinearIssueWebhook.svelte';
   import ProviderSignIn from './ProviderSignIn.svelte';
   import LinearApiKey from './LinearApiKey.svelte';
+  import GithubToken from './GithubToken.svelte';
   import StatusPill from './StatusPill.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -410,7 +411,7 @@
         {#if needsSignIn && signInProvider === 'outlook'}
           <p id={'identity-' + row.publicId}>Microsoft uses OpenID and profile to verify your mailbox identity. Calendars.ReadBasic is the only Microsoft Graph permission requested.</p>
         {:else if needsSignIn && signInProvider === 'github'}
-          <p id={'identity-' + row.publicId}>Sign in as a repository administrator to verify that the existing GitHub App installation can read pull requests{row.requestedScopes.includes('checks:read') ? ' and checks' : ''} in the selected repositories. Klaxon can renew this read access while the connection is active. Disconnect in Settings to stop it.</p>
+          <p id={'identity-' + row.publicId}>Connect with a personal access token for the saved GitHub username, or, if you saved a GitHub App installation ID, sign in as a repository administrator to verify that the installation can read pull requests{row.requestedScopes.includes('checks:read') ? ' and checks' : ''} in the selected repositories. Klaxon keeps this read access while the connection is active. Disconnect in Settings to stop it.</p>
         {/if}
         <div class="controls">
           {#if needsSignIn && signInProvider}
@@ -420,6 +421,9 @@
               {#if signInProvider === 'linear'}
                 <LinearApiKey {client} {workspaceId} publicId={row.publicId} revision={row.revision}
                   disabled={rowBlocked(row) || !!confirmation} {onUnauthenticated} />
+              {:else if signInProvider === 'github'}
+                <GithubToken {client} {workspaceId} publicId={row.publicId} revision={row.revision}
+                  checks={row.requestedScopes.includes('checks:read')} disabled={rowBlocked(row) || !!confirmation} {onUnauthenticated} />
               {/if}
             {/key}
           {/if}

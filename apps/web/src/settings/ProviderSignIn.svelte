@@ -93,7 +93,7 @@
         error = 'Disconnect this Outlook connection, then choose Add connection and save fresh consent for the intended Microsoft tenant.';
       }
       else if (provider === 'github' && code === 'GITHUB_CONSENT_REQUIRED') {
-        error = 'Disconnect this GitHub connection, then choose Add connection and save consent with the positive integer GitHub App installation ID.';
+        error = 'Sign in with GitHub needs a GitHub App installation ID. Use a personal access token for this connection, or disconnect it and save consent with the App installation ID.';
       }
       else if (code === 'GITHUB_AUTHORIZATION_UNAVAILABLE') {
         error = 'GitHub sign-in is unavailable. Check the saved consent and the deployment’s GitHub App configuration.';

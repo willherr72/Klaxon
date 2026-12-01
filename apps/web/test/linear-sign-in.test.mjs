@@ -43,7 +43,7 @@ before(async () => {
           url:authorizationUrl => resolve({authorizationUrl}), fail:code => reject(code ? new ConvexError(code) : new Error())}));
       }, action(ref, args) {
         return new Promise((resolve,reject) => writes.push({name:getFunctionName(ref),args,
-          done:() => resolve(null), fail:code => reject(code ? new ConvexError({code}) : new Error())}));
+          done:() => resolve(null), fail:data => reject(data ? new ConvexError(typeof data === 'string' ? {code:data} : data) : new Error())}));
       }};
       globalThis.fixture = {writes, publish: changes => publish(changes)};
       mount(Integrations, {target:document.querySelector('main'), props:{client,workspaceId:'workspace-a',
@@ -232,8 +232,8 @@ test('GitHub sign-in opens the app authorization tab for saved consent and waits
   const description = await button.getAttribute('aria-describedby');
   const explanation = await page.locator('#' + description).innerText();
   assert.match(explanation, /repository administrator/i);
-  assert.match(explanation, /existing GitHub App installation/i);
-  assert.match(explanation, /renew.*read access/i);
+  assert.match(explanation, /personal access token.*GitHub App installation ID/i);
+  assert.match(explanation, /keeps this read access/i);
   assert.match(explanation, /disconnect.*stop/i);
   assert.match(explanation, /selected repositories/i);
   assert.match(explanation, /pull requests/i);
@@ -283,14 +283,14 @@ test('GitHub sign-in explains how to replace legacy saved consent and closes pen
   await page.evaluate(() => globalThis.fixture.writes[0].fail('GITHUB_CONSENT_REQUIRED'));
   await closed;
   const alert = page.getByRole('alert');
-  assert.match(await alert.innerText(), /disconnect.*save.*positive integer GitHub App installation ID/i);
+  assert.match(await alert.innerText(), /needs a GitHub App installation ID.*personal access token.*disconnect/i);
   const pending = await start(1);
   const cancelled = pending.waitForEvent('close');
   await page.getByRole('button', {name:'Add connection'}).click();
   await cancelled;
   await page.getByLabel('Provider', {exact:true}).selectOption('github');
   const accountHint = await page.getByLabel('Account ID', {exact:true}).getAttribute('aria-describedby');
-  assert.match(await page.locator('#' + accountHint).innerText(), /positive integer/i);
+  assert.match(await page.locator('#' + accountHint).innerText(), /GitHub username.*personal access token.*installation ID/i);
   await page.evaluate(url => globalThis.fixture.writes[1].url(url), github);
   assert.equal(await button.isDisabled(), true);
   assert.equal(page.context().pages().length, 1);
@@ -327,6 +327,51 @@ test('a Linear personal API key connects the saved consent without a sign-in tab
   await page.evaluate(() => globalThis.fixture.publish({ state:'active', revision:4, grantedScopes:['read'] }));
   await page.getByText('Granted scopes · read').waitFor();
   await page.getByRole('button', { name:'Use a personal API key', exact:true }).waitFor({ state:'detached' });
+  assert.equal(page.context().pages().length, 1);
+  assert.deepEqual(outside, []);
+});
+
+test('a GitHub personal access token connects the saved consent and names the repository it cannot read', async t => {
+  const { page, outside } = await open(t, 'github');
+  const token = 'github_pat_' + 'Fixture0_'.repeat(5);
+  await page.getByRole('button', { name:'Use a personal access token', exact:true }).click();
+  const field = page.getByLabel('Personal access token', { exact:true });
+  assert.equal(await field.evaluate(element => globalThis.document.activeElement === element), true);
+  assert.equal(await field.getAttribute('type'), 'password');
+  // The saved consent asks for check status, so the instructions name both read-only permissions.
+  assert.match(await page.locator('#' + await field.getAttribute('aria-describedby')).innerText(),
+    /Pull requests to Read-only and Commit statuses to Read-only/);
+  const connect = page.getByRole('button', { name:'Connect', exact:true });
+  await field.fill('lin_api_' + 'a'.repeat(40));
+  await connect.click();
+  await page.getByRole('alert').filter({ hasText:'starts with github_pat_ or ghp_' }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+
+  await field.fill(' ' + token + ' ');
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  await page.getByRole('status').filter({ hasText:'Checking the token with GitHub' }).waitFor();
+  assert.deepEqual(await page.evaluate(() => { const { name, args } = globalThis.fixture.writes[0]; return { name, args }; }),
+    { name:'githubToken:connect', args:{ workspaceId:'workspace-a', publicId:'github-test', expectedRevision:3, token } });
+  await page.evaluate(() => globalThis.fixture.writes[0].fail({ code:'GITHUB_TOKEN_PERMISSION', repository:'acme/web', permission:'checks' }));
+  await page.getByRole('alert').filter({ hasText:'cannot read check status in acme/web' }).waitFor();
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.evaluate(() => globalThis.fixture.writes[1].fail({ code:'GITHUB_TOKEN_REPOSITORY', repository:'acme/api' }));
+  await page.getByRole('alert').filter({ hasText:'cannot see acme/api' }).waitFor();
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
+  await page.evaluate(() => globalThis.fixture.writes[2].fail('GITHUB_TOKEN_SSO'));
+  await page.getByRole('alert').filter({ hasText:'Configure SSO' }).waitFor();
+  assert.equal(await field.inputValue(), ' ' + token + ' ');
+
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 4);
+  await page.evaluate(() => globalThis.fixture.writes[3].done());
+  await field.waitFor({ state:'detached' });
+  await page.evaluate(() => globalThis.fixture.publish({ state:'active', revision:4, grantedScopes:['checks:read','pull_requests:read'] }));
+  await page.getByText('Granted scopes · checks:read, pull_requests:read').waitFor();
+  await page.getByRole('button', { name:'Use a personal access token', exact:true }).waitFor({ state:'detached' });
   assert.equal(page.context().pages().length, 1);
   assert.deepEqual(outside, []);
 });

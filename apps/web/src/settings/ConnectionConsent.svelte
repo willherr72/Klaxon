@@ -8,7 +8,7 @@
   const providers = {
     linear: { name: 'Linear', account: 'Linear viewer ID', resources: 'Linear team IDs', scope: 'read' },
     outlook: { name: 'Outlook', account: 'Microsoft Entra object ID for the mailbox user in the configured tenant', resources: 'Outlook calendar IDs', scope: 'Calendars.ReadBasic' },
-    github: { name: 'GitHub', account: 'GitHub installation ID', resources: 'GitHub repositories', scope: 'pull_requests:read' },
+    github: { name: 'GitHub', account: 'GitHub username or App installation ID', resources: 'GitHub repositories', scope: 'pull_requests:read' },
   } as const;
   type Provider = keyof typeof providers;
   type MetadataPolicy = 'busy_only'|'minimal';
@@ -130,7 +130,7 @@
       <p>Saving records these choices in this workspace. {review.provider === 'linear'
         ? 'After saving, choose Sign in with Linear to authorize this connection.' : review.provider === 'outlook'
         ? 'After saving, choose Sign in with Microsoft to verify your mailbox and authorize this connection.'
-        : 'After saving, choose Sign in with GitHub to verify the installation and its repository permissions.'}</p>
+        : 'After saving, choose Use a personal access token. If you entered a GitHub App installation ID, choose Sign in with GitHub instead.'}</p>
       <div class="controls">
         {#if attempt}
           <button disabled={disabled || busy} onclick={save}>{busy ? 'Saving consent…' : 'Retry consent'}</button>
@@ -151,7 +151,7 @@
           </select>
           <label>Account ID<input bind:value={draft.account} autocomplete="off" spellcheck="false" aria-describedby="consent-account-help" /></label>
           <small id="consent-account-help">{draft.provider === 'github'
-            ? 'Enter the GitHub App installation ID. GitHub displays this positive integer in the installation settings URL.'
+            ? 'Enter your GitHub username to connect with a personal access token. To use a GitHub App instead, enter its installation ID, the number in the installation settings URL.'
             : 'Enter the ' + providers[draft.provider].account + '.'} Leave out tokens and passwords.</small>
           <label>{providers[draft.provider].resources}<textarea bind:value={draft.resources} rows="3" spellcheck="false" aria-describedby="consent-resources-help"></textarea></label>
           <small id="consent-resources-help">Enter {draft.provider === 'github' ? 'one owner/repo name' : 'one exact ID'} per line, up to 64.</small>

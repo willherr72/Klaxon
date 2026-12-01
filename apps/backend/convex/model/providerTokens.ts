@@ -7,7 +7,10 @@ export type GithubInstallationBinding = {
   appId: string; clientId: string; installationId: string; userId: number; login: string;
   repositories: { name: string; id: number }[];
 };
-export type ProviderTokens = { accessToken: string; refreshToken?: string; expiresAt?: number; githubInstallation?: GithubInstallationBinding };
+/** The GitHub user a personal access token belongs to, verified when it was connected. */
+export type GithubTokenUser = { id: number; login: string };
+export type ProviderTokens = { accessToken: string; refreshToken?: string; expiresAt?: number;
+  githubInstallation?: GithubInstallationBinding; githubUser?: GithubTokenUser };
 type Envelope = { iv: string; sealed: string };
 type Binding = Pick<Doc<"integrationConnections">, "_id" | "workspaceId" | "userId" | "provider" |
   "accountId" | "requestedScopes" | "scopeIds" | "metadataPolicy">;
@@ -54,8 +57,15 @@ function validate(row: Binding, payload: ProviderTokens): ProviderTokens {
       (payload.refreshToken !== undefined && !validToken(payload.refreshToken)) ||
       (payload.expiresAt !== undefined && (!Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= 0))) return unavailable();
   if (payload.githubInstallation !== undefined && (row.provider !== "github" || payload.refreshToken !== undefined || payload.expiresAt === undefined)) return unavailable();
+  const user = payload.githubUser;
+  // A personal access token is bound to the consented GitHub login. It neither refreshes nor expires on a schedule.
+  if (user !== undefined && (row.provider !== "github" || payload.githubInstallation !== undefined ||
+      payload.refreshToken !== undefined || payload.expiresAt !== undefined || !user ||
+      !Number.isSafeInteger(user.id) || user.id <= 0 || !validGithubAdminLogin(user.login) ||
+      user.login.toLowerCase() !== row.accountId.toLowerCase())) return unavailable();
   return { accessToken: payload.accessToken, refreshToken: payload.refreshToken, expiresAt: payload.expiresAt,
-    ...(payload.githubInstallation !== undefined && { githubInstallation: installationBinding(row, payload.githubInstallation) }) };
+    ...(payload.githubInstallation !== undefined && { githubInstallation: installationBinding(row, payload.githubInstallation) }),
+    ...(user !== undefined && { githubUser: { id: user.id, login: user.login } }) };
 }
 
 function aad(row: Binding, revision: number) {
