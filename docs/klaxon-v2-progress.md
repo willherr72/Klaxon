@@ -36,7 +36,29 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Lane changes.** A change of lane alone counts as a new revision.
 - **Older reads.** Reads from before lanes existed fall back to GitHub's review decision.
 
-**Next.** Time blocking by dropping cards on the calendar, a phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
+**Time blocking.** Drag a Board card or backlog item onto the side panel's calendar to block out time for it on the shown day.
+
+- **Placement.** The drop snaps to 15 minutes. While you drag, an outline shows where the block will go.
+- **Length.** The block lasts as long as the task's estimate, or 30 minutes without one.
+- **Planning.** A task not yet planned for that day is planned for it.
+- **Conflicts.** Busy meetings and existing blocks reject an overlapping drop, naming what is in the way. Nothing is planned in that case.
+- **Exclusions.** Completed tasks cannot be dropped on the calendar.
+- **Keyboard.** The Calendar page still offers the same scheduling from the keyboard.
+
+**Phone panel.** On phones, a row of five buttons below the day replaces the stacked panel: Calendar, Backlog, Pull requests, Reminders and Dot's plan. Each button opens that panel as a modal bottom sheet.
+
+- **Switching.** The sheet's tabs run horizontally and follow the arrow keys.
+- **Closing.** Escape, the Close button or a tap on the dimmed page closes the sheet and returns focus to the button that opened it.
+- **Tasks.** Opening a task from the sheet closes it first, so the task drawer is not hidden.
+- **Tap targets.** Controls in the sheet are at least 44px.
+
+**Tasks.** Today, Upcoming and Waiting are now one Tasks page.
+
+- **Menu.** **More** lists **Tasks** once in place of the three entries. It opens Today and stays marked as current on all three views.
+- **Tabs.** A tab row at the top of each view switches between Today, Upcoming and Waiting. The tabs use the planner's unsaved-change guards, and on phones each tab is 44px tall.
+- **Links.** The routes are unchanged, so existing links to `#/today`, `#/upcoming` and `#/waiting` still work.
+
+**Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
 
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 
@@ -74,7 +96,6 @@ On November 30, 2026, the owner approved `klaxon-v2-ui.html` as the visual and i
 - Hosted deployment of the backend changes.
 - The loopback suites, which need a local backend.
 - On-device review of the new UI on Windows and Android.
-- Hour labels in Calendar still include minutes.
 
 ### 2.0.4 owner feedback fixes
 

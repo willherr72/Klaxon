@@ -143,8 +143,17 @@ async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, 
   return { page, transport };
 }
 
-/** Follow a planner link, opening the More menu first when the route is not in the top or bottom bar. */
+/**
+ * Follow a planner link, opening the More menu first when the route is not in the top or bottom bar.
+ * Today, Upcoming and Waiting are tabs of the Tasks page, which More lists once.
+ */
 async function openRoute(page, name) {
+  if (['Today', 'Upcoming', 'Waiting'].includes(name)) {
+    const tabs = page.getByRole('navigation', { name: 'Tasks', exact: true });
+    if (!await tabs.isVisible()) await openRoute(page, 'Tasks');
+    await tabs.getByRole('link', { name, exact: true }).click();
+    return;
+  }
   const link = page.getByRole('link', { name, exact: true });
   if (!await link.count()) await page.getByRole('button', { name: 'More', exact: true }).click();
   await link.click();
@@ -3018,7 +3027,8 @@ test('Waiting is reachable from mobile More and opens a task with its follow-up 
   const { page, transport } = await openDevelopment(t, { hash: '#/capture', viewport: { width: 390, height: 760 } });
   await signIn(page);
   await page.getByText('More', { exact: true }).click();
-  await page.getByRole('link', { name: 'Waiting', exact: true }).click();
+  await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Waiting', exact: true }).click();
   await page.getByRole('heading', { name: 'Waiting', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/waiting');
   assert.deepEqual((await transport.queryAdded.next()).args, {
@@ -3144,20 +3154,25 @@ test('touch users can navigate Today, complete a daily task, and return to the p
   const more = page.getByRole('button', { name: 'More', exact: true });
   await checkAction(more);
   await more.tap();
-  const waiting = page.getByRole('link', { name: 'Waiting', exact: true });
-  await checkAction(waiting);
-  await waiting.focus();
+  const tasksLink = page.getByRole('link', { name: 'Tasks', exact: true });
+  await checkAction(tasksLink);
+  await tasksLink.focus();
   await page.keyboard.press('Escape');
   assert.ok(await more.evaluate(element => element === globalThis.document.activeElement));
+  // Tasks opens Today; its tabs reach Waiting and back. The bottom bar opens the Board.
   await more.tap();
+  await tasksLink.tap();
+  const tabs = page.getByRole('navigation', { name: 'Tasks', exact: true });
+  const agendaFirst = await transport.agendaRequested.next();
+  agendaFirst.respond({ planned: [] });
+  const waiting = tabs.getByRole('link', { name: 'Waiting', exact: true });
+  await checkAction(waiting);
   await waiting.tap();
   await page.getByRole('heading', { name: 'Waiting', exact: true }).waitFor();
   await transport.queryAdded.next();
   transport.publish([]);
 
-  // Today now lives in More; the bottom bar opens the Board.
-  await more.tap();
-  const todayLink = page.getByRole('link', { name: 'Today', exact: true });
+  const todayLink = tabs.getByRole('link', { name: 'Today', exact: true });
   await checkAction(todayLink);
   await todayLink.tap();
   const agenda = await transport.agendaRequested.next();

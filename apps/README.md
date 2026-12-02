@@ -8,7 +8,7 @@ The planner opens on the **Board**: one column per day, starting today. Each car
 
 The panel beside the columns has five tabs. **Calendar** shows that day's Outlook meetings and time blocks. **Backlog** lists Inbox and Waiting tasks; drag one onto a day or choose **Plan for today**. **Pull requests** groups linked PRs that need attention, with **Open** going straight to GitHub. **Reminders** lists what is due, and **Dot's plan** holds Dot's proposals until you apply or dismiss them.
 
-The top bar holds Board, Inbox, Calendar, Pull requests and Day notes. **More** lists Today, Upcoming, Waiting, Projects, Capture, Reminders, Activity and Settings.
+The top bar holds Board, Inbox, Calendar, Pull requests and Day notes. **More** lists Tasks, Projects, Capture, Reminders, Activity and Settings. Tasks opens Today, and its tabs switch between Today, Upcoming and Waiting.
 
 Open a task with **Enter**, then press **Ctrl+Enter** (or **⌘+Enter** on macOS) to mark it done while Task details has focus. Save or discard any edits first. Text fields and links retain their usual keyboard behavior.
 

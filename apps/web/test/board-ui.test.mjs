@@ -43,7 +43,7 @@ before(async () => {
               reference: { provider: 'github', label: 'Klaxon #24', url: 'https://github.com/fixture/Klaxon/pull/24' } }),
             task('t-done', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
           ] : localDate === day(1) ? [task('t-tomorrow', 'Ship the release', { repeats: true })] : [];
-          return { localDate, tasks, partial: false };
+          return { localDate, tasks: tasks.map(row => ({ plannedDate: localDate, ...row })), partial: false };
         });
         const pullRequest = (n, label, pullRequest) => ({ publicId: 'pr-' + n, label, canonicalUrl: 'https://github.com/fixture/Klaxon/pull/' + n,
           reference: 'fixture/Klaxon#' + n, repository: 'fixture/Klaxon', number: n, task: { publicId: 'pr-task-' + n, title: label, status: 'ready' },
@@ -87,8 +87,14 @@ before(async () => {
             return stop;
           },
           async mutation(fn, args) {
-            mutations = [...mutations, { name: getFunctionName(fn), command: args.command }];
-            return { revision: 4, activityEventId: 'event' };
+            const name = getFunctionName(fn);
+            mutations = [...mutations, { name, command: args.command }];
+            // The untitled busy meeting from 14:00 to 15:00 rejects overlapping blocks, as the server does.
+            const busy = { startAt: Date.parse(today + 'T14:00:00Z'), endAt: Date.parse(today + 'T15:00:00Z') };
+            if (name === 'calendar:apply' && args.command.startAt < busy.endAt && busy.startAt < args.command.endAt) {
+              throw new ConvexError({ code: 'CALENDAR_CONFLICT', conflicts: [{ kind: 'event', publicId: 'e2', ...busy }] });
+            }
+            return { revision: 4, activityEventId: 'event', targetPublicId: args.command.publicId };
           },
         };
       </script>
@@ -212,6 +218,42 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   assert.match(await panel.textContent(), /Overdue/);
 });
 
+test('dropping a card on the calendar blocks time for it and plans it for that day', async t => {
+  const page = await open(t);
+  const panel = page.getByRole('complementary', { name: 'Side panel' });
+  const timeline = panel.getByRole('group', { name: 'Time on today' });
+  await panel.getByRole('list', { name: /Schedule for/ }).getByText('Daily standup').waitFor();
+  const today = new Date().toISOString().slice(0, 10);
+  // The timeline starts at 8:00 with 44px per hour.
+  const at = hours => ({ x: 120, y: (hours - 8) * 44 + 3 });
+
+  // Tomorrow's task has no estimate: a half-hour block, then it moves to today.
+  await page.locator('[data-task="t-tomorrow"]').dragTo(timeline, { targetPosition: at(12) });
+  await page.getByText('Scheduled “Ship the release” for 12:00 PM–12:30 PM and planned it for today').first().waitFor();
+  const [block, planned] = await mutations(page);
+  assert.equal(block.name, 'calendar:apply');
+  assert.deepEqual({ ...block.command, publicId: undefined }, { kind: 'block.create', publicId: undefined,
+    startAt: Date.parse(today + 'T12:00:00Z'), endAt: Date.parse(today + 'T12:30:00Z'), timezone: 'UTC', taskPublicId: 't-tomorrow' });
+  assert.deepEqual(planned, { name: 'tasks:apply', command: { kind: 'task.update', publicId: 't-tomorrow', expectedRevision: 3,
+    patch: { plannedDate: today } } });
+
+  // A task already planned today keeps its plan; the block uses its 45-minute estimate and snaps to 15 minutes.
+  await page.locator('[data-task="t-review"]').dragTo(timeline, { targetPosition: at(16.05) });
+  await page.getByText('Scheduled “Review the sync window change” for 4:00 PM–4:45 PM').first().waitFor();
+  const sent = await mutations(page);
+  assert.equal(sent.length, 3);
+  assert.deepEqual([sent[2].command.startAt, sent[2].command.endAt],
+    [Date.parse(today + 'T16:00:00Z'), Date.parse(today + 'T16:45:00Z')]);
+
+  // Busy time rejects the block and nothing is planned.
+  await page.locator('[data-task="t-linear"]').dragTo(timeline, { targetPosition: at(13.5) });
+  await page.getByText('1:30 PM–3:00 PM overlaps busy time. Drop it on a free time.').first().waitFor();
+  assert.deepEqual((await mutations(page)).slice(3).map(entry => entry.name), ['calendar:apply']);
+  // Completed work cannot be dragged onto the calendar.
+  await page.locator('[data-task="t-done"]').dragTo(timeline, { targetPosition: at(17) });
+  assert.equal((await mutations(page)).length, 4);
+});
+
 test('the Day layout focuses one column and phones fit one column without sideways scrolling', async t => {
   const page = await open(t);
   await page.getByRole('region', { name: 'Today' }).waitFor();
@@ -228,8 +270,50 @@ test('the Day layout focuses one column and phones fit one column without sidewa
   assert.equal(await phone.locator('.board-column').count(), 1);
   assert.equal(await phone.getByRole('group', { name: 'Layout' }).count(), 0);
   assert.equal(await phone.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
-  const tab = await phone.getByRole('tab', { name: 'Calendar' }).boundingBox();
-  assert.ok(tab.width >= 44 && tab.height >= 44);
+  for (const button of await phone.getByRole('group', { name: 'Side panel' }).getByRole('button').all()) {
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, `dock button ${box.width}x${box.height}`);
+  }
+});
+
+test('on phones the side panel opens as a bottom sheet and closes back to its button', async t => {
+  const page = await open(t, { width: 360, height: 760 });
+  const dock = page.getByRole('group', { name: 'Side panel' });
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  // No panel content until a button is tapped.
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await dock.getByRole('button', { name: /^Backlog\s*, 1 in inbox$/ }).count(), 1);
+
+  await dock.getByRole('button', { name: 'Pull requests' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Pull requests' });
+  await sheet.getByText('Close tabs after squash merge').waitFor();
+  assert.equal(await sheet.getByRole('tab', { name: 'Pull requests' }).getAttribute('aria-selected'), 'true');
+  const box = await sheet.boundingBox();
+  assert.ok(box.y > 0 && Math.round(box.y + box.height) === 760 && box.width === 360, `sheet at ${JSON.stringify(box)}`);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'board-sheet-phone.png') });
+  for (const control of await sheet.locator('.board-small, .board-panel-link').all()) {
+    const target = await control.boundingBox();
+    assert.ok(target.height >= 44 && target.width >= 44, `sheet control ${target.width}x${target.height}`);
+  }
+  // Tabs inside the sheet run horizontally.
+  await sheet.getByRole('tab', { name: 'Pull requests' }).press('ArrowRight');
+  await page.getByRole('dialog', { name: 'Reminders' }).getByRole('link', { name: 'Renew parking permit' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.document.activeElement?.textContent.trim()), 'Pull requests');
+
+  // A tap on the dimmed page closes the sheet.
+  await dock.getByRole('button', { name: 'Calendar' }).click();
+  await page.getByRole('dialog', { name: 'Calendar' }).getByText('Daily standup').waitFor();
+  await page.mouse.click(180, 20);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+
+  // Opening a task closes the sheet so the task is not hidden behind it.
+  await dock.getByRole('button', { name: 'Calendar' }).click();
+  await page.getByRole('dialog', { name: 'Calendar' }).getByRole('button', { name: /Fix CSV export/ }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-linear');
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
 });
 
 test('read failures explain themselves and a signed-out read hands control back', async t => {

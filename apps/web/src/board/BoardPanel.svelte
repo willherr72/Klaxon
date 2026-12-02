@@ -18,10 +18,12 @@
   } from './board-contract';
 
   let {
-    client, workspaceId, connectionCount, disabled = false, timezone, localDate, dayLabel, dayTitle, panel, inboxCount, planning,
-    onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onUnauthenticated, onWorkspaceUnavailable,
+    client, workspaceId, connectionCount, disabled = false, phone = false, timezone, localDate, dayLabel, dayTitle, panel, inboxCount, planning,
+    dragging, onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onTimeBlock, onUnauthenticated, onWorkspaceUnavailable,
   }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
+    /** Phones show a row of panel buttons that open the panel as a bottom sheet. */
+    phone?: boolean;
     /** The planner time zone; empty until preferences load. */
     timezone: string;
     /** The day the calendar shows and backlog items are planned for. */
@@ -35,6 +37,10 @@
     onPlan: (task: BacklogTask) => void;
     onOpenTask: (publicId: string) => void;
     onDragStart: (event: DragEvent, task: BacklogTask) => void; onDragEnd: () => void;
+    /** The task being dragged anywhere on the board, which the calendar accepts as a time block. */
+    dragging?: { title: string; minutes: number };
+    /** Reserve time for the dragged task, starting at this instant on the shown day. */
+    onTimeBlock: (startAt: number) => void;
     onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
@@ -163,8 +169,51 @@
     const last = Math.min(24, Math.max(18, ...timeline.map(item => Math.ceil(item.end))));
     return { first, hours: Array.from({ length: last - first + 1 }, (_, index) => first + index) };
   });
+  /** Where a dragged task would start, in hours since the shown day's midnight, snapped to 15 minutes. */
+  let dropHours = $state<number>();
+  $effect(() => { if (!dragging) dropHours = undefined; });
+
+  function dropTarget(event: DragEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const last = hourRange.hours[hourRange.hours.length - 1];
+    const latest = Math.max(hourRange.first, last - (dragging?.minutes ?? 0) / 60);
+    const hours = hourRange.first + (event.clientY - box.top) / hourHeight;
+    return Math.min(latest, Math.max(hourRange.first, Math.round(hours * 4) / 4));
+  }
+
+  function overTimeline(event: DragEvent) {
+    if (!dragging || disabled || !zoned) return;
+    event.preventDefault();
+    // Cards allow only "move"; any other effect would cancel the drop.
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    dropHours = dropTarget(event);
+  }
+
+  function leaveTimeline(event: DragEvent) {
+    const next = event.relatedTarget as Node | null;
+    if (!next || !(event.currentTarget as HTMLElement).contains(next)) dropHours = undefined;
+  }
+
+  function dropOnTimeline(event: DragEvent) {
+    if (!dragging || disabled || !zoned) return;
+    event.preventDefault();
+    const hours = dropTarget(event);
+    dropHours = undefined;
+    const minutes = Math.round(hours * 60);
+    const local = `${localDate}T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    // A start inside a daylight-saving gap moves to the first valid instant after it.
+    const startAt = minutes < 24 * 60 ? zoned.resolve(local, true) : undefined;
+    if (startAt !== undefined) onTimeBlock(startAt);
+  }
+
+  function clockLabel(hours: number) {
+    const minutes = Math.round(hours * 60) % (24 * 60);
+    return hourLabel.format(Date.UTC(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+  }
+
   const nowHours = $derived(zoned && zoned.date(now) === localDate ? hoursIn(now) : undefined);
-  const hourLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric' });
+  const hourLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
+  const hourOnlyLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric' });
 
   // Nearest to merging first: in a narrow panel the PRs to land come before the ones still being written.
   const prGroups = $derived.by(() => {
@@ -196,19 +245,52 @@
   }
 
   function selectPanel(event: KeyboardEvent) {
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    const forward = ['ArrowDown', 'ArrowRight'], back = ['ArrowUp', 'ArrowLeft'];
+    if (![...forward, ...back, 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     const index = boardPanels.indexOf(panel);
     const next = event.key === 'Home' ? 0 : event.key === 'End' ? boardPanels.length - 1
-      : (index + (event.key === 'ArrowDown' ? 1 : boardPanels.length - 1)) % boardPanels.length;
+      : (index + (forward.includes(event.key) ? 1 : boardPanels.length - 1)) % boardPanels.length;
     onPanel(boardPanels[next]);
     document.getElementById(`board-tab-${boardPanels[next]}`)?.focus();
+  }
+  let sheet = $state<HTMLDialogElement>();
+  let sheetOpen = $state(false);
+  let opener: HTMLElement | undefined;
+  $effect(() => {
+    if (!sheet) return;
+    if (phone && sheetOpen && !sheet.open) sheet.showModal();
+    else if ((!phone || !sheetOpen) && sheet.open) sheet.close();
+  });
+
+  /** The task drawer opens beside the board, so the modal sheet must close first or it would cover the drawer. */
+  function openTask(publicId: string) {
+    if (sheet?.open) { opener = undefined; sheet.close(); }
+    onOpenTask(publicId);
+  }
+
+  function openSheet(id: BoardPanel, event: MouseEvent) {
+    opener = event.currentTarget as HTMLElement;
+    onPanel(id);
+    sheetOpen = true;
+  }
+
+  function sheetClosed() {
+    sheetOpen = false;
+    opener?.focus();
+  }
+
+  /** A tap on the backdrop lands on the dialog element itself, outside its content box. */
+  function sheetClick(event: MouseEvent) {
+    if (event.target !== sheet) return;
+    const box = sheet.getBoundingClientRect();
+    if (event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right) sheet.close();
   }
 </script>
 
 {#snippet backlogItem(task: BacklogTask)}
   <li class="board-panel-item" draggable={!disabled} ondragstart={event => onDragStart(event, task)} ondragend={onDragEnd}>
-    <button class="board-panel-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+    <button class="board-panel-title" onclick={() => openTask(task.publicId)}>{task.title}</button>
     <div class="board-panel-meta">
       {#if task.status === 'waiting'}
         <span>{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
@@ -225,7 +307,7 @@
   </li>
 {/snippet}
 
-<aside class="board-panel" aria-label="Side panel">
+{#snippet content()}
   <div class="board-panel-body" role="tabpanel" id="board-panel-content" aria-labelledby={`board-tab-${panel}`} tabindex="-1">
     {#if errors[panel]}<p class="board-panel-error" role="alert">{errors[panel]}</p>{/if}
 
@@ -243,10 +325,14 @@
             {#each allDay as event (event.publicId)}<li>{calendarEventLabels(event).label}</li>{/each}
           </ul>
         {/if}
-        <div class="board-timeline" style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}>
+        <p class="board-panel-hint">Drag a task onto a time to block it out.</p>
+        <!-- Dropping is a pointer shortcut; Calendar offers the same scheduling from the keyboard. -->
+        <div class="board-timeline" class:board-timeline-target={!!dragging} role="group" aria-label={`Time on ${dayLabel}`}
+          style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}
+          ondragover={overTimeline} ondragleave={leaveTimeline} ondrop={dropOnTimeline}>
           {#each hourRange.hours as hour (hour)}
             <div class="board-hour" style:inset-block-start={`${(hour - hourRange.first) * hourHeight}px`} aria-hidden="true">
-              <span>{hourLabel.format(Date.UTC(2000, 0, 1, hour % 24))}</span>
+              <span>{hourOnlyLabel.format(Date.UTC(2000, 0, 1, hour % 24))}</span>
             </div>
           {/each}
           <ul class="board-timeline-items" aria-label={`Schedule for ${dayLabel}`}>
@@ -255,13 +341,19 @@
               <li class="board-event" data-kind={item.kind} {style}>
                 {#if item.taskPublicId}
                   {@const taskPublicId = item.taskPublicId}
-                  <button onclick={() => onOpenTask(taskPublicId)}><b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small></button>
+                  <button onclick={() => openTask(taskPublicId)}><b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small></button>
                 {:else}
                   <b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small>
                 {/if}
               </li>
             {/each}
           </ul>
+          {#if dragging && dropHours !== undefined}
+            <div class="board-drop-ghost" aria-hidden="true" style:inset-block-start={`${(dropHours - hourRange.first) * hourHeight}px`}
+              style:block-size={`${Math.max(20, dragging.minutes / 60 * hourHeight - 2)}px`}>
+              <b>{dragging.title}</b><small>{clockLabel(dropHours)}–{clockLabel(dropHours + dragging.minutes / 60)}</small>
+            </div>
+          {/if}
           {#if nowHours !== undefined && nowHours >= hourRange.first && nowHours <= hourRange.hours[hourRange.hours.length - 1]}
             <div class="board-now" style:inset-block-start={`${(nowHours - hourRange.first) * hourHeight}px`} role="img"
               aria-label={`Now, ${timeFormat.format(now)}`}></div>
@@ -302,7 +394,7 @@
               <div class="board-panel-actions">
                 {#if row.canonicalUrl}<a class="board-small" href={row.canonicalUrl} target="_blank" rel="noopener noreferrer"
                   aria-label={`Open ${row.reference} on GitHub (opens in a new tab)`}>Open</a>{/if}
-                <button class="board-small" onclick={() => onOpenTask(row.task.publicId)}
+                <button class="board-small" onclick={() => openTask(row.task.publicId)}
                   aria-label={`Open task “${row.task.title}”`}>Task</button>
               </div>
             </li>
@@ -338,8 +430,10 @@
       </div>
     {/if}
   </div>
+{/snippet}
 
-  <div class="board-rail" role="tablist" aria-label="Side panel" aria-orientation="vertical" tabindex="-1" onkeydown={selectPanel}>
+{#snippet rail(orientation: 'vertical' | 'horizontal')}
+  <div class="board-rail" role="tablist" aria-label="Side panel" aria-orientation={orientation} tabindex="-1" onkeydown={selectPanel}>
     {#each boardPanels as id (id)}
       <button class="board-rail-button" role="tab" id={`board-tab-${id}`} aria-selected={panel === id} aria-controls="board-panel-content"
         tabindex={panel === id ? 0 : -1} title={boardPanelLabels[id]} onclick={() => onPanel(id)}>
@@ -349,4 +443,29 @@
       </button>
     {/each}
   </div>
+{/snippet}
+
+<aside class="board-panel" aria-label="Side panel">
+  {#if phone}
+    <div class="board-dock" role="group" aria-label="Side panel">
+      {#each boardPanels as id (id)}
+        <button class="board-dock-button" aria-haspopup="dialog" onclick={event => openSheet(id, event)}>
+          <Icon name={icons[id]} size={18} /><span>{boardPanelLabels[id]}</span>
+          {#if id === 'backlog' && inboxCount && inboxCount !== '0'}<span class="board-rail-count" aria-hidden="true">{inboxCount}</span><span
+            class="board-sr">, {inboxCount} in inbox</span>{/if}
+        </button>
+      {/each}
+    </div>
+    <!-- The backdrop click is a pointer convenience; Escape and the Close button close the sheet from the keyboard. -->
+    <dialog class="board-sheet" bind:this={sheet} aria-label={boardPanelLabels[panel]} onclose={sheetClosed} onclick={sheetClick}>
+      <div class="board-sheet-head">
+        {@render rail('horizontal')}
+        <button class="board-sheet-close" onclick={() => sheet?.close()} aria-label="Close panel"><Icon name="close" size={18} /></button>
+      </div>
+      {#if sheetOpen}{@render content()}{/if}
+    </dialog>
+  {:else}
+    {@render content()}
+    {@render rail('vertical')}
+  {/if}
 </aside>

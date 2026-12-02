@@ -38,10 +38,12 @@
 
   // Desktop keeps the daily places in the top bar; everything else lives in the More menu.
   const topRoutes = ['board', 'inbox', 'calendar', 'pullRequests', 'dayNotes'] as const;
-  const desktopUtilities = ['today', 'upcoming', 'waiting', 'projects', 'capture', 'reminders', 'activity'] as const;
+  // Today, Upcoming and Waiting are one Tasks page with its own tabs; menus list it once, through Today.
+  const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
+  const desktopUtilities = ['today', 'projects', 'capture', 'reminders', 'activity'] as const;
   // Phones keep four destinations plus More in the bottom bar.
   const mobileRoutes = ['board', 'inbox', 'capture', 'calendar'] as const;
-  const mobileUtilities = ['today', 'projects', 'upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
+  const mobileUtilities = ['today', 'projects', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
@@ -72,7 +74,7 @@
   const settings = $derived(routes.get('settings'));
   const bottom = $derived(orderedRoutes(mobileRoutes, routes));
   const moreRoutes = $derived(orderedRoutes(phone ? mobileUtilities : desktopUtilities, routes));
-  const moreActive = $derived(moreRoutes.some(destination => destination.id === active));
+  const moreActive = $derived(moreRoutes.some(current));
   const hasSheet = $derived(bottom.length > 0);
   const effectiveDark = $derived(theme.value === 'dark' || (theme.value === 'system' && systemDark));
 
@@ -112,6 +114,11 @@
       void tick().then(() => (detailPanel ?? main)?.focus());
     }
   });
+
+  /** The Tasks entry stands for all three task views. */
+  function current(destination: PlannerDestination) {
+    return destination.id === active || (destination.id === 'today' && !!active && taskViews.includes(active));
+  }
 
   function orderedRoutes(ids: readonly PlannerRoute[], available: ReadonlyMap<PlannerRoute, PlannerDestination>) {
     return ids.flatMap(id => {
@@ -173,9 +180,9 @@
     {#each items as destination (destination.id)}
       {@const count = showCounts ? counts[destination.id] : undefined}
       <li>
-        <a href={destination.href} aria-current={destination.id === active ? 'page' : undefined}
-          onclick={(event) => navigate(event, destination)}><Icon name={icons[destination.id]} class="planner-icon" /><span
-            class="planner-link-label">{routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
+        <a href={destination.href} aria-current={current(destination) ? 'page' : undefined}
+          onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
+            class="planner-icon" /><span class="planner-link-label">{destination.id === 'today' ? 'Tasks' : routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
             class="planner-count"><span aria-hidden="true">{count}</span><span class="planner-sr">, {countLabel(count)}</span></span>{/if}</a>
       </li>
     {/each}

@@ -11,6 +11,7 @@
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
   import PlannerOverview from './overview/PlannerOverview.svelte';
+  import TaskViewTabs from './overview/TaskViewTabs.svelte';
   import BoardView from './board/BoardView.svelte';
   import { queries as overviewQueries, type NavCounts } from './overview/queries';
   import Icon from './ui/Icon.svelte';
@@ -1558,6 +1559,7 @@
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
           {/key}
         {:else if primaryView.kind === 'overview'}
+          <TaskViewTabs view={primaryView.id} onNavigate={navigate} />
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
             <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}

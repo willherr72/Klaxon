@@ -10,8 +10,19 @@ import { fileURLToPath } from 'node:url';
 const deployment = 'https://p2-local-fixture.convex.cloud';
 export const entry = 'https://planner.klaxon.test/fixture/';
 export const root = fileURLToPath(new URL('..', import.meta.url));
-/** Follow a planner link, opening the More menu first when the route is not in the top or bottom bar. */
+const taskViews = new Set(['Today', 'Upcoming', 'Waiting']);
+
+/**
+ * Follow a planner link, opening the More menu first when the route is not in the top or bottom bar.
+ * Today, Upcoming and Waiting are tabs of the Tasks page, which More lists once.
+ */
 export async function openRoute(page, name) {
+  if (taskViews.has(name)) {
+    const tabs = page.getByRole('navigation', { name: 'Tasks', exact: true });
+    if (!await tabs.isVisible()) await openRoute(page, 'Tasks');
+    await tabs.getByRole('link', { name, exact: true }).click();
+    return;
+  }
   const link = page.getByRole('link', { name, exact: true }).first();
   if (!await link.isVisible()) await page.getByRole('button', { name: 'More', exact: true }).click();
   await link.click();

@@ -312,6 +312,18 @@ const writes = page => page.evaluate(() => globalThis.fixture.writes);
 const reads = page => page.evaluate(() => globalThis.fixture.reads);
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
+test('hour labels drop minutes on the hour and name the zone only for a repeated hour', async t => {
+  const hours = page => page.locator('.calendar-hour span').allTextContents();
+  // March 8, 2026 springs forward in Chicago: 2 AM does not exist.
+  const spring = await open(t);
+  await spring.locator('.calendar-hour span').first().waitFor();
+  assert.deepEqual((await hours(spring)).slice(0, 4), ['12 AM', '1 AM', '3 AM', '4 AM']);
+  // November 1 falls back: 1 AM happens twice, so both show their zone.
+  const fold = await open(t, 'fold');
+  await fold.locator('.calendar-hour span').first().waitFor();
+  assert.deepEqual((await hours(fold)).slice(0, 4), ['12 AM', '1:00 AM CDT', '1:00 AM CST', '2 AM']);
+});
+
 test('a new Calendar waits for fresh proof of an empty day plan before previewing', async t => {
   const page = await open(t, 'cached-empty-plan');
   await page.getByRole('checkbox', { name: 'Include Inspect pump in plan' }).check();

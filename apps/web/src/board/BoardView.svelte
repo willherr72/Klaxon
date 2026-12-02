@@ -3,7 +3,7 @@
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { conflictRevision, errorCode, taskPlanReviewLimitMessage } from '../contracts';
-  import type { Preferences } from '../calendar/calendar-contract';
+  import { calendarApi, placementConflicts, type Preferences } from '../calendar/calendar-contract';
   import { adoptDeviceTimezone } from '../overview/device-timezone';
   import { addDays, localDate, queries, type NavCounts } from '../overview/queries';
   import Icon from '../ui/Icon.svelte';
@@ -23,7 +23,10 @@
   } = $props();
 
   type Layout = 'day' | 'board';
-  type Dragged = { publicId: string; revision: number; status: BoardTask['status']; title: string; plannedDate?: string };
+  type Dragged = { publicId: string; revision: number; status: BoardTask['status']; title: string; plannedDate?: string;
+    estimateMinutes?: number };
+  /** A dropped task without an estimate gets a half-hour block. */
+  const defaultBlockMinutes = 30;
   const phoneQuery = '(max-width: 50rem)';
   let timezone = $state('');
   let now = $state(Date.now());
@@ -185,7 +188,8 @@
 
   function startDrag(event: DragEvent, task: BoardTask | BacklogTask) {
     if (disabled || offline || !event.dataTransfer) return;
-    dragged = { publicId: task.publicId, revision: task.revision, status: task.status, title: task.title, plannedDate: task.plannedDate };
+    dragged = { publicId: task.publicId, revision: task.revision, status: task.status, title: task.title, plannedDate: task.plannedDate,
+      estimateMinutes: task.estimateMinutes };
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', task.title);
   }
@@ -208,6 +212,36 @@
     if (!task || task.plannedDate === date) return;
     event.preventDefault();
     void plan(task, date);
+  }
+
+  /** Reserve time for the dragged task on the panel's day, and plan it for that day if it is not already. */
+  async function timeBlock(startAt: number) {
+    const task = dragged;
+    endDrag();
+    if (!task || task.status === 'done' || planning || offline || !timezone) return;
+    planning = task.publicId;
+    const endAt = startAt + (task.estimateMinutes || defaultBlockMinutes) * 60_000;
+    const span = `${timeFormat.format(startAt)}–${timeFormat.format(endAt)}`;
+    try {
+      await client.mutation(calendarApi.block, { workspaceId, operationId: crypto.randomUUID(),
+        command: { kind: 'block.create', publicId: crypto.randomUUID(), startAt, endAt, timezone, taskPublicId: task.publicId } });
+    } catch (error) {
+      planning = undefined;
+      const code = errorCode(error);
+      const [conflict] = placementConflicts(error);
+      if (code === 'UNAUTHENTICATED') onUnauthenticated();
+      else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
+      else if (conflict) notify(`${span} overlaps ${conflict.title ? `“${conflict.title}”` : 'busy time'}. Drop it on a free time.`, 'error');
+      else if (code === 'TASK_CLOSED') notify(`“${task.title}” is complete, so it cannot be scheduled.`, 'error');
+      else if (code === 'TASK_UNAVAILABLE') notify(`“${task.title}” is no longer available.`, 'error');
+      else notify(`Could not schedule “${task.title}”.`, 'error');
+      return;
+    }
+    const planned = task.plannedDate === from || await apply({ kind: 'task.update', publicId: task.publicId,
+      expectedRevision: task.revision, patch: { plannedDate: from, ...(task.status === 'inbox' ? { status: 'ready' as const } : {}) } },
+      `Scheduled “${task.title}” for ${span}, but could not plan it for ${dayPhrase(from)}.`);
+    planning = undefined;
+    if (planned) notify(`Scheduled “${task.title}” for ${span}${task.plannedDate === from ? '' : ` and planned it for ${dayPhrase(from)}`}`);
   }
 
   function deadlineLabel(task: BoardTask, date: string) {
@@ -286,9 +320,11 @@
       {/if}
     </div>
 
-    <BoardPanel {client} {workspaceId} {connectionCount} disabled={disabled || offline} {timezone} localDate={from}
+    <BoardPanel {client} {workspaceId} {connectionCount} disabled={disabled || offline} {phone} {timezone} localDate={from}
       dayLabel={from ? dayPhrase(from) : 'today'} dayTitle={focusDay}
       {panel} {inboxCount} {planning} onPanel={setPanel} onPlan={task => plan(task, from)} {onOpenTask}
+      dragging={dragged && dragged.status !== 'done' ? { title: dragged.title, minutes: dragged.estimateMinutes || defaultBlockMinutes } : undefined}
+      onTimeBlock={timeBlock}
       onDragStart={startDrag} onDragEnd={endDrag} {onUnauthenticated} {onWorkspaceUnavailable} />
   </div>
 
