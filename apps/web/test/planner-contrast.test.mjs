@@ -103,11 +103,13 @@ for (const width of [1280, 390]) {
       }
       t.diagnostic('Chromium ' + browser.version());
       await check('Today heading', page.getByRole('heading', { name: 'Today', exact: true }));
-      // Today lives in the More menu on both widths.
+      await check('Today tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Today', exact: true }));
+      await check('Upcoming tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Upcoming', exact: true }));
+      // Tasks, which holds Today, lives in the More menu on both widths.
       await more.click();
-      const active = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Today', exact: true });
+      const active = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Tasks', exact: true });
       assert.equal(await active.getAttribute('aria-current'), 'page');
-      await check('Today active navigation', active);
+      await check('Tasks active navigation', active);
       // Phones show the workspace card in the More sheet; desktop shows it in the top bar.
       const identity = width === 390 ? page.getByRole('region', { name: 'More' }) : page.locator('.planner-header-workspace');
       await check('Workspace status', identity.getByText('Personal', { exact: true }));

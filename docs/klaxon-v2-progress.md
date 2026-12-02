@@ -52,7 +52,11 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Tasks.** Opening a task from the sheet closes it first, so the task drawer is not hidden.
 - **Tap targets.** Controls in the sheet are at least 44px.
 
-**Next.** Fold Today, Upcoming and Waiting into Tasks.
+**Tasks.** Today, Upcoming and Waiting are now one Tasks page.
+
+- **Menu.** **More** lists **Tasks** once in place of the three entries. It opens Today and stays marked as current on all three views.
+- **Tabs.** A tab row at the top of each view switches between Today, Upcoming and Waiting. The tabs use the planner's unsaved-change guards, and on phones each tab is 44px tall.
+- **Links.** The routes are unchanged, so existing links to `#/today`, `#/upcoming` and `#/waiting` still work.
 
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 

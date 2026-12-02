@@ -124,21 +124,28 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
   await more.click();
   const menu = page.getByRole('navigation', { name: 'More planner destinations' });
-  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Today', 'Waiting', 'Capture']);
-  assert.equal(await menu.getByRole('link', { name: 'Today', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
+  // Today, Upcoming and Waiting appear once, as Tasks.
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Tasks', 'Capture']);
+  assert.equal(await menu.getByRole('link', { name: 'Tasks', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
   await page.keyboard.press('Escape');
   assert.equal(await menu.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
   await more.click();
-  await menu.getByRole('link', { name: 'Waiting', exact: true }).click();
-  assert.match(page.url(), /\?route=waiting$/);
+  await menu.getByRole('link', { name: 'Tasks', exact: true }).click();
+  assert.match(page.url(), /\?route=today$/);
   assert.equal(await menu.count(), 0);
   assert.equal(await more.getAttribute('data-active'), 'true');
   await more.click();
-  assert.equal(await menu.getByRole('link', { name: 'Waiting', exact: true }).getAttribute('aria-current'), 'page');
+  assert.equal(await menu.getByRole('link', { name: 'Tasks', exact: true }).getAttribute('aria-current'), 'page');
   // Moving focus out of the menu closes it.
   await page.getByRole('button', { name: 'Open task' }).focus();
   assert.equal(await menu.count(), 0);
+
+  // Tasks is also the current entry while Waiting is shown.
+  const waiting = await open(t, { query: '?route=waiting' });
+  await waiting.getByRole('button', { name: 'More', exact: true }).click();
+  assert.equal(await waiting.getByRole('navigation', { name: 'More planner destinations' })
+    .getByRole('link', { name: 'Tasks', exact: true }).getAttribute('aria-current'), 'page');
 });
 
 test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
@@ -157,21 +164,22 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   assert.ok(endBox.y + endBox.height <= navBox.y);
   const more = navigation.getByRole('button', { name: 'More', exact: true });
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
-  const waiting = page.getByRole('link', { name: 'Waiting', exact: true });
-  assert.equal(await waiting.count(), 0);
+  const tasks = page.getByRole('link', { name: 'Tasks', exact: true });
+  assert.equal(await tasks.count(), 0);
   await more.press('Enter');
-  assert.equal(await waiting.count(), 1);
-  await waiting.press('Escape');
-  assert.equal(await waiting.count(), 0);
+  assert.equal(await tasks.count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
+  await tasks.press('Escape');
+  assert.equal(await tasks.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
   await more.press('Enter');
-  await waiting.press('Enter');
+  await tasks.press('Enter');
   const main = page.getByRole('main');
-  assert.match(page.url(), /\?route=waiting$/);
-  assert.equal(await waiting.count(), 0);
+  assert.match(page.url(), /\?route=today$/);
+  assert.equal(await tasks.count(), 0);
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
   await more.press('Enter');
-  assert.equal(await waiting.getAttribute('aria-current'), 'page');
+  assert.equal(await tasks.getAttribute('aria-current'), 'page');
   await more.press('Escape');
   await page.getByRole('button', { name: 'Open task' }).click();
   const detail = page.getByRole('region', { name: 'Task details' });
