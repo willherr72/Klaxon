@@ -32,6 +32,7 @@ export function calendarClock(timezone: string) {
   });
   const label = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const hourLabel = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
+  const wholeHourLabel = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric' });
 
   function wall(instant: number) {
     const parts = Object.fromEntries(fields.formatToParts(instant).map(({ type, value }) => [type, value]));
@@ -92,7 +93,8 @@ export function calendarClock(timezone: string) {
     date: (instant: number) => wall(instant).slice(0, 10),
     midnight: (date: string) => resolve(`${date}T00:00`, true),
     label: (instant: number) => label.format(instant),
-    hourLabel: (instant: number) => hourLabel.format(instant),
+    /** "9 AM" on the hour; zones with a half-hour offset keep their minutes ("9:30 AM"). */
+    hourLabel: (instant: number) => (wall(instant).slice(14, 16) === '00' ? wholeHourLabel : hourLabel).format(instant),
     candidates: (local: string) => samples(local)?.exact ?? [], resolve, input, intervalLabel,
   };
 }

@@ -58,6 +58,8 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Tabs.** A tab row at the top of each view switches between Today, Upcoming and Waiting. The tabs use the planner's unsaved-change guards, and on phones each tab is 44px tall.
 - **Links.** The routes are unchanged, so existing links to `#/today`, `#/upcoming` and `#/waiting` still work.
 
+**Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
+
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 
 On November 30, 2026, the owner approved `klaxon-v2-ui.html` as the visual and interaction reference for Klaxon 2.0. Branch `will/klaxon-v2-ui-redesign` reimplements it in Svelte 5 on live Convex data. The design plan remains the functional source of truth.
@@ -94,7 +96,6 @@ On November 30, 2026, the owner approved `klaxon-v2-ui.html` as the visual and i
 - Hosted deployment of the backend changes.
 - The loopback suites, which need a local backend.
 - On-device review of the new UI on Windows and Android.
-- Hour labels in Calendar still include minutes.
 
 ### 2.0.4 owner feedback fixes
 
