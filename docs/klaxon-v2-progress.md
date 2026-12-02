@@ -21,7 +21,22 @@ On December 2, 2026, the owner chose a board-of-days layout for the planner, bas
   - **Dot's plan**: the existing agent plan review.
 - **Navigation.** A top bar replaces the sidebar. It holds Board, Inbox, Calendar, Pull requests and Day notes, plus Settings, the workspace and Sign out. **More** lists Today, Upcoming, Waiting, Projects, Capture, Reminders, Activity and the Dot card. The phone bottom bar opens Board instead of Today.
 
-**Next.** PR lanes using the MergeLane rules (In progress, In review, Approved, Merging), time blocking by dropping cards on the calendar, a phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
+**PR lanes.** The Pull requests page sorts open PRs into MergeLane's four lanes, left to right: In progress, In review, Approved and Merging. The rules match MergeLane's defaults, first match wins:
+
+1. **Merging**: the PR has the `mergify-queue` label.
+2. **Approved**: another person's latest opinionated review approves it, and nobody has changes requested.
+3. **In review**: another person has reviewed it or commented in the conversation.
+4. **In progress**: everything else.
+
+Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, changes requested and check status appear as pills. PRs without live status, and merged or closed PRs, are listed below the lanes. The Board's side panel groups PRs by the same lanes, nearest to merging first.
+
+- **Fetching.** The GitHub refresh now also reads the draft flag, up to 30 labels, the latest reviews and the last 30 conversation comments.
+- **Privacy.** For reviewers and commenters it reads only the account type and numeric ID, never logins, names or text, and keeps only four booleans.
+- **Missing comment access.** If the token cannot read conversation comments, feedback is judged from reviews alone.
+- **Lane changes.** A change of lane alone counts as a new revision.
+- **Older reads.** Reads from before lanes existed fall back to GitHub's review decision.
+
+**Next.** Time blocking by dropping cards on the calendar, a phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
 
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 

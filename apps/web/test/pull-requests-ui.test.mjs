@@ -37,9 +37,11 @@ before(async () => {
           canonicalUrl: 'https://github.com/Test-Org/Demo/pull/' + n, reference: 'Test-Org/Demo#' + n, repository: 'Test-Org/Demo',
           number: n, task: taskRow, verification: 'verified', pullRequest: { sourceUpdatedAt: now - 5 * minute, ...pullRequest } });
         const rows = [
-          verified(11, 'Fix reboot recovery', { state: 'open', review: 'changes_requested', checks: 'failed', followUp: 'changes_requested' }, task('t1', 'Review reboot recovery')),
+          verified(11, 'Fix reboot recovery', { state: 'open', review: 'changes_requested', checks: 'failed', followUp: 'changes_requested', lane: 'review' }, task('t1', 'Review reboot recovery')),
           verified(12, undefined, { state: 'open', review: 'required', followUp: 'review_required' }, task('t2', 'Verify firmware changes')),
-          verified(13, 'Ready to merge', { state: 'open', review: 'approved', checks: 'passed', followUp: null }, task('t3', 'Ship shell', 'in_progress')),
+          verified(13, 'Ready to merge', { state: 'open', review: 'approved', checks: 'passed', followUp: null, lane: 'approved' }, task('t3', 'Ship shell', 'in_progress')),
+          verified(17, 'Queue me', { state: 'open', review: 'approved', checks: 'pending', followUp: null, lane: 'merging' }, task('t7', 'Land queue', 'in_progress')),
+          verified(18, 'Sketch', { state: 'open', followUp: null, lane: 'progress', draft: true }, task('t8', 'Draft work')),
           verified(14, 'Old redesign', { state: 'merged', review: 'approved', followUp: 'merged', sourceUpdatedAt: now - 3 * 24 * 60 * minute }, task('t4', 'Redesign', 'done')),
           verified(15, 'Abandoned', { state: 'closed', followUp: 'closed' }, task('t5', 'Spike')),
           { publicId: 'pr-16', canonicalUrl: 'https://github.com/Other/Repo/pull/16', reference: 'Other/Repo#16', repository: 'Other/Repo',
@@ -104,19 +106,26 @@ function panel(page, name) {
 }
 
 for (const colorScheme of ['light', 'dark']) {
-  test(`groups tracked PRs by follow-up with text status and safe links (${colorScheme})`, async t => {
+  test(`sorts open PRs into MergeLane lanes with text status and safe links (${colorScheme})`, async t => {
     const page = await open(t, { colorScheme });
-    await panel(page, 'Needs attention').waitFor();
+    await panel(page, 'In progress').waitFor();
     assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(),
-      ['Needs attention', 'Open', 'No live status', 'Recently merged or closed']);
-    const attention = panel(page, 'Needs attention');
-    assert.deepEqual(await attention.getByRole('listitem').filter({ has: page.locator('.title') }).locator('.title').allTextContents(),
-      ['Fix reboot recovery', 'Test-Org/Demo#12']);
-    assert.deepEqual(await attention.getByRole('list', { name: 'Status' }).first().getByRole('listitem').allTextContents(),
-      ['Changes requested', 'Checks failing']);
-    assert.match(await attention.locator('time').first().textContent(), /^Updated 5 minutes ago$/);
-    assert.deepEqual(await panel(page, 'Open').getByRole('list', { name: 'Status' }).getByRole('listitem').allTextContents(),
-      ['Approved', 'Checks passing']);
+      ['In progress', 'In review', 'Approved', 'Merging', 'No live status', 'Recently merged or closed']);
+    const titles = name => panel(page, name).locator('.card .title').allTextContents();
+    // #12 has no lane facts, so its review decision (required) leaves it in progress.
+    assert.deepEqual(await titles('In progress'), ['Verify firmware changes', 'Sketch']);
+    assert.deepEqual(await titles('In review'), ['Fix reboot recovery']);
+    assert.deepEqual(await titles('Approved'), ['Ready to merge']);
+    assert.deepEqual(await titles('Merging'), ['Queue me']);
+    const statuses = async (name, n = 0) => panel(page, name).locator('.card').nth(n).getByRole('list', { name: 'Status' })
+      .getByRole('listitem').allTextContents();
+    assert.deepEqual(await statuses('In review'), ['Changes requested', 'Checks failing']);
+    assert.deepEqual(await statuses('In progress'), ['Review required']);
+    assert.deepEqual(await statuses('In progress', 1), ['Draft']);
+    assert.deepEqual(await statuses('Approved'), ['Checks passing']);
+    assert.match(await panel(page, 'In review').locator('time').first().textContent(), /^Updated 5 minutes ago$/);
+    assert.equal(await panel(page, 'Merging').getByRole('link', { name: 'Open Test-Org/Demo#17 on GitHub (opens in a new tab)' })
+      .textContent(), 'Open');
     assert.deepEqual(await panel(page, 'Recently merged or closed').locator('.title').allTextContents(), ['Abandoned', 'Old redesign']);
     const unverified = panel(page, 'No live status');
     assert.equal(await unverified.locator('time').count(), 0);
@@ -133,7 +142,7 @@ for (const colorScheme of ['light', 'dark']) {
 
 test('phone layout keeps 44px targets and no horizontal scroll', async t => {
   const page = await open(t, { width: 375, colorScheme: 'dark' });
-  await panel(page, 'Needs attention').waitFor();
+  await panel(page, 'In progress').waitFor();
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 375);
   for (const control of [...await page.locator('.prs').getByRole('button').all(), ...await page.locator('.prs').getByRole('link').all()]) {
     const box = await control.boundingBox();
@@ -153,7 +162,7 @@ test('empty, failed, offline and signed-out reads each explain themselves', asyn
   const failed = await open(t, { scenario: 'error' });
   await failed.getByRole('alert').filter({ hasText: 'Could not load pull requests.' }).waitFor();
   await failed.getByRole('button', { name: 'Retry' }).click();
-  await panel(failed, 'Needs attention').waitFor();
+  await panel(failed, 'In progress').waitFor();
   assert.equal(await failed.getByRole('alert').count(), 0);
 
   const offline = await open(t, { scenario: 'offline' });

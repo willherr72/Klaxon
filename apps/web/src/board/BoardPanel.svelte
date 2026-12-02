@@ -6,7 +6,7 @@
   import { calendarClock } from '../calendar/calendar-clock';
   import { calendarEventLabels } from '../calendar/calendar-contract';
   import { queries, type Schedule } from '../overview/queries';
-  import { pullRequestGroup, pullRequestQueries, type TrackedPullRequest } from '../pull-requests/contract';
+  import { pullRequestLane, pullRequestLanes, pullRequestQueries, type TrackedPullRequest } from '../pull-requests/contract';
   import { remindersApi, type Reminder } from '../reminders/reminder-contract';
   import { reminderHref } from '../planner-route';
   import AgentPlanReview from '../settings/AgentPlanReview.svelte';
@@ -166,28 +166,26 @@
   const nowHours = $derived(zoned && zoned.date(now) === localDate ? hoursIn(now) : undefined);
   const hourLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric' });
 
+  // Nearest to merging first: in a narrow panel the PRs to land come before the ones still being written.
   const prGroups = $derived.by(() => {
     if (!pullRequests) return [];
-    const groups = { attention: [] as TrackedPullRequest[], open: [] as TrackedPullRequest[], unverified: [] as TrackedPullRequest[] };
-    for (const row of pullRequests) {
-      const group = pullRequestGroup(row);
-      if (group !== 'finished') groups[group].push(row);
-    }
+    const unverified = pullRequests.filter(row => row.verification !== 'verified');
     return [
-      { key: 'attention', label: 'Needs attention', rows: groups.attention },
-      { key: 'open', label: 'Open', rows: groups.open },
-      { key: 'unverified', label: 'No live status', rows: groups.unverified },
+      ...[...pullRequestLanes].reverse().map(lane => ({ key: lane.key, label: lane.title,
+        rows: pullRequests!.filter(row => pullRequestLane(row) === lane.key) })),
+      { key: 'unverified', label: 'No live status', rows: unverified },
     ].filter(group => group.rows.length);
   });
 
   function prStatus(row: TrackedPullRequest) {
     if (row.verification !== 'verified') return { text: 'Status unavailable', tone: 'muted' };
-    const { followUp, review, checks } = row.pullRequest;
+    const { followUp, checks, draft } = row.pullRequest;
     if (followUp === 'changes_requested') return { text: 'Changes requested', tone: 'error' };
     if (followUp === 'checks_failed') return { text: 'Checks failing', tone: 'error' };
+    if (draft) return { text: 'Draft', tone: 'muted' };
     if (followUp === 'review_required') return { text: 'Review required', tone: 'warning' };
-    if (review === 'approved') return { text: checks === 'pending' ? 'Approved · checks running' : 'Approved', tone: 'success' };
     if (checks === 'pending') return { text: 'Checks running', tone: 'progress' };
+    if (checks === 'passed') return { text: 'Checks passing', tone: 'success' };
     return { text: 'Open', tone: 'muted' };
   }
 

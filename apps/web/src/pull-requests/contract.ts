@@ -6,10 +6,15 @@ export type PullRequestReview = 'required' | 'approved' | 'changes_requested';
 export type PullRequestChecks = 'pending' | 'passed' | 'failed';
 export type PullRequestFollowUp = 'merged' | 'closed' | 'changes_requested' | 'checks_failed' | 'review_required' | null;
 
+/** MergeLane's workflow lanes for an open PR. */
+export type PullRequestLane = 'progress' | 'review' | 'approved' | 'merging';
+
 /** Present only when the signed-in owner's own active GitHub connection confirms the PR. */
 export type PullRequestSummary = {
   state: PullRequestState; review?: PullRequestReview; checks?: PullRequestChecks;
   followUp: PullRequestFollowUp; sourceUpdatedAt: number;
+  /** Open PRs only. The server applies MergeLane's rules: merge queue label, approval, human feedback, otherwise in progress. */
+  lane?: PullRequestLane; draft?: true;
 };
 
 export type TrackedPullRequest = {
@@ -34,4 +39,20 @@ export function pullRequestGroup(row: TrackedPullRequest): PullRequestGroup {
   const { followUp, state } = row.pullRequest;
   if (followUp === 'changes_requested' || followUp === 'checks_failed' || followUp === 'review_required') return 'attention';
   return state === 'open' ? 'open' : 'finished';
+}
+
+/** Left to right in the order MergeLane lays out its tab groups; a PR moves rightward as it nears merge. */
+export const pullRequestLanes: readonly { key: PullRequestLane; title: string; hint: string }[] = [
+  { key: 'progress', title: 'In progress', hint: 'No feedback from reviewers yet' },
+  { key: 'review', title: 'In review', hint: 'Another person has reviewed or commented' },
+  { key: 'approved', title: 'Approved', hint: 'Approved with no changes outstanding' },
+  { key: 'merging', title: 'Merging', hint: 'In the Mergify merge queue' },
+];
+
+/** The lane of a verified open PR, or undefined for one without live status or no longer open. */
+export function pullRequestLane(row: TrackedPullRequest): PullRequestLane | undefined {
+  if (row.verification !== 'verified' || row.pullRequest.state !== 'open') return undefined;
+  const { lane, review } = row.pullRequest;
+  // A backend without lane facts still returns the review decision.
+  return lane ?? (review === 'approved' ? 'approved' : review === 'changes_requested' ? 'review' : 'progress');
 }

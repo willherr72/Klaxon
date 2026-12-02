@@ -65,7 +65,7 @@ test("an offline PR observation enriches the scoped manual link and preserves it
   await h.link(h.b, {kind:"link.add", publicId:"manual", url:baseUrl});
   const task = await h.t.run(({db}) => db.get(h.b));
   expect(await h.observe(0, prView)).toEqual({revision:1, updatedLinks:1});
-  expect((await h.list(h.b))[0].pullRequest).toEqual({state:"open", followUp:null, sourceUpdatedAt:Date.parse(prView.updatedAt)});
+  expect((await h.list(h.b))[0].pullRequest).toEqual({state:"open", followUp:null, sourceUpdatedAt:Date.parse(prView.updatedAt), lane:"progress"});
   const observation = {...prView, state:"CLOSED", reviewDecision:"CHANGES_REQUESTED", updatedAt:"2026-11-27T10:01:00Z"};
   expect(await h.observe(1, observation)).toEqual({revision:2, updatedLinks:1});
   expect((await h.list(h.b))[0].pullRequest).toMatchObject({state:"closed", review:"changes_requested", followUp:"closed"});
@@ -199,7 +199,7 @@ test("scope, checks consent and strict normalized shape are required before the 
   await expect(h.apply(0,[{...basic, body:"private payload"}])).rejects.toThrow();
   await expect(h.apply(0,[basic,basic])).rejects.toThrow(/INVALID_GITHUB_PAGE/);
   expect(await h.apply(0,[basic])).toMatchObject({revision:1,updatedLinks:1});
-  expect((await h.list(h.a))[0].pullRequest).toEqual({state:"open",review:"changes_requested",followUp:"changes_requested",sourceUpdatedAt:25});
+  expect((await h.list(h.a))[0].pullRequest).toEqual({state:"open",review:"changes_requested",followUp:"changes_requested",sourceUpdatedAt:25,lane:"review"});
 });
 
 test("old canonical references work immediately and a bounded backfill handles earlier deep links", async () => {
@@ -384,6 +384,22 @@ async function readLink(h: RefreshFixture, observation: GithubPrObservation, tas
   return (await h.list(taskId)).find((row: {publicId: string}) => row.publicId === linkPublicId);
 }
 
+test("a lane change alone on the same PR version is confirmed as a new revision", async () => {
+  vi.useFakeTimers();
+  try {
+    const h = await refreshFixture(true);
+    const quiet = {draft: false, queued: false, approved: false, feedback: false};
+    const initial = {...prView, state: "OPEN" as const, reviewDecision: null, checks: null, headOid, lane: quiet};
+    const first = await readLink(h, initial);
+    expect(first).toMatchObject({revision: 2, pullRequest: {lane: "progress"}});
+    expect(await readLink(h, initial)).toMatchObject({revision: 2});
+    const queued = await readLink(h, {...initial, lane: {...quiet, queued: true}});
+    expect(queued).toMatchObject({revision: 3, pullRequest: {lane: "merging"}, githubRefresh: {lastResult: "confirmed"}});
+    const draft = await readLink(h, {...initial, lane: {...quiet, draft: true, feedback: true}});
+    expect(draft).toMatchObject({revision: 4, pullRequest: {lane: "review", draft: true}});
+  } finally { vi.unstubAllEnvs(); vi.useRealTimers(); }
+});
+
 test("a direct read confirms changed signals on the same head and PR timestamp without consuming the repository cursor", async () => {
   vi.useFakeTimers();
   try {
@@ -450,7 +466,7 @@ test("a focused observation on a duplicate PR leaves siblings private and a newe
     const changed = await readLink(h, direct);
     expect(changed).toMatchObject({revision: 3, pullRequest: {review: "approved", checks: "failed"}});
     const [sibling] = await h.list(h.b);
-    expect(sibling.pullRequest).toEqual({state: "open", sourceUpdatedAt: baseline.sourceUpdatedAt, review: "required", followUp: "review_required"});
+    expect(sibling.pullRequest).toEqual({state: "open", sourceUpdatedAt: baseline.sourceUpdatedAt, review: "required", followUp: "review_required", lane: "progress"});
     expect(await h.apply(1, [baseline])).toEqual({revision: 2, updatedLinks: 0});
     await expect(h.apply(2, [{...baseline, checks: "failed"}])).rejects.toThrow(/GITHUB_VERSION_CONFLICT/);
     expect((await h.list(h.a))[0]).toEqual(changed);
@@ -459,7 +475,7 @@ test("a focused observation on a duplicate PR leaves siblings private and a newe
     await h.apply(2, [{...baseline, sourceUpdatedAt: baseline.sourceUpdatedAt + 1000, checks: "passed"}]);
     for (const task of [h.a, h.b]) {
       expect((await h.list(task))[0].pullRequest).toEqual({state: "open", sourceUpdatedAt: baseline.sourceUpdatedAt + 1000,
-        review: "required", checks: "passed", followUp: "review_required"});
+        review: "required", checks: "passed", followUp: "review_required", lane: "progress"});
     }
     expect((await readLink(h, direct)).githubRefresh.lastResult).toBe("unavailable");
   } finally { vi.unstubAllEnvs(); vi.useRealTimers(); }
@@ -518,9 +534,9 @@ test("narrowing the grant retires private head evidence without blocking a newer
     expect(read.pullRequest).toMatchObject({review: "changes_requested", checks: "failed"});
     await h.t.run(({db}) => db.patch(h.connectionId, {revision: 2, requestedScopes: ["pull_requests:read"], grantedScopes: ["pull_requests:read"]}));
     const [narrowed] = await h.list(h.a);
-    expect(narrowed.pullRequest).toEqual({state: "open", review: "approved", followUp: null, sourceUpdatedAt: Date.parse(prView.updatedAt)});
+    expect(narrowed.pullRequest).toEqual({state: "open", review: "approved", followUp: null, sourceUpdatedAt: Date.parse(prView.updatedAt), lane: "approved"});
     await h.observe(1, {...prView, updatedAt: "2026-11-28T10:00:00Z", reviewDecision: null}, {expectedConnectionRevision: 2});
-    expect((await h.list(h.a))[0].pullRequest).toEqual({state: "open", followUp: null, sourceUpdatedAt: Date.parse("2026-11-28T10:00:00Z")});
+    expect((await h.list(h.a))[0].pullRequest).toEqual({state: "open", followUp: null, sourceUpdatedAt: Date.parse("2026-11-28T10:00:00Z"), lane: "progress"});
   } finally { vi.unstubAllEnvs(); vi.useRealTimers(); }
 });
 

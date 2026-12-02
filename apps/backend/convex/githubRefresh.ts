@@ -11,7 +11,7 @@ import { cadenceAllowsRead, job, jobLifetimeMs, lastConfirmation, manualPrKey, m
   selectRefreshSource, type AutomaticRefresh } from "./model/githubRefresh";
 import { latestSnapshot, linkCandidates, maxLinksPerPage, normalizePrView, prView, snapshotFields } from "./githubSync";
 import { currentDirectRead, pullRequestSignals } from "./model/githubPullRequest";
-import { githubChecks } from "./model/integrations";
+import { githubChecks, githubLane } from "./model/integrations";
 import { failureFields, syncFailure } from "./integrationSync";
 import { openProviderTokens } from "./model/providerTokens";
 
@@ -254,7 +254,12 @@ export async function commitInstallationRenewal(db: DatabaseWriter, connection: 
   return true;
 }
 
-const refreshObservation = v.object({...prView.fields, checks: v.optional(v.union(githubChecks, v.null())), headOid: v.optional(v.string())});
+const refreshObservation = v.object({...prView.fields, checks: v.optional(v.union(githubChecks, v.null())), headOid: v.optional(v.string()),
+  lane: v.optional(githubLane)});
+
+function sameLane(a: Infer<typeof githubLane> | undefined, b: Infer<typeof githubLane> | undefined) {
+  return a === b || (!!a && !!b && a.draft === b.draft && a.queued === b.queued && a.approved === b.approved && a.feedback === b.feedback);
+}
 
 function reconcileDirectRead(links: Doc<"externalLinks">[], link: Doc<"externalLinks">, connection: Doc<"integrationConnections">,
   repository: string, observation: Infer<typeof refreshObservation>) {
@@ -276,11 +281,14 @@ function reconcileDirectRead(links: Doc<"externalLinks">[], link: Doc<"externalL
   const prior = link.githubPullRequest;
   const sameVersion = prior?.connectionId === connection._id && prior.sourceUpdatedAt === row.sourceUpdatedAt;
   const signals = sameVersion ? pullRequestSignals(prior, connection) : undefined;
+  const previousRead = sameVersion ? currentDirectRead(prior, connection) : undefined;
+  // Labels and reviews can change without a newer `updatedAt`, so a lane change alone is a change.
   const changed = !sameVersion || signals?.review !== row.review ||
-    (observation.checks !== undefined && signals?.checks !== row.checks);
-  const previousHead = sameVersion ? currentDirectRead(prior, connection)?.head : undefined;
+    (observation.checks !== undefined && signals?.checks !== row.checks) || !sameLane(previousRead?.lane, observation.lane);
+  const previousHead = previousRead?.head;
   const head = observation.headOid ? {oid: observation.headOid, checks: row.checks} : previousHead;
-  const directRead = {ownerId: connection.userId, connectionRevision: connection.revision, review: row.review, head};
+  const directRead = {ownerId: connection.userId, connectionRevision: connection.revision, review: row.review, head,
+    ...(observation.lane && {lane: observation.lane})};
   return {changed, snapshot: {...snapshotFields(repository, connection._id, baseline), directRead}};
 }
 
