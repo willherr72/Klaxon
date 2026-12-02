@@ -13,6 +13,8 @@ import {
 export const inactiveIssueAction = v.union(v.literal("keep"), v.literal("waiting"));
 export const githubChecks = v.union(v.literal("pending"), v.literal("passed"), v.literal("failed"));
 export const githubReview = v.union(v.literal("required"), v.literal("approved"), v.literal("changes_requested"));
+/** MergeLane lane facts from a direct read. See `GithubPrLaneSignals`. */
+export const githubLane = v.object({draft: v.boolean(), queued: v.boolean(), approved: v.boolean(), feedback: v.boolean()});
 export const outlookWindow = v.object({ startAt: instant, endAt: instant });
 export const cadenceIntervalHours = v.union(v.literal(0), v.literal(1), v.literal(6), v.literal(24));
 const cadence = v.object({
@@ -69,6 +71,7 @@ export const integrationTables = {
       directRead: v.optional(v.object({
         ownerId: v.id("users"), connectionRevision: v.number(), review: v.optional(githubReview),
         head: v.optional(v.object({oid: v.string(), checks: v.optional(githubChecks)})),
+        lane: v.optional(githubLane),
       })),
     })),
     removedAt: v.optional(instant),

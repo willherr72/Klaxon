@@ -8,6 +8,17 @@ const pr = {
   updatedAt: "2026-11-27T10:00:00Z",
   state: "OPEN",
   reviewDecision: null,
+  isDraft: false,
+  author: { __typename: "User", databaseId: 1 },
+  labels: { nodes: [] },
+  latestOpinionatedReviews: { nodes: [] },
+  latestReviews: { nodes: [] },
+  comments: { nodes: [] },
+};
+const quiet = { draft: false, queued: false, approved: false, feedback: false };
+const observed = {
+  number: 7, url: "https://github.com/test-org/demo/pull/7", updatedAt: "2026-11-27T10:00:00Z",
+  state: "OPEN", reviewDecision: null, lane: quiet,
 };
 const envelope = (value: unknown) => ({ data: { repository: { pullRequest: value } } });
 const read = (response: Response) => makeGithubPrReader(async () => response)(target, "fixture-only");
@@ -24,7 +35,7 @@ describe("one linked GitHub pull request", () => {
       requests.push(request);
       return Response.json(envelope({ ...withChecks([commitNode({ state: "FAILURE" })]), body: "private fixture" }));
     });
-    expect(await reader(target, "fixture-only")).toStrictEqual({ kind: "success", observation: pr });
+    expect(await reader(target, "fixture-only")).toStrictEqual({ kind: "success", observation: observed });
     expect(requests).toHaveLength(1);
     const [request] = requests;
     expect(request.url).toBe("https://api.github.com/graphql");
@@ -34,8 +45,10 @@ describe("one linked GitHub pull request", () => {
     expect(request.headers.get("authorization")).toBe("Bearer fixture-only");
     const { query, variables } = await request.json();
     expect(variables).toEqual({ owner: "Test-Org", name: "demo", number: 7 });
-    expect(query.replace(/\s+/g, " ")).toMatch(/pullRequest\(number: \$number\) \{ number url updatedAt state reviewDecision \}/);
-    expect(query).not.toMatch(/mutation|body|checks|headRefOid|commits|author|fixture-only|Test-Org/i);
+    expect(query.replace(/\s+/g, " ")).toMatch(/pullRequest\(number: \$number\) \{ number url updatedAt state reviewDecision isDraft /);
+    expect(query).not.toMatch(/mutation|body|checks|headRefOid|commits|login|email|message|fixture-only|Test-Org/i);
+    // Actors are read only as an account type and numeric ID.
+    expect(query.match(/author \{[^}]*\}/g)).toEqual(Array(4).fill("author { __typename ... on User { databaseId }"));
   });
 
   it("requests only the aggregate on one commit when checks are authorized", async () => {
@@ -50,7 +63,7 @@ describe("one linked GitHub pull request", () => {
     expect(variables).toEqual({ owner: "Test-Org", name: "demo", number: 7 });
     expect(query).toContain("headRefOid");
     expect(query.replace(/\s+/g, " ")).toMatch(/commits\(last: 1\) \{ nodes \{ commit \{ oid statusCheckRollup \{ state \} \} \} \}/);
-    expect(query).not.toMatch(/contexts|checkRun|checkSuite|workflow|author|message|body|mutation/i);
+    expect(query).not.toMatch(/contexts|checkRun|checkSuite|workflow|login|message|body|mutation/i);
   });
 
   it.each([
@@ -60,7 +73,7 @@ describe("one linked GitHub pull request", () => {
     const rollup = state === null ? null : { state, contexts: "private fixture" };
     const headRefOid = "12ab34CD".repeat(5);
     expect(await readChecks(envelope(withChecks([commitNode(rollup, headRefOid)], headRefOid)))).toStrictEqual({
-      kind: "success", observation: { ...pr, checks, headOid: "12ab34cd".repeat(5) },
+      kind: "success", observation: { ...observed, checks, headOid: "12ab34cd".repeat(5) },
     });
   });
 
@@ -155,5 +168,61 @@ describe("one linked GitHub pull request", () => {
       cancel() { cancelled = true; } });
     expect((await read(new Response(stream,{headers:{"content-type":"application/json"}}))).kind).not.toBe("success");
     expect(cancelled).toBe(true);
+  });
+  describe("MergeLane lane facts", () => {
+    const user = (databaseId: number) => ({ __typename: "User", databaseId });
+    const bot = { __typename: "Bot" };
+    const lane = async (value: Record<string, unknown>) => {
+      const result = await read(Response.json(envelope({ ...pr, ...value })));
+      return result.kind === "success" ? result.observation.lane : result;
+    };
+
+    it("finds the merge queue label in any case", async () => {
+      expect(await lane({ labels: { nodes: [{ name: "bug" }, { name: "Mergify-Queue" }] } })).toEqual({ ...quiet, queued: true });
+      expect(await lane({ labels: { nodes: [{ name: "mergify-queued" }] } })).toEqual(quiet);
+    });
+
+    it("counts approval only from another human with no outstanding changes requested", async () => {
+      const approval = (author: unknown) => ({ state: "APPROVED", author });
+      expect(await lane({ latestOpinionatedReviews: { nodes: [approval(user(2))] } }))
+        .toEqual({ ...quiet, approved: true, feedback: true });
+      expect(await lane({ latestOpinionatedReviews: { nodes: [approval(user(1)), approval(bot), approval(null)] } })).toEqual(quiet);
+      expect(await lane({ latestOpinionatedReviews: { nodes: [approval(user(2)), { state: "CHANGES_REQUESTED", author: user(3) }] } }))
+        .toEqual({ ...quiet, feedback: true });
+    });
+
+    it("treats a review or conversation comment from another human as feedback", async () => {
+      expect(await lane({ latestReviews: { nodes: [{ author: user(4) }] } })).toEqual({ ...quiet, feedback: true });
+      expect(await lane({ comments: { nodes: [{ author: user(5) }] } })).toEqual({ ...quiet, feedback: true });
+      expect(await lane({ comments: { nodes: [{ author: user(1) }, { author: bot }] }, latestReviews: { nodes: [{ author: user(1) }] } }))
+        .toEqual(quiet);
+    });
+
+    it("counts every human when the author's account was deleted, and reports drafts", async () => {
+      expect(await lane({ author: null, isDraft: true, comments: { nodes: [{ author: user(1) }] } }))
+        .toEqual({ ...quiet, draft: true, feedback: true });
+    });
+
+    it("judges feedback from reviews alone when only conversation comments are withheld", async () => {
+      const body = envelope({ ...pr, comments: null, latestReviews: { nodes: [{ author: user(6) }] } });
+      const withheld = { ...body, errors: [{ type: "FORBIDDEN", path: ["repository", "pullRequest", "comments"] }] };
+      expect(await read(Response.json(withheld))).toStrictEqual({ kind: "success",
+        observation: { ...observed, lane: { ...quiet, feedback: true } } });
+      const elsewhere = { ...body, errors: [{ type: "FORBIDDEN", path: ["repository", "pullRequest", "labels"] }] };
+      expect(await read(Response.json(elsewhere))).toEqual({ kind: "unavailable" });
+      expect(await read(Response.json(envelope({ ...pr, comments: null })))).toEqual({ kind: "unavailable" });
+    });
+
+    it.each([
+      ["missing draft flag", { isDraft: undefined }],
+      ["malformed author", { author: { __typename: "User" } }],
+      ["missing labels", { labels: undefined }],
+      ["label without a name", { labels: { nodes: [{}] } }],
+      ["too many labels", { labels: { nodes: Array(31).fill({ name: "x" }) } }],
+      ["review without a state", { latestOpinionatedReviews: { nodes: [{ author: bot }] } }],
+      ["malformed comment author", { comments: { nodes: [{ author: { databaseId: 2 } }] } }],
+    ])("declines a read with %s", async (_reason, value) => {
+      expect(await lane(value)).toEqual({ kind: "unavailable" });
+    });
   });
 });

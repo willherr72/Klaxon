@@ -1,5 +1,7 @@
 import type { Doc } from "../_generated/dataModel";
+import type { Infer } from "convex/values";
 import { validGrantedScopes, validRepository } from "./connectionPolicy";
+import type { githubLane } from "./integrations";
 
 export function parseGithubTimestamp(value: string): number | undefined {
   const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/u.exec(value);
@@ -31,7 +33,21 @@ export function currentDirectRead(pr: PullRequest, connection: Doc<"integrationC
 export function pullRequestSignals(pr: PullRequest, connection: Doc<"integrationConnections">) {
   const read = currentDirectRead(pr, connection);
   // A selected null is stored as an absent value inside the confirmed read.
-  return {review: read ? read.review : pr.review, checks: read?.head ? read.head.checks : pr.checks};
+  return {review: read ? read.review : pr.review, checks: read?.head ? read.head.checks : pr.checks, lane: read?.lane};
+}
+
+export type PullRequestLane = "merging" | "approved" | "review" | "progress";
+
+/**
+ * MergeLane's default rules, first match wins: the `mergify-queue` label, then a human approval with no
+ * outstanding changes requested, then feedback from another human, then everything else. Without lane
+ * facts (a read from before they were collected) GitHub's review decision is the best available guess.
+ */
+export function pullRequestLane(review: PullRequest["review"], lane: Infer<typeof githubLane> | undefined): PullRequestLane {
+  if (!lane) return review === "approved" ? "approved" : review === "changes_requested" ? "review" : "progress";
+  if (lane.queued) return "merging";
+  if (lane.approved && review !== "changes_requested") return "approved";
+  return lane.feedback || review === "changes_requested" ? "review" : "progress";
 }
 
 export function pullRequestSummary(link: Doc<"externalLinks">, connection: Doc<"integrationConnections"> | null) {
@@ -43,12 +59,13 @@ export function pullRequestSummary(link: Doc<"externalLinks">, connection: Doc<"
       !validGrantedScopes("github", connection.requestedScopes, connection.grantedScopes)) return null;
   const {state} = pr;
   const signals = pullRequestSignals(pr, connection);
-  const {review} = signals;
+  const {review, lane} = signals;
   const checks = connection.grantedScopes?.includes("checks:read") ? signals.checks : undefined;
   let followUp: "merged"|"closed"|"changes_requested"|"checks_failed"|"review_required"|null = null;
   if (state !== "open") followUp = state;
   else if (review === "changes_requested") followUp = "changes_requested";
   else if (checks === "failed") followUp = "checks_failed";
   else if (review === "required") followUp = "review_required";
-  return {state,review,checks,followUp,sourceUpdatedAt:pr.sourceUpdatedAt};
+  return {state,review,checks,followUp,sourceUpdatedAt:pr.sourceUpdatedAt,
+    ...(state === "open" && {lane: pullRequestLane(review, lane), ...(lane?.draft && {draft: true as const})})};
 }

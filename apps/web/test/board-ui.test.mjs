@@ -62,7 +62,8 @@ before(async () => {
             : [task('w1', 'IT approval for Entra', { status: 'waiting', waitingPerson: 'IT', followUpDate: day(2) })], isDone: true, continueCursor: 'end' }),
           'pullRequests:list': () => ({ page: [
             pullRequest(31, 'Close tabs after squash merge', { state: 'open', review: 'required', followUp: 'review_required' }),
-            pullRequest(23, 'Discovery backoff', { state: 'open', review: 'approved', checks: 'passed', followUp: null }),
+            pullRequest(23, 'Discovery backoff', { state: 'open', review: 'approved', checks: 'passed', followUp: null, lane: 'merging' }),
+            pullRequest(25, 'Lane colors', { state: 'open', review: 'approved', followUp: null, lane: 'approved' }),
             pullRequest(22, 'Old work', { state: 'merged', followUp: 'merged' }),
           ], isDone: true, continueCursor: 'end' }),
           'reminders:due': () => ({ items: [{ publicId: 'r1', title: 'Renew parking permit', dueAt: Date.now() - 60_000, timezone: 'UTC',
@@ -199,7 +200,8 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   await panel.getByRole('tab', { name: /Backlog/ }).press('ArrowDown');
   assert.equal(await panel.getByRole('tab', { name: 'Pull requests' }).getAttribute('aria-selected'), 'true');
   await panel.getByText('Close tabs after squash merge').waitFor();
-  assert.deepEqual(await panel.locator('.board-panel-group').allTextContents(), ['Needs attention', 'Open']);
+  // Lanes nearest to merging come first. A PR without lane facts falls back to its review decision.
+  assert.deepEqual(await panel.locator('.board-panel-group').allTextContents(), ['Merging', 'Approved', 'In progress']);
   assert.equal(await panel.getByText('Old work').count(), 0);
   assert.equal(await panel.getByRole('link', { name: 'Open fixture/Klaxon#31 on GitHub (opens in a new tab)' }).getAttribute('href'),
     'https://github.com/fixture/Klaxon/pull/31');

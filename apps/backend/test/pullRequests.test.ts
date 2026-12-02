@@ -60,8 +60,36 @@ test("the owner sees verified PR metadata with its task, and plain links are not
     publicId: "pr", canonicalUrl: prUrl(34), label: "Redesign shell", reference: repository + "#34", repository, number: 34,
     task: { publicId: "task-a", title: "Ship the redesign", status: "waiting" },
     verification: "verified",
-    pullRequest: { state: "open", review: "changes_requested", checks: "failed", followUp: "changes_requested", sourceUpdatedAt: 25 },
+    pullRequest: { state: "open", review: "changes_requested", checks: "failed", followUp: "changes_requested", sourceUpdatedAt: 25,
+      lane: "review" },
   }]);
+});
+
+test("open PRs land in MergeLane lanes from the owner's current direct read", async () => {
+  const h = await setup();
+  const connection = await h.t.run(({ db }) => db.get(h.connectionId));
+  const read = (lane: Record<string, boolean>, review?: string) => ({ review, directRead: {
+    ownerId: connection!.userId, connectionRevision: connection!.revision, ...(review && { review }),
+    lane: { draft: false, queued: false, approved: false, feedback: false, ...lane } } });
+  const cases: [string, Record<string, unknown>, string][] = [
+    ["queued", read({ queued: true, approved: true, feedback: true }, "approved"), "merging"],
+    ["approved", read({ approved: true, feedback: true }, "approved"), "approved"],
+    ["blocked", read({ approved: true, feedback: true }, "changes_requested"), "review"],
+    ["discussed", read({ feedback: true }), "review"],
+    ["draft", read({ draft: true }), "progress"],
+    ["stale", { ...read({ queued: true }), directRead: { ...read({ queued: true }).directRead, connectionRevision: -1 } }, "progress"],
+  ];
+  for (const [index, [publicId, fields]] of cases.entries()) {
+    await h.add(h.task, publicId, prUrl(40 + index));
+    await h.observe(publicId, { review: undefined, ...fields });
+  }
+  const lanes = Object.fromEntries((await h.rows()).map(row => [row.publicId, row.pullRequest?.lane]));
+  expect(lanes).toEqual(Object.fromEntries(cases.map(([id, , lane]) => [id, lane])));
+  const draft = (await h.rows()).find(row => row.publicId === "draft");
+  expect(draft?.pullRequest).toMatchObject({ draft: true });
+  // Finished PRs have no lane.
+  await h.observe("queued", { state: "merged" });
+  expect((await h.rows()).find(row => row.publicId === "queued")?.pullRequest).not.toHaveProperty("lane");
 });
 
 test("outsiders and signed-out callers are rejected and a reader never receives the owner's connection data", async () => {
