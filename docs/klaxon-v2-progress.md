@@ -36,7 +36,16 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Lane changes.** A change of lane alone counts as a new revision.
 - **Older reads.** Reads from before lanes existed fall back to GitHub's review decision.
 
-**Next.** Time blocking by dropping cards on the calendar, a phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
+**Time blocking.** Drag a Board card or backlog item onto the side panel's calendar to block out time for it on the shown day.
+
+- **Placement.** The drop snaps to 15 minutes. While you drag, an outline shows where the block will go.
+- **Length.** The block lasts as long as the task's estimate, or 30 minutes without one.
+- **Planning.** A task not yet planned for that day is planned for it.
+- **Conflicts.** Busy meetings and existing blocks reject an overlapping drop, naming what is in the way. Nothing is planned in that case.
+- **Exclusions.** Completed tasks cannot be dropped on the calendar.
+- **Keyboard.** The Calendar page still offers the same scheduling from the keyboard.
+
+**Next.** A phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
 
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 

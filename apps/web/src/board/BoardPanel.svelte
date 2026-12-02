@@ -19,7 +19,7 @@
 
   let {
     client, workspaceId, connectionCount, disabled = false, timezone, localDate, dayLabel, dayTitle, panel, inboxCount, planning,
-    onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onUnauthenticated, onWorkspaceUnavailable,
+    dragging, onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onTimeBlock, onUnauthenticated, onWorkspaceUnavailable,
   }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
     /** The planner time zone; empty until preferences load. */
@@ -35,6 +35,10 @@
     onPlan: (task: BacklogTask) => void;
     onOpenTask: (publicId: string) => void;
     onDragStart: (event: DragEvent, task: BacklogTask) => void; onDragEnd: () => void;
+    /** The task being dragged anywhere on the board, which the calendar accepts as a time block. */
+    dragging?: { title: string; minutes: number };
+    /** Reserve time for the dragged task, starting at this instant on the shown day. */
+    onTimeBlock: (startAt: number) => void;
     onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
@@ -163,8 +167,51 @@
     const last = Math.min(24, Math.max(18, ...timeline.map(item => Math.ceil(item.end))));
     return { first, hours: Array.from({ length: last - first + 1 }, (_, index) => first + index) };
   });
+  /** Where a dragged task would start, in hours since the shown day's midnight, snapped to 15 minutes. */
+  let dropHours = $state<number>();
+  $effect(() => { if (!dragging) dropHours = undefined; });
+
+  function dropTarget(event: DragEvent) {
+    const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const last = hourRange.hours[hourRange.hours.length - 1];
+    const latest = Math.max(hourRange.first, last - (dragging?.minutes ?? 0) / 60);
+    const hours = hourRange.first + (event.clientY - box.top) / hourHeight;
+    return Math.min(latest, Math.max(hourRange.first, Math.round(hours * 4) / 4));
+  }
+
+  function overTimeline(event: DragEvent) {
+    if (!dragging || disabled || !zoned) return;
+    event.preventDefault();
+    // Cards allow only "move"; any other effect would cancel the drop.
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    dropHours = dropTarget(event);
+  }
+
+  function leaveTimeline(event: DragEvent) {
+    const next = event.relatedTarget as Node | null;
+    if (!next || !(event.currentTarget as HTMLElement).contains(next)) dropHours = undefined;
+  }
+
+  function dropOnTimeline(event: DragEvent) {
+    if (!dragging || disabled || !zoned) return;
+    event.preventDefault();
+    const hours = dropTarget(event);
+    dropHours = undefined;
+    const minutes = Math.round(hours * 60);
+    const local = `${localDate}T${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    // A start inside a daylight-saving gap moves to the first valid instant after it.
+    const startAt = minutes < 24 * 60 ? zoned.resolve(local, true) : undefined;
+    if (startAt !== undefined) onTimeBlock(startAt);
+  }
+
+  function clockLabel(hours: number) {
+    const minutes = Math.round(hours * 60) % (24 * 60);
+    return hourLabel.format(Date.UTC(2000, 0, 1, Math.floor(minutes / 60), minutes % 60));
+  }
+
   const nowHours = $derived(zoned && zoned.date(now) === localDate ? hoursIn(now) : undefined);
-  const hourLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric' });
+  const hourLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
+  const hourOnlyLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric' });
 
   // Nearest to merging first: in a narrow panel the PRs to land come before the ones still being written.
   const prGroups = $derived.by(() => {
@@ -243,10 +290,14 @@
             {#each allDay as event (event.publicId)}<li>{calendarEventLabels(event).label}</li>{/each}
           </ul>
         {/if}
-        <div class="board-timeline" style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}>
+        <p class="board-panel-hint">Drag a task onto a time to block it out.</p>
+        <!-- Dropping is a pointer shortcut; Calendar offers the same scheduling from the keyboard. -->
+        <div class="board-timeline" class:board-timeline-target={!!dragging} role="group" aria-label={`Time on ${dayLabel}`}
+          style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}
+          ondragover={overTimeline} ondragleave={leaveTimeline} ondrop={dropOnTimeline}>
           {#each hourRange.hours as hour (hour)}
             <div class="board-hour" style:inset-block-start={`${(hour - hourRange.first) * hourHeight}px`} aria-hidden="true">
-              <span>{hourLabel.format(Date.UTC(2000, 0, 1, hour % 24))}</span>
+              <span>{hourOnlyLabel.format(Date.UTC(2000, 0, 1, hour % 24))}</span>
             </div>
           {/each}
           <ul class="board-timeline-items" aria-label={`Schedule for ${dayLabel}`}>
@@ -262,6 +313,12 @@
               </li>
             {/each}
           </ul>
+          {#if dragging && dropHours !== undefined}
+            <div class="board-drop-ghost" aria-hidden="true" style:inset-block-start={`${(dropHours - hourRange.first) * hourHeight}px`}
+              style:block-size={`${Math.max(20, dragging.minutes / 60 * hourHeight - 2)}px`}>
+              <b>{dragging.title}</b><small>{clockLabel(dropHours)}–{clockLabel(dropHours + dragging.minutes / 60)}</small>
+            </div>
+          {/if}
           {#if nowHours !== undefined && nowHours >= hourRange.first && nowHours <= hourRange.hours[hourRange.hours.length - 1]}
             <div class="board-now" style:inset-block-start={`${(nowHours - hourRange.first) * hourHeight}px`} role="img"
               aria-label={`Now, ${timeFormat.format(now)}`}></div>

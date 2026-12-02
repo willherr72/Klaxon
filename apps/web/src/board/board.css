@@ -274,6 +274,31 @@ button.board-panel-title, a.board-panel-title { cursor: pointer; }
 }
 .board-hour::after { content: ''; flex: 1; border-block-start: 1px solid var(--board-faint); }
 .board-timeline-items { list-style: none; margin: 0; padding: 0; }
+.board-timeline-target::before {
+  content: '';
+  position: absolute;
+  inset: -4px 0 -4px 40px;
+  border: 1px dashed color-mix(in srgb, var(--planner-accent) 55%, transparent);
+  border-radius: 8px;
+  pointer-events: none;
+}
+.board-drop-ghost {
+  position: absolute;
+  inset-inline: 44px 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: 3px 8px;
+  border: 1px dashed var(--planner-accent);
+  border-inline-start: 3px solid var(--planner-accent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--planner-accent) 18%, var(--planner-surface));
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+.board-drop-ghost b { display: block; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-drop-ghost small { display: block; color: var(--planner-text-secondary); font-size: 11px; }
 .board-event {
   position: absolute;
   box-sizing: border-box;

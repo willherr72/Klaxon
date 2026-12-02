@@ -43,7 +43,7 @@ before(async () => {
               reference: { provider: 'github', label: 'Klaxon #24', url: 'https://github.com/fixture/Klaxon/pull/24' } }),
             task('t-done', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
           ] : localDate === day(1) ? [task('t-tomorrow', 'Ship the release', { repeats: true })] : [];
-          return { localDate, tasks, partial: false };
+          return { localDate, tasks: tasks.map(row => ({ plannedDate: localDate, ...row })), partial: false };
         });
         const pullRequest = (n, label, pullRequest) => ({ publicId: 'pr-' + n, label, canonicalUrl: 'https://github.com/fixture/Klaxon/pull/' + n,
           reference: 'fixture/Klaxon#' + n, repository: 'fixture/Klaxon', number: n, task: { publicId: 'pr-task-' + n, title: label, status: 'ready' },
@@ -87,8 +87,14 @@ before(async () => {
             return stop;
           },
           async mutation(fn, args) {
-            mutations = [...mutations, { name: getFunctionName(fn), command: args.command }];
-            return { revision: 4, activityEventId: 'event' };
+            const name = getFunctionName(fn);
+            mutations = [...mutations, { name, command: args.command }];
+            // The untitled busy meeting from 14:00 to 15:00 rejects overlapping blocks, as the server does.
+            const busy = { startAt: Date.parse(today + 'T14:00:00Z'), endAt: Date.parse(today + 'T15:00:00Z') };
+            if (name === 'calendar:apply' && args.command.startAt < busy.endAt && busy.startAt < args.command.endAt) {
+              throw new ConvexError({ code: 'CALENDAR_CONFLICT', conflicts: [{ kind: 'event', publicId: 'e2', ...busy }] });
+            }
+            return { revision: 4, activityEventId: 'event', targetPublicId: args.command.publicId };
           },
         };
       </script>
@@ -210,6 +216,42 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   await panel.getByRole('link', { name: 'Renew parking permit' }).waitFor();
   assert.equal(await panel.getByRole('link', { name: 'Renew parking permit' }).getAttribute('href'), '#/reminders/r1');
   assert.match(await panel.textContent(), /Overdue/);
+});
+
+test('dropping a card on the calendar blocks time for it and plans it for that day', async t => {
+  const page = await open(t);
+  const panel = page.getByRole('complementary', { name: 'Side panel' });
+  const timeline = panel.getByRole('group', { name: 'Time on today' });
+  await panel.getByRole('list', { name: /Schedule for/ }).getByText('Daily standup').waitFor();
+  const today = new Date().toISOString().slice(0, 10);
+  // The timeline starts at 8:00 with 44px per hour.
+  const at = hours => ({ x: 120, y: (hours - 8) * 44 + 3 });
+
+  // Tomorrow's task has no estimate: a half-hour block, then it moves to today.
+  await page.locator('[data-task="t-tomorrow"]').dragTo(timeline, { targetPosition: at(12) });
+  await page.getByText('Scheduled “Ship the release” for 12:00 PM–12:30 PM and planned it for today').first().waitFor();
+  const [block, planned] = await mutations(page);
+  assert.equal(block.name, 'calendar:apply');
+  assert.deepEqual({ ...block.command, publicId: undefined }, { kind: 'block.create', publicId: undefined,
+    startAt: Date.parse(today + 'T12:00:00Z'), endAt: Date.parse(today + 'T12:30:00Z'), timezone: 'UTC', taskPublicId: 't-tomorrow' });
+  assert.deepEqual(planned, { name: 'tasks:apply', command: { kind: 'task.update', publicId: 't-tomorrow', expectedRevision: 3,
+    patch: { plannedDate: today } } });
+
+  // A task already planned today keeps its plan; the block uses its 45-minute estimate and snaps to 15 minutes.
+  await page.locator('[data-task="t-review"]').dragTo(timeline, { targetPosition: at(16.05) });
+  await page.getByText('Scheduled “Review the sync window change” for 4:00 PM–4:45 PM').first().waitFor();
+  const sent = await mutations(page);
+  assert.equal(sent.length, 3);
+  assert.deepEqual([sent[2].command.startAt, sent[2].command.endAt],
+    [Date.parse(today + 'T16:00:00Z'), Date.parse(today + 'T16:45:00Z')]);
+
+  // Busy time rejects the block and nothing is planned.
+  await page.locator('[data-task="t-linear"]').dragTo(timeline, { targetPosition: at(13.5) });
+  await page.getByText('1:30 PM–3:00 PM overlaps busy time. Drop it on a free time.').first().waitFor();
+  assert.deepEqual((await mutations(page)).slice(3).map(entry => entry.name), ['calendar:apply']);
+  // Completed work cannot be dragged onto the calendar.
+  await page.locator('[data-task="t-done"]').dragTo(timeline, { targetPosition: at(17) });
+  assert.equal((await mutations(page)).length, 4);
 });
 
 test('the Day layout focuses one column and phones fit one column without sideways scrolling', async t => {
