@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 const morning = {
   briefing: 'Start with the synthetic valve inspection.',
@@ -61,7 +61,7 @@ async function checkWaitingRemount(page, connection, rename) {
   await page.getByRole('link', { name: 'Calendar', exact: true }).click();
   await page.getByRole('heading', { name: 'Calendar', exact: true }).waitFor();
   await beforeReconnectReplies(page, connection, async () => {
-    await page.getByRole('link', { name: 'Waiting', exact: true }).click();
+    await openRoute(page, 'Waiting');
     await waiting.waitFor();
     await afterCachedCallbacks(page);
     // The socket has reopened, but no server frame has reached the remounted overview.
@@ -129,7 +129,7 @@ test('Today refreshes warm summaries after reconnect and clears them when the br
       await signIn(page, credentials.username, credentials.password);
       await checkWaitingRemount(page, connection, () => mutate('tasks:apply', { command: { kind: 'task.update',
         publicId: taskId, expectedRevision: 1, patch: { title: morning.task } } }));
-      await page.getByRole('link', { name: 'Today', exact: true }).click();
+      await openRoute(page, 'Today');
       const today = page.getByRole('region', { name: 'Today', exact: true });
       const stale = today.getByRole('status').filter({ hasText: /last confirmed/i });
       async function disconnect() {
@@ -155,9 +155,9 @@ test('Today refreshes warm summaries after reconnect and clears them when the br
         expectedRevision: 1, title: revised.meeting } });
       await showsToday(today, morning);
       assert.equal(await stale.locator('time').getAttribute('datetime'), firstStamp);
-      await page.getByRole('link', { name: 'Waiting', exact: true }).click();
+      await openRoute(page, 'Waiting');
       await page.getByRole('heading', { name: 'Waiting', exact: true }).waitFor();
-      await page.getByRole('link', { name: 'Today', exact: true }).click();
+      await openRoute(page, 'Today');
       await today.waitFor();
       await afterCachedCallbacks(page);
       if (await today.getByText(morning.briefing, { exact: true }).count()) {

@@ -1,8 +1,9 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { compareValues, ConvexError, v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { query, type DatabaseReader } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
+import { canReadLinearMirror } from "./model/connectionPolicy";
 import { addLocalDays, calendarRange, validateInstant, zonedClock } from "./model/calendarTime";
 import { remindersInRange, storedOccurrence, triggerAt } from "./model/reminderStore";
 import { activeTaskStatuses, readEarlierPlannedPage, plannedCandidates, taskPriorities } from "./model/reads";
@@ -192,6 +193,77 @@ export const today = query({
       result.dueToday, result.followUps, result.completed].flatMap(group => group.items);
     await withSources(ctx.db, [...read, ...focusDocs], rows);
     return result;
+  },
+});
+
+const boardDayLimit = 30;
+const boardMaxDays = 7;
+const boardStatuses = [...activeTaskStatuses, "done"] as const;
+type BoardReference = { provider: "linear" | "github"; label: string; url: string };
+
+/** A short external reference for a board card. Linear mirrors follow links.list privacy: only their owner sees them. */
+async function boardReference(db: DatabaseReader, task: Task, role: string, userId: Id<"users">,
+  linear: Map<string, Promise<boolean>>): Promise<BoardReference | undefined> {
+  const links = await db.query("externalLinks").withIndex("by_workspace_removed_task", q =>
+    q.eq("workspaceId", task.workspaceId).eq("removedAt", undefined).eq("taskId", task._id)).take(8);
+  for (const link of links) {
+    if (link.provider !== "linear" || link.relationship !== "managed_mirror" || !link.connectionId || !link.label
+        || !link.canonicalUrl || role !== "owner") continue;
+    const key = link.connectionId;
+    if (!linear.has(key)) {
+      linear.set(key, db.get("integrationConnections", link.connectionId)
+        .then(source => canReadLinearMirror(db, source, task.workspaceId, userId)));
+    }
+    if (await linear.get(key)) return { provider: "linear", label: link.label, url: link.canonicalUrl };
+  }
+  for (const link of links) {
+    if (!link.githubPrKey || !link.canonicalUrl) continue;
+    const [repository, number] = link.githubPrKey.split("#");
+    // Keep the repository's display casing from the stored URL; the lowercased key is the fallback.
+    let name = repository.split("/")[1] ?? repository;
+    try {
+      const path = new URL(link.canonicalUrl).pathname.split("/");
+      if (path[2] && path[2].toLowerCase() === name) name = path[2];
+    } catch { /* keep the key's name */ }
+    return { provider: "github", label: name + " #" + number, url: link.canonicalUrl };
+  }
+  return undefined;
+}
+
+/**
+ * Planned work for consecutive local days, one column per day. Open tasks come first by priority and rank, then
+ * work completed from that day's plan. Each column is bounded; `partial` reports more rows than shown.
+ */
+export const board = query({
+  args: { workspaceId: v.id("workspaces"), from: v.string(), days: v.number() },
+  handler: async (ctx, { workspaceId, from, days }) => {
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    const { role } = await authorize(ctx.db, workspaceId, userId, "read");
+    if (!Number.isSafeInteger(days) || days < 1 || days > boardMaxDays) {
+      throw new ConvexError({ code: "INVALID_ARGUMENT", field: "days" });
+    }
+    const dates = Array.from({ length: days }, (_, offset) => addLocalDays(from, offset));
+    const linear = new Map<string, Promise<boolean>>();
+    const columns = await Promise.all(dates.map(async localDate => {
+      const slices = await Promise.all(boardStatuses.map(status => ctx.db.query("tasks")
+        .withIndex("by_workspace_status_planned_rank", q =>
+          q.eq("workspaceId", workspaceId).eq("status", status).eq("plannedDate", localDate))
+        .take(boardDayLimit + 1)));
+      const open = slices.slice(0, -1).flat().sort((a, b) =>
+        taskPriorities.indexOf(a.priority) - taskPriorities.indexOf(b.priority) || a.rank - b.rank ||
+        compareValues(a.publicId, b.publicId));
+      const done = slices[slices.length - 1];
+      const docs = [...open, ...done];
+      const shown = docs.slice(0, boardDayLimit);
+      const tasks: (Summary & { reference?: BoardReference })[] = shown.map(summary);
+      await withSources(ctx.db, shown, tasks);
+      await Promise.all(shown.map(async (doc, index) => {
+        const reference = await boardReference(ctx.db, doc, role, userId, linear);
+        if (reference) tasks[index].reference = reference;
+      }));
+      return { localDate, tasks, partial: docs.length > boardDayLimit };
+    }));
+    return { from, columns };
   },
 });
 

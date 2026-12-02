@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 const { Client, StreamableHTTPClientTransport } = createRequire(new URL('../../backend/package.json', import.meta.url))('@modelcontextprotocol/client');
 
@@ -132,7 +132,7 @@ test('after agent revocation the owner can edit, schedule a task and see its due
         [publicId, Date.parse(localDate + 'T09:00:00Z'), Date.parse(localDate + 'T09:25:00Z')],
       ]);
 
-      await page.getByRole('link', { name: 'Reminders', exact: true }).click();
+      await openRoute(page, 'Reminders');
       await page.getByRole('button', { name: 'Due', exact: true }).click();
       const row = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: reminderTitle, exact: true }) });
       await row.getByText('Pending', { exact: true }).waitFor();

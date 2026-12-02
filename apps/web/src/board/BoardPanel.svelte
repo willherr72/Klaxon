@@ -1,0 +1,354 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import type { ConvexClient } from 'convex/browser';
+  import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { errorCode } from '../contracts';
+  import { calendarClock } from '../calendar/calendar-clock';
+  import { calendarEventLabels } from '../calendar/calendar-contract';
+  import { queries, type Schedule } from '../overview/queries';
+  import { pullRequestGroup, pullRequestQueries, type TrackedPullRequest } from '../pull-requests/contract';
+  import { remindersApi, type Reminder } from '../reminders/reminder-contract';
+  import { reminderHref } from '../planner-route';
+  import AgentPlanReview from '../settings/AgentPlanReview.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import type { IconName } from '../ui/icons';
+  import { watchQuery } from '../watch-query';
+  import {
+    boardPanelLabels, boardPanels, boardQueries, formatMinutes, spokenMinutes, type BacklogTask, type BoardPanel,
+  } from './board-contract';
+
+  let {
+    client, workspaceId, connectionCount, disabled = false, timezone, localDate, dayLabel, dayTitle, panel, inboxCount, planning,
+    onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onUnauthenticated, onWorkspaceUnavailable,
+  }: {
+    client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
+    /** The planner time zone; empty until preferences load. */
+    timezone: string;
+    /** The day the calendar shows and backlog items are planned for. */
+    localDate: string;
+    /** In-sentence day name ("today", "Mon, Dec 7") and its heading form ("Today", "Monday"). */
+    dayLabel: string; dayTitle: string;
+    panel: BoardPanel; inboxCount?: string;
+    /** The task being planned from the backlog, while its save is in flight. */
+    planning?: string;
+    onPanel: (panel: BoardPanel) => void;
+    onPlan: (task: BacklogTask) => void;
+    onOpenTask: (publicId: string) => void;
+    onDragStart: (event: DragEvent, task: BacklogTask) => void; onDragEnd: () => void;
+    onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
+  } = $props();
+
+  const icons: Record<BoardPanel, IconName> = {
+    calendar: 'calendar', backlog: 'inbox', pullRequests: 'github', reminders: 'reminder', dot: 'spark',
+  };
+  const hourHeight = 44;
+  let now = $state(Date.now());
+  let schedule = $state<Schedule>();
+  let inbox = $state<BacklogTask[]>();
+  let inboxMore = $state(false);
+  let waiting = $state<BacklogTask[]>();
+  let pullRequests = $state<TrackedPullRequest[]>();
+  let reminders = $state<{ items: Reminder[]; partial: boolean }>();
+  let errors = $state<Partial<Record<BoardPanel, string>>>({});
+  let denied = false;
+  const zoned = $derived(timezone ? calendarClock(timezone) : undefined);
+  const timeFormat = $derived(new Intl.DateTimeFormat(undefined, { timeZone: timezone || 'UTC', hour: 'numeric', minute: '2-digit' }));
+  const dayTimeFormat = $derived(new Intl.DateTimeFormat(undefined, {
+    timeZone: timezone || 'UTC', weekday: 'short', hour: 'numeric', minute: '2-digit' }));
+
+  onMount(() => {
+    const timer = window.setInterval(() => { now = Date.now(); }, 60_000);
+    return () => window.clearInterval(timer);
+  });
+
+  function watch<Query extends FunctionReference<'query'>>(query: Query, args: FunctionArgs<Query>, tab: BoardPanel,
+    receive: (value: FunctionReturnType<Query>) => void) {
+    let active = true;
+    delete errors[tab];
+    const stop = watchQuery(client, query, args, value => {
+      if (!active || denied) return;
+      delete errors[tab];
+      receive(value);
+    }, error => {
+      if (!active || denied) return;
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED' || code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') {
+        denied = true;
+        if (code === 'UNAUTHENTICATED') onUnauthenticated();
+        else onWorkspaceUnavailable();
+      } else errors[tab] = `Could not load ${boardPanelLabels[tab].toLowerCase()}.`;
+    });
+    return () => { active = false; stop(); };
+  }
+
+  $effect(() => {
+    schedule = undefined;
+    if (panel !== 'calendar' || !timezone || !localDate) return;
+    return watch(queries.schedule, { workspaceId, localDate, timezone, view: 'day' }, 'calendar', value => { schedule = value; });
+  });
+  $effect(() => {
+    inbox = undefined;
+    waiting = undefined;
+    if (panel !== 'backlog') return;
+    const stopInbox = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'rankedStatus', status: 'inbox' },
+      paginationOpts: { cursor: null, numItems: 25 } }, 'backlog', value => { inbox = value.page; inboxMore = !value.isDone; });
+    const stopWaiting = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'rankedStatus', status: 'waiting' },
+      paginationOpts: { cursor: null, numItems: 10 } }, 'backlog', value => { waiting = value.page; });
+    return () => { stopInbox(); stopWaiting(); };
+  });
+  $effect(() => {
+    pullRequests = undefined;
+    if (panel !== 'pullRequests') return;
+    return watch(pullRequestQueries.list, { workspaceId, paginationOpts: { cursor: null, numItems: 50 } }, 'pullRequests',
+      value => { pullRequests = value.page; });
+  });
+  $effect(() => {
+    reminders = undefined;
+    if (panel !== 'reminders') return;
+    // Re-read on the minute so reminders cross into "due" without a reload.
+    const asOf = Math.floor(now / 60_000) * 60_000 + 59_999;
+    return watch(remindersApi.due, { workspaceId, asOf, limit: 20 }, 'reminders', value => { reminders = value; });
+  });
+
+  /** Hours since local midnight of the shown day, clamped to that day. */
+  function hoursIn(instant: number) {
+    if (!zoned) return 0;
+    const local = zoned.input(instant);
+    const day = local.slice(0, 10);
+    if (day < localDate) return 0;
+    if (day > localDate) return 24;
+    return Number(local.slice(11, 13)) + Number(local.slice(14, 16)) / 60;
+  }
+
+  const timeline = $derived.by(() => {
+    if (!schedule) return [];
+    const items = [
+      ...schedule.blocks.map(block => ({ key: 'block-' + block.publicId, startAt: block.startAt, endAt: block.endAt,
+        label: block.title || block.taskTitle || 'Reserved time', detail: block.taskPublicId ? 'Time block' : 'Reserved',
+        kind: 'block' as const, taskPublicId: block.taskPublicId, allDay: false })),
+      ...schedule.events.map(event => {
+        const { label, statusLabel } = calendarEventLabels(event);
+        return { key: 'event-' + event.publicId, startAt: event.startAt, endAt: event.endAt, label,
+          detail: statusLabel ?? 'Meeting', kind: event.availability === 'busy' && !event.title ? 'busy' as const : 'event' as const,
+          taskPublicId: undefined, allDay: event.allDay };
+      }),
+    ].sort((a, b) => a.startAt - b.startAt || a.key.localeCompare(b.key));
+    // Overlapping items share the width of their cluster.
+    const placed = items.filter(item => !item.allDay).map(item => {
+      const start = hoursIn(item.startAt);
+      return { ...item, start, end: Math.max(start + 0.25, hoursIn(item.endAt)), lane: 0, lanes: 1 };
+    });
+    let cluster: typeof placed = [];
+    let clusterEnd = -1;
+    const close = () => {
+      const lanes = Math.max(1, ...cluster.map(item => item.lane + 1));
+      cluster.forEach(item => { item.lanes = lanes; });
+      cluster = [];
+    };
+    for (const item of placed) {
+      if (item.start >= clusterEnd) close();
+      const busy = new Set(cluster.filter(other => other.end > item.start).map(other => other.lane));
+      let lane = 0;
+      while (busy.has(lane)) lane++;
+      item.lane = lane;
+      cluster.push(item);
+      clusterEnd = Math.max(clusterEnd, item.end);
+    }
+    close();
+    return placed;
+  });
+  const allDay = $derived(schedule?.events.filter(event => event.allDay) ?? []);
+  const hourRange = $derived.by(() => {
+    const first = Math.max(0, Math.min(8, ...timeline.map(item => Math.floor(item.start))));
+    const last = Math.min(24, Math.max(18, ...timeline.map(item => Math.ceil(item.end))));
+    return { first, hours: Array.from({ length: last - first + 1 }, (_, index) => first + index) };
+  });
+  const nowHours = $derived(zoned && zoned.date(now) === localDate ? hoursIn(now) : undefined);
+  const hourLabel = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', hour: 'numeric' });
+
+  const prGroups = $derived.by(() => {
+    if (!pullRequests) return [];
+    const groups = { attention: [] as TrackedPullRequest[], open: [] as TrackedPullRequest[], unverified: [] as TrackedPullRequest[] };
+    for (const row of pullRequests) {
+      const group = pullRequestGroup(row);
+      if (group !== 'finished') groups[group].push(row);
+    }
+    return [
+      { key: 'attention', label: 'Needs attention', rows: groups.attention },
+      { key: 'open', label: 'Open', rows: groups.open },
+      { key: 'unverified', label: 'No live status', rows: groups.unverified },
+    ].filter(group => group.rows.length);
+  });
+
+  function prStatus(row: TrackedPullRequest) {
+    if (row.verification !== 'verified') return { text: 'Status unavailable', tone: 'muted' };
+    const { followUp, review, checks } = row.pullRequest;
+    if (followUp === 'changes_requested') return { text: 'Changes requested', tone: 'error' };
+    if (followUp === 'checks_failed') return { text: 'Checks failing', tone: 'error' };
+    if (followUp === 'review_required') return { text: 'Review required', tone: 'warning' };
+    if (review === 'approved') return { text: checks === 'pending' ? 'Approved · checks running' : 'Approved', tone: 'success' };
+    if (checks === 'pending') return { text: 'Checks running', tone: 'progress' };
+    return { text: 'Open', tone: 'muted' };
+  }
+
+  function reminderTime(reminder: Reminder) {
+    const at = reminder.snoozeUntil ?? reminder.occurrence?.triggerAt ?? reminder.dueAt;
+    const sameDay = zoned && zoned.date(at) === zoned.date(now);
+    return (reminder.snoozeUntil ? 'Snoozed until ' : '') + (sameDay ? timeFormat.format(at) : dayTimeFormat.format(at));
+  }
+
+  function selectPanel(event: KeyboardEvent) {
+    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const index = boardPanels.indexOf(panel);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? boardPanels.length - 1
+      : (index + (event.key === 'ArrowDown' ? 1 : boardPanels.length - 1)) % boardPanels.length;
+    onPanel(boardPanels[next]);
+    document.getElementById(`board-tab-${boardPanels[next]}`)?.focus();
+  }
+</script>
+
+{#snippet backlogItem(task: BacklogTask)}
+  <li class="board-panel-item" draggable={!disabled} ondragstart={event => onDragStart(event, task)} ondragend={onDragEnd}>
+    <button class="board-panel-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+    <div class="board-panel-meta">
+      {#if task.status === 'waiting'}
+        <span>{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
+        {#if task.followUpDate}<span>Follow up {task.followUpDate}</span>{/if}
+      {/if}
+      {#if task.estimateMinutes}<span><span aria-hidden="true">{formatMinutes(task.estimateMinutes)}</span><span
+        class="board-sr">{spokenMinutes(task.estimateMinutes)}</span></span>{/if}
+      {#if task.plannedDate}<span>Planned {task.plannedDate}</span>{/if}
+    </div>
+    {#if task.plannedDate !== localDate}
+      <button class="board-small" disabled={disabled || planning === task.publicId || connectionCount === undefined}
+        onclick={() => onPlan(task)} aria-label={`Plan “${task.title}” for ${dayLabel}`}>Plan for {dayLabel}</button>
+    {/if}
+  </li>
+{/snippet}
+
+<aside class="board-panel" aria-label="Side panel">
+  <div class="board-panel-body" role="tabpanel" id="board-panel-content" aria-labelledby={`board-tab-${panel}`} tabindex="-1">
+    {#if errors[panel]}<p class="board-panel-error" role="alert">{errors[panel]}</p>{/if}
+
+    {#if panel === 'calendar'}
+      <header class="board-panel-head">
+        <h2>{dayTitle}</h2>
+        <a class="board-panel-link" href="#/calendar">Open calendar</a>
+      </header>
+      {#if schedule?.outlookMayBeStale}<p class="board-panel-note" role="status">Outlook may be out of date for this day.</p>{/if}
+      {#if !timezone || (!schedule && !errors.calendar)}
+        <p class="board-panel-empty" role="status">Loading schedule…</p>
+      {:else if schedule}
+        {#if allDay.length}
+          <ul class="board-allday" aria-label="All day">
+            {#each allDay as event (event.publicId)}<li>{calendarEventLabels(event).label}</li>{/each}
+          </ul>
+        {/if}
+        <div class="board-timeline" style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}>
+          {#each hourRange.hours as hour (hour)}
+            <div class="board-hour" style:inset-block-start={`${(hour - hourRange.first) * hourHeight}px`} aria-hidden="true">
+              <span>{hourLabel.format(Date.UTC(2000, 0, 1, hour % 24))}</span>
+            </div>
+          {/each}
+          <ul class="board-timeline-items" aria-label={`Schedule for ${dayLabel}`}>
+            {#each timeline as item (item.key)}
+              {@const style = `inset-block-start: ${(item.start - hourRange.first) * hourHeight}px; block-size: ${Math.max(20, (item.end - item.start) * hourHeight - 2)}px; inset-inline-start: calc(44px + (100% - 48px) * ${item.lane / item.lanes}); inline-size: calc((100% - 48px) / ${item.lanes} - 2px)`}
+              <li class="board-event" data-kind={item.kind} {style}>
+                {#if item.taskPublicId}
+                  {@const taskPublicId = item.taskPublicId}
+                  <button onclick={() => onOpenTask(taskPublicId)}><b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small></button>
+                {:else}
+                  <b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          {#if nowHours !== undefined && nowHours >= hourRange.first && nowHours <= hourRange.hours[hourRange.hours.length - 1]}
+            <div class="board-now" style:inset-block-start={`${(nowHours - hourRange.first) * hourHeight}px`} role="img"
+              aria-label={`Now, ${timeFormat.format(now)}`}></div>
+          {/if}
+        </div>
+        {#if !timeline.length && !allDay.length}<p class="board-panel-empty">Nothing scheduled.</p>{/if}
+      {/if}
+
+    {:else if panel === 'backlog'}
+      <header class="board-panel-head"><h2>Backlog</h2><a class="board-panel-link" href="#/inbox">Open inbox</a></header>
+      <p class="board-panel-hint">Drag an item onto a day, or plan it for {dayLabel}.</p>
+      {#if !inbox && !errors.backlog}<p class="board-panel-empty" role="status">Loading backlog…</p>{/if}
+      {#if inbox}
+        <h3 class="board-panel-group">Inbox</h3>
+        {#if inbox.length}
+          <ul class="board-panel-list">{#each inbox as task (task.publicId)}{@render backlogItem(task)}{/each}</ul>
+          {#if inboxMore}<a class="board-panel-link" href="#/inbox">More in Inbox</a>{/if}
+        {:else}<p class="board-panel-empty">Inbox is empty.</p>{/if}
+      {/if}
+      {#if waiting?.length}
+        <h3 class="board-panel-group">Waiting</h3>
+        <ul class="board-panel-list">{#each waiting as task (task.publicId)}{@render backlogItem(task)}{/each}</ul>
+      {/if}
+
+    {:else if panel === 'pullRequests'}
+      <header class="board-panel-head"><h2>Pull requests</h2><a class="board-panel-link" href="#/pull-requests">All pull requests</a></header>
+      {#if !pullRequests && !errors.pullRequests}<p class="board-panel-empty" role="status">Loading pull requests…</p>{/if}
+      {#if pullRequests && !prGroups.length}<p class="board-panel-empty">No open pull requests are linked to your tasks.</p>{/if}
+      {#each prGroups as group (group.key)}
+        <h3 class="board-panel-group">{group.label}</h3>
+        <ul class="board-panel-list">
+          {#each group.rows as row (row.publicId)}
+            {@const status = prStatus(row)}
+            <li class="board-panel-item">
+              <span class="board-panel-ref">{row.reference}</span>
+              <span class="board-panel-title-text">{row.label || row.task.title}</span>
+              <div class="board-panel-meta"><span data-tone={status.tone}>{status.text}</span></div>
+              <div class="board-panel-actions">
+                {#if row.canonicalUrl}<a class="board-small" href={row.canonicalUrl} target="_blank" rel="noopener noreferrer"
+                  aria-label={`Open ${row.reference} on GitHub (opens in a new tab)`}>Open</a>{/if}
+                <button class="board-small" onclick={() => onOpenTask(row.task.publicId)}
+                  aria-label={`Open task “${row.task.title}”`}>Task</button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+      {/each}
+
+    {:else if panel === 'reminders'}
+      <header class="board-panel-head"><h2>Reminders</h2><a class="board-panel-link" href="#/reminders">All reminders</a></header>
+      {#if !reminders && !errors.reminders}<p class="board-panel-empty" role="status">Loading reminders…</p>{/if}
+      {#if reminders}
+        {#if reminders.items.length}
+          <ul class="board-panel-list">
+            {#each reminders.items as reminder (reminder.publicId)}
+              <li class="board-panel-item board-reminder">
+                <Icon name="reminder" size={16} />
+                <a class="board-panel-title" href={reminderHref(reminder.publicId)}>{reminder.title}</a>
+                <div class="board-panel-meta"><span data-tone={reminder.overdue ? 'warning' : 'muted'}>{reminder.overdue ? 'Overdue · ' : ''}{reminderTime(reminder)}</span></div>
+              </li>
+            {/each}
+          </ul>
+          {#if reminders.partial}<a class="board-panel-link" href="#/reminders">More due reminders</a>{/if}
+        {:else}
+          <p class="board-panel-empty">No reminders are due.</p>
+        {/if}
+      {/if}
+
+    {:else if panel === 'dot'}
+      <header class="board-panel-head"><h2>Dot's plan</h2><a class="board-panel-link" href="#/settings">Planning settings</a></header>
+      <p class="board-panel-hint">Proposals from Dot wait here until you apply or dismiss them.</p>
+      <div class="board-dot">
+        <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} />
+      </div>
+    {/if}
+  </div>
+
+  <div class="board-rail" role="tablist" aria-label="Side panel" aria-orientation="vertical" tabindex="-1" onkeydown={selectPanel}>
+    {#each boardPanels as id (id)}
+      <button class="board-rail-button" role="tab" id={`board-tab-${id}`} aria-selected={panel === id} aria-controls="board-panel-content"
+        tabindex={panel === id ? 0 : -1} title={boardPanelLabels[id]} onclick={() => onPanel(id)}>
+        <Icon name={icons[id]} size={17} /><span class="board-sr">{boardPanelLabels[id]}</span>
+        {#if id === 'backlog' && inboxCount && inboxCount !== '0'}<span class="board-rail-count" aria-hidden="true">{inboxCount}</span><span
+          class="board-sr">, {inboxCount} in inbox</span>{/if}
+      </button>
+    {/each}
+  </div>
+</aside>

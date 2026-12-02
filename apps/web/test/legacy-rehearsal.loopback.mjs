@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 const cli = fileURLToPath(new URL('../../../tools/migration/export_legacy.py', import.meta.url));
 
@@ -411,7 +411,7 @@ async function reviewFiredReminder(page, owner, workspaceId, imported) {
   const history = async () => (await owner.query('reminders:history', {
     workspaceId, paginationOpts: { numItems: 5, cursor: null },
   })).page;
-  await page.getByRole('link', { name: 'Reminders', exact: true }).click();
+  await openRoute(page, 'Reminders');
   await page.getByRole('button', { name: imported.title, exact: true }).click();
   const button = name => page.getByRole('button', { name, exact: true });
   await button('Dismiss occurrence').waitFor();

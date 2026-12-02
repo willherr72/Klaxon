@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 async function disconnectPlanner(page, connection) {
   connection.offline = true;
@@ -203,7 +203,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
       const comparison = compare(baselineRecord, frozenRecord);
       assert.equal(comparison.status, 2, comparison.stderr);
       assert.match(comparison.stdout, /changed tasks baseline\[0\] frozen\[0\] fields=[^\n]*\btitle\b/);
-      await page.getByRole('link', { name: 'Upcoming', exact: true }).click();
+      await openRoute(page, 'Upcoming');
       const row = page.getByRole('listitem').filter({ hasText: reminderTitle });
       await row.getByText(reminderTitle, { exact: true }).waitFor();
       const dormant = row.getByText('Dormant · Activate in Reminders', { exact: true });
@@ -307,7 +307,7 @@ async function checkWeeklyReminder(writer, observer) {
   followingMonday.setUTCDate(first.getUTCDate() + 7);
   const title = 'Weekly fixture check';
   for (const page of [writer, observer]) {
-    await page.getByRole('link', { name: 'Reminders', exact: true }).click();
+    await openRoute(page, 'Reminders');
     await page.getByRole('heading', { name: 'Reminders', exact: true }).waitFor();
   }
   await writer.getByRole('button', { name: 'New reminder' }).click();
@@ -393,7 +393,7 @@ test(
           const freshness = detail.getByRole('status').filter({ hasText: 'Task last confirmed' }).locator('time');
           const beforeUndo = await freshness.getAttribute('datetime');
           await disconnectPlanner(writer, connection);
-          await observer.getByRole('link', { name: 'Activity', exact: true }).click();
+          await openRoute(observer, 'Activity');
           await observer.getByRole('button', { name: 'Review undo' }).first().click();
           await observer.getByRole('button', { name: 'Confirm undo' }).click();
           await observer.getByText(/Change undone at revision/).waitFor();
@@ -813,7 +813,7 @@ test('GitHub PR updates and Settings disconnect reach an open task detail on loc
       const today = new Intl.DateTimeFormat('en-CA', {
         timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
       }).format(new Date());
-      await settings.getByRole('link', { name: 'Today', exact: true }).click();
+      await openRoute(settings, 'Today');
       const todayView = settings.getByRole('region', { name: 'Today', exact: true });
       const followUp = todayView.getByRole('listitem').filter({ hasText: 'Arrange review with Casey' });
       await detail.getByLabel('Waiting for', { exact: true }).fill('Casey');
@@ -838,7 +838,7 @@ test('GitHub PR updates and Settings disconnect reach an open task detail on loc
       await integrations.getByRole('button', { name: 'Disconnect', exact: true }).click();
       await integrations.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
       await row.getByText('Pull request', { exact: true }).waitFor({ state: 'detached' });
-      await settings.getByRole('link', { name: 'Today', exact: true }).click();
+      await openRoute(settings, 'Today');
       await followUp.getByRole('button', { name: before.title, exact: true }).click();
       await settings.waitForURL(entry + '#/tasks/' + publicId);
       assert.equal(await settings.getByLabel('Follow-up date', { exact: true }).inputValue(), today);

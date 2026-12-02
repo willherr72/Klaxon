@@ -6,7 +6,7 @@ import test from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, disconnectPlanner, entry, pageFor, root, signIn, withdrawFixtureMembership, withHeldReconnect } from './planner-fixture.mjs';
+import { assets, disconnectPlanner, entry, pageFor, root, signIn, withdrawFixtureMembership, withHeldReconnect, openRoute } from './planner-fixture.mjs';
 
 async function withDayNotes(t, port, exercise) {
   const output = await mkdtemp(join(root, '.verification-day-notes-'));
@@ -90,7 +90,7 @@ test('a dated note opens in full from search, updates across planners and surviv
     await reader.getByRole('button', { name: 'Close task', exact: true }).click();
     await reader.waitForURL(datedUrl);
     assert.equal(await field(reader).inputValue(), revised);
-    await reader.getByRole('link', { name: 'Today', exact: true }).first().click();
+    await openRoute(reader, 'Today');
     const todayNote = reader.getByRole('link', { name: 'Open today’s note' });
     const todayHref = await todayNote.getAttribute('href');
     assert.match(todayHref, /^#\/day-notes\/\d{4}-\d{2}-\d{2}$/);

@@ -1,0 +1,242 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join, posix } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+
+const webRoot = fileURLToPath(new URL('..', import.meta.url));
+const origin = 'https://board.test';
+const appPath = '/klaxon/';
+let browser;
+let assets;
+
+before(async () => {
+  const scratch = await mkdtemp(join(webRoot, '.verification-board-'));
+  try {
+    await Promise.all([
+      writeFile(join(scratch, 'index.html'), `<!doctype html><html lang="en"><head>
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Board</title><style>body { margin: 0 }</style></head>
+        <body><div id="app"></div><script type="module" src="./main.js"></script></body></html>`),
+      writeFile(join(scratch, 'main.js'), `import { mount } from 'svelte';
+        import '../src/planner-shell/planner-shell.css';
+        import Fixture from './Fixture.svelte';
+        mount(Fixture, { target: document.querySelector('#app') });`),
+      writeFile(join(scratch, 'Fixture.svelte'), `<script>
+        import { getFunctionName } from 'convex/server';
+        import { ConvexError } from 'convex/values';
+        import BoardView from '../src/board/BoardView.svelte';
+        const scenario = new URLSearchParams(location.search).get('scenario') ?? 'data';
+        const day = offset => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+        const today = day(0);
+        const task = (publicId, title, fields = {}) => ({ publicId, title, status: 'ready', revision: 3, priority: 'normal', rank: 0, ...fields });
+        const columns = from => [0, 1, 2, 3, 4].map(offset => {
+          const localDate = new Date(Date.parse(from + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10);
+          const tasks = localDate === today ? [
+            task('t-linear', 'Fix CSV export dropping time zones', { priority: 'urgent', estimateMinutes: 90, status: 'in_progress',
+              origin: { kind: 'integration' }, originProvider: 'linear',
+              reference: { provider: 'linear', label: 'MAINT-42', url: 'https://linear.app/fixture/issue/MAINT-42' } }),
+            task('t-review', 'Review the sync window change', { estimateMinutes: 45,
+              reference: { provider: 'github', label: 'Klaxon #24', url: 'https://github.com/fixture/Klaxon/pull/24' } }),
+            task('t-done', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
+          ] : localDate === day(1) ? [task('t-tomorrow', 'Ship the release', { repeats: true })] : [];
+          return { localDate, tasks, partial: false };
+        });
+        const pullRequest = (n, label, pullRequest) => ({ publicId: 'pr-' + n, label, canonicalUrl: 'https://github.com/fixture/Klaxon/pull/' + n,
+          reference: 'fixture/Klaxon#' + n, repository: 'fixture/Klaxon', number: n, task: { publicId: 'pr-task-' + n, title: label, status: 'ready' },
+          verification: 'verified', pullRequest: { sourceUpdatedAt: Date.now(), ...pullRequest } });
+        const responses = {
+          'planning:getPreferences': () => ({ timezone: 'UTC', publicId: 'prefs', revision: 1 }),
+          'agenda:board': args => scenario === 'error' ? new ConvexError({ code: 'INTERNAL' })
+            : scenario === 'signed-out' ? new ConvexError('UNAUTHENTICATED') : { from: args.from, columns: columns(args.from) },
+          'calendar:list': () => ({ blocks: [{ publicId: 'b1', startAt: Date.parse(today + 'T09:30:00Z'), endAt: Date.parse(today + 'T11:00:00Z'),
+              taskPublicId: 't-linear', taskTitle: 'Fix CSV export dropping time zones' }],
+            events: [{ publicId: 'e1', title: 'Daily standup', startAt: Date.parse(today + 'T09:00:00Z'), endAt: Date.parse(today + 'T09:15:00Z'),
+              allDay: false, availability: 'busy' }, { publicId: 'e2', title: '', startAt: Date.parse(today + 'T14:00:00Z'),
+              endAt: Date.parse(today + 'T15:00:00Z'), allDay: false, availability: 'busy' }] }),
+          'tasks:list': args => ({ page: args.filter.status === 'inbox'
+            ? [task('i1', 'Retry Linear webhook delivery', { status: 'inbox', revision: 7 })]
+            : [task('w1', 'IT approval for Entra', { status: 'waiting', waitingPerson: 'IT', followUpDate: day(2) })], isDone: true, continueCursor: 'end' }),
+          'pullRequests:list': () => ({ page: [
+            pullRequest(31, 'Close tabs after squash merge', { state: 'open', review: 'required', followUp: 'review_required' }),
+            pullRequest(23, 'Discovery backoff', { state: 'open', review: 'approved', checks: 'passed', followUp: null }),
+            pullRequest(22, 'Old work', { state: 'merged', followUp: 'merged' }),
+          ], isDone: true, continueCursor: 'end' }),
+          'reminders:due': () => ({ items: [{ publicId: 'r1', title: 'Renew parking permit', dueAt: Date.now() - 60_000, timezone: 'UTC',
+            revision: 1, state: 'pending', priority: 'normal', dormant: false, occurrence: null, overdue: true }], partial: false }),
+        };
+        let mutations = $state([]);
+        let opened = $state('');
+        let signedOut = $state(false);
+        const client = {
+          connectionState: () => ({ connectionCount: 1 }),
+          onUpdate(query, args, receive, fail) {
+            const name = getFunctionName(query);
+            queueMicrotask(() => {
+              const value = responses[name]?.(args);
+              if (value === undefined) return;
+              if (value instanceof Error) fail(value);
+              else receive(value);
+            });
+            const stop = () => {};
+            stop.getCurrentValue = () => undefined;
+            return stop;
+          },
+          async mutation(fn, args) {
+            mutations = [...mutations, { name: getFunctionName(fn), command: args.command }];
+            return { revision: 4, activityEventId: 'event' };
+          },
+        };
+      </script>
+      <div class="planner-shell" data-planner-theme="dark" style="background: var(--planner-background); padding: 16px; block-size: 100vh; box-sizing: border-box">
+        <BoardView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1}
+          counts={{ inbox: { count: 1, partial: false }, waiting: { count: 1, partial: false } }}
+          onOpenTask={id => opened = id} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
+        <output aria-label="Mutations">{JSON.stringify(mutations)}</output>
+        <output aria-label="Opened task">{opened}</output>
+        <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
+      </div>`),
+    ]);
+    const result = await build({
+      root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
+      build: { write: false, modulePreload: false },
+    });
+    assets = new Map(result.output.map(file => [posix.join(appPath, file.fileName), file.source ?? file.code]));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+async function open(t, { scenario = 'data', width = 1440, height = 900 } = {}) {
+  const context = await browser.newContext({ viewport: { width, height } });
+  t.after(() => context.close());
+  await context.route(`${origin}/**`, async route => {
+    const { pathname } = new URL(route.request().url());
+    const body = assets.get(pathname === appPath ? posix.join(appPath, 'index.html') : pathname);
+    if (body === undefined) return route.fulfill({ status: 404, body: 'Not found' });
+    const type = pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.css') ? 'text/css' : 'text/html';
+    return route.fulfill({ status: 200, contentType: type, body });
+  });
+  const page = await context.newPage();
+  await page.goto(`${origin}${appPath}?scenario=${scenario}`);
+  return page;
+}
+
+async function mutations(page) {
+  return JSON.parse(await page.getByRole('status', { name: 'Mutations' }).textContent() || '[]');
+}
+
+test('the board shows day columns with references, priorities, estimates and progress', async t => {
+  const page = await open(t);
+  const todayColumn = page.getByRole('region', { name: 'Today' });
+  await todayColumn.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
+  assert.equal(await page.getByRole('region', { name: 'Tomorrow' }).isVisible(), true);
+  assert.equal(await page.locator('.board-column').count(), 5);
+  const linear = todayColumn.getByRole('link', { name: /MAINT-42 on Linear/ });
+  assert.equal(await linear.getAttribute('href'), 'https://linear.app/fixture/issue/MAINT-42');
+  assert.equal(await linear.getAttribute('target'), '_blank');
+  assert.equal(await todayColumn.getByRole('link', { name: /Klaxon #24 on GitHub/ }).getAttribute('href'), 'https://github.com/fixture/Klaxon/pull/24');
+  const card = todayColumn.locator('[data-task="t-linear"]');
+  assert.match(await card.textContent(), /1:30/);
+  assert.match(await card.textContent(), /Urgent priority/);
+  assert.match(await card.textContent(), /In progress/);
+  assert.match(await todayColumn.locator('.board-day').textContent(), /1 of 3 done/);
+  // Planned time counts only open work: 90 + 45 minutes.
+  assert.match(await todayColumn.locator('.board-add').textContent(), /2:15/);
+  await todayColumn.getByRole('button', { name: 'Review the sync window change', exact: true }).click();
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-review');
+});
+
+test('completing, reopening and adding tasks send board commands', async t => {
+  const page = await open(t);
+  const todayColumn = page.getByRole('region', { name: 'Today' });
+  await todayColumn.getByRole('button', { name: 'Mark “Review the sync window change” done' }).click();
+  await page.getByText('Completed “Review the sync window change”').waitFor();
+  await todayColumn.getByRole('button', { name: 'Mark “Send weekly status” not done' }).click();
+  await todayColumn.getByRole('textbox', { name: 'Add a task for today' }).fill('Call the dentist');
+  await todayColumn.getByRole('textbox', { name: 'Add a task for today' }).press('Enter');
+  await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Mutations"]').textContent.includes('Call the dentist'));
+  const sent = await mutations(page);
+  assert.deepEqual(sent.map(entry => entry.name), ['tasks:apply', 'tasks:apply', 'tasks:apply']);
+  assert.deepEqual(sent[0].command, { kind: 'task.update', publicId: 't-review', expectedRevision: 3, patch: { status: 'done' } });
+  assert.deepEqual(sent[1].command.patch, { status: 'ready' });
+  assert.equal(sent[2].command.kind, 'task.create');
+  assert.equal(sent[2].command.title, 'Call the dentist');
+  assert.equal(sent[2].command.status, 'ready');
+  assert.equal(sent[2].command.plannedDate, new Date().toISOString().slice(0, 10));
+  assert.equal(await todayColumn.getByRole('textbox', { name: 'Add a task for today' }).inputValue(), '');
+});
+
+test('the side panel shows the schedule, plans backlog items and lists pull requests and reminders', async t => {
+  const page = await open(t);
+  const panel = page.getByRole('complementary', { name: 'Side panel' });
+  const schedule = panel.getByRole('list', { name: /Schedule for/ });
+  await schedule.getByText('Daily standup').waitFor();
+  assert.equal(await schedule.getByRole('listitem').count(), 3);
+  // A private meeting without a title shows as Busy; a time block opens its task.
+  assert.equal(await schedule.getByText('Busy', { exact: true }).count(), 1);
+  await schedule.getByRole('button', { name: /Fix CSV export/ }).click();
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-linear');
+
+  await panel.getByRole('tab', { name: /Backlog/ }).click();
+  assert.equal(await panel.getByRole('tab', { name: /Backlog/ }).getAttribute('aria-selected'), 'true');
+  await panel.getByRole('button', { name: 'Plan “Retry Linear webhook delivery” for today' }).click();
+  await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Mutations"]').textContent.includes('i1'));
+  const [planned] = await mutations(page);
+  assert.deepEqual(planned.command, { kind: 'task.update', publicId: 'i1', expectedRevision: 7,
+    patch: { plannedDate: new Date().toISOString().slice(0, 10), status: 'ready' } });
+  assert.match(await panel.textContent(), /Waiting on IT/);
+
+  // Arrow keys move between panels, as in a vertical tab list.
+  await panel.getByRole('tab', { name: /Backlog/ }).press('ArrowDown');
+  assert.equal(await panel.getByRole('tab', { name: 'Pull requests' }).getAttribute('aria-selected'), 'true');
+  await panel.getByText('Close tabs after squash merge').waitFor();
+  assert.deepEqual(await panel.locator('.board-panel-group').allTextContents(), ['Needs attention', 'Open']);
+  assert.equal(await panel.getByText('Old work').count(), 0);
+  assert.equal(await panel.getByRole('link', { name: 'Open fixture/Klaxon#31 on GitHub (opens in a new tab)' }).getAttribute('href'),
+    'https://github.com/fixture/Klaxon/pull/31');
+
+  await panel.getByRole('tab', { name: 'Reminders' }).click();
+  await panel.getByRole('link', { name: 'Renew parking permit' }).waitFor();
+  assert.equal(await panel.getByRole('link', { name: 'Renew parking permit' }).getAttribute('href'), '#/reminders/r1');
+  assert.match(await panel.textContent(), /Overdue/);
+});
+
+test('the Day layout focuses one column and phones fit one column without sideways scrolling', async t => {
+  const page = await open(t);
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  await page.getByRole('button', { name: 'Day', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: 'Day', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.board-column').count(), 1);
+  await page.getByRole('button', { name: 'Next day' }).click();
+  await page.getByRole('region', { name: 'Tomorrow' }).waitFor();
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+
+  const phone = await open(t, { width: 360, height: 760 });
+  await phone.getByRole('region', { name: 'Today' }).waitFor();
+  assert.equal(await phone.locator('.board-column').count(), 1);
+  assert.equal(await phone.getByRole('group', { name: 'Layout' }).count(), 0);
+  assert.equal(await phone.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
+  const tab = await phone.getByRole('tab', { name: 'Calendar' }).boundingBox();
+  assert.ok(tab.width >= 44 && tab.height >= 44);
+});
+
+test('read failures explain themselves and a signed-out read hands control back', async t => {
+  const failed = await open(t, { scenario: 'error' });
+  await failed.getByRole('alert').filter({ hasText: 'Could not load the board.' }).waitFor();
+  const signedOut = await open(t, { scenario: 'signed-out' });
+  await signedOut.waitForFunction(() => globalThis.document.querySelector('[aria-label="Signed out"]').textContent === 'yes');
+  const offline = await open(t, { scenario: 'offline' });
+  await offline.getByRole('region', { name: 'Today' }).waitFor();
+  assert.equal(await offline.getByRole('textbox', { name: 'Add a task for today' }).isDisabled(), true);
+  assert.equal(await offline.getByRole('button', { name: 'Mark “Review the sync window change” done' }).isDisabled(), true);
+});

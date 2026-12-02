@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 test('Today and Upcoming show a waiting follow-up on the dates saved in Task Detail', {
   timeout: 180_000,
@@ -70,7 +70,7 @@ test('Today and Upcoming show a waiting follow-up on the dates saved in Task Det
       await page.waitForURL(entry + '#/today');
       await todayView.getByRole('heading', { name: 'Unplanned', exact: true }).waitFor();
       await todayView.getByRole('heading', { name: 'Follow up', exact: true }).waitFor({ state: 'detached' });
-      await page.getByRole('link', { name: 'Upcoming', exact: true }).click();
+      await openRoute(page, 'Upcoming');
       const upcoming = page.getByRole('region', { name: 'Upcoming', exact: true });
       const openTask = upcoming.getByRole('button', { name: title, exact: true });
       const row = upcoming.getByRole('listitem').filter({ has: page.getByRole('button', { name: title, exact: true }) });

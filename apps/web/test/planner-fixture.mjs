@@ -10,6 +10,13 @@ import { fileURLToPath } from 'node:url';
 const deployment = 'https://p2-local-fixture.convex.cloud';
 export const entry = 'https://planner.klaxon.test/fixture/';
 export const root = fileURLToPath(new URL('..', import.meta.url));
+/** Follow a planner link, opening the More menu first when the route is not in the top or bottom bar. */
+export async function openRoute(page, name) {
+  const link = page.getByRole('link', { name, exact: true }).first();
+  if (!await link.isVisible()) await page.getByRole('button', { name: 'More', exact: true }).click();
+  await link.click();
+}
+
 export async function withdrawFixtureMembership(admin, workspaceId) {
   assert.equal(new URL(admin.url).hostname, '127.0.0.1');
   const memberships = await admin.query('_system/cli/tableData', { table: 'memberships',

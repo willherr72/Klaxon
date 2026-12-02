@@ -26,11 +26,11 @@ before(async () => {
         mount(Fixture, { target: document.querySelector('#app') });`),
       writeFile(join(scratch, 'Fixture.svelte'), `<script>
         import PlannerShell from '../src/planner-shell/PlannerShell.svelte';
-        const destinations = ['settings', 'calendar', 'waiting', 'inbox', 'today', 'capture'].map(id => ({
+        const destinations = ['settings', 'calendar', 'waiting', 'inbox', 'today', 'board', 'capture'].map(id => ({
           id, href: '?route=' + id,
         }));
         const params = new URLSearchParams(location.search);
-        let active = $state(params.get('route') ?? 'today');
+        let active = $state(params.get('route') ?? 'board');
         let showDetail = $state(false);
         let allowNavigation = $state(true);
         function navigate(destination) {
@@ -84,8 +84,10 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   const page = await open(t);
   const main = page.getByRole('main');
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Inbox', 'Calendar', 'Waiting']);
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Inbox', 'Calendar']);
+  // Settings is a top-bar icon; less frequent places wait in the More menu until it opens.
   assert.equal(await page.getByRole('link', { name: 'Settings', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
   assert.equal(await page.getByRole('link', { name: 'Projects', exact: true }).count(), 0);
   assert.equal(await page.getByRole('status', { name: 'Sync' }).textContent(), 'Offline');
   await page.keyboard.press('Tab');
@@ -96,7 +98,7 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   await page.getByRole('checkbox', { name: 'Allow navigation' }).uncheck();
   await inbox.press('Enter');
   assert.equal(await inbox.evaluate(element => globalThis.document.activeElement === element), true);
-  assert.equal(await navigation.getByRole('link', { name: 'Today', exact: true }).getAttribute('aria-current'), 'page');
+  assert.equal(await navigation.getByRole('link', { name: 'Board', exact: true }).getAttribute('aria-current'), 'page');
   await page.getByRole('checkbox', { name: 'Allow navigation' }).check();
   await inbox.press('Enter');
   assert.match(page.url(), /\?route=inbox$/);
@@ -116,10 +118,33 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
 });
 
+test('desktop More menu lists the remaining routes, closes on Escape and marks the active route', async t => {
+  const page = await open(t);
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  await more.click();
+  const menu = page.getByRole('navigation', { name: 'More planner destinations' });
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Today', 'Waiting', 'Capture']);
+  assert.equal(await menu.getByRole('link', { name: 'Today', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.count(), 0);
+  assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
+  await more.click();
+  await menu.getByRole('link', { name: 'Waiting', exact: true }).click();
+  assert.match(page.url(), /\?route=waiting$/);
+  assert.equal(await menu.count(), 0);
+  assert.equal(await more.getAttribute('data-active'), 'true');
+  await more.click();
+  assert.equal(await menu.getByRole('link', { name: 'Waiting', exact: true }).getAttribute('aria-current'), 'page');
+  // Moving focus out of the menu closes it.
+  await page.getByRole('button', { name: 'Open task' }).focus();
+  assert.equal(await menu.count(), 0);
+});
+
 test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Inbox', 'Capture', 'Calendar']);
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Inbox', 'Capture', 'Calendar']);
   for (const link of await navigation.getByRole('link').all()) {
     const box = await link.boundingBox();
     assert.ok(box.height >= 44 && box.y + box.height <= 720);
