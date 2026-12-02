@@ -320,7 +320,7 @@
       {/if}
     </div>
 
-    <BoardPanel {client} {workspaceId} {connectionCount} disabled={disabled || offline} {timezone} localDate={from}
+    <BoardPanel {client} {workspaceId} {connectionCount} disabled={disabled || offline} {phone} {timezone} localDate={from}
       dayLabel={from ? dayPhrase(from) : 'today'} dayTitle={focusDay}
       {panel} {inboxCount} {planning} onPanel={setPanel} onPlan={task => plan(task, from)} {onOpenTask}
       dragging={dragged && dragged.status !== 'done' ? { title: dragged.title, minutes: dragged.estimateMinutes || defaultBlockMinutes } : undefined}

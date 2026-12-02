@@ -270,8 +270,50 @@ test('the Day layout focuses one column and phones fit one column without sidewa
   assert.equal(await phone.locator('.board-column').count(), 1);
   assert.equal(await phone.getByRole('group', { name: 'Layout' }).count(), 0);
   assert.equal(await phone.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
-  const tab = await phone.getByRole('tab', { name: 'Calendar' }).boundingBox();
-  assert.ok(tab.width >= 44 && tab.height >= 44);
+  for (const button of await phone.getByRole('group', { name: 'Side panel' }).getByRole('button').all()) {
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, `dock button ${box.width}x${box.height}`);
+  }
+});
+
+test('on phones the side panel opens as a bottom sheet and closes back to its button', async t => {
+  const page = await open(t, { width: 360, height: 760 });
+  const dock = page.getByRole('group', { name: 'Side panel' });
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  // No panel content until a button is tapped.
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await dock.getByRole('button', { name: /^Backlog\s*, 1 in inbox$/ }).count(), 1);
+
+  await dock.getByRole('button', { name: 'Pull requests' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Pull requests' });
+  await sheet.getByText('Close tabs after squash merge').waitFor();
+  assert.equal(await sheet.getByRole('tab', { name: 'Pull requests' }).getAttribute('aria-selected'), 'true');
+  const box = await sheet.boundingBox();
+  assert.ok(box.y > 0 && Math.round(box.y + box.height) === 760 && box.width === 360, `sheet at ${JSON.stringify(box)}`);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'board-sheet-phone.png') });
+  for (const control of await sheet.locator('.board-small, .board-panel-link').all()) {
+    const target = await control.boundingBox();
+    assert.ok(target.height >= 44 && target.width >= 44, `sheet control ${target.width}x${target.height}`);
+  }
+  // Tabs inside the sheet run horizontally.
+  await sheet.getByRole('tab', { name: 'Pull requests' }).press('ArrowRight');
+  await page.getByRole('dialog', { name: 'Reminders' }).getByRole('link', { name: 'Renew parking permit' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.document.activeElement?.textContent.trim()), 'Pull requests');
+
+  // A tap on the dimmed page closes the sheet.
+  await dock.getByRole('button', { name: 'Calendar' }).click();
+  await page.getByRole('dialog', { name: 'Calendar' }).getByText('Daily standup').waitFor();
+  await page.mouse.click(180, 20);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+
+  // Opening a task closes the sheet so the task is not hidden behind it.
+  await dock.getByRole('button', { name: 'Calendar' }).click();
+  await page.getByRole('dialog', { name: 'Calendar' }).getByRole('button', { name: /Fix CSV export/ }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-linear');
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
 });
 
 test('read failures explain themselves and a signed-out read hands control back', async t => {

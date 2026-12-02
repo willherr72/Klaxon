@@ -45,7 +45,14 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Exclusions.** Completed tasks cannot be dropped on the calendar.
 - **Keyboard.** The Calendar page still offers the same scheduling from the keyboard.
 
-**Next.** A phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
+**Phone panel.** On phones, a row of five buttons below the day replaces the stacked panel: Calendar, Backlog, Pull requests, Reminders and Dot's plan. Each button opens that panel as a modal bottom sheet.
+
+- **Switching.** The sheet's tabs run horizontally and follow the arrow keys.
+- **Closing.** Escape, the Close button or a tap on the dimmed page closes the sheet and returns focus to the button that opened it.
+- **Tasks.** Opening a task from the sheet closes it first, so the task drawer is not hidden.
+- **Tap targets.** Controls in the sheet are at least 44px.
+
+**Next.** Fold Today, Upcoming and Waiting into Tasks.
 
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 
