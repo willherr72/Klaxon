@@ -11,6 +11,7 @@
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
   import PlannerOverview from './overview/PlannerOverview.svelte';
+  import BoardView from './board/BoardView.svelte';
   import { queries as overviewQueries, type NavCounts } from './overview/queries';
   import Icon from './ui/Icon.svelte';
   import KlaxonMark from './ui/KlaxonMark.svelte';
@@ -1548,7 +1549,15 @@
       </div>
     {:else if workspace}
       <div hidden={signingOut || Boolean(signOutError)}>
-        {#if primaryView.kind === 'overview'}
+        {#if primaryView.kind === 'board'}
+          {#key [active, workspace._id]}
+            {@const selectedWorkspace = workspace}
+            <BoardView client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts}
+              connectionCount={connected ? connection?.connectionCount : undefined}
+              disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
+              onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
+          {/key}
+        {:else if primaryView.kind === 'overview'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
             <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}

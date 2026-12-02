@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 const { Client, StreamableHTTPClientTransport } = createRequire(new URL('../../backend/package.json', import.meta.url))('@modelcontextprotocol/client');
 
@@ -199,7 +199,7 @@ test('Settings approves a carried task and its placement, briefing, and focus in
       assert.equal(marked.needsReplan, true);
       assert.deepEqual(marked.reviewTasks, { items: [{ publicId: keep.publicId, title: keep.title }], partial: false });
 
-      await settings.getByRole('link', { name: 'Today', exact: true }).click();
+      await openRoute(settings, 'Today');
       const reviewLink = settings.getByRole('link', { name: 'Review schedule in Calendar' });
       await reviewLink.press('Enter');
       await settings.waitForURL(entry + '#/calendar');

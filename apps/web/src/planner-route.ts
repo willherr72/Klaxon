@@ -1,11 +1,13 @@
 import type { PlannerDestination } from './planner-shell/routes';
 import { validDate } from './calendar/calendar-clock';
 
+const board = { id: 'board', href: '#/board', kind: 'board' } as const;
 const today = { id: 'today', href: '#/today', kind: 'overview' } as const;
 const inbox = { id: 'inbox', href: '#/inbox', kind: 'page' } as const;
 const dayNotes = { id: 'dayNotes', href: '#/day-notes', kind: 'page' } as const;
 const reminders = { id: 'reminders', href: '#/reminders', kind: 'page' } as const;
 export const destinations = [
+  board,
   today,
   inbox,
   { id: 'upcoming', href: '#/upcoming', kind: 'overview' },
@@ -18,7 +20,7 @@ export const destinations = [
   { id: 'activity', href: '#/activity', kind: 'page' },
   reminders,
   { id: 'settings', href: '#/settings', kind: 'page' },
-] as const satisfies readonly (PlannerDestination & { kind: 'page' | 'overview' })[];
+] as const satisfies readonly (PlannerDestination & { kind: 'board' | 'page' | 'overview' })[];
 
 type Destination = typeof destinations[number];
 export type Route = { view: Destination; publicId?: string; localDate?: string; reminderPublicId?: string };
@@ -66,10 +68,10 @@ export function readRoute(hash: string, taskView?: Destination['id'], taskViewDa
       const reminderPublicId = view === reminders && validReminderLinkId(taskViewReminder) ? taskViewReminder : undefined;
       return { view, publicId: decodeURIComponent(match[1]), localDate, reminderPublicId };
     } catch {
-      // Invalid percent encoding falls back to Today.
+      // Invalid percent encoding falls back to the board.
     }
   }
-  return { view: today };
+  return { view: board };
 }
 
 export function routeHref(route: Route) {

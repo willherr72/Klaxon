@@ -36,16 +36,16 @@
     sync?: SyncState;
   }
 
-  const workspaceRoutes = ['today', 'inbox', 'upcoming', 'calendar', 'projects', 'waiting', 'pullRequests', 'activity'] as const;
-  const toolRoutes = ['capture', 'reminders', 'dayNotes'] as const;
-  const preferenceRoutes = ['settings'] as const;
+  // Desktop keeps the daily places in the top bar; everything else lives in the More menu.
+  const topRoutes = ['board', 'inbox', 'calendar', 'pullRequests', 'dayNotes'] as const;
+  const desktopUtilities = ['today', 'upcoming', 'waiting', 'projects', 'capture', 'reminders', 'activity'] as const;
   // Phones keep four destinations plus More in the bottom bar.
-  const mobileRoutes = ['today', 'inbox', 'capture', 'calendar'] as const;
-  const mobileUtilities = ['projects', 'upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
+  const mobileRoutes = ['board', 'inbox', 'capture', 'calendar'] as const;
+  const mobileUtilities = ['today', 'projects', 'upcoming', 'waiting', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
-    today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
+    board: 'board', today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
     capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
   };
 
@@ -60,6 +60,7 @@
   let main: HTMLElement | undefined = $state();
   let detailPanel: HTMLElement | undefined = $state();
   let moreButton: HTMLButtonElement | undefined = $state();
+  let menuButton: HTMLButtonElement | undefined = $state();
   let sheet: HTMLElement | undefined = $state();
   let moreOpen = $state(false);
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
@@ -67,11 +68,10 @@
   let previousRoute: { active?: PlannerRoute; key?: string; hasDetail: boolean } | undefined;
 
   const routes = $derived(new Map(destinations.map(destination => [destination.id, destination])));
-  const primary = $derived(orderedRoutes(workspaceRoutes, routes));
-  const tools = $derived(orderedRoutes(toolRoutes, routes));
-  const preferences = $derived(orderedRoutes(preferenceRoutes, routes));
+  const top = $derived(orderedRoutes(topRoutes, routes));
+  const settings = $derived(routes.get('settings'));
   const bottom = $derived(orderedRoutes(mobileRoutes, routes));
-  const moreRoutes = $derived(orderedRoutes(mobileUtilities, routes));
+  const moreRoutes = $derived(orderedRoutes(phone ? mobileUtilities : desktopUtilities, routes));
   const moreActive = $derived(moreRoutes.some(destination => destination.id === active));
   const hasSheet = $derived(bottom.length > 0);
   const effectiveDark = $derived(theme.value === 'dark' || (theme.value === 'system' && systemDark));
@@ -139,6 +139,12 @@
     sheet?.querySelector<HTMLElement>('a, button, select')?.focus();
   }
 
+  /** Close the desktop menu when focus leaves it, so it never lingers behind other controls. */
+  function leaveMenu(event: FocusEvent) {
+    const next = event.relatedTarget;
+    if (!phone && moreOpen && next instanceof Node && !sheet?.contains(next) && next !== menuButton) moreOpen = false;
+  }
+
   /** Escape closes task details through its own close control, so unsaved-change guards still apply. */
   function detailKey(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || !detailPanel) return;
@@ -154,7 +160,7 @@
     event.preventDefault();
     event.stopPropagation();
     moreOpen = false;
-    moreButton?.focus();
+    (phone ? moreButton : menuButton)?.focus();
   }
 
   function countLabel(value: number | string) {
@@ -176,44 +182,34 @@
   </ul>
 {/snippet}
 
-<div class="planner-shell" class:planner-has-rail={destinations.length > 0}
+<div class="planner-shell" class:planner-has-nav={destinations.length > 0}
   class:planner-has-bottom={bottom.length > 0} data-planner-theme={theme.value}>
   <a class="planner-skip" href={`#${contentId}`} onclick={skip}>Skip to content</a>
-
-  {#if destinations.length > 0}
-    <aside class="planner-rail" aria-label="Klaxon">
-      <span class="planner-brand"><KlaxonMark size={31} />Klaxon</span>
-      {#if workspace}<div class="planner-workspace-card">{@render workspace()}</div>{/if}
-      {#if primary.length}
-        <div class="planner-navlabel" aria-hidden="true">Workspace</div>
-        <nav aria-label="Planner">{@render links(primary)}</nav>
-      {/if}
-      {#if tools.length}
-        <div class="planner-navlabel" aria-hidden="true">Tools</div>
-        <nav aria-label="Tools">{@render links(tools)}</nav>
-      {/if}
-      {#if !phone}
-        <div class="planner-rail-footer">
-          {#if preferences.length}
-            <div class="planner-navlabel" aria-hidden="true">Preferences</div>
-            <nav aria-label="Preferences">{@render links(preferences)}</nav>
-          {/if}
-          <div class="planner-rail-account">
-            {@render account?.()}
-          </div>
-          {@render assistant?.()}
-        </div>
-      {/if}
-    </aside>
-  {/if}
 
   <!-- While the phone More sheet is open it behaves as a modal: the page behind it is inert. -->
   <div class="planner-workspace" inert={phone && moreOpen}>
     <header class="planner-header">
       <span class="planner-brand planner-header-brand"><KlaxonMark size={26} /><span
         class="planner-brand-name">Klaxon</span></span>
-      {#if active && destinations.length}
-        <div class="planner-crumb"><span>Workspace</span><span aria-hidden="true">/</span><b>{routeLabels[active]}</b></div>
+      {#if top.length || (!phone && moreRoutes.length)}
+        <div class="planner-topnav">
+          {#if top.length}<nav aria-label="Planner">{@render links(top)}</nav>{/if}
+          {#if !phone && destinations.length}
+            <div class="planner-menu-anchor">
+              <button class="planner-menu-button" bind:this={menuButton} aria-expanded={moreOpen} aria-controls={moreOpen ? sheetId : undefined}
+                data-active={moreActive || undefined} onclick={toggleMore} onkeydown={closeMore}>More<Icon name="down" class="planner-menu-caret" /></button>
+              {#if moreOpen}
+                <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                <section class="planner-menu" id={sheetId} aria-label="More" bind:this={sheet} onkeydown={closeMore} onfocusout={leaveMenu}>
+                  {#if moreRoutes.length}
+                    <nav aria-label="More planner destinations">{@render links(moreRoutes)}</nav>
+                  {/if}
+                  {@render assistant?.()}
+                </section>
+              {/if}
+            </div>
+          {/if}
+        </div>
       {/if}
       <div class="planner-header-controls">
         {#if sync}
@@ -227,6 +223,15 @@
         {#if primaryAction}<div class="planner-primary-action">{@render primaryAction()}</div>{/if}
         {#if destinations.length === 0}
           {@render account?.()}
+        {:else if !phone}
+          <!-- Desktop keeps the workspace and account in reach; phones show them in the More sheet. -->
+          {#if settings}
+            <a class="planner-iconbtn planner-settings-link" href={settings.href} aria-label="Settings" title="Settings"
+              aria-current={active === 'settings' ? 'page' : undefined}
+              onclick={(event) => navigate(event, settings)}><Icon name="settings" /></a>
+          {/if}
+          {#if workspace}<div class="planner-workspace-card planner-header-workspace">{@render workspace()}</div>{/if}
+          <div class="planner-header-account">{@render account?.()}</div>
         {/if}
       </div>
     </header>
@@ -244,6 +249,10 @@
     </main>
   </div>
 
+  {#if !phone && moreOpen}
+    <!-- Pointer convenience only; keyboard users close the menu with Escape or by leaving it. -->
+    <div class="planner-menu-scrim" aria-hidden="true" onclick={() => { moreOpen = false; }}></div>
+  {/if}
   {#if hasSheet}
     {#if phone && moreOpen}
       <!-- Pointer convenience only; keyboard users close the sheet with Escape or the More button. -->

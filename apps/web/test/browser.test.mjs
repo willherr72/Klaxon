@@ -143,6 +143,13 @@ async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, 
   return { page, transport };
 }
 
+/** Follow a planner link, opening the More menu first when the route is not in the top or bottom bar. */
+async function openRoute(page, name) {
+  const link = page.getByRole('link', { name, exact: true });
+  if (!await link.count()) await page.getByRole('button', { name: 'More', exact: true }).click();
+  await link.click();
+}
+
 async function signIn(page, password = 'inert-password', username = 'test-owner') {
   await page.getByLabel('Username').fill(username);
   await page.getByLabel('Password').fill(password);
@@ -1861,9 +1868,9 @@ test('a native webview keeps the offline headline even with a Development build'
 test('Windows capture activation is ignored by the browser planner', { timeout: 120_000 }, async t => {
   const { page } = await openDevelopment(t, { hash: '#quickCapture=1' });
   await signIn(page);
-  await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Board', exact: true }).waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-windows-quick-capture')));
-  assert.equal(new URL(page.url()).hash, '#/today');
+  assert.equal(new URL(page.url()).hash, '#/board');
   assert.equal(await page.getByLabel('Capture text').count(), 0);
 });
 
@@ -2191,7 +2198,7 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   await page.getByRole('button', { name: 'Discard and close' }).click();
   await page.waitForFunction(() => globalThis.document.activeElement?.textContent === 'Crew brief');
 
-  await page.getByRole('link', { name: 'Capture', exact: true }).click();
+  await openRoute(page, 'Capture');
   await page.getByLabel('Capture text').fill('Keep this draft');
   await page.evaluate(() => globalThis.history.back());
   await page.getByRole('alert').getByText(/save or discard/i).waitFor();
@@ -2522,9 +2529,9 @@ test('returning to Today waits for a fresh reply before presenting a cached SDK 
   for (const offline of [true, false]) {
     const resume = [...transport.sockets][0].holdResponses();
     await page.context().setOffline(offline);
-    await page.getByRole('link', { name: 'Waiting', exact: true }).click();
+    await openRoute(page, 'Waiting');
     await page.getByRole('heading', { name: 'Waiting', exact: true }).waitFor();
-    await page.getByRole('link', { name: 'Today', exact: true }).click();
+    await openRoute(page, 'Today');
     const again = await reads['agenda:today'].next();
     const schedule = await reads['calendar:list'].next();
     // Allow the already-scheduled SDK callback to deliver its local value.
@@ -2657,7 +2664,7 @@ test('Today and Upcoming distinguish both occurrences of a repeated local time',
   const handover = page.getByRole('region', { name: 'Schedule' }).getByRole('listitem').filter({ hasText: 'Shift handover' });
   assert.match(await handover.innerText(), /1:30 AM GMT-5 – 1:30 AM GMT-6/);
 
-  await page.getByRole('link', { name: 'Upcoming', exact: true }).click();
+  await openRoute(page, 'Upcoming');
   (await reads['agenda:upcomingPage'].next()).respond({ nextCursor: null, items: [first, second].map((at, index) => ({
     kind: 'reminder', date, at, publicId: 'bell-' + index, title: 'Bell ' + index,
   })) });
@@ -2697,8 +2704,18 @@ test('Today clears confirmed tasks and schedule when the timezone or local day c
   assert.equal(reads['planning:getPreferences'].count, 1);
 });
 
-test('Today opens by default, preserves its place around task details, and shows the mobile Schedule tab', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 760 } });
+test('the planner opens on the Board by default', { timeout: 120_000 }, async t => {
+  const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 760 } });
+  await signIn(page);
+  await page.getByRole('heading', { name: 'Board', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/board');
+  await page.getByRole('region', { name: 'Today', exact: true }).waitFor();
+  assert.equal(await page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('link', { name: 'Board', exact: true })
+    .getAttribute('aria-current'), 'page');
+});
+
+test('Today preserves its place around task details and shows the mobile Schedule tab', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/today', viewport: { width: 390, height: 760 } });
   await signIn(page);
   await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/today');
@@ -3138,6 +3155,8 @@ test('touch users can navigate Today, complete a daily task, and return to the p
   await transport.queryAdded.next();
   transport.publish([]);
 
+  // Today now lives in More; the bottom bar opens the Board.
+  await more.tap();
   const todayLink = page.getByRole('link', { name: 'Today', exact: true });
   await checkAction(todayLink);
   await todayLink.tap();

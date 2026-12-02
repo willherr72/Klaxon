@@ -1,0 +1,300 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import type { ConvexClient } from 'convex/browser';
+  import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { conflictRevision, errorCode, taskPlanReviewLimitMessage } from '../contracts';
+  import type { Preferences } from '../calendar/calendar-contract';
+  import { adoptDeviceTimezone } from '../overview/device-timezone';
+  import { addDays, localDate, queries, type NavCounts } from '../overview/queries';
+  import Icon from '../ui/Icon.svelte';
+  import Toast from '../ui/Toast.svelte';
+  import { watchQuery } from '../watch-query';
+  import BoardCard from './BoardCard.svelte';
+  import BoardPanel from './BoardPanel.svelte';
+  import {
+    boardDays, boardMutations, boardPanels, boardQueries, formatMinutes, readPreference, spokenMinutes, writePreference,
+    type BacklogTask, type Board, type BoardCommand, type BoardPanel as Panel, type BoardTask,
+  } from './board-contract';
+  import './board.css';
+
+  let { client, workspaceId, connectionCount, disabled = false, counts, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
+    client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean; counts?: NavCounts;
+    onOpenTask: (publicId: string) => void; onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
+  } = $props();
+
+  type Layout = 'day' | 'board';
+  type Dragged = { publicId: string; revision: number; status: BoardTask['status']; title: string; plannedDate?: string };
+  const phoneQuery = '(max-width: 50rem)';
+  let timezone = $state('');
+  let now = $state(Date.now());
+  let offset = $state(0);
+  let layout = $state<Layout>(readPreference('klaxon.board.layout', ['day', 'board'] as const, 'board'));
+  let panel = $state<Panel>(readPreference('klaxon.board.panel', boardPanels, 'calendar'));
+  let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
+  let board = $state<Board>();
+  let readError = $state('');
+  let busy = $state<string>();
+  let planning = $state<string>();
+  let dragged = $state<Dragged>();
+  let dropDate = $state<string>();
+  let drafts = $state<Record<string, string>>({});
+  let adding = $state<string>();
+  let toast = $state<{ message: string; tone?: 'error'; key: number }>();
+  let toastKey = 0;
+  let denied = false;
+  let adoptedZone = false;
+
+  const today = $derived(timezone ? localDate(now, timezone) : '');
+  const from = $derived(today ? addDays(today, offset) : '');
+  const effectiveLayout = $derived<Layout>(phone ? 'day' : layout);
+  const days = $derived(effectiveLayout === 'day' ? 1 : boardDays);
+  const offline = $derived(connectionCount === undefined);
+  const columns = $derived(board && board.from === from ? board.columns.slice(0, days) : undefined);
+  const inboxCount = $derived(counts ? counts.inbox.count + (counts.inbox.partial ? '+' : '') : undefined);
+  const weekday = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long' });
+  const longDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'long', day: 'numeric' });
+  const shortDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const timeFormat = $derived(new Intl.DateTimeFormat(undefined, { timeZone: timezone || 'UTC', hour: 'numeric', minute: '2-digit' }));
+  const at = (date: string) => new Date(date + 'T12:00:00Z');
+  const focusDay = $derived(from ? dayName(from) : 'Today');
+
+  function dayName(date: string) {
+    if (date === today) return 'Today';
+    if (date === addDays(today, 1)) return 'Tomorrow';
+    if (date === addDays(today, -1)) return 'Yesterday';
+    return weekday.format(at(date));
+  }
+
+  /** "today", "tomorrow" or "Mon, Dec 7", for use inside a sentence. */
+  function dayPhrase(date: string) {
+    const name = dayName(date);
+    return name === weekday.format(at(date)) ? `${weekday.format(at(date)).slice(0, 3)}, ${shortDate.format(at(date))}` : name.toLowerCase();
+  }
+
+  function notify(message: string, tone: 'error' | undefined = undefined) {
+    toast = { message, tone, key: ++toastKey };
+  }
+
+  onMount(() => {
+    const media = window.matchMedia(phoneQuery);
+    const update = () => { phone = media.matches; };
+    const tickClock = () => { now = Date.now(); };
+    const timer = window.setInterval(tickClock, 30_000);
+    media.addEventListener('change', update);
+    window.addEventListener('focus', tickClock);
+    return () => {
+      window.clearInterval(timer);
+      media.removeEventListener('change', update);
+      window.removeEventListener('focus', tickClock);
+    };
+  });
+
+  function watch<Query extends FunctionReference<'query'>>(query: Query, args: FunctionArgs<Query>,
+    receive: (value: FunctionReturnType<Query>) => void, label: string) {
+    let active = true;
+    const stop = watchQuery(client, query, args, value => {
+      if (!active || denied) return;
+      readError = '';
+      receive(value);
+    }, error => {
+      if (!active || denied) return;
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED' || code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') {
+        denied = true;
+        if (code === 'UNAUTHENTICATED') onUnauthenticated();
+        else onWorkspaceUnavailable();
+      } else readError = `Could not load ${label}.`;
+    });
+    return () => { active = false; stop(); };
+  }
+
+  $effect(() => {
+    timezone = '';
+    return watch(queries.preferences, { workspaceId }, value => {
+      // Unsaved preferences default to UTC; adopt this device's zone once so the board, Calendar and Dot agree.
+      if (!adoptedZone && value.publicId === null && adoptDeviceTimezone(client, workspaceId, value as Preferences)) adoptedZone = true;
+      timezone = value.timezone;
+    }, 'planning preferences');
+  });
+
+  $effect(() => {
+    if (!from) return;
+    const args = { workspaceId, from, days: boardDays };
+    return watch(boardQueries.board, args, value => { board = value; }, 'the board');
+  });
+
+  function setLayout(next: Layout) {
+    layout = next;
+    writePreference('klaxon.board.layout', next);
+  }
+
+  function setPanel(next: Panel) {
+    panel = next;
+    writePreference('klaxon.board.panel', next);
+  }
+
+  async function apply(command: BoardCommand, failure: string) {
+    try {
+      await client.mutation(boardMutations.apply, { workspaceId, operationId: crypto.randomUUID(), command });
+      return true;
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'UNAUTHENTICATED') onUnauthenticated();
+      else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
+      else if (conflictRevision(error) !== undefined) notify('This task changed on another device. Try again.', 'error');
+      else if (code === 'TASK_PLAN_REVIEW_LIMIT') notify(taskPlanReviewLimitMessage, 'error');
+      else notify(failure, 'error');
+      return false;
+    }
+  }
+
+  async function toggle(task: BoardTask) {
+    if (busy || offline) return;
+    busy = task.publicId;
+    const status = task.status === 'done' ? 'ready' : 'done';
+    const ok = await apply({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status } },
+      status === 'done' ? `Could not complete “${task.title}”.` : `Could not reopen “${task.title}”.`);
+    busy = undefined;
+    if (!ok) return;
+    notify(status === 'done'
+      ? `Completed “${task.title}”${task.repeats ? '. The next occurrence was added.' : ''}` : `Reopened “${task.title}”`);
+  }
+
+  async function plan(task: { publicId: string; revision: number; status: BoardTask['status']; title: string }, date: string) {
+    if (planning || offline) return;
+    planning = task.publicId;
+    const patch = { plannedDate: date, ...(task.status === 'inbox' ? { status: 'ready' as const } : {}) };
+    const ok = await apply({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch },
+      `Could not plan “${task.title}”.`);
+    planning = undefined;
+    if (ok) notify(`Planned “${task.title}” for ${dayPhrase(date)}`);
+  }
+
+  async function add(date: string) {
+    const title = (drafts[date] ?? '').trim();
+    if (!title || adding || offline) return;
+    adding = date;
+    const ok = await apply({ kind: 'task.create', publicId: crypto.randomUUID(), title, status: 'ready', plannedDate: date },
+      'Could not add the task.');
+    adding = undefined;
+    if (!ok) return;
+    drafts[date] = '';
+    await tick();
+    document.getElementById(`board-add-${date}`)?.focus();
+  }
+
+  function startDrag(event: DragEvent, task: BoardTask | BacklogTask) {
+    if (disabled || offline || !event.dataTransfer) return;
+    dragged = { publicId: task.publicId, revision: task.revision, status: task.status, title: task.title, plannedDate: task.plannedDate };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', task.title);
+  }
+
+  function endDrag() {
+    dragged = undefined;
+    dropDate = undefined;
+  }
+
+  function over(event: DragEvent, date: string) {
+    if (!dragged || dragged.plannedDate === date) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    dropDate = date;
+  }
+
+  function drop(event: DragEvent, date: string) {
+    const task = dragged;
+    endDrag();
+    if (!task || task.plannedDate === date) return;
+    event.preventDefault();
+    void plan(task, date);
+  }
+
+  function deadlineLabel(task: BoardTask, date: string) {
+    if (!task.deadline) return undefined;
+    if (task.deadline.kind === 'instant') return timeFormat.format(task.deadline.at);
+    return task.deadline.date === date ? 'Today' : shortDate.format(at(task.deadline.date));
+  }
+
+  function summary(tasks: BoardTask[]) {
+    const done = tasks.filter(task => task.status === 'done').length;
+    const minutes = tasks.filter(task => task.status !== 'done').reduce((sum, task) => sum + (task.estimateMinutes ?? 0), 0);
+    return { done, total: tasks.length, minutes, percent: tasks.length ? Math.round(done / tasks.length * 100) : 0 };
+  }
+</script>
+
+<section class="board" aria-labelledby="board-heading" data-layout={effectiveLayout}>
+  <div class="board-toolbar">
+    <h1 class="board-sr" id="board-heading">Board</h1>
+    <button class="board-iconbtn" aria-label="Previous day" disabled={!today} onclick={() => { offset -= 1; }}><Icon name="left" size={16} /></button>
+    <button class="board-today" disabled={!today || offset === 0} onclick={() => { offset = 0; }}>Today</button>
+    <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={16} /></button>
+    {#if from}<span class="board-range" aria-live="polite">{weekday.format(at(from))}, {longDate.format(at(from))}</span>{/if}
+    <span class="board-spacer"></span>
+    {#if !phone}
+      <div class="board-segment" role="group" aria-label="Layout">
+        <button aria-pressed={layout === 'day'} onclick={() => setLayout('day')}>Day</button>
+        <button aria-pressed={layout === 'board'} onclick={() => setLayout('board')}>Board</button>
+      </div>
+    {/if}
+  </div>
+
+  {#if readError}<p class="board-error" role="alert">{readError}</p>{/if}
+
+  <div class="board-body">
+    <div class="board-columns" aria-busy={!columns}>
+      {#if !columns}
+        <p class="board-loading" role="status">{offline && !board ? 'Offline. The board loads when you reconnect.' : 'Loading board…'}</p>
+      {:else}
+        {#each columns as column (column.localDate)}
+          {@const stats = summary(column.tasks)}
+          {@const name = dayName(column.localDate)}
+          <section class="board-column" aria-labelledby={`board-day-${column.localDate}`} data-drop={dropDate === column.localDate || undefined}
+            ondragover={event => over(event, column.localDate)} ondragleave={() => { if (dropDate === column.localDate) dropDate = undefined; }}
+            ondrop={event => drop(event, column.localDate)}>
+            <header class="board-day">
+              <div class="board-day-title">
+                <h2 id={`board-day-${column.localDate}`}>{name}</h2>
+                {#if stats.total}<span class="board-day-count"><span aria-hidden="true">{stats.done}/{stats.total}</span><span
+                  class="board-sr">, {stats.done} of {stats.total} done</span></span>{/if}
+              </div>
+              <div class="board-day-date">{name === weekday.format(at(column.localDate)) ? longDate.format(at(column.localDate))
+                : `${weekday.format(at(column.localDate))}, ${longDate.format(at(column.localDate))}`}</div>
+              <div class="board-progress" aria-hidden="true"><span style:inline-size={`${stats.percent}%`}></span></div>
+            </header>
+            <form class="board-add" onsubmit={event => { event.preventDefault(); void add(column.localDate); }}>
+              <Icon name="plus" size={15} />
+              <label class="board-sr" for={`board-add-${column.localDate}`}>Add a task for {dayPhrase(column.localDate)}</label>
+              <input id={`board-add-${column.localDate}`} placeholder="Add task" autocomplete="off" maxlength="512"
+                disabled={disabled || offline || adding === column.localDate} bind:value={drafts[column.localDate]} />
+              {#if stats.minutes}<span class="board-duration" title="Planned time"><span aria-hidden="true">{formatMinutes(stats.minutes)}</span><span
+                class="board-sr">{spokenMinutes(stats.minutes)} planned</span></span>{/if}
+            </form>
+            <ul class="board-cards">
+              {#each column.tasks as task (task.publicId)}
+                <li>
+                  <BoardCard {task} busy={busy === task.publicId} disabled={disabled || offline}
+                    deadlineLabel={deadlineLabel(task, column.localDate)} onToggle={toggle} onOpen={onOpenTask}
+                    onDragStart={startDrag} onDragEnd={endDrag} />
+                </li>
+              {/each}
+            </ul>
+            {#if column.partial}<a class="board-more" href="#/upcoming">More tasks planned for this day</a>{/if}
+            {#if !column.tasks.length}<p class="board-empty">Nothing planned.</p>{/if}
+          </section>
+        {/each}
+      {/if}
+    </div>
+
+    <BoardPanel {client} {workspaceId} {connectionCount} disabled={disabled || offline} {timezone} localDate={from}
+      dayLabel={from ? dayPhrase(from) : 'today'} dayTitle={focusDay}
+      {panel} {inboxCount} {planning} onPanel={setPanel} onPlan={task => plan(task, from)} {onOpenTask}
+      onDragStart={startDrag} onDragEnd={endDrag} {onUnauthenticated} {onWorkspaceUnavailable} />
+  </div>
+
+  {#if toast}
+    {#key toast.key}
+      <Toast message={toast.message} tone={toast.tone} onDismiss={() => { toast = undefined; }} />
+    {/key}
+  {/if}
+</section>

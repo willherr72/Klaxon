@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 async function setPressure(url, adminKey, value) {
   const response = await fetch(new URL('/api/update_environment_variables', url), {
@@ -129,7 +129,7 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       assert.deepEqual((await inbox()).map(task => task.title).sort(), ['Inspect intake seal', taskTitle]);
 
       const reminderTitle = 'Check maintenance log';
-      await planner.getByRole('link', { name: 'Reminders', exact: true }).click();
+      await openRoute(planner, 'Reminders');
       await planner.getByRole('button', { name: 'New reminder' }).click();
       const form = planner.getByRole('form', { name: 'New reminder' });
       await form.getByLabel('Title').fill(reminderTitle);

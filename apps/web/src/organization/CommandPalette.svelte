@@ -11,7 +11,7 @@
   type Matches = {tasks:{publicId:string;title:string;status:string}[];notes:{publicId:string;localDate:string;excerpt:string}[];partial:boolean};
   const search = makeFunctionReference<'query',{workspaceId:string;text:string},Matches>('organization:search');
   const routeIcons: Record<PlannerRoute, IconName> = {
-    today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
+    board: 'board', today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
     capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
   };
   let {client,workspaceId,destinations,disabled,onNavigate,onOpenTask,onCreate,onUnauthenticated}: {

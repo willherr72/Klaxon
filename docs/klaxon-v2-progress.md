@@ -8,6 +8,21 @@ The unsigned Android arm64 candidate passed inspection of its compiled task-link
 
 The [exact-commit rehearsal](../apps/native/README.md#inspect-the-two-owner-candidates-together) rebuilt fixture commit `ec014bba9b11b06e78f024a97908261ace2abb69` and retained its Windows x64 NSIS installer and unsigned Android arm64 APK. Independent reads after checkout cleanup matched both sizes and SHA-256 values in the new report. The APK matched the previous build byte for byte. The Windows installer had a different digest and passed payload inspection against its own compiled executable. The fixture used a synthetic deployment origin and skipped Android release lint.
 
+## Board redesign
+
+On December 2, 2026, the owner chose a board-of-days layout for the planner, based on [the approved mockup](https://claude.ai/artifact/N7DyNZ5PXa4mX7bR7PkxPa). It borrows design patterns from Open Sunsama but none of its code, which is under a non-commercial license. The Convex backend, integrations and Dot agent access are unchanged. Branch `will/klaxon-board-redesign` delivers the first slice:
+
+- **Board.** `#/board` is the new default route. It shows five day columns, or one with **Day** and always on phones. Each column has a progress bar, the total estimate of its open tasks, and inline **Add task**. Cards show completion, estimate, P1/P2 priority, status, a deadline and a Linear or GitHub badge that opens the source. Dragging a card or backlog item onto a day plans it. A new `agenda:board` query returns up to seven days of planned work. Open work is sorted by priority and rank, with completed work after it. Columns are capped at 30 rows with a `partial` flag. Linear identifiers appear only when the owner's connection can be read, as in `links:list`.
+- **Side panel.** Five tabs:
+  - **Calendar**: the day's meetings, time blocks and a now line.
+  - **Backlog**: Inbox and Waiting, with **Plan for today**.
+  - **Pull requests**: linked PRs that need attention or are open, with **Open** going to GitHub.
+  - **Reminders**: what is due.
+  - **Dot's plan**: the existing agent plan review.
+- **Navigation.** A top bar replaces the sidebar. It holds Board, Inbox, Calendar, Pull requests and Day notes, plus Settings, the workspace and Sign out. **More** lists Today, Upcoming, Waiting, Projects, Capture, Reminders, Activity and the Dot card. The phone bottom bar opens Board instead of Today.
+
+**Next.** PR lanes using the MergeLane rules (In progress, In review, Approved, Merging), time blocking by dropping cards on the calendar, a phone bottom sheet for the panel, and folding Today, Upcoming and Waiting into Tasks.
+
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)
 
 On November 30, 2026, the owner approved `klaxon-v2-ui.html` as the visual and interaction reference for Klaxon 2.0. Branch `will/klaxon-v2-ui-redesign` reimplements it in Svelte 5 on live Convex data. The design plan remains the functional source of truth.

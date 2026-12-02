@@ -243,10 +243,6 @@
   block-size: 18px;
 }
 
-.planner-shell .planner-rail {
-  display: none;
-}
-
 /* Top bar. */
 .planner-shell .planner-header {
   position: sticky;
@@ -760,10 +756,151 @@
   }
 }
 
+/* Top navigation: the daily places, then a More menu for everything else. Phones use the bottom bar instead. */
+.planner-shell .planner-topnav {
+  display: none;
+}
+
+/* Below the sticky top bar (z-index 10), so the open menu and its trigger stay clickable. */
+.planner-shell .planner-menu-scrim {
+  position: fixed;
+  z-index: 9;
+  inset: 0;
+}
+
 @media (min-width: 50.01rem) {
-  .planner-shell.planner-has-rail {
+  .planner-shell .planner-header-brand {
+    display: inline-flex;
+    flex: none;
+    margin-inline-end: 8px;
+  }
+
+  .planner-shell .planner-topnav {
+    display: flex;
+    min-inline-size: 0;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .planner-shell .planner-topnav .planner-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+
+  .planner-shell .planner-topnav > nav .planner-links a,
+  .planner-shell .planner-menu-button {
+    min-block-size: 32px;
+    gap: 6px;
+    padding: 5px 10px;
+    white-space: nowrap;
+  }
+
+  .planner-shell .planner-topnav > nav .planner-icon {
+    display: none;
+  }
+
+  .planner-shell .planner-topnav > nav .planner-count {
+    margin-inline-start: 2px;
+  }
+
+  .planner-shell .planner-menu-anchor {
+    position: relative;
+  }
+
+  .planner-shell .planner-menu-button {
+    display: inline-flex;
+    align-items: center;
+    border: 0;
+    border-radius: var(--planner-radius);
+    background: transparent;
+    color: var(--planner-text-secondary);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .planner-shell .planner-menu-button[aria-expanded='true'],
+  .planner-shell .planner-menu-button[data-active] {
+    background: var(--planner-surface-active);
+    color: var(--planner-accent);
+  }
+
+  .planner-shell .planner-menu-caret {
+    inline-size: 14px;
+    block-size: 14px;
+  }
+
+  .planner-shell .planner-menu {
+    position: absolute;
+    z-index: 12;
+    inset-block-start: calc(100% + 6px);
+    inset-inline-start: 0;
     display: grid;
-    grid-template-columns: 224px minmax(0, 1fr);
+    box-sizing: border-box;
+    inline-size: 280px;
+    max-block-size: calc(100dvh - var(--planner-header) - 16px);
+    gap: 10px;
+    overflow: auto;
+    padding: 10px;
+    border: 1px solid var(--planner-border);
+    border-radius: 10px;
+    background: var(--planner-surface);
+    box-shadow: var(--planner-shadow);
+  }
+
+  .planner-shell .planner-menu .k-assistant-card {
+    margin: 0;
+  }
+
+  .planner-shell .planner-settings-link[aria-current='page'] {
+    background: var(--planner-surface-active);
+    color: var(--planner-accent);
+  }
+
+  .planner-shell .planner-header-workspace {
+    max-inline-size: 220px;
+    margin: 0;
+    padding: 3px 10px 3px 4px;
+    border-color: transparent;
+    background: transparent;
+    font-size: 12px;
+    line-height: 1.25;
+  }
+
+  .planner-shell .planner-header-workspace .workspace-name > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .planner-shell .planner-header-account {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .planner-shell .planner-header-account > button {
+    min-block-size: 32px;
+    padding: 4px 10px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--planner-text-muted);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  .planner-shell .planner-header-account .account-confirm {
+    position: absolute;
+    z-index: 12;
+    inset-block-start: calc(100% + 8px);
+    inset-inline-end: 0;
+    box-sizing: border-box;
+    inline-size: 300px;
+    padding: 12px;
+    border: 1px solid var(--planner-border);
+    border-radius: 10px;
+    background: var(--planner-surface);
+    box-shadow: var(--planner-shadow);
   }
 
   .planner-shell.planner-has-bottom {
@@ -777,57 +914,6 @@
     overflow: visible;
   }
 
-  .planner-shell .planner-rail {
-    position: sticky;
-    inset-block-start: 0;
-    display: flex;
-    box-sizing: border-box;
-    block-size: 100vh;
-    block-size: 100dvh;
-    flex-direction: column;
-    overflow: auto;
-    padding: 22px 14px 16px;
-    border-inline-end: 1px solid var(--planner-border);
-    background: var(--planner-sidebar);
-  }
-
-  .planner-shell .planner-rail > .planner-brand {
-    padding: 1px 10px 22px;
-  }
-
-  .planner-shell .planner-rail-footer {
-    display: grid;
-    gap: 6px;
-    margin-block-start: auto;
-    padding-block-start: 12px;
-  }
-
-  .planner-shell .planner-rail-account {
-    display: grid;
-    gap: 6px;
-    padding: 4px 10px 0;
-    font-size: 12.5px;
-  }
-
-  .planner-shell .planner-rail-account > button {
-    min-block-size: 32px;
-    padding: 4px 10px;
-    border-color: transparent;
-    background: transparent;
-    color: var(--planner-text-muted);
-    font-size: 12.5px;
-    text-align: start;
-  }
-
-  .planner-shell .planner-rail-account p {
-    margin-block: 4px;
-  }
-
-  .planner-shell .planner-rail-account .account-actions button {
-    border-color: var(--planner-control-border);
-    color: var(--planner-text);
-  }
-
   .planner-shell .planner-bottom {
     display: none;
   }
@@ -837,10 +923,11 @@
     display: block;
   }
 
+  /* The drawer starts below the top bar, so navigation, Settings and Sign out stay usable beside it. */
   .planner-shell .planner-detail {
     position: fixed;
     z-index: 20;
-    inset-block: 0;
+    inset-block: calc(var(--planner-header) + env(safe-area-inset-top, 0px)) 0;
     inset-inline-end: 0;
     inline-size: min(440px, 100%);
     overflow: auto;
@@ -873,8 +960,17 @@
 }
 
 @media (max-width: 68.75rem) and (min-width: 50.01rem) {
-  .planner-shell.planner-has-rail {
-    grid-template-columns: 196px minmax(0, 1fr);
+  /* Narrow desktops keep the workspace avatar and let the top bar wrap rather than overflow. */
+  .planner-shell .planner-header {
+    flex-wrap: wrap;
+  }
+
+  .planner-shell .planner-header-workspace .workspace-name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .planner-shell {

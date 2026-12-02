@@ -2,6 +2,14 @@
 
 Sign in to the Development web planner with an account enrolled by the deployment operator. **Inbox** holds tasks, **Capture** saves ideas, and **Calendar** lets you review a proposed day before applying it. These workflows work with integrations and agent access turned off. The signed-in planner uses Convex as its shared store. Your Windows PC can be off while a browser accesses a hosted workspace. The packaged Windows and Android Development checks use a disposable local backend. [Native build and test instructions](native/README.md) · [Acceptance status](../docs/klaxon-v2-progress.md)
 
+### Plan on the Board
+
+The planner opens on the **Board**: one column per day, starting today. Each card shows its estimate, priority and any linked Linear issue or GitHub pull request; select the badge to open it in a new tab. Tick the circle to complete a task, type in **Add task** to plan one for that day, and drag a card to another day to move it. Choose **Day** to focus on a single day. Phones always show one day.
+
+The panel beside the columns has five tabs. **Calendar** shows that day's Outlook meetings and time blocks. **Backlog** lists Inbox and Waiting tasks; drag one onto a day or choose **Plan for today**. **Pull requests** groups linked PRs that need attention, with **Open** going straight to GitHub. **Reminders** lists what is due, and **Dot's plan** holds Dot's proposals until you apply or dismiss them.
+
+The top bar holds Board, Inbox, Calendar, Pull requests and Day notes. **More** lists Today, Upcoming, Waiting, Projects, Capture, Reminders, Activity and Settings.
+
 Open a task with **Enter**, then press **Ctrl+Enter** (or **⌘+Enter** on macOS) to mark it done while Task details has focus. Save or discard any edits first. Text fields and links retain their usual keyboard behavior.
 
 While a task is open, its steps and external links show changes from other clients. If another client renames the step you’re editing, your draft stays in **Step title**. When you save, choose **Review latest** to compare the saved step with your draft. Choose **Keep my edits** and **Save step** to use your title, or **Discard conflicting edits** to keep the saved title.

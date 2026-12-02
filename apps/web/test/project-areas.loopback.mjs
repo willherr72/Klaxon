@@ -6,7 +6,7 @@ import test from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn, withdrawFixtureMembership } from './planner-fixture.mjs';
+import { assets, entry, pageFor, root, signIn, withdrawFixtureMembership, openRoute } from './planner-fixture.mjs';
 
 test('Work and Personal filter the project directory while Today shows planned tasks from both areas', {
   timeout: 180_000,
@@ -96,7 +96,7 @@ test('Work and Personal filter the project directory while Today shows planned t
       await project('Home repairs').waitFor();
       assert.equal(await areaButton('Personal').getAttribute('aria-pressed'), 'true');
 
-      await page.getByRole('link', { name: 'Today', exact: true }).click();
+      await openRoute(page, 'Today');
       const today = page.getByRole('region', { name: 'Today', exact: true })
         .getByRole('region', { name: 'Tasks', exact: true });
       await today.getByRole('heading', { name: 'Planned for today', exact: true }).waitFor();
@@ -104,7 +104,7 @@ test('Work and Personal filter the project directory while Today shows planned t
         await today.getByRole('button', { name: title, exact: true }).waitFor();
       }
       // Withdraw the disposable owner's membership during a project edit.
-      await page.getByRole('link', { name: 'Projects', exact: true }).click();
+      await openRoute(page, 'Projects');
       await project(work.name).click();
       await task(work.task).waitFor();
       await page.getByRole('button', { name: 'Edit project', exact: true }).click();

@@ -73,7 +73,7 @@ for (const width of [1280, 390]) {
       });
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
-      await page.goto(entry);
+      await page.goto(entry + '#/today');
       await page.getByLabel('Username').fill('test-owner');
       await page.getByLabel('Password').fill('inert-password');
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -102,18 +102,17 @@ for (const width of [1280, 390]) {
         if (ratio < threshold) failures.push(line);
       }
       t.diagnostic('Chromium ' + browser.version());
-      const active = page.getByRole('link', { name: 'Today', exact: true });
+      await check('Today heading', page.getByRole('heading', { name: 'Today', exact: true }));
+      // Today lives in the More menu on both widths.
+      await more.click();
+      const active = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Today', exact: true });
       assert.equal(await active.getAttribute('aria-current'), 'page');
       await check('Today active navigation', active);
-      await check('Today heading', page.getByRole('heading', { name: 'Today', exact: true }));
-      // Phones show the workspace card in the More sheet; desktop shows it in the sidebar.
-      if (width === 390) await more.click();
-      const identity = width === 390 ? page.getByRole('region', { name: 'More' }) : page.getByRole('complementary', { name: 'Klaxon' });
+      // Phones show the workspace card in the More sheet; desktop shows it in the top bar.
+      const identity = width === 390 ? page.getByRole('region', { name: 'More' }) : page.locator('.planner-header-workspace');
       await check('Workspace status', identity.getByText('Personal', { exact: true }));
-      if (width === 390) {
-        await check('Sign out in More', page.getByRole('button', { name: 'Sign out', exact: true }));
-        await more.click();
-      }
+      await check('Sign out', page.getByRole('button', { name: 'Sign out', exact: true }));
+      await more.click();
       const open = page.getByRole('button', { name: item.title });
       await check('Task name', open);
       await check('Task estimate', page.getByText('15 min', { exact: true }));

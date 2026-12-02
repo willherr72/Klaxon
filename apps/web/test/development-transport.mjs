@@ -354,6 +354,21 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                     }]);
                   },
                 });
+              } else if (modification.udfPath === 'agenda:board') {
+                const [args] = modification.args;
+                assert.equal(args.workspaceId, personal._id);
+                taskQueries.add(queryId);
+                const columns = Array.from({ length: args.days }, (_, offset) => ({
+                  localDate: new Date(Date.parse(args.from + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10),
+                  tasks: [], partial: false }));
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
+                  value: fixture.board?.(args) ?? { from: args.from, columns } });
+              } else if (modification.udfPath === 'reminders:due' || modification.udfPath === 'pullRequests:list') {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
+                  value: modification.udfPath === 'reminders:due' ? { items: [], partial: false, deliveryEnabled: false }
+                    : { page: [], isDone: true, continueCursor: 'end' } });
               } else if (modification.udfPath === 'agenda:navCounts') {
                 assert.equal(modification.args[0].workspaceId, personal._id);
                 taskQueries.add(queryId);

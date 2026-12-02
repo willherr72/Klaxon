@@ -6,6 +6,8 @@
 export const iconPaths = {
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M2 8l2-3m18 3-2-3',
   home: 'm3 10 9-7 9 7v10H3zM9 20v-7h6v7',
+  board: 'M4 4h6v16H4zM14 4h6v10h-6z',
+  down: 'm6 9 6 6 6-6',
   inbox: 'M4 4h16l2 10v6H2v-6L4 4zM2 14h6l2 3h4l2-3h6',
   calendar: 'M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM7 3v4m10-4v4M3 10h18',
   layers: 'm12 3 10 5-10 5L2 8l10-5zM2 12l10 5 10-5M2 16l10 5 10-5',

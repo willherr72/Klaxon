@@ -181,3 +181,74 @@ test("Today reports completed planned work and task origins, and navigation coun
   });
   await expect(outsider.query(anyApi.agenda.navCounts, { workspaceId })).rejects.toThrow(/WORKSPACE_UNAVAILABLE/);
 });
+
+test("Board returns consecutive day columns with open work first, completed work after and no archived rows", async () => {
+  const t = convexTest({ schema, modules: {
+    "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
+    "../convex/agenda.ts": () => import("../convex/agenda"),
+    "../convex/workspaces.ts": () => import("../convex/workspaces"),
+  } });
+  const [a, b] = await t.run(async ({ db }) => [await db.insert("users", {}), await db.insert("users", {})]);
+  const owner = t.withIdentity({ subject: a });
+  const outsider = t.withIdentity({ subject: b });
+  const { _id: workspaceId } = await owner.mutation(anyApi.workspaces.ensurePersonal, {});
+  await t.run(async ({ db }) => {
+    await db.insert("tasks", taskRecord(workspaceId, "normal-late", { plannedDate: "2026-11-01", rank: 2 }));
+    await db.insert("tasks", taskRecord(workspaceId, "normal-early", { plannedDate: "2026-11-01", rank: 1, status: "in_progress" }));
+    await db.insert("tasks", taskRecord(workspaceId, "urgent", { plannedDate: "2026-11-01", priority: "urgent", rank: 9 }));
+    await db.insert("tasks", taskRecord(workspaceId, "finished", { plannedDate: "2026-11-01", status: "done" }));
+    await db.insert("tasks", taskRecord(workspaceId, "archived", { plannedDate: "2026-11-01", status: "archived" }));
+    await db.insert("tasks", taskRecord(workspaceId, "tomorrow", { plannedDate: "2026-11-02", status: "waiting", estimateMinutes: 45 }));
+    await db.insert("tasks", taskRecord(workspaceId, "outside", { plannedDate: "2026-11-03" }));
+    await db.insert("tasks", taskRecord(workspaceId, "unplanned"));
+    for (let n = 0; n < 31; n++) await db.insert("tasks", taskRecord(workspaceId, "busy-" + String(n).padStart(2, "0"), { plannedDate: "2026-11-10", rank: n }));
+  });
+  const board = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days: 2 });
+  expect(board.columns.map((column: { localDate: string }) => column.localDate)).toEqual(["2026-11-01", "2026-11-02"]);
+  const ids = (index: number) => board.columns[index].tasks.map((task: { publicId: string }) => task.publicId);
+  expect(ids(0)).toEqual(["urgent", "normal-early", "normal-late", "finished"]);
+  expect(ids(1)).toEqual(["tomorrow"]);
+  expect(board.columns[1].tasks[0]).toMatchObject({ status: "waiting", estimateMinutes: 45, plannedDate: "2026-11-02" });
+  expect(board.columns[0].partial).toBe(false);
+
+  const busy = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-10", days: 1 });
+  expect(busy.columns[0].tasks).toHaveLength(30);
+  expect(busy.columns[0].partial).toBe(true);
+
+  for (const days of [0, 8, 1.5]) {
+    await expect(owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days })).rejects.toThrow(/INVALID_ARGUMENT/);
+  }
+  await expect(owner.query(anyApi.agenda.board, { workspaceId, from: "2026-13-01", days: 1 })).rejects.toThrow(/INVALID_ARGUMENT/);
+  await expect(outsider.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days: 1 })).rejects.toThrow(/WORKSPACE_UNAVAILABLE/);
+});
+
+test("Board cards show a GitHub pull request reference and hide a Linear mirror the owner cannot read", async () => {
+  const t = convexTest({ schema, modules: {
+    "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
+    "../convex/agenda.ts": () => import("../convex/agenda"),
+    "../convex/workspaces.ts": () => import("../convex/workspaces"),
+  } });
+  const userId = await t.run(({ db }) => db.insert("users", {}));
+  const owner = t.withIdentity({ subject: userId });
+  const { _id: workspaceId } = await owner.mutation(anyApi.workspaces.ensurePersonal, {});
+  const localDate = "2026-11-01";
+  await t.run(async ({ db }) => {
+    const review = await db.insert("tasks", taskRecord(workspaceId, "review", { plannedDate: localDate }));
+    await db.insert("externalLinks", { workspaceId, taskId: review, publicId: "pr-link", provider: "url", relationship: "reference",
+      canonicalUrl: "https://github.com/Fixture-Org/Planner/pull/24", label: "Fixture-Org/Planner#24",
+      githubPrKey: "fixture-org/planner#24", ...recordVersion });
+    const connectionId = await db.insert("integrationConnections", { workspaceId, userId, publicId: "linear-connection",
+      accountId: "private-account", provider: "linear", state: "active", scopeIds: [], metadataPolicy: "busy_only", ...recordVersion });
+    const imported = await db.insert("tasks", taskRecord(workspaceId, "imported", { plannedDate: localDate,
+      source: { kind: "integration", connectionId } }));
+    await db.insert("externalLinks", { workspaceId, taskId: imported, publicId: "linear-link", provider: "linear",
+      relationship: "managed_mirror", connectionId, externalObjectId: "issue-1", canonicalUrl: "https://linear.app/fixture/issue/MAINT-42",
+      label: "MAINT-42", ...recordVersion });
+  });
+  const board = await owner.query(anyApi.agenda.board, { workspaceId, from: localDate, days: 1 });
+  const rows = Object.fromEntries(board.columns[0].tasks.map((task: { publicId: string }) => [task.publicId, task]));
+  expect(rows.review.reference).toEqual({ provider: "github", label: "Planner #24", url: "https://github.com/Fixture-Org/Planner/pull/24" });
+  // Without a granted secret, the private Linear identifier and address stay out of the board.
+  expect(rows.imported).not.toHaveProperty("reference");
+  expect(rows.imported).toMatchObject({ origin: { kind: "integration" }, originProvider: "linear" });
+});
