@@ -41,22 +41,23 @@
     sync?: SyncState;
   }
 
-  // Desktop keeps the daily places in the top bar; everything else lives in the More menu.
-  const topRoutes = ['board', 'inbox', 'calendar', 'pullRequests', 'dayNotes'] as const;
+  // Desktop follows the approved mockup's top bar: Board, Tasks, Calendar, Pull requests and Notes.
+  // Everything else lives in the More menu; the Inbox also opens from the Board's Backlog panel.
+  const topRoutes = ['board', 'today', 'calendar', 'pullRequests', 'dayNotes'] as const;
   // Today, Upcoming and Waiting are one Tasks page with its own tabs; menus list it once, through Today.
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
-  const desktopUtilities = ['today', 'projects', 'capture', 'reminders', 'activity'] as const;
+  const desktopUtilities = ['inbox', 'projects', 'reminders', 'capture', 'activity'] as const;
   // Phones follow the approved mockup: no top bar, and a bottom bar of Today, Calendar, Backlog, PRs and More.
   // Calendar and Backlog open as sheets over the Board. More stays short: Activity and the theme are in Settings,
   // the Inbox opens from the Backlog sheet and the full calendar from the Schedule sheet.
-  const mobileUtilities = ['today', 'projects', 'dayNotes', 'reminders', 'settings'] as const;
+  const mobileUtilities = ['today', 'projects', 'dayNotes', 'reminders', 'dot', 'settings'] as const;
   type BottomItem = { key: string; label: string; icon: IconName; destination?: PlannerDestination; sheet?: PhoneSheet;
     count?: number | string; countLabel?: string };
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
     board: 'board', today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'pullrequest',
-    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
+    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', dot: 'spark', settings: 'settings',
   };
 
   let {
@@ -107,6 +108,8 @@
     dayNotes: 'Day notes',
     reminders: remindersDue === undefined ? 'Due and upcoming' : remindersDue === 0 ? 'Nothing due'
       : `${remindersDue} due`,
+    dot: dotPending === undefined ? 'Briefing and suggestions'
+      : dotPending ? `${dotPending} ${dotPending === 1 ? 'suggestion' : 'suggestions'} waiting for you` : 'No suggestions waiting',
     settings: 'Connections, theme and activity',
   });
   const hasSheet = $derived(bottom.length > 0);
@@ -134,8 +137,10 @@
     // Paint the page behind the shell (overscroll, native window chrome) in the active theme.
     const root = document.documentElement;
     root.style.colorScheme = effectiveDark ? 'dark' : 'light';
-    root.style.background = effectiveDark ? '#141519' : '#f7f8fa';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', effectiveDark ? '#141519' : '#f7f8fa');
+    // Desktop shows the darker window chrome around the page panel; phones show the page itself.
+    const colour = phone ? (effectiveDark ? '#141519' : '#f7f8fa') : effectiveDark ? '#0f1013' : '#eceef2';
+    root.style.background = colour;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colour);
   });
 
   $effect(() => {
@@ -231,20 +236,11 @@
       <li>
         <a href={destination.href} aria-current={current(destination) ? 'page' : undefined}
           onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
-            class="planner-icon" /><span class="planner-link-label">{destination.id === 'today' ? 'Tasks' : routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
+            class="planner-icon" /><span class="planner-link-label">{destination.id === 'today' ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
             class="planner-count"><span aria-hidden="true">{count}</span><span class="planner-sr">, {countLabel(count)}</span></span>{/if}</a>
       </li>
     {/each}
   </ul>
-{/snippet}
-
-{#snippet dotRow()}
-  <button class="planner-sheet-row" aria-haspopup="dialog" aria-labelledby={`${sheetId}-dot`} aria-describedby={`${sheetId}-dot-hint`}
-    onclick={() => openBoardSheet('dot')}><Icon name="spark"
-    class="planner-icon" /><span class="planner-sheet-text"><span class="planner-link-label" id={`${sheetId}-dot`}>Dot's plan</span><span
-    class="planner-sheet-hint" id={`${sheetId}-dot-hint`}>{dotPending ? `${dotPending} ${dotPending === 1 ? 'suggestion' : 'suggestions'} waiting for you` : 'No suggestions waiting'}</span></span>{#if dotPending}<span
-    class="planner-sheet-pill" aria-hidden="true">{dotPending}</span>{/if}<Icon
-    name="right" class="planner-sheet-chevron" /></button>
 {/snippet}
 
 {#snippet tab(item: BottomItem)}
@@ -260,7 +256,7 @@
   <div class="planner-workspace" inert={phone && moreOpen}>
     {#if !barless}
     <header class="planner-header">
-      <span class="planner-brand planner-header-brand"><KlaxonMark size={26} /><span
+      <span class="planner-brand planner-header-brand"><KlaxonMark size={22} /><span
         class="planner-brand-name">Klaxon</span></span>
       {#if top.length || (!phone && moreRoutes.length)}
         <div class="planner-topnav">
@@ -343,9 +339,6 @@
         <nav class="planner-sheet-nav" aria-label="More planner destinations">
           <ul>
             {#each moreRoutes as destination (destination.id)}
-              {#if destination.id === 'settings' && routes.has('board')}
-                <li>{@render dotRow()}</li>
-              {/if}
               <li>
                 <!-- Named by its label alone; the hint is its description. -->
                 <a class="planner-sheet-row" href={destination.href} aria-current={current(destination) ? 'page' : undefined}
@@ -353,10 +346,10 @@
                   onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
                     class="planner-icon" /><span class="planner-sheet-text"><span class="planner-link-label" id={`${sheetId}-${destination.id}`}>{destination.id === 'today'
                       ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}</span><span
-                    class="planner-sheet-hint" id={`${sheetId}-${destination.id}-hint`}>{moreHints[destination.id]}</span></span><Icon name="right" class="planner-sheet-chevron" /></a>
+                    class="planner-sheet-hint" id={`${sheetId}-${destination.id}-hint`}>{moreHints[destination.id]}</span></span>{#if destination.id === 'dot' && dotPending}<span
+                    class="planner-sheet-pill" aria-hidden="true">{dotPending}</span>{/if}<Icon name="right" class="planner-sheet-chevron" /></a>
               </li>
             {/each}
-            {#if !moreRoutes.some(destination => destination.id === 'settings') && routes.has('board')}<li>{@render dotRow()}</li>{/if}
           </ul>
         </nav>
         <div class="planner-sheet-foot">

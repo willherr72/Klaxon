@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
 import { interceptDevelopment, task } from './development-transport.mjs';
+// On desktop the Inbox is under More; openRoute opens the menu first when a link is not in the bar.
+import { openRoute } from './planner-fixture.mjs';
 
 const entry = 'http://tauri.localhost/';
 const loopback = 'http://127.0.0.1:3230';
@@ -174,7 +176,7 @@ test('Android Settings reports a document saved only after the picker confirms t
   await backup.getByRole('alert').filter({ hasText: 'Could not save the workspace backup.' }).waitFor();
   assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
   await prepare();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   await backup.waitFor({ state: 'detached' });
   result.resolve(true);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -405,7 +407,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(write.args.command.body, 'Candidate tray draft');
     write.succeed();
     await page.getByText('Capture saved.').waitFor();
-    await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+    await openRoute(page, 'Inbox');
     requestStartupCapture();
     await page.reload();
     await body.waitFor();
@@ -549,7 +551,7 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
   assert.equal(await body.inputValue(), '');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   androidIntents.take_android_share = 'Share from Android';
   // A foregrounded Activity can recover an intent whose readiness signal was missed.
   await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
@@ -637,7 +639,7 @@ test('a queued Android share survives a transient bridge failure, with bounded r
   assert.equal(await body.inputValue(), 'Shared during a transient outage');
   assert.equal(transport.captureWrites.count, 0);
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
 
   attempts = 0;
   failures = Infinity;

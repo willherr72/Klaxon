@@ -22,7 +22,7 @@
     dragging, onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onTimeBlock, onUnauthenticated, onWorkspaceUnavailable,
   }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
-    /** Phones show one panel at a time as a bottom sheet: the schedule, the backlog or Dot's plan. */
+    /** Phones show one panel at a time as a bottom sheet: the schedule or the backlog. */
     phone?: boolean;
     /** The planner time zone; empty until preferences load. */
     timezone: string;
@@ -47,7 +47,7 @@
   const icons: Record<BoardPanel, IconName> = {
     calendar: 'calendar', backlog: 'inbox', pullRequests: 'github', reminders: 'reminder', dot: 'spark',
   };
-  const hourHeight = 44;
+  const hourHeight = 52;
   let now = $state(Date.now());
   let schedule = $state<Schedule>();
   let inbox = $state<BacklogTask[]>();
@@ -276,6 +276,16 @@
     ];
     return rows.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt || a.key.localeCompare(b.key));
   });
+  /** The desktop panel's day head: "WED" over "Dec 2". */
+  const headDay = $derived.by(() => {
+    if (!localDate) return undefined;
+    const noon = new Date(localDate + 'T12:00:00Z');
+    return {
+      weekday: new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short' }).format(noon),
+      date: new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(noon),
+      spoken: new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' }).format(noon),
+    };
+  });
   const sheetTitle = $derived(panel === 'calendar' && localDate
     ? `Schedule · ${sheetDay.format(new Date(localDate + 'T12:00:00Z'))}` : panel === 'calendar' ? 'Schedule' : boardPanelLabels[panel]);
 
@@ -333,14 +343,21 @@
   </li>
 {/snippet}
 
+{#snippet eventTime(startAt: number, endAt: number, detail: string)}
+  <small><span aria-hidden="true">{bareClock(timeFormat, startAt)} – {bareClock(timeFormat, endAt)}</span><span
+    class="board-sr">{timeFormat.format(startAt)} to {timeFormat.format(endAt)}</span> · {detail}</small>
+{/snippet}
+
 {#snippet content()}
   <div class="board-panel-body" role={phone ? undefined : 'tabpanel'} id="board-panel-content"
     aria-labelledby={phone ? undefined : `board-tab-${panel}`} tabindex="-1">
     {#if errors[panel]}<p class="board-panel-error" role="alert">{errors[panel]}</p>{/if}
 
     {#if panel === 'calendar'}
-      <header class="board-panel-head">
-        <h2>{dayTitle}</h2>
+      <header class="board-panel-head board-panel-day">
+        <!-- The mockup's day head: a small weekday over the date. Screen readers hear the day's name first. -->
+        <h2><span class="board-sr">{dayTitle}{headDay ? ', ' : ''}</span>{#if headDay}<span class="board-panel-weekday" aria-hidden="true">{headDay.weekday}</span><span
+          aria-hidden="true">{headDay.date}</span><span class="board-sr">{headDay.spoken}</span>{/if}</h2>
         <a class="board-panel-link" href="#/calendar">Open calendar</a>
       </header>
       {#if schedule?.outlookMayBeStale}<p class="board-panel-note" role="status">Outlook may be out of date for this day.</p>{/if}
@@ -352,7 +369,6 @@
             {#each allDay as event (event.publicId)}<li>{calendarEventLabels(event).label}</li>{/each}
           </ul>
         {/if}
-        <p class="board-panel-hint">Drag a task onto a time to block it out.</p>
         <!-- Dropping is a pointer shortcut; Calendar offers the same scheduling from the keyboard. -->
         <div class="board-timeline" class:board-timeline-target={!!dragging} role="group" aria-label={`Time on ${dayLabel}`}
           style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}
@@ -368,9 +384,9 @@
               <li class="board-event" data-kind={item.kind} {style}>
                 {#if item.taskPublicId}
                   {@const taskPublicId = item.taskPublicId}
-                  <button onclick={() => openTask(taskPublicId)}><b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small></button>
+                  <button onclick={() => openTask(taskPublicId)}><b>{item.label}</b>{@render eventTime(item.startAt, item.endAt, item.detail)}</button>
                 {:else}
-                  <b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small>
+                  <b>{item.label}</b>{@render eventTime(item.startAt, item.endAt, item.detail)}
                 {/if}
               </li>
             {/each}
@@ -387,6 +403,7 @@
           {/if}
         </div>
         {#if !timeline.length && !allDay.length}<p class="board-panel-empty">Nothing scheduled.</p>{/if}
+        <p class="board-panel-hint">Drag a card onto the grid to block time. Meetings are read-only; a striped block is a private meeting shown as Busy.</p>
       {/if}
 
     {:else if panel === 'backlog'}

@@ -18,8 +18,10 @@
   } from './board-contract';
   import './board.css';
 
-  let { client, workspaceId, connectionCount, disabled = false, counts, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
+  let { client, workspaceId, connectionCount, disabled = false, counts, dotPending, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean; counts?: NavCounts;
+    /** How many of Dot's suggestions wait for a decision. The desktop toolbar offers them. */
+    dotPending?: number;
     onOpenTask: (publicId: string) => void; onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
@@ -150,7 +152,7 @@
       .sort((a, b) => a.startAt - b.startAt)[0];
   });
 
-  // The bottom bar's Calendar and Backlog tabs, and More's Dot's plan, open their sheet here.
+  // The bottom bar's Calendar and Backlog tabs open their sheet here.
   $effect(() => {
     const kind = phoneSheet.request;
     if (!kind || !phone || disabled || !panelView) return;
@@ -347,6 +349,9 @@
     <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={16} /></button>
     {#if from}<span class="board-range" aria-live="polite">{weekday.format(at(from))}, {longDate.format(at(from))}</span>{/if}
     <span class="board-spacer"></span>
+    {#if !phone && dotPending}
+      <button class="board-dot-chip" aria-pressed={panel === 'dot'} onclick={() => setPanel('dot')}><Icon name="spark" size={14} />Dot has {dotPending} {dotPending === 1 ? 'suggestion' : 'suggestions'}</button>
+    {/if}
     {#if !phone}
       <div class="board-segment" role="group" aria-label="Layout">
         <button aria-pressed={layout === 'day'} onclick={() => setLayout('day')}>Day</button>

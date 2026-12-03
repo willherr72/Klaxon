@@ -35,6 +35,8 @@
   --planner-surface-active: light-dark(#e0f0f1, #173539);
   --planner-surface-disabled: light-dark(#eef0f3, #202228);
   --planner-surface-sunken: light-dark(#f7f8fa, #141519);
+  /* Desktop window chrome: the top bar and the margin around the rounded content panel. */
+  --planner-chrome: light-dark(#eceef2, #0f1013);
   /* Text: primary, secondary and muted. Muted is tuned to keep 4.5:1 on every surface. */
   --planner-text: light-dark(#252631, #e9e9ef);
   --planner-text-secondary: light-dark(#515567, #b9bbc7);
@@ -1143,6 +1145,177 @@
     overflow: auto;
     border-inline-start: 1px solid var(--planner-border);
     box-shadow: var(--planner-shadow);
+  }
+}
+
+/* Desktop frame, from the approved mockup: a 44px top bar on the window chrome and the page in a rounded panel. */
+@media (min-width: 50.01rem) {
+  .planner-shell {
+    --planner-header: 44px;
+    --planner-gutter: 16px;
+    background: var(--planner-chrome);
+  }
+
+  .planner-shell .planner-workspace {
+    display: flex;
+    min-block-size: 100dvh;
+    flex-direction: column;
+  }
+
+  .planner-shell .planner-header {
+    gap: 12px;
+    padding-inline: 14px;
+    border-block-end: 0;
+    background: var(--planner-chrome);
+  }
+
+  .planner-shell .planner-header-brand {
+    gap: 8px;
+    margin-inline-end: 12px;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+
+  .planner-shell .planner-main {
+    flex: 1;
+    margin: 0 8px 8px;
+    border-radius: 10px;
+    background: var(--planner-background);
+  }
+
+  .planner-shell .planner-view {
+    padding-block: 16px 32px;
+  }
+
+  .planner-shell .planner-status {
+    margin: 0 8px 8px;
+    padding: 8px 16px;
+    border-block-end: 0;
+    border-radius: 10px;
+    background: var(--planner-background);
+  }
+
+  .planner-shell .planner-topnav > nav .planner-links a,
+  .planner-shell .planner-menu-button {
+    min-block-size: 28px;
+    block-size: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-weight: 500;
+  }
+
+  .planner-shell .planner-topnav > nav .planner-links a[aria-current='page'],
+  .planner-shell .planner-menu-button[aria-expanded='true'],
+  .planner-shell .planner-menu-button[data-active] {
+    background: var(--planner-surface-raised);
+    color: var(--planner-text);
+    font-weight: 500;
+  }
+
+  .planner-shell .planner-header-controls {
+    gap: 6px;
+  }
+
+  /* Search reads as a field: icon, label and its shortcut. */
+  .planner-shell .planner-header-controls .palette-trigger {
+    display: inline-flex;
+    inline-size: auto;
+    block-size: 28px;
+    min-block-size: 28px;
+    gap: 8px;
+    padding: 0 10px;
+    border: 1px solid var(--planner-border);
+    border-radius: 6px;
+    color: var(--planner-text-muted);
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .planner-shell .planner-header-controls .palette-trigger > span {
+    position: static;
+    inline-size: auto;
+    block-size: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+
+  .planner-shell .planner-header-controls .palette-trigger > svg {
+    inline-size: 14px;
+    block-size: 14px;
+    stroke-width: 2;
+  }
+
+  .planner-shell .planner-header-controls .palette-trigger::after {
+    content: 'Ctrl K';
+    font-size: 11px;
+    opacity: 0.8;
+  }
+
+  .planner-shell .planner-iconbtn {
+    inline-size: 32px;
+    block-size: 32px;
+    min-block-size: 32px;
+    border-radius: 6px;
+    color: var(--planner-text-muted);
+  }
+
+  .planner-shell .planner-iconbtn .k-icon {
+    inline-size: 16px;
+    block-size: 16px;
+  }
+
+  .planner-shell .planner-primary-action > button {
+    min-block-size: 28px;
+    block-size: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  /* While everything is in sync the dot says so; the words appear when it is not. */
+  .planner-shell .planner-header .planner-sync[data-tone='online'] {
+    gap: 0;
+    font-size: 0;
+  }
+
+  /* The workspace shows as its round avatar; its name stays available to assistive technology. */
+  .planner-shell .planner-header-workspace {
+    padding: 0;
+  }
+
+  .planner-shell .planner-header-workspace .workspace-avatar {
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: 50%;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .planner-shell .planner-header-workspace .workspace-name {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .planner-shell .planner-header-account > button {
+    min-block-size: 28px;
+    block-size: 28px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  /* The task drawer sits inside the frame, below the top bar. */
+  .planner-shell .planner-detail {
+    inset-block-end: 8px;
+    inset-inline-end: 8px;
+    border-inline-start: 0;
+    border-radius: 10px;
+    box-shadow: var(--planner-card-shadow), var(--planner-shadow);
   }
 }
 

@@ -123,16 +123,27 @@ for (const width of [1280, 390]) {
         await check('Today tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Today', exact: true }));
         await check('Upcoming tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Upcoming', exact: true }));
       }
-      // Tasks, which holds Today, lives in the More menu on both widths.
-      await more.click();
-      const active = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Tasks', exact: true });
-      assert.equal(await active.getAttribute('aria-current'), 'page');
-      await check('Tasks active navigation', active);
-      // Phones show the workspace card in the More sheet; desktop shows it in the top bar.
-      const identity = width === 390 ? page.getByRole('region', { name: 'More' }) : page.locator('.planner-header-workspace');
-      await check('Workspace status', identity.getByText('Personal', { exact: true }));
-      await check('Sign out', page.getByRole('button', { name: 'Sign out', exact: true }));
-      await more.click();
+      if (phone) {
+        // Tasks, which holds Today, is in the More sheet, with the workspace card and Sign out at its foot.
+        await more.click();
+        const active = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Tasks', exact: true });
+        assert.equal(await active.getAttribute('aria-current'), 'page');
+        await check('Tasks active navigation', active);
+        await check('Workspace status', page.getByRole('region', { name: 'More' }).getByText('Personal', { exact: true }));
+        await check('Sign out', page.getByRole('button', { name: 'Sign out', exact: true }));
+        await more.click();
+      } else {
+        // Desktop keeps Tasks in the top bar, on the darker window chrome; the workspace is its avatar there.
+        const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
+        const active = bar.getByRole('link', { name: 'Tasks', exact: true });
+        assert.equal(await active.getAttribute('aria-current'), 'page');
+        await check('Tasks active navigation', active);
+        await check('Other navigation', bar.getByRole('link', { name: 'Calendar', exact: true }));
+        await check('More menu', more);
+        await check('Search field', page.getByRole('button', { name: 'Search and commands' }));
+        await check('Workspace avatar', page.locator('.planner-header-workspace .workspace-avatar'));
+        await check('Sign out', page.getByRole('button', { name: 'Sign out', exact: true }));
+      }
       if (width === 390) {
         const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
         await check('Bottom tab', bar.getByRole('link', { name: 'Calendar', exact: true }));

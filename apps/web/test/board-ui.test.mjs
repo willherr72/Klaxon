@@ -103,12 +103,11 @@ before(async () => {
         };
       </script>
       <div class="planner-shell" data-planner-theme="dark" style="background: var(--planner-background); padding: 16px; block-size: 100vh; box-sizing: border-box">
-        <BoardView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1}
+        <BoardView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1} dotPending={scenario === 'data' ? 2 : undefined}
           counts={{ inbox: { count: 1, partial: false }, waiting: { count: 1, partial: false } }}
           onOpenTask={id => opened = id} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
         <!-- Stands in for the shell's bottom bar, which asks the Board for a sheet. -->
         <button onclick={() => { phoneSheet.request = 'backlog'; }}>Bottom bar: Backlog</button>
-        <button onclick={() => { phoneSheet.request = 'dot'; }}>More: Dot's plan</button>
         <output aria-label="Mutations">{JSON.stringify(mutations)}</output>
         <output aria-label="Opened task">{opened}</output>
         <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
@@ -196,6 +195,18 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   const schedule = panel.getByRole('list', { name: /Schedule for/ });
   await schedule.getByText('Daily standup').waitFor();
   assert.equal(await schedule.getByRole('listitem').count(), 3);
+  // The mockup's day head: a small weekday over the date, with the day named for screen readers.
+  const now = new Date();
+  const head = panel.getByRole('heading', { level: 2 });
+  assert.equal(await head.locator('.board-panel-weekday').textContent(), now.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }));
+  assert.match(await head.textContent(), /^Today, /);
+  // The panel runs the full height of the board, beside the toolbar.
+  const [panelBox, toolbarBox] = await Promise.all([panel.boundingBox(), page.locator('.board-toolbar').boundingBox()]);
+  assert.ok(Math.abs(panelBox.y - toolbarBox.y) <= 1 && panelBox.height > 700, `panel at ${panelBox.y}, ${panelBox.height}px tall`);
+  // Dot's waiting suggestions are offered from the toolbar and open its panel.
+  await page.getByRole('button', { name: 'Dot has 2 suggestions' }).click();
+  assert.equal(await panel.getByRole('tab', { name: "Dot's plan" }).getAttribute('aria-selected'), 'true');
+  await panel.getByRole('tab', { name: 'Calendar' }).click();
   // A private meeting without a title shows as Busy; a time block opens its task.
   assert.equal(await schedule.getByText('Busy', { exact: true }).count(), 1);
   await schedule.getByRole('button', { name: /Fix CSV export/ }).click();
@@ -232,8 +243,8 @@ test('dropping a card on the calendar blocks time for it and plans it for that d
   const timeline = panel.getByRole('group', { name: 'Time on today' });
   await panel.getByRole('list', { name: /Schedule for/ }).getByText('Daily standup').waitFor();
   const today = new Date().toISOString().slice(0, 10);
-  // The timeline starts at 8:00 with 44px per hour.
-  const at = hours => ({ x: 120, y: (hours - 8) * 44 + 3 });
+  // The timeline starts at 8:00 with 52px per hour.
+  const at = hours => ({ x: 120, y: (hours - 8) * 52 + 3 });
 
   // Tomorrow's task has no estimate: a half-hour block, then it moves to today.
   await page.locator('[data-task="t-tomorrow"]').dragTo(timeline, { targetPosition: at(12) });
@@ -379,12 +390,6 @@ test('on phones the bottom bar opens the backlog as a sheet that plans each item
     patch: { plannedDate: new Date().toISOString().slice(0, 10), status: 'ready' } } });
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   assert.equal(await page.getByRole('dialog').count(), 0);
-
-  // More's Dot's plan uses the same sheet, titled by the sheet alone.
-  await page.getByRole('button', { name: 'More: Dot’s plan' }).or(page.getByRole('button', { name: "More: Dot's plan" })).click();
-  const dot = page.getByRole('dialog', { name: "Dot's plan", exact: true });
-  await dot.waitFor();
-  assert.equal(await dot.getByRole('heading').first().textContent(), "Dot's plan");
 });
 
 test('read failures explain themselves and a signed-out read hands control back', async t => {

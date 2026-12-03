@@ -60,8 +60,10 @@
   const healthStates = { ready: 'Ready', exhausted: 'Retries exhausted', deferred: 'Waiting to retry',
     resync_required: 'Calendar refresh required' };
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  let { client, workspaceId, workspaceName, workspacePublicId, disabled, onDirtyChange, onUnauthenticated }: {
+  let { client, workspaceId, workspaceName, workspacePublicId, disabled, provider, onDirtyChange, onUnauthenticated }: {
     client: ConvexClient; workspaceId: string; workspaceName: string; workspacePublicId: string; disabled: boolean;
+    /** Phone Settings shows one provider at a time. The other rows stay mounted, so nothing typed in them is lost. */
+    provider?: 'linear' | 'outlook' | 'github';
     onDirtyChange: (dirty: boolean) => void; onUnauthenticated: () => void;
   } = $props();
   let page = $state.raw<ConnectionPage>();
@@ -395,7 +397,7 @@
         row.provider === 'github' && row.requestedScopes.includes('pull_requests:read') ? 'github' : undefined}
       {@const needsSignIn = signInProvider &&
         (row.state === 'reauthorization_required' || (row.state === 'active' && !row.grantedScopes.length))}
-      <article class="k-settings-item">
+      <article class="k-settings-item" hidden={provider !== undefined && row.provider !== provider}>
         <div class="k-settings-item-head">
           <div>
             <h3 class="k-settings-title"><span class="provider" aria-hidden="true"><Icon name={providerIcons[row.provider] ?? 'link'} /></span>{names[row.provider] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
@@ -605,6 +607,9 @@
         {/if}
       </article>
     {:else}<p class="k-settings-item empty">No connections on this page.</p>{/each}
+    {#if provider && page.page.length && !page.page.some(row => row.provider === provider)}
+      <p class="k-settings-item empty">No {names[provider]} connections on this page.</p>
+    {/if}
     {#if pages.length > 1 || !page.isDone}
       <div class="controls pages">
         {#if pages.length > 1}<button disabled={blocked || !!confirmation} onclick={() => pages = pages.slice(0, -1)}>Previous connections</button>{/if}
@@ -613,7 +618,7 @@
     {/if}
   {/if}
   {#if filterTarget}
-    <div class="k-settings-body filters">
+    <div class="k-settings-body filters" hidden={provider !== undefined && provider !== 'linear'}>
       {#key filterTarget}
         <LinearFilters {client} {workspaceId} publicId={filterTarget} {disabled} {onUnauthenticated}
           onDirtyChange={dirty => filtersDirty = dirty} onClose={closeFilters} />
@@ -624,6 +629,7 @@
 
 <style>
   article, .stream { display: grid; gap: .5rem; }
+  article[hidden], .filters[hidden] { display: none; }
   article > p, article > div > p { color: var(--planner-text-secondary, #515567); font-size: 12.5px; }
   p, h3 { margin: 0; }
   .stream {

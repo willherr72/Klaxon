@@ -2782,6 +2782,37 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
     assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, name);
     await snap(name.toLowerCase());
   }
+
+  // Dot is a page of its own: today's briefing and whatever waits for a decision.
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  const dotRow = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Dot', exact: true });
+  assert.equal(await dotRow.locator('.planner-sheet-hint').textContent(), 'No suggestions waiting');
+  await dotRow.click();
+  await page.getByRole('heading', { level: 1, name: 'Dot', exact: true }).waitFor();
+  await page.getByText('Nothing waiting. Dot’s suggestions show up here.').or(page.getByText("Nothing waiting. Dot's suggestions show up here.")).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/dot');
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, 'Dot');
+  await snap('dot');
+  // Its last row opens the matching page of Settings, and Back shows the Settings list.
+  await page.getByRole('link', { name: /^What Dot may do on its own/ }).click();
+  await page.getByRole('heading', { level: 1, name: 'What Dot may do on its own', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/settings');
+  await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+  assert.equal(await page.getByRole('group', { name: 'Theme' }).getByRole('button', { pressed: true }).count(), 1);
+  for (const name of ['Linear', 'GitHub', 'Outlook calendar', 'Agent access', 'Workspaces', 'Backup and restore']) {
+    assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name);
+  }
+  assert.equal(await page.getByRole('link', { name: 'Activity', exact: true }).getAttribute('href'), '#/activity');
+  // The app's own sign-out control sits at the foot, with the release version.
+  assert.match(await page.locator('.settings-version').textContent(), /^Klaxon Planner \d+\.\d+\.\d+$/);
+  assert.equal(await page.locator('.settings-foot').getByRole('button', { name: 'Sign out', exact: true }).count(), 1);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, 'Settings');
+  await snap('settings');
+  // With nothing unsaved, Sign out there signs out at once, back to the sign-in screen.
+  await page.locator('.settings-foot').getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
+  await snap('signed-out');
 });
 
 test('Today preserves its place around task details', { timeout: 120_000 }, async t => {

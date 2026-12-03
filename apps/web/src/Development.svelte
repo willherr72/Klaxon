@@ -31,6 +31,7 @@
   import PullRequestsView from './pull-requests/PullRequestsView.svelte';
   import CalendarPhone from './calendar/CalendarPhone.svelte';
   import NotesPhone from './day-notes/NotesPhone.svelte';
+  import DotPhone from './dot/DotPhone.svelte';
   import TasksPhone from './overview/TasksPhone.svelte';
   import ProjectsPhone from './projects/ProjectsPhone.svelte';
   import RemindersPhone from './reminders/RemindersPhone.svelte';
@@ -50,6 +51,7 @@
   import { openNativeSession, signIn, SignInError, type Session } from './session';
   import PublicAccountForm from './PublicAccountForm.svelte';
   import WorkspaceSettings from './settings/WorkspaceSettings.svelte';
+  import SettingsPhone from './settings/SettingsPhone.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
   import './development.css';
@@ -203,6 +205,8 @@
   let navCounts = $state.raw<NavCounts>();
   /** Phones get their own pages for Calendar, Tasks, Projects, Notes and Reminders, from the approved phone artboards. */
   const phoneQuery = '(max-width: 50rem)';
+  /** The release version, set at build time; fixture builds have none. */
+  const appVersion = import.meta.env.KLAXON_VERSION as string | undefined;
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
   $effect(() => {
     const media = window.matchMedia(phoneQuery);
@@ -1337,7 +1341,7 @@
   <main class="planner-shell k-auth" data-planner-theme={theme.value}>
     <section class="k-auth-card" aria-labelledby="klaxon-title">
       <div class="k-auth-brand">
-        <KlaxonMark size={52} />
+        <KlaxonMark size={44} />
         <h1 id="klaxon-title">Klaxon</h1>
         <p>Your tasks, schedule, reminders and Dot in one planner.</p>
       </div>
@@ -1464,6 +1468,14 @@
   {/key}
 {/snippet}
 
+{#snippet dotPage(active: Session, personal: Workspace)}
+  {#key [active, personal._id]}
+    <DotPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+      disabled={accountBusy || Boolean(detailId)} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
+      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
+  {/key}
+{/snippet}
+
 {#snippet dayNotesPage(active: Session, personal: Workspace)}
   {#if phone}
     {#key [active, personal._id]}
@@ -1550,6 +1562,16 @@
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}
+      {#if phone}
+      <!-- Phones get a short index that opens one page at a time, with the version and Sign out at its foot. -->
+      <SettingsPhone client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
+        legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
+        disabled={!connected || accountBusy || Boolean(detailId)}
+        onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
+        onStartupWritePending={pending => startupWritePending = pending}
+        onWorkspaceLink={guardWorkspaceLink}
+        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+      {:else}
       <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
         legacyImport={personal.legacyImport === true}
         disabled={!connected || accountBusy || Boolean(detailId)}
@@ -1557,8 +1579,32 @@
         onStartupWritePending={pending => startupWritePending = pending}
         onWorkspaceLink={guardWorkspaceLink}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+      {/if}
     {/key}
   {/key}
+{/snippet}
+
+{#snippet accountControl()}
+  <button onclick={requestSignOut} disabled={signingOut || confirmSignOut || !networkAvailable}>Sign out</button>
+  {#if confirmSignOut && !signingOut && !signOutError}
+    <div class="account-confirm">
+      <p role="alert">
+        {#if workspaceCreationUncertain}
+          The new workspace may already exist. Signing out discards this retry.
+        {:else if uncertainWrite}
+          The save may already have been applied. Signing out discards your ability to retry this change.
+        {:else if hasDraft}
+          Signing out discards your draft.
+        {:else}
+          Sign out of this workspace?
+        {/if}
+      </p>
+      <div class="account-actions">
+        <button onclick={() => { confirmSignOut = false; }}>Stay signed in</button>
+        <button onclick={submitSignOut} disabled={!networkAvailable}>{hasDraft ? 'Sign out and discard' : 'Sign out'}</button>
+      </div>
+    </div>
+  {/if}
 {/snippet}
 
 {#if !session}
@@ -1566,7 +1612,7 @@
 {:else}
   {@const active = session}
   {@const views = { inbox: inboxView, capture: capturePage, projects: projectsPage, calendar: calendarPage,
-    reminders: remindersPage, activity: activityPage, pullRequests: pullRequestsPage, settings: settingsPage, dayNotes: dayNotesPage }}
+    reminders: remindersPage, activity: activityPage, pullRequests: pullRequestsPage, settings: settingsPage, dayNotes: dayNotesPage, dot: dotPage }}
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
     counts={shellCounts} {dotPending} {remindersDue} workspace={workspace ? workspaceCard : undefined}
@@ -1611,28 +1657,7 @@
           onNavigate={navigate} onOpenTask={openTaskFrom} onCreate={quickCreate} onUnauthenticated={active.expire}/>
       {/if}
     {/snippet}
-    {#snippet account()}
-      <button onclick={requestSignOut} disabled={signingOut || confirmSignOut || !networkAvailable}>Sign out</button>
-      {#if confirmSignOut && !signingOut && !signOutError}
-        <div class="account-confirm">
-          <p role="alert">
-            {#if workspaceCreationUncertain}
-              The new workspace may already exist. Signing out discards this retry.
-            {:else if uncertainWrite}
-              The save may already have been applied. Signing out discards your ability to retry this change.
-            {:else if hasDraft}
-              Signing out discards your draft.
-            {:else}
-              Sign out of this workspace?
-            {/if}
-          </p>
-          <div class="account-actions">
-            <button onclick={() => { confirmSignOut = false; }}>Stay signed in</button>
-            <button onclick={submitSignOut} disabled={!networkAvailable}>{hasDraft ? 'Sign out and discard' : 'Sign out'}</button>
-          </div>
-        </div>
-      {/if}
-    {/snippet}
+    {#snippet account()}{@render accountControl()}{/snippet}
     {#if workspaceError}
       <div class="route-warning" role="alert">
         <p>{workspaceError}</p>
@@ -1643,7 +1668,7 @@
         {#if primaryView.kind === 'board'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
-            <BoardView client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts}
+            <BoardView client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts} {dotPending}
               connectionCount={connected ? connection?.connectionCount : undefined}
               disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
