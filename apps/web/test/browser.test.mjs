@@ -2724,9 +2724,7 @@ for (const view of [
 // unconfirmed. The desktop page it replaced (ReminderPanel) kept the draft and the request through recoverDraft and
 // offered to retry it; the new page keeps neither, so after signing in again nothing says whether the reminder exists.
 // This runs as a todo until the page recovers the draft; the Retry control's name is the one its sheet already uses.
-test('reminders retries the original request after forced reauthentication', {
-  timeout: 120_000, todo: 'RemindersPhone loses an unconfirmed new reminder when the session expires',
-}, async t => {
+test('reminders retries the original request after forced reauthentication', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/reminders' });
   await signIn(page);
   await page.getByRole('textbox', { name: 'Remind me to' }).fill('Recovered reminder');
@@ -2746,6 +2744,23 @@ test('reminders retries the original request after forced reauthentication', {
   await sheet.getByRole('button', { name: 'Retry', exact: true }).click();
   const retry = await transport.writes.next();
   assert.equal(retry.name, 'reminders:create');
+  assert.deepEqual(retry.args, initial.args);
+});
+
+test('a quick reminder sent as the session ends is offered again after signing in', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/reminders' });
+  await signIn(page);
+  await page.getByRole('textbox', { name: 'Remind me to' }).fill('Call the dentist');
+  await page.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+  const initial = await transport.writes.next();
+  assert.equal(initial.name, 'reminders:create');
+  transport.expire();
+  await page.getByText(/session expired/i).waitFor();
+  await signIn(page);
+  await page.getByText('Your session ended before this change was confirmed. Retry to send it again.').first().waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Remind me to' }).inputValue(), 'Call the dentist');
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  const retry = await transport.writes.next();
   assert.deepEqual(retry.args, initial.args);
 });
 

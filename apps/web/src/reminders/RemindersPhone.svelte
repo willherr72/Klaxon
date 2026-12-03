@@ -7,6 +7,7 @@
   import { addDays, hourMs, minuteMs } from '../calendar/calendar-clock';
   import { calendarApi } from '../calendar/calendar-contract';
   import { errorCode } from '../contracts';
+  import { recoverDraft } from '../draft-recovery';
   import { nativeDevelopment } from '../native-development';
   import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -39,6 +40,10 @@
   type View = 'reminder' | 'edit' | 'new' | 'notifications';
   type Choice = 'hour' | 'evening' | 'tomorrow';
   type Read = 'preferences' | 'due' | 'list' | 'detail';
+  /** What a change does to the page once the server has taken it. */
+  type Then = 'close' | 'edited' | 'created' | 'quick';
+  /** One change and the words for how it went. Sent again, it is the same operation, so it cannot apply twice. */
+  type Attempt = { write: ReminderWrite; done: string; failed: string; then?: Then };
   /** A reminder that came due within this long reads "Now"; an older one reads "Overdue". */
   const nowWindow = 15 * minuteMs;
   /** The largest page the server gives. The list runs from the oldest due time, so finished reminders come first. */
@@ -78,7 +83,10 @@
   let editError = $state('');
   let confirmingDelete = $state(false);
   let deliveryDirty = $state(false);
-  let toast = $state.raw<{ message: string; tone?: 'error'; retry?: () => void; key: number }>();
+  let toast = $state.raw<{ message: string; tone?: 'error'; attempt?: Attempt; key: number }>();
+  /** The change that was sent and has no answer yet. */
+  let sent: Attempt | undefined;
+  let alive = true;
   let toastKey = 0;
   let denied = false;
   let heading = $state<HTMLHeadingElement>();
@@ -134,8 +142,15 @@
     return 'Notification' in window ? Notification.permission : undefined;
   }
 
-  function notify(message: string, tone: 'error' | undefined = undefined, retry: (() => void) | undefined = undefined) {
-    toast = { message, tone, retry, key: ++toastKey };
+  function notify(message: string, tone: 'error' | undefined = undefined, attempt: Attempt | undefined = undefined) {
+    toast = { message, tone, attempt, key: ++toastKey };
+  }
+
+  function retry() {
+    const attempt = toast?.attempt;
+    if (!attempt || busy) return;
+    toast = undefined;
+    void apply(attempt);
   }
 
   function refuse(error: unknown) {
@@ -251,9 +266,24 @@
     untrack(() => onDirtyChange?.(value));
   });
   onDestroy(() => {
+    alive = false;
     for (const stop of listWatches.values()) stop();
     onDirtyChange?.(false);
   });
+
+  // Signing in again after the session ends brings the page back as it was: the open sheet, what was typed in it,
+  // and a change that had been sent but not confirmed, ready to send again.
+  const restored = recoverDraft('reminders-phone', () => {
+    const attempt = sent ?? toast?.attempt;
+    return dirty || attempt ? { view, selectedId, title, edit: $state.snapshot(edit), attempt } : undefined;
+  });
+  if (restored) {
+    view = restored.view;
+    selectedId = restored.selectedId;
+    title = restored.title;
+    edit = restored.edit;
+    if (restored.attempt) notify('Your session ended before this change was confirmed. Retry to send it again.', 'error', restored.attempt);
+  }
 
   /** "today", "yesterday", "Thu" within a week either way, otherwise "Dec 15". */
   function dayWord(date: string) {
@@ -321,17 +351,24 @@
   }
 
   /** Send one change. A failure with no answer from the server can be retried as the same operation. */
-  async function apply(write: ReminderWrite, done: string, failed: string, after: (() => void) | undefined = undefined) {
+  async function apply(attempt: Attempt) {
     if (busy) return;
+    const { write, done, failed } = attempt;
     pending = true;
+    sent = attempt;
     try {
       await client.mutation(remindersApi[write.kind], write.args);
-      after?.();
+      if (!alive) return;
+      sent = undefined;
+      settle(attempt);
       notify(done);
     } catch (error) {
+      if (!alive) return;
+      // Signed out with no answer: the change stays with the page, which offers it again after signing in.
       if (refuse(error)) return;
+      sent = undefined;
       const code = errorCode(error);
-      if (!code) notify(failed, 'error', () => { toast = undefined; void apply(write, done, failed, after); });
+      if (!code) notify(failed, 'error', attempt);
       else if (write.kind === 'update' && changedCodes.includes(code)) rebase();
       else if (changedCodes.includes(code)) notify('This reminder changed on another device. Try again.', 'error');
       else notify(code === 'TASK_UNAVAILABLE' ? 'That task is no longer available. Choose another task or unlink it.'
@@ -341,40 +378,56 @@
     }
   }
 
+  function settle({ write, then }: Attempt) {
+    if (then === 'close') closeSheet();
+    else if (then === 'edited') stopEdit();
+    else if (then === 'created') { title = ''; closeSheet(); }
+    // Clear the quick field unless something else has been typed there since.
+    else if (then === 'quick' && write.kind === 'create' && title.trim() === write.args.reminder.title) title = '';
+  }
+
   const target = (reminder: Reminder) =>
     ({ workspaceId, operationId: crypto.randomUUID(), publicId: reminder.publicId, expectedRevision: reminder.revision });
 
   /** Done ends a one-time reminder. A repeating one moves on to its next time, which the server calls dismissing the occurrence. */
-  function finish(reminder: Reminder, after: (() => void) | undefined = undefined) {
+  function finish(reminder: Reminder, then: 'close' | undefined = undefined) {
     if (!reminder.occurrence) return;
-    void apply({ kind: reminder.recurrence ? 'dismiss' : 'complete', args: { ...target(reminder), occurrencePublicId: reminder.occurrence.publicId } },
-      reminder.recurrence ? `Done with “${reminder.title}” until it repeats` : `Completed “${reminder.title}”`,
-      `Could not mark “${reminder.title}” done.`, after);
+    void apply({
+      write: { kind: reminder.recurrence ? 'dismiss' : 'complete', args: { ...target(reminder), occurrencePublicId: reminder.occurrence.publicId } },
+      done: reminder.recurrence ? `Done with “${reminder.title}” until it repeats` : `Completed “${reminder.title}”`,
+      failed: `Could not mark “${reminder.title}” done.`, then,
+    });
   }
 
-  function snooze(reminder: Reminder, choice: 'hour' | 'tomorrow', after: (() => void) | undefined = undefined) {
+  function snooze(reminder: Reminder, choice: 'hour' | 'tomorrow', then: 'close' | undefined = undefined) {
     if (!reminder.occurrence) return;
     // An hour counts from now, or from the due time if that is somehow later, so a late reminder is never snoozed into the past.
     const snoozeUntil = choice === 'hour' ? Math.max(Date.now(), reminder.occurrence.triggerAt) + hourMs : quickTime('tomorrow');
     if (snoozeUntil === undefined) return;
-    void apply({ kind: 'snooze', args: { ...target(reminder), occurrencePublicId: reminder.occurrence.publicId, snoozeUntil } },
-      `Snoozed “${reminder.title}” until ${spoken(snoozeUntil)}`, `Could not snooze “${reminder.title}”.`, after);
+    void apply({
+      write: { kind: 'snooze', args: { ...target(reminder), occurrencePublicId: reminder.occurrence.publicId, snoozeUntil } },
+      done: `Snoozed “${reminder.title}” until ${spoken(snoozeUntil)}`, failed: `Could not snooze “${reminder.title}”.`, then,
+    });
   }
 
   function quickAdd(choice: Choice) {
     const name = title.trim();
     const dueAt = quickTime(choice);
     if (!name || !zone || dueAt === undefined) return;
-    void apply({ kind: 'create', args: { workspaceId, operationId: crypto.randomUUID(), reminder: { title: name, timezone: zone, dueAt } } },
-      `Added “${name}” for ${spoken(dueAt)}`, `Could not add “${name}”.`, () => { if (title.trim() === name) title = ''; });
+    void apply({
+      write: { kind: 'create', args: { workspaceId, operationId: crypto.randomUUID(), reminder: { title: name, timezone: zone, dueAt } } },
+      done: `Added “${name}” for ${spoken(dueAt)}`, failed: `Could not add “${name}”.`, then: 'quick',
+    });
   }
 
   function remove(reminder: Reminder) {
-    void apply({ kind: 'remove', args: target(reminder) }, `Deleted “${reminder.title}”`, `Could not delete “${reminder.title}”.`, closeSheet);
+    void apply({ write: { kind: 'remove', args: target(reminder) }, done: `Deleted “${reminder.title}”`,
+      failed: `Could not delete “${reminder.title}”.`, then: 'close' });
   }
 
   function activate(reminder: Reminder) {
-    void apply({ kind: 'activate', args: target(reminder) }, `Turned on “${reminder.title}”`, `Could not turn on “${reminder.title}”.`);
+    void apply({ write: { kind: 'activate', args: target(reminder) }, done: `Turned on “${reminder.title}”`,
+      failed: `Could not turn on “${reminder.title}”.` });
   }
 
   function open(next: View, publicId: string | undefined = undefined) {
@@ -483,14 +536,18 @@
       if (edit.original) {
         const patch = reminderPatch(values, edit.original);
         if (!Object.keys(patch).length) { stopEdit(); return; }
-        void apply({ kind: 'update', args: { ...operation, publicId: edit.original.publicId, expectedRevision: edit.original.revision, patch } },
-          `Saved “${values.title}”`, `Could not save “${values.title}”.`, stopEdit);
+        void apply({
+          write: { kind: 'update', args: { ...operation, publicId: edit.original.publicId, expectedRevision: edit.original.revision, patch } },
+          done: `Saved “${values.title}”`, failed: `Could not save “${values.title}”.`, then: 'edited',
+        });
       } else {
         const { title: name, timezone, dueAt, priority, description, taskPublicId, recurrence } = values;
-        void apply({ kind: 'create', args: { ...operation, reminder: { title: name, timezone, dueAt,
-          ...(priority !== 'normal' && { priority }), ...(description && { description }),
-          ...(taskPublicId && { taskPublicId }), ...(recurrence && { recurrence }) } } },
-          `Added “${name}” for ${spoken(dueAt)}`, `Could not add “${name}”.`, () => { title = ''; closeSheet(); });
+        void apply({
+          write: { kind: 'create', args: { ...operation, reminder: { title: name, timezone, dueAt,
+            ...(priority !== 'normal' && { priority }), ...(description && { description }),
+            ...(taskPublicId && { taskPublicId }), ...(recurrence && { recurrence }) } } },
+          done: `Added “${name}” for ${spoken(dueAt)}`, failed: `Could not add “${name}”.`, then: 'created',
+        });
       }
     } catch (reason) {
       editError = reason instanceof Error ? reason.message : 'Check the reminder fields.';
@@ -501,14 +558,14 @@
 <svelte:window onfocus={refresh} />
 <svelte:document onvisibilitychange={refresh} />
 
-{#snippet answers(reminder: Reminder, after: (() => void) | undefined = undefined)}
+{#snippet answers(reminder: Reminder, then: 'close' | undefined = undefined)}
   <div class="rp-actions">
     <button class="kp-sm kp-sm-primary" disabled={busy} aria-label={`Mark “${reminder.title}” done`}
-      onclick={() => finish(reminder, after)}>Done</button>
+      onclick={() => finish(reminder, then)}>Done</button>
     <button class="kp-sm" disabled={busy} aria-label={`Snooze “${reminder.title}” for 1 hour`}
-      onclick={() => snooze(reminder, 'hour', after)}>In 1 hour</button>
+      onclick={() => snooze(reminder, 'hour', then)}>In 1 hour</button>
     <button class="kp-sm" disabled={busy} aria-label={`Snooze “${reminder.title}” until tomorrow`}
-      onclick={() => snooze(reminder, 'tomorrow', after)}>Tomorrow</button>
+      onclick={() => snooze(reminder, 'tomorrow', then)}>Tomorrow</button>
   </div>
 {/snippet}
 
@@ -584,8 +641,8 @@
 
   {#if toast && !view}
     {#key toast.key}
-      <Toast message={toast.message} tone={toast.tone} actionLabel={toast.retry ? 'Retry' : undefined} onAction={toast.retry}
-        onDismiss={() => { toast = undefined; }} />
+      <Toast message={toast.message} tone={toast.tone} actionLabel={toast.attempt ? 'Retry' : undefined} actionBusy={busy}
+        onAction={retry} onDismiss={() => { toast = undefined; }} />
     {/key}
   {/if}
 </section>
@@ -599,7 +656,7 @@
   </div>
   <!-- The page behind an open sheet is inert and a toast would cover the sheet's buttons, so messages show here while it is open. -->
   <div class="rp-message" role={toast?.tone === 'error' ? 'alert' : 'status'} data-tone={toast?.tone}>
-    {#if toast && view}<span>{toast.message}</span>{#if toast.retry}<button class="kp-sm" onclick={toast.retry}>Retry</button>{/if}{/if}
+    {#if toast && view}<span>{toast.message}</span>{#if toast.attempt}<button class="kp-sm" disabled={busy} onclick={retry}>Retry</button>{/if}{/if}
   </div>
   {#if view === 'reminder'}
     <div class="kp kp-sheet-body">
@@ -631,7 +688,7 @@
             </div>
           </div>
         {:else}
-          {#if isDue(reminder)}{@render answers(reminder, closeSheet)}{/if}
+          {#if isDue(reminder)}{@render answers(reminder, 'close')}{/if}
           <div class="rp-actions">
             <button class="kp-sm" disabled={busy} onclick={() => startEdit(reminder)}>Edit</button>
             {#if reminder.dormant && (reminder.state === 'pending' || reminder.state === 'snoozed')}
