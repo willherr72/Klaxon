@@ -116,6 +116,13 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 - **Agent credentials.** The ceiling rose from 30 days to 184, and Settings offers 30 days, 90 days and 6 months beside the shorter choices.
 - **Not verified.** Neither setup has been run against Linear or GitHub; in the tests a stand-in answers for the provider. Linear's `viewer.teams` field was checked against its published schema. The hosted backend needs a deploy before the app can use either.
 
+**Before the 2.0.7 release: the back button and an independent review.** The owner asked what was left before a release meant for real use.
+
+- **Back button.** On Android, back walks the WebView's history. A page inside Settings, an open project and the sheets were plain state, so back left the whole screen. Each now holds one history entry at the same address while open (`apps/web/src/ui/back-layer.svelte.ts`); the router sees no change, and a page opened from an open layer takes that entry over.
+- **Review.** Three independent read-only reviews covered task autosave, the one-step connect backend, and the seven phone pages. They found a save loop on a deadline with a whole-minute time, a rejected draft that could not be closed, check status dropped for good by one failed request, the connect form unmounting mid-request, notes lost when leaving with a failed save, "Show more" overwritten by the live first page, and a locked time block that could never be removed, among smaller items. The fixes and their tests are in the commits that follow the review.
+- **Checked against GitHub.** The repository lookup that one-step connect sends was run once, read-only, with the build machine's own GitHub sign-in: it returned without errors.
+- **Not run.** The loopback suite, which drives two signed-in planners against a disposable Convex backend, needs Windows and runs only for pull requests to the `v2` branch. The owner's use of the test builds against the hosted backend is the end-to-end coverage for this work.
+
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
