@@ -1,61 +1,64 @@
-/* Sign in, create account and recovery. Uses the planner tokens from planner-shell.css. */
+/* Sign in, create account and recovery. Same type scale, cards and controls as the planner's pages. Uses the planner tokens. */
 .planner-shell.k-auth {
   display: grid;
   box-sizing: border-box;
   min-block-size: 100dvh;
   place-items: center;
   padding: max(24px, env(safe-area-inset-top, 0px)) 16px max(24px, env(safe-area-inset-bottom, 0px));
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .k-auth .k-auth-card {
   display: grid;
-  inline-size: min(100%, 400px);
+  inline-size: min(100%, 360px);
   gap: 20px;
 }
 
 .k-auth .k-auth-brand {
   display: grid;
   justify-items: center;
-  gap: 10px;
+  gap: 4px;
   text-align: center;
 }
 
 .k-auth .k-auth-brand h1 {
-  margin: 4px 0 0;
+  margin: 10px 0 0;
   color: var(--planner-text);
-  font-size: 30px;
-  font-weight: 720;
-  letter-spacing: -1px;
-  line-height: 1.1;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 28px;
 }
 
 .k-auth .k-auth-brand p {
   margin: 0;
   color: var(--planner-text-muted);
   font-size: 13px;
+  line-height: 18px;
 }
 
 .k-auth .k-auth-panel {
   display: grid;
-  gap: 14px;
-  padding: 24px;
-  border: 1px solid var(--planner-border);
-  border-radius: 13px;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
   background: var(--planner-surface);
-  box-shadow: var(--planner-shadow);
+  box-shadow: var(--planner-card-shadow);
 }
 
 .k-auth .k-auth-panel h2 {
   margin: 0;
   color: var(--planner-text);
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.3px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 22px;
 }
 
 .k-auth .k-auth-panel h2:focus { outline: none; }
 
-.k-auth .k-auth-panel p { margin: 0; color: var(--planner-text-secondary); font-size: 13px; }
+.k-auth .k-auth-panel p { margin: 0; color: var(--planner-text-secondary); font-size: 13px; line-height: 18px; }
 
 .k-auth form {
   display: grid;
@@ -65,16 +68,20 @@
 
 .k-auth label {
   margin-block-start: 6px;
-  color: var(--planner-text-secondary);
-  font-size: 12.5px;
+  color: var(--planner-text-muted);
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 16px;
 }
 
 .k-auth input:not([type='checkbox']),
 .k-auth textarea {
+  box-sizing: border-box;
   inline-size: 100%;
   min-block-size: 44px;
   padding: 10px 12px;
+  /* The stronger control border keeps the field's edge visible against the card. */
   border: 1px solid var(--planner-control-border);
   border-radius: 8px;
   background: var(--planner-surface-sunken);
@@ -83,10 +90,11 @@
   font-size: 15px;
 }
 
+/* One ring, drawn over the border. */
 .k-auth input:focus-visible,
 .k-auth textarea:focus-visible {
   outline: 2px solid var(--planner-focus);
-  outline-offset: 1px;
+  outline-offset: -1px;
 }
 
 .k-auth .k-auth-password {
@@ -95,7 +103,7 @@
 }
 
 .k-auth .k-auth-password input {
-  padding-inline-end: 72px;
+  padding-inline-end: 68px;
 }
 
 .k-auth .k-auth-reveal {
@@ -103,23 +111,28 @@
   inset-block: 4px;
   inset-inline-end: 4px;
   min-block-size: 0;
-  min-inline-size: 60px;
+  min-inline-size: 56px;
   padding: 0 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--planner-accent);
-  font-size: 12.5px;
-  font-weight: 650;
+  color: var(--planner-text-muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+@media (hover: hover) {
+  .k-auth .k-auth-reveal:not(:disabled):hover { background: var(--planner-hover); color: var(--planner-text); }
 }
 
 .k-auth .k-primary.k-auth-submit,
 .k-auth form > button.primary {
   inline-size: 100%;
-  min-block-size: 46px;
-  margin-block-start: 12px;
+  min-block-size: 44px;
+  margin-block-start: 14px;
   border-radius: 8px;
   font-size: 14px;
+  font-weight: 500;
 }
 
 .k-auth form > button:not(.primary):not(.k-primary):not(.k-auth-reveal) {
@@ -128,14 +141,15 @@
   border: 1px solid var(--planner-border);
   border-radius: 8px;
   background: transparent;
-  color: var(--planner-text-secondary);
+  color: var(--planner-text);
+  font-size: 14px;
+  font-weight: 400;
 }
 
 .k-auth form > button.primary {
   border: 1px solid transparent;
   background: var(--planner-accent);
   color: var(--planner-on-accent);
-  font-weight: 650;
 }
 
 .k-auth .k-auth-options {
@@ -143,7 +157,8 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 4px 6px;
+  gap: 0 4px;
+  margin-block-end: -8px;
   color: var(--planner-text-muted);
 }
 
@@ -154,7 +169,7 @@
   background: transparent;
   color: var(--planner-accent);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 @media (hover: hover) {
@@ -167,30 +182,32 @@
   gap: 8px;
   margin: 0;
   padding: 10px 12px;
-  border: 1px solid var(--planner-border);
   border-radius: 8px;
-  background: var(--planner-surface-sunken);
+  background: var(--planner-hover);
   color: var(--planner-text);
   font-size: 13px;
+  line-height: 18px;
 }
 
 .k-auth .k-auth-notice .k-icon { inline-size: 16px; block-size: 16px; margin-block-start: 1px; color: var(--planner-accent); }
-.k-auth .k-auth-error { border-color: color-mix(in srgb, var(--planner-error) 45%, var(--planner-border)); }
+.k-auth .k-auth-error { background: color-mix(in srgb, var(--planner-error) 14%, var(--planner-surface)); }
 .k-auth .k-auth-error .k-icon { color: var(--planner-error); }
 .k-auth .k-auth-error p { margin: 0; color: var(--planner-text); }
-.k-auth .k-auth-hint { color: var(--planner-text-muted); font-size: 12.5px; }
+.k-auth .k-auth-hint { color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
 
 .k-auth .k-auth-footer {
   margin: 0;
   color: var(--planner-text-muted);
   font-size: 12px;
+  line-height: 16px;
   text-align: center;
 }
 
-.k-auth .k-auth-footer span { color: var(--planner-text-secondary); font-weight: 600; }
+.k-auth .k-auth-footer span { color: var(--planner-text-secondary); font-weight: 500; }
 
 /* Create account and recovery form. */
 .k-auth small { color: var(--planner-text-muted); font-size: 12px; }
-.k-auth .notice { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--planner-surface-sunken); font-size: 13px; }
-.k-auth .notice.error { color: var(--planner-text); border: 1px solid color-mix(in srgb, var(--planner-error) 45%, var(--planner-border)); }
-.k-auth .code-saved { color: var(--planner-text); font-weight: 500; }
+.k-auth .notice { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--planner-hover); font-size: 13px; line-height: 18px; }
+.k-auth .notice.error { color: var(--planner-text); background: color-mix(in srgb, var(--planner-error) 14%, var(--planner-surface)); }
+.k-auth .code-saved { color: var(--planner-text); font-size: 14px; font-weight: 400; letter-spacing: 0; line-height: 20px; }
+.k-auth small { line-height: 16px; }
