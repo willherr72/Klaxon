@@ -17,7 +17,8 @@ type Repo = { nameWithOwner: string; isArchived?: boolean; pullRequests?: { tota
 const repo = (nameWithOwner: string, extra: Partial<Repo> = {}): Repo => ({ nameWithOwner, isArchived: false, pullRequests: { totalCount: 1 }, ...extra });
 
 /** Answers the account query with `repos`, and each permission check with every repository readable; check status is readable unless `checks` is false. */
-function github(options: { login?: string; id?: number; repos: Repo[]; total?: number; checks?: boolean; account?: () => Response }) {
+function github(options: { login?: string; id?: number; repos: Repo[]; total?: number; checks?: boolean; account?: () => Response;
+  probe?: () => Response }) {
   const calls: { authorization: string | null; query: string; variables?: Record<string, string> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as { query: string; variables?: Record<string, string> };
@@ -28,6 +29,7 @@ function github(options: { login?: string; id?: number; repos: Repo[]; total?: n
         repositories: { totalCount: options.total ?? options.repos.length, nodes: options.repos } } } });
     }
     const count = Object.keys(body.variables ?? {}).length / 2;
+    if (body.query.includes("statusCheckRollup") && options.probe) return options.probe();
     if (body.query.includes("statusCheckRollup") && options.checks === false) {
       return Response.json({ data: { viewer }, errors: [{ type: "FORBIDDEN", path: ["r0", "defaultBranchRef"] }] });
     }
@@ -91,13 +93,61 @@ test("a token that cannot read check status connects for pull requests alone", a
   expect((await f.saved()).rows[0]).toMatchObject({ requestedScopes: ["pull_requests:read"], grantedScopes: ["pull_requests:read"], state: "active" });
 });
 
+test("a passing failure of the check-status request stops before any consent, instead of connecting without checks", async () => {
+  const f = await fixture();
+  github({ repos: [repo("acme/web")], probe: () => new Response("bad gateway", { status: 502 }) });
+  await expect(f.setup()).rejects.toThrow(/GITHUB_TOKEN_UNVERIFIED/);
+  github({ repos: [repo("acme/web")], probe: () => new Response("{}", { status: 401 }) });
+  await expect(f.setup()).rejects.toThrow(/GITHUB_TOKEN_REJECTED/);
+  const { rows, secrets } = await f.saved();
+  expect(rows).toHaveLength(0);
+  expect(secrets).toHaveLength(0);
+  // The same token then connects with checks once GitHub answers.
+  github({ repos: [repo("acme/web")] });
+  expect(await f.setup({ operationId: "0c3e9a7d-1f4b-4c8e-a2d6-9b5f7e1c3a80" })).toMatchObject({ checks: true, created: true });
+});
+
+test("a retry after a failure between consent and storing the token completes the connection as new", async () => {
+  const f = await fixture();
+  // The first attempt records its consent, then GitHub fails the final check of the saved selection.
+  let calls = 0;
+  github({ repos: [repo("acme/web")], probe: () => (++calls === 1
+    ? Response.json({ data: { viewer: { databaseId: 42, login: "Octo-Cat" }, r0: { pullRequests: { totalCount: 1 } } } })
+    : new Response("bad gateway", { status: 502 })) });
+  await expect(f.setup()).rejects.toThrow(/GITHUB_TOKEN_UNVERIFIED/);
+  expect((await f.saved()).rows[0]).toMatchObject({ state: "reauthorization_required" });
+  github({ repos: [repo("acme/web")] });
+  expect(await f.setup()).toMatchObject({ repositories: 1, checks: true, created: true });
+  const { rows, secrets } = await f.saved();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ state: "active" });
+  expect(secrets).toHaveLength(1);
+});
+
+test("a long history of disconnected connections does not hide the live one for that login", async () => {
+  const f = await fixture();
+  await f.t.run(async ({ db }) => {
+    for (let index = 0; index < 205; index++) {
+      await db.insert("integrationConnections", { ...recordVersion, workspaceId: f.workspaceId, userId: f.userId,
+        publicId: "old-" + index, provider: "github", accountId: "00000000-" + String(index).padStart(4, "0"), scopeIds: [],
+        state: "disconnected" });
+    }
+    await db.insert("integrationConnections", { ...recordVersion, workspaceId: f.workspaceId, userId: f.userId,
+      publicId: "github", provider: "github", accountId: "octo-cat", requestedScopes: ["pull_requests:read"], scopeIds: ["acme/api"],
+      metadataPolicy: "minimal", state: "reauthorization_required" });
+  });
+  github({ repos: [repo("acme/api")] });
+  expect(await f.setup()).toMatchObject({ publicId: "github", repositories: 1 });
+});
+
 test("a token for a login that is already connected replaces its credential and keeps the saved repositories", async () => {
   const f = await fixture();
   await f.t.run(({ db }) => db.insert("integrationConnections", { ...recordVersion, workspaceId: f.workspaceId, userId: f.userId,
     publicId: "github", provider: "github", accountId: "octo-cat", requestedScopes: ["pull_requests:read"], scopeIds: ["acme/api"],
     metadataPolicy: "minimal", state: "reauthorization_required" }));
   const calls = github({ repos: [repo("acme/web"), repo("acme/api")] });
-  expect(await f.setup()).toEqual({ publicId: "github", repositories: 1, moreRepositories: false, checks: false, created: false });
+  // It was consented by hand and never had a token, so this is its first connection.
+  expect(await f.setup()).toEqual({ publicId: "github", repositories: 1, moreRepositories: false, checks: false, created: true });
   // The saved selection, not the fresh discovery, is what the token is checked against.
   expect(calls).toHaveLength(2);
   expect(calls[1].variables).toEqual({ o0: "acme", n0: "api" });
@@ -136,6 +186,7 @@ test("malformed tokens, signed-out callers and members who cannot manage never r
   const f = await fixture();
   const calls = github({ repos: [repo("acme/web")] });
   await expect(f.setup({ token: "gho_" + "A".repeat(36) })).rejects.toThrow(/GITHUB_TOKEN_INVALID/);
+  await expect(f.setup({ operationId: "not-a-uuid" })).rejects.toThrow(/Operation ID must be a UUID/);
   await expect(f.t.action(anyApi.githubToken.setup, { workspaceId: f.workspaceId, operationId, token })).rejects.toThrow(/UNAUTHENTICATED/);
   await expect(f.setup({}, f.otherId)).rejects.toThrow(/FORBIDDEN/);
   expect(calls).toHaveLength(0);

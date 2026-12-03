@@ -8,6 +8,7 @@ import { authorize, requireSessionUser } from "./model/access";
 import { validGithubRepositories, validGrantedScopes } from "./model/connectionPolicy";
 import { discoverGithubAccount, githubTokenPattern, verifyGithubToken, type GithubTokenCheck } from "./model/githubTokenHttp";
 import { sealProviderTokens } from "./model/providerTokens";
+import { normalizeOperationId } from "./model/operations";
 import { checkPublicId } from "./model/taskDomain";
 import { workspaceId } from "./model/values";
 
@@ -104,10 +105,14 @@ export const locate = internalQuery({
   handler: async (ctx, { workspaceId, login }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "manage");
-    const rows = await ctx.db.query("integrationConnections").withIndex("by_workspace_user_provider_account_state", q =>
-      q.eq("workspaceId", workspaceId).eq("userId", userId).eq("provider", "github")).take(200);
-    const row = rows.find(candidate => candidate.state !== "disconnected" && candidate.accountId.toLowerCase() === login.toLowerCase());
-    return row ? { publicId: row.publicId, revision: row.revision, state: row.state } : null;
+    // Only live connections are read, so a long history of disconnected ones cannot hide the live one.
+    for (const state of ["active", "reauthorization_required", "paused"] as const) {
+      const rows = await ctx.db.query("integrationConnections").withIndex("by_workspace_user_provider_state", q =>
+        q.eq("workspaceId", workspaceId).eq("userId", userId).eq("provider", "github").eq("state", state)).take(200);
+      const row = rows.find(candidate => candidate.accountId.toLowerCase() === login.toLowerCase());
+      if (row) return { publicId: row.publicId, revision: row.revision, state: row.state };
+    }
+    return null;
   },
 });
 
@@ -140,6 +145,7 @@ export function defineGithubTokenSetup(send: typeof fetch) {
       if (!(await ctx.auth.getUserIdentity())) throw new ConvexError("UNAUTHENTICATED");
       const key = token.trim();
       if (!githubTokenPattern.test(key)) throw new ConvexError({ code: "GITHUB_TOKEN_INVALID" });
+      normalizeOperationId(operationId);
       await ctx.runQuery(internal.githubToken.gate, { workspaceId });
       const account = await discoverGithubAccount(send, key);
       if (account.kind === "rejected") throw new ConvexError({ code: "GITHUB_TOKEN_REJECTED" });
@@ -150,9 +156,13 @@ export function defineGithubTokenSetup(send: typeof fetch) {
       let existing: Located = await ctx.runQuery(internal.githubToken.locate, where);
       let created = false;
       if (!existing) {
-        // Ask for check status only when the token can read it in every repository.
+        // Ask for check status when the token can read it in every repository. Only GitHub saying that it cannot
+        // drops check status; any other failure of this request stops here, before a consent is recorded, so a
+        // passing error cannot leave the connection without checks for good.
         const withChecks = await verifyGithubToken(send, key, account.repositories, true);
-        const requestedScopes = withChecks.kind === "viewer" ? ["pull_requests:read", "checks:read"] : ["pull_requests:read"];
+        const lacksChecks = withChecks.kind === "permission" && withChecks.permission === "checks";
+        if (!lacksChecks) requireViewer(withChecks);
+        const requestedScopes = lacksChecks ? ["pull_requests:read"] : ["pull_requests:read", "checks:read"];
         try {
           const saved = await ctx.runMutation(api.connections.consent, { workspaceId, operationId, provider: "github",
             accountId: account.login, scopeIds: account.repositories, requestedScopes, metadataPolicy: "minimal" });
@@ -175,8 +185,10 @@ export function defineGithubTokenSetup(send: typeof fetch) {
       const envelope = await sealProviderTokens(binding, secretRevision + 1,
         { accessToken: key, githubUser: { id: viewer.id, login: viewer.login } });
       await ctx.runMutation(internal.githubToken.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope });
-      return { publicId: existing.publicId, repositories: binding.scopeIds.length, moreRepositories: created && account.moreRepositories,
-        checks, created };
+      // A retry that completes a connection whose first attempt stopped after its consent still made it.
+      const fresh = created || secretRevision === 0;
+      return { publicId: existing.publicId, repositories: binding.scopeIds.length, moreRepositories: fresh && account.moreRepositories,
+        checks, created: fresh };
     },
   });
 }

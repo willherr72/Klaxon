@@ -478,6 +478,38 @@ test('GitHub connects from one pasted token, explains single sign-on, and can be
   assert.deepEqual(outside, []);
 });
 
+test('the connect form outlives the new connection appearing in the list, and reports how connecting ended', async t => {
+  const { page } = await openEmpty(t);
+  const token = 'github_pat_' + 'A1b2C3d4E5'.repeat(4);
+  await page.getByRole('button', { name:'Connect GitHub', exact:true }).click();
+  const field = page.getByLabel('GitHub personal access token', { exact:true });
+  await field.fill(token);
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  // The consent is recorded partway through, so the list shows the connection before the action returns.
+  await page.evaluate(() => globalThis.fixture.publish({ provider:'github', publicId:'github-new', state:'reauthorization_required', revision:1,
+    requestedScopes:['pull_requests:read'], grantedScopes:[], resourceCount:2 }));
+  await page.getByText('Requested scopes · pull_requests:read').waitFor();
+  await page.getByRole('status').filter({ hasText:'Checking the token with GitHub' }).waitFor();
+  // A failure after that point is still reported in the form, with the retry kept as the same operation.
+  await page.evaluate(() => globalThis.fixture.writes[0].fail());
+  await page.getByRole('alert').filter({ hasText:'could not check this token' }).waitFor();
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes[1].args.operationId === globalThis.fixture.writes[0].args.operationId), true);
+  await page.evaluate(() => globalThis.fixture.writes[1].fail('PROVIDER_SECRET_UNAVAILABLE'));
+  await page.getByRole('alert').filter({ hasText:'not set up to store provider keys' }).waitFor();
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
+  await page.evaluate(() => globalThis.fixture.writes[2].done({ publicId:'github-new', repositories:2, moreRepositories:false, checks:true, created:true }));
+  await page.getByRole('status').filter({ hasText:'GitHub connected with 2 repositories.' }).waitFor();
+  await field.waitFor({ state:'detached' });
+  // With the form closed, GitHub is managed in its row and the other controls are back.
+  assert.equal(await page.getByRole('button', { name:'Connect GitHub', exact:true }).count(), 0);
+  await page.getByRole('button', { name:'Connect Linear', exact:true }).waitFor();
+  await page.getByRole('button', { name:'Add connection', exact:true }).waitFor();
+});
+
 test('a provider that already has a connection is managed in its row, not connected again', async t => {
   const { page } = await open(t);
   assert.equal(await page.getByRole('button', { name:'Connect Linear', exact:true }).count(), 0);

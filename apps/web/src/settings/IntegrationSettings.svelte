@@ -91,10 +91,14 @@
   let consentOpener = $state<HTMLButtonElement>();
   /** Which one-step connect form is open. */
   let quickOpen = $state<'linear' | 'github'>();
-  /** Providers that connect from one pasted key and have no connection yet (on a provider's own page, just that one). */
+  /**
+   * Providers that connect from one pasted key and have no connection yet (on a provider's own page, just that one).
+   * A provider whose form is open stays listed: its connection appears in the list partway through connecting, and
+   * the form must live to report how that ended.
+   */
   const quickProviders = $derived((['linear', 'github'] as const).filter(candidate =>
     (provider === undefined || provider === candidate) &&
-    !page?.page.some(row => row.provider === candidate && row.state !== 'disconnected')));
+    (quickOpen === candidate || !page?.page.some(row => row.provider === candidate && row.state !== 'disconnected'))));
   let savedConsentId = $state<string>();
   let savedConsentOpener: HTMLButtonElement | undefined;
   let busy = $state(false), notice = $state(''), error = $state('');

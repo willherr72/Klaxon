@@ -8,6 +8,7 @@ import { authorize, requireSessionUser } from "./model/access";
 import { validGrantedScopes } from "./model/connectionPolicy";
 import { discoverLinearAccount, linearApiKeyPattern, verifyLinearApiKey } from "./model/linearApiKeyHttp";
 import { sealProviderTokens } from "./model/providerTokens";
+import { normalizeOperationId } from "./model/operations";
 import { checkPublicId } from "./model/taskDomain";
 import { workspaceId } from "./model/values";
 
@@ -125,6 +126,7 @@ export function defineLinearApiKeySetup(send: typeof fetch) {
       if (!(await ctx.auth.getUserIdentity())) throw new ConvexError("UNAUTHENTICATED");
       const key = apiKey.trim();
       if (!linearApiKeyPattern.test(key)) throw new ConvexError({ code: "LINEAR_API_KEY_INVALID" });
+      normalizeOperationId(operationId);
       await ctx.runQuery(internal.linearApiKey.gate, { workspaceId });
       const account = await discoverLinearAccount(send, key);
       if (account.kind === "rejected") throw new ConvexError({ code: "LINEAR_API_KEY_REJECTED" });
@@ -149,9 +151,13 @@ export function defineLinearApiKeySetup(send: typeof fetch) {
       if (existing.state === "paused") throw new ConvexError({ code: "LINEAR_API_KEY_PAUSED" });
       const address = { workspaceId, publicId: existing.publicId, expectedRevision: existing.revision };
       const { binding, secretRevision } = await ctx.runQuery(internal.linearApiKey.prepare, address);
+      // The key is sealed only for the account Linear reported for it, as the older connect action checks.
+      if (binding.accountId !== account.id) return unavailable();
       const envelope = await sealProviderTokens(binding, secretRevision + 1, { accessToken: key });
       await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope });
-      return { publicId: existing.publicId, teams: binding.scopeIds.length, moreTeams: created && account.moreTeams, created };
+      // A retry that completes a connection whose first attempt stopped after its consent still made it.
+      const fresh = created || secretRevision === 0;
+      return { publicId: existing.publicId, teams: binding.scopeIds.length, moreTeams: fresh && account.moreTeams, created: fresh };
     },
   });
 }

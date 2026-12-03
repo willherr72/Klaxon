@@ -90,7 +90,8 @@ test("a connection awaiting sign-in for that account is the one a pasted key com
     publicId: "linear", provider: "linear", accountId: "viewer-1", requestedScopes: ["read"], scopeIds: ["team-q"],
     metadataPolicy: "minimal", state: "reauthorization_required" }));
   linear(account("viewer-1", ["team-a"]));
-  expect(await f.setup()).toEqual({ publicId: "linear", teams: 1, moreTeams: false, created: false });
+  // It was consented by hand and never had a key, so this is its first connection.
+  expect(await f.setup()).toEqual({ publicId: "linear", teams: 1, moreTeams: false, created: true });
   const { rows } = await f.saved();
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ state: "active", scopeIds: ["team-q"] });
@@ -130,6 +131,7 @@ test("malformed keys, signed-out callers and members who cannot manage never rea
   const f = await fixture();
   const calls = linear(account("viewer-1", ["team-a"]));
   await expect(f.setup({ apiKey: "lin_oauth_" + "a".repeat(40) })).rejects.toThrow(/LINEAR_API_KEY_INVALID/);
+  await expect(f.setup({ operationId: "not-a-uuid" })).rejects.toThrow(/Operation ID must be a UUID/);
   await expect(f.t.action(anyApi.linearApiKey.setup, { workspaceId: f.workspaceId, operationId, apiKey })).rejects.toThrow(/UNAUTHENTICATED/);
   await expect(f.setup({}, f.otherId)).rejects.toThrow(/FORBIDDEN/);
   expect(calls).toHaveLength(0);

@@ -32,7 +32,7 @@
       name: 'GitHub', field: 'GitHub personal access token', checking: 'Checking the token with GitHub…',
       malformed: 'Paste a GitHub personal access token. It starts with github_pat_ or ghp_.',
       help: 'Paste a personal access token. Klaxon finds your GitHub username and the repositories the token can read, stores the token encrypted, and only reads pull requests and their checks.',
-      where: 'A fine-grained token needs Pull requests set to Read-only, and Commit statuses set to Read-only to show checks. A classic token needs the repo scope.',
+      where: 'Use a fine-grained token: set Pull requests to Read-only, and Commit statuses to Read-only to show checks. A classic token also works, but its repo scope can write to your repositories.',
       link: 'https://github.com/settings/personal-access-tokens', linkLabel: 'Open GitHub’s token settings',
     },
   } as const;
@@ -72,6 +72,11 @@
   function count(value: number, one: string, many: string) { return value + ' ' + (value === 1 ? one : many); }
 
   function message(code: string | undefined) {
+    // Refusals from storing the key, after the provider has accepted it.
+    if (code === 'PROVIDER_SECRET_UNAVAILABLE') return 'This server is not set up to store provider keys yet. Its operator must set the storage key first.';
+    if (code === 'INTEGRATION_REVISION_CONFLICT' || code === 'INTEGRATION_UNAVAILABLE' || code === 'OPERATION_ID_CONFLICT') {
+      return 'The saved connection changed while connecting. Review it below, then try again.';
+    }
     if (provider === 'linear') {
       switch (code) {
         case 'LINEAR_API_KEY_REJECTED': return 'Linear did not accept this key. Check that it is active and try again.';
