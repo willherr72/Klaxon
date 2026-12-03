@@ -278,7 +278,7 @@
   cursor: pointer;
 }
 
-/* Phones only: Projects and Activity, which the short More sheet leaves to Settings. */
+/* Phones only: Activity, which the short More sheet leaves to Settings. */
 .k-settings .k-settings-pages { display: none; }
 @media (max-width: 50rem) {
   .k-settings .k-settings-pages {

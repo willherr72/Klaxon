@@ -78,14 +78,16 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 
 **Simpler More and task screen.** After trying the test build the owner asked for less: More had eleven rows, and a task opened to every field at once. Both were mocked on the canvas first ("More (phone) · proposal", "Task (phone) · proposal") and approved, with automatic saving.
 
-- **More (phone).** Search, then Tasks, Notes, Reminders, Dot's plan and Settings, each with a few words under its name, and one foot line with the workspace, sync state and Sign out. Dot's plan shows how many suggestions wait; Reminders shows how many are due.
-- **Moved.** Projects, Activity and the theme are reached from Settings. The Backlog sheet links to the Inbox and Capture, and the Schedule sheet to the full calendar. The desktop More menu is unchanged.
+- **More (phone).** Search, then Tasks, Projects, Notes, Reminders, Dot's plan and Settings, each with a few words under its name, and one foot line with the workspace, sync state and Sign out. Dot's plan shows how many suggestions wait; Reminders shows how many are due. Projects was first moved into Settings; the owner asked for it back on the list.
+- **Moved.** Activity and the theme are reached from Settings. The Backlog sheet links to the Inbox and Capture, and the Schedule sheet to the full calendar. The desktop More menu is unchanged.
 - **Task screen (every width).** Back and a quiet save status; the round check and the title; four chips for day, estimate, priority and due date, each its own control; notes; steps; then **More options** for status, project, repeat, a deadline with a time, waiting, links, the task link, rank and Archive. More options remembers whether it was left open.
 - **Automatic saving.** A pause of under a second after the last edit saves the draft as one change. Fields stay editable while it saves, and what is typed meanwhile is kept. Closing or completing saves first. A change the workspace rejects is not sent again until it is edited. Conflicts and lost replies keep their review and retry notices.
 - **Steps.** Each step shows a check and its title. Move, edit and delete open from the step's own button.
 - **Validation.** A repeating task needs a planned date; that was the Save button's check and is now made before saving.
 - **Kept on purpose.** Rank stays, last under More options, because it is the only control for the order of Inbox and Waiting.
 - **Not run.** The loopback and native smoke scripts were updated for the new screen by hand; they do not run on this machine.
+
+**Proposed, not built.** The canvas also holds phone proposals for the pages behind More and the full calendar, which still use the earlier interface: "Tasks", "Projects", "Notes", "Reminders" and "Full calendar". They wait for the owner's review.
 
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 

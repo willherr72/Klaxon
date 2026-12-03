@@ -26,7 +26,7 @@ before(async () => {
         mount(Fixture, { target: document.querySelector('#app') });`),
       writeFile(join(scratch, 'Fixture.svelte'), `<script>
         import PlannerShell from '../src/planner-shell/PlannerShell.svelte';
-        const destinations = ['settings', 'calendar', 'waiting', 'inbox', 'today', 'board', 'capture'].map(id => ({
+        const destinations = ['settings', 'calendar', 'waiting', 'inbox', 'today', 'board', 'capture', 'projects'].map(id => ({
           id, href: '?route=' + id,
         }));
         const params = new URLSearchParams(location.search);
@@ -125,7 +125,7 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
   await more.click();
   const menu = page.getByRole('navigation', { name: 'More planner destinations' });
   // Today, Upcoming and Waiting appear once, as Tasks.
-  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Tasks', 'Capture']);
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Tasks', 'Projects', 'Capture']);
   assert.equal(await menu.getByRole('link', { name: 'Tasks', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
   await page.keyboard.press('Escape');
   assert.equal(await menu.count(), 0);
@@ -175,7 +175,7 @@ test('phones follow the mockup: no top bar, a five-tab bottom bar, and everythin
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
   // More stays short: each row is a name with a few words under it. Inbox, Calendar and Capture are reached elsewhere.
   const moreRows = page.getByRole('navigation', { name: 'More planner destinations' });
-  assert.deepEqual(await moreRows.locator('.planner-link-label').allTextContents(), ['Tasks', "Dot's plan", 'Settings']);
+  assert.deepEqual(await moreRows.locator('.planner-link-label').allTextContents(), ['Tasks', 'Projects', "Dot's plan", 'Settings']);
   assert.equal(await moreRows.getByRole('link', { name: 'Tasks', exact: true }).locator('.planner-sheet-hint').textContent(), 'Today, upcoming and waiting');
   await tasks.press('Escape');
   assert.equal(await tasks.count(), 0);

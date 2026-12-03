@@ -165,7 +165,7 @@ async function openRoute(page, name) {
   }
   await link.click();
 }
-const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Projects: '#/projects', Activity: '#/activity' };
+const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Activity: '#/activity' };
 
 async function signIn(page, password = 'inert-password', username = 'test-owner') {
   await page.getByLabel('Username').fill(username);

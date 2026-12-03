@@ -47,9 +47,9 @@
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
   const desktopUtilities = ['today', 'projects', 'capture', 'reminders', 'activity'] as const;
   // Phones follow the approved mockup: no top bar, and a bottom bar of Today, Calendar, Backlog, PRs and More.
-  // Calendar and Backlog open as sheets over the Board. More stays short: Projects, Activity and the theme are in
-  // Settings, the Inbox opens from the Backlog sheet and the full calendar from the Schedule sheet.
-  const mobileUtilities = ['today', 'dayNotes', 'reminders', 'settings'] as const;
+  // Calendar and Backlog open as sheets over the Board. More stays short: Activity and the theme are in Settings,
+  // the Inbox opens from the Backlog sheet and the full calendar from the Schedule sheet.
+  const mobileUtilities = ['today', 'projects', 'dayNotes', 'reminders', 'settings'] as const;
   type BottomItem = { key: string; label: string; icon: IconName; destination?: PlannerDestination; sheet?: PhoneSheet;
     count?: number | string; countLabel?: string };
   const phoneQuery = '(max-width: 50rem)';
@@ -101,10 +101,11 @@
   /** What each row of the phone More sheet leads to, in a few words. */
   const moreHints = $derived<Partial<Record<PlannerRoute, string>>>({
     today: 'Today, upcoming and waiting',
+    projects: 'Work and personal',
     dayNotes: 'Day notes',
     reminders: remindersDue === undefined ? 'Due and upcoming' : remindersDue === 0 ? 'Nothing due'
       : `${remindersDue} due`,
-    settings: 'Projects, connections, theme and activity',
+    settings: 'Connections, theme and activity',
   });
   const hasSheet = $derived(bottom.length > 0);
   const effectiveDark = $derived(theme.value === 'dark' || (theme.value === 'system' && systemDark));

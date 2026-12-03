@@ -33,7 +33,7 @@ export async function openRoute(page, name) {
   }
   await link.click();
 }
-const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Projects: '#/projects', Activity: '#/activity' };
+const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Activity: '#/activity' };
 
 export async function withdrawFixtureMembership(admin, workspaceId) {
   assert.equal(new URL(admin.url).hostname, '127.0.0.1');
