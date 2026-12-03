@@ -10,19 +10,21 @@ import { fileURLToPath } from 'node:url';
 const deployment = 'https://p2-local-fixture.convex.cloud';
 export const entry = 'https://planner.klaxon.test/fixture/';
 export const root = fileURLToPath(new URL('..', import.meta.url));
-const taskViews = new Set(['Today', 'Upcoming', 'Waiting']);
 
 /**
  * Follow a planner link, opening the More menu first when the route is not in the top or bottom bar.
- * Today, Upcoming and Waiting are tabs of the Tasks page, which More lists once.
+ * Upcoming, Waiting and No date are tabs inside the Tasks page: the page is opened first, then its tab.
+ * Today is the Board, which the phone bar calls Today and the desktop bar calls Board.
  */
 export async function openRoute(page, name) {
-  if (taskViews.has(name)) {
-    const tabs = page.getByRole('navigation', { name: 'Tasks', exact: true });
+  if (taskTabs.includes(name)) {
+    const tabs = page.getByRole('tablist', { name: 'Task views', exact: true });
     if (!await tabs.isVisible()) await openRoute(page, 'Tasks');
-    await tabs.getByRole('link', { name, exact: true }).click();
+    // A tab's name can end with a count, as in "Waiting · 2".
+    await tabs.getByRole('tab', { name: new RegExp(`^${name}( · |$)`) }).click();
     return;
   }
+  if (name === 'Today' && !await page.getByRole('link', { name, exact: true }).first().isVisible()) name = 'Board';
   const link = page.getByRole('link', { name, exact: true }).first();
   if (!await link.isVisible()) await page.getByRole('button', { name: 'More', exact: true }).click();
   // The phone More sheet is short; pages it leaves out are opened by their address.
@@ -33,6 +35,7 @@ export async function openRoute(page, name) {
   }
   await link.click();
 }
+const taskTabs = ['Upcoming', 'Waiting', 'No date'];
 const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Activity: '#/activity' };
 
 export async function withdrawFixtureMembership(admin, workspaceId) {

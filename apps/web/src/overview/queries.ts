@@ -3,7 +3,6 @@ import type { Task, TaskPage } from '../contracts';
 import type { Event as CalendarEvent } from '../calendar/calendar-contract';
 import type { TaskOrigin } from '../ui/task-origin';
 
-export type View = 'today' | 'upcoming' | 'waiting';
 type AgendaTask = Task & {
   estimateMinutes?: number; priority?: 'none' | 'low' | 'normal' | 'high' | 'urgent'; waitingPerson?: string; waitingReason?: string; followUpDate?: string; plannedDate?: string;
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
@@ -14,7 +13,6 @@ export const sections = {
   focus: 'Focus', overdue: 'Overdue', dueToday: 'Due today', followUps: 'Follow up',
   planned: 'Planned for today', earlierPlanned: 'Planned earlier', unplanned: 'Unplanned',
 } as const;
-export const sectionKeys = Object.keys(sections) as (keyof typeof sections)[];
 export type Today = Record<Exclude<keyof typeof sections, 'earlierPlanned'>, Section> & {
   earlierPlanned?: Section & { nextCursor?: string | null };
   briefing?: string;
@@ -39,8 +37,6 @@ type Workspace = { workspaceId: string };
 type Day = Workspace & { localDate: string; timezone: string };
 export type NavCounts = { inbox: { count: number; partial: boolean }; waiting: { count: number; partial: boolean } };
 export type ProjectSummary = { _id: string; publicId: string; name: string };
-export type ActivityEntry = { eventId: string; actor: string; origin: string; action: string; createdAt: number; reason?: string;
-  targetKind: string; targetPublicId: string };
 export const queries = {
   preferences: makeFunctionReference<'query', Workspace, {timezone: string; publicId?: string | null; revision?: number}>('planning:getPreferences'),
   today: makeFunctionReference<'query', Day & { asOf: number; earlierCursor?: string }, Today>('agenda:today'),
@@ -50,10 +46,6 @@ export const queries = {
   navCounts: makeFunctionReference<'query', Workspace, NavCounts>('agenda:navCounts'),
   projects: makeFunctionReference<'query', Workspace & {paginationOpts: {cursor: string | null; numItems: number}},
     {page: ProjectSummary[]; isDone: boolean; continueCursor: string}>('projects:list'),
-  activity: makeFunctionReference<'query', Workspace & {paginationOpts: {cursor: string | null; numItems: number}},
-    {page: ActivityEntry[]; isDone: boolean; continueCursor: string}>('activity:list'),
-  undo: makeFunctionReference<'mutation', Workspace & {eventId: string; expectedRevision: number; operationId: string},
-    {revision: number}>('activity:undo'),
   waiting: makeFunctionReference<'query', Workspace & {filter: {kind: 'rankedStatus'; status: 'waiting'}; paginationOpts: {cursor: string | null; numItems: number}}, Waiting>('tasks:list'),
 };
 

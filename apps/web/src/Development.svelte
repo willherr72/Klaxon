@@ -1834,7 +1834,7 @@
   .quick-add .add-task.armed:enabled { background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 650; }
   .quick-add:has(input:focus-visible) { outline: 2px solid var(--planner-focus); outline-offset: -2px; }
 
-  /* Rows match TaskRow: 10px/15px rhythm, hairlines, title plus a quiet origin line. */
+  /* Rows: 10px/15px rhythm, hairlines, title plus a quiet origin line. */
   .task-rows { margin: 0; padding: 0; list-style: none; }
   .task-rows li {
     display: flex;

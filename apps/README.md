@@ -14,7 +14,7 @@ Behind **More**, Tasks shows everything beyond today (Upcoming, Waiting, No date
 
 The panel beside the columns has five tabs. **Calendar** shows that day's Outlook meetings and time blocks. **Backlog** lists Inbox and Waiting tasks; drag one onto a day or choose **Plan for today**. **Pull requests** groups linked PRs that need attention, with **Open** going straight to GitHub. **Reminders** lists what is due, and **Dot's plan** holds Dot's proposals until you apply or dismiss them.
 
-On a computer the top bar holds Board, Tasks, Calendar, Pull requests and Notes, then search (Ctrl+K), the theme switch, Settings and Sign out. **More** lists Inbox, Projects, Reminders, Capture and Activity. Tasks opens Today, and its tabs switch between Today, Upcoming and Waiting. When Dot has plans waiting, the Board's toolbar says so and opens them in the side panel.
+On a computer the top bar holds Board, Tasks, Calendar, Pull requests and Notes, then search (Ctrl+K), the theme switch, Settings and Sign out. **More** lists Inbox, Projects, Reminders, Capture and Activity. Tasks, Notes and Reminders are the same pages as on a phone, in a centred column: Tasks shows everything beyond today (Upcoming, Waiting, No date), since today is the Board's first column. When Dot has plans waiting, the Board's toolbar says so and opens them in the side panel.
 
 Open a task to see its title, four quick chips (day, estimate, priority and due date), notes and steps. Tap a chip to change it. Edits save by themselves a moment after you stop; there is no Save button, and closing the task saves first. Less used fields (status, project, repeat, a deadline with a time, who you are waiting on, links and rank) are under **More options**, which stays open or closed as you last left it.
 
@@ -26,7 +26,7 @@ To repeat a task you manage, give it a **Planned date**, choose **Daily** or **W
 
 If a calendar block has ended and its task still needs work, open **Edit** on the block and choose **Schedule again**. Pick a future start, review the placement, then save. The new block has the same duration. The original block stays on its date, including when it was locked. **Activity** records the two start times.
 
-If your browser blocks notifications, open **Reminders → Due** to see what needs attention. **Occurrence history** marks an outstanding reminder **Overdue** once its due or snooze time has passed. Select the reminder to snooze or dismiss it. If the planner loses its connection, it shows the last confirmed page and enables actions again after checking for changes.
+If your browser blocks notifications, open **Reminders** to see what is due. A reminder past its due or snooze time is marked **Overdue**. Choose **Done**, **In 1 hour** or **Tomorrow** on it, or select it for more. If the planner loses its connection, it shows the last confirmed page and enables actions again after checking for changes.
 
 Open **Search and commands** with **Ctrl+K** or **⌘+K**. You can find a task by words in its title or description, or by an exact linked issue ID. For a connected Linear issue, enter the identifier shown in Task details, such as `MAINT-42`. Searching day-note text shows an excerpt you can use to choose the right date.
 
@@ -36,13 +36,13 @@ If the signed-in Windows or Android Development planner loses its connection, op
 
 To move a task earlier in **Inbox** or **Waiting**, open its details, open **More options** and lower its **Rank**. The order applies across pages within the selected status.
 
-In **Projects**, choose **Work** or **Personal** under **Project area** to focus the directory and give new projects that area by default. Choose **All areas** to see custom or unassigned projects as well. **Today** brings tasks from every area together.
+In **Projects**, choose **Work** or **Personal** under **Project area** to focus the directory and give new projects that area by default. Choose **All areas** to see custom or unassigned projects as well. The **Board** brings tasks from every area together.
 
-In **Upcoming**, use **Next page** to see more commitments in the same week or **Next week** to move ahead seven days. Opening a task and closing its details returns you to the page you were reading. Choose **Without a planned date** to review Ready and In progress tasks from any week. Giving one a planned date in Task details moves it out of that list and into its planned week.
+In **Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
 
 ### Keep a day note
 
-In **Today**, choose **Open today’s note** for the date in your planner time zone. For another date, open **Day notes** and choose **Note date**. Edit the text and select **Save note**. Search and commands also finds note text. Select the date in its results to read the full note, including notes imported from v1.
+Open **Notes** for today's note in your planner time zone, and choose another day from the week strip or the calendar button. The note saves by itself a moment after you stop typing. Search and commands also finds note text. Select the date in its results to read the full note, including notes imported from v1.
 
 If a second planner saves while you’re editing, review its saved text alongside your draft. **Discard draft** loads the saved version. **Keep my draft** lets you review your own text and save it against the newer revision. Clearing all text and saving retains the dated note. Workspace exports include the saved body.
 

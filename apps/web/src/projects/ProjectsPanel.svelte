@@ -726,7 +726,7 @@
   .chevron :global(.k-icon) { inline-size: 16px; block-size: 16px; }
   .pager { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 15px; }
 
-  /* Drill-down rows mirror the shared TaskRow layout; titles stay real buttons that pause with the connection. */
+  /* Drill-down rows: titles stay real buttons that pause with the connection. */
   .ptask {
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-inline-size: 0; padding: 10px 15px;
     border-block-end: 1px solid var(--planner-border);

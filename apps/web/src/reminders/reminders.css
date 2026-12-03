@@ -1,4 +1,4 @@
-/* Reminders, Klaxon 2.0: a page header, panels with compact rows, and delivery facts that pair an icon with words. */
+/* The reminder editor and the delivery settings, which the Reminders page shows inside its sheets. */
 .reminders-view {
   max-inline-size: 900px;
   min-inline-size: 0;
@@ -49,7 +49,7 @@
   font-size: 12px;
 }
 
-.reminders-view :is(.reminder-confirm, .reminder-primary) {
+.reminders-view .reminder-confirm {
   border-color: transparent;
   background: var(--planner-accent, #0e6a73);
   color: var(--planner-on-accent, #ffffff);
@@ -57,13 +57,11 @@
 }
 
 @media (hover: hover) {
-  .reminders-view :is(.reminder-confirm, .reminder-primary):enabled:hover {
+  .reminders-view .reminder-confirm:enabled:hover {
     background: var(--planner-accent-strong, #0a5860);
     color: var(--planner-on-accent, #ffffff);
   }
 }
-
-.reminders-view .reminder-danger:enabled { color: var(--planner-error, #b84a4c); }
 
 .reminder-actions {
   display: flex;
@@ -72,37 +70,7 @@
   gap: 8px;
 }
 
-/* View switch: a segmented control. */
-.reminder-tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  max-inline-size: 100%;
-  padding: 2px;
-  border: 1px solid var(--planner-border, #e0e2e9);
-  border-radius: 8px;
-  background: var(--planner-surface, Canvas);
-}
-
-.reminders-view .reminder-tabs button {
-  min-block-size: 30px;
-  padding: 4px 11px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  font-size: 12px;
-}
-
-.reminders-view .reminder-tabs.reminder-tabs button:disabled { border: 0; background: transparent; }
-.reminders-view .reminder-tabs.reminder-tabs button[aria-pressed='true'] {
-  background: var(--planner-surface-active, #e0f0f1);
-  color: var(--planner-accent, #0e6a73);
-  font-weight: 650;
-}
-.reminders-view .reminder-tabs.reminder-tabs button[aria-pressed='true']:disabled { color: var(--planner-text-secondary, CanvasText); }
-
 /* Status and problem messages. */
-.reminder-notices { display: grid; gap: 8px; justify-items: start; }
-.reminder-notices:empty { display: none; }
 .reminder-notice {
   display: flex;
   align-items: flex-start;
@@ -118,27 +86,15 @@
 .reminders-view .reminder-notice .k-icon { inline-size: 16px; block-size: 16px; margin-block-start: 1px; color: var(--planner-text-muted, GrayText); }
 .reminder-problem { border-color: color-mix(in srgb, var(--planner-error, #b84a4c) 45%, var(--planner-border, #e0e2e9)); }
 .reminders-view .reminder-problem .k-icon { color: var(--planner-error, #b84a4c); }
-.reminder-conflict {
-  display: grid;
-  gap: 8px;
-  justify-self: stretch;
-  margin: 0;
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--planner-warning, #8f5f14) 45%, var(--planner-border, #e0e2e9));
-  border-radius: 8px;
-  background: var(--planner-surface, Canvas);
-}
-.reminder-conflict legend { padding-inline: 4px; font-size: 12.5px; font-weight: 650; }
 
 /* Panels written without the Panel primitive keep its look. */
-.reminder-detail, .reminder-editor, .reminder-delivery {
+.reminder-editor, .reminder-delivery {
   min-inline-size: 0;
   overflow: hidden;
   border: 1px solid var(--planner-border, #e0e2e9);
   border-radius: 10px;
   background: var(--planner-surface, Canvas);
 }
-.reminder-detail { border-color: color-mix(in srgb, var(--planner-accent, #0e6a73) 35%, var(--planner-border, #e0e2e9)); }
 .reminder-panel-head {
   display: flex;
   align-items: center;
@@ -164,7 +120,7 @@
 .reminders-view .reminder-icon .k-icon { inline-size: 16px; block-size: 16px; }
 .reminder-icon-overdue { background: var(--planner-hover, #eef0f5); color: var(--planner-warning, #8f5f14); }
 
-.reminder-detail-body, .reminder-editor-body, .reminder-delivery-body {
+.reminder-editor-body, .reminder-delivery-body {
   display: grid;
   gap: 10px;
   justify-items: start;
@@ -172,13 +128,6 @@
   padding: 14px 16px 16px;
   font-size: 13px;
 }
-.reminder-facts { display: grid; gap: 6px; }
-.reminder-fact { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; color: var(--planner-text, CanvasText); }
-.reminders-view .reminder-fact .k-icon { color: var(--planner-text-muted, GrayText); }
-.reminders-view .reminder-fact.reminder-overdue .k-icon { color: var(--planner-warning, #8f5f14); }
-.reminder-hint { color: var(--planner-text-secondary, CanvasText); font-size: 12.5px; }
-.reminder-description { white-space: pre-wrap; color: var(--planner-text-secondary, CanvasText); }
-.reminder-detail-actions { padding-block-start: 4px; }
 .reminder-confirmation {
   display: grid;
   gap: 9px;
@@ -193,9 +142,6 @@
 .reminder-confirmation label { display: grid; gap: 5px; color: var(--planner-text-secondary, CanvasText); font-size: 12.5px; }
 
 /* Lists. */
-.reminder-state { margin: 0; padding: 22px 16px; color: var(--planner-text-muted, GrayText); font-size: 13px; text-align: center; }
-div.reminder-state { display: grid; justify-items: center; gap: 10px; }
-.reminder-more { padding: 8px 16px 12px; color: var(--planner-text-muted, GrayText); font-size: 12px; }
 .reminder-list, .reminder-task-results { margin: 0; padding: 0; list-style: none; }
 .reminder-row {
   display: flex;
@@ -207,29 +153,10 @@ div.reminder-state { display: grid; justify-items: center; gap: 10px; }
   border-block-end: 1px solid var(--planner-border, #e0e2e9);
 }
 .reminder-row:last-child { border-block-end: 0; }
-.reminder-row-current { background: var(--planner-surface-active, #e0f0f1); }
-@media (hover: hover) { .reminder-row:not(.reminder-row-current):hover { background: var(--planner-hover, #eef0f5); } }
+@media (hover: hover) { .reminder-row:hover { background: var(--planner-hover, #eef0f5); } }
 .reminder-row .reminder-icon { inline-size: 26px; block-size: 26px; border-radius: 7px; }
 .reminders-view .reminder-row .reminder-icon .k-icon { inline-size: 14px; block-size: 14px; }
 .reminder-main { flex: 1 1 12rem; min-inline-size: 0; }
-.reminders-view .reminder-row .reminder-title {
-  display: block;
-  inline-size: 100%;
-  min-block-size: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--planner-text, CanvasText);
-  font-size: 13.5px;
-  font-weight: 550;
-  line-height: 1.4;
-  text-align: start;
-}
-.reminders-view .reminder-row .reminder-title:disabled { border: 0; background: none; color: var(--planner-text-secondary, CanvasText); }
-@media (hover: hover) {
-  .reminders-view .reminder-row .reminder-title:enabled:hover { background: none; text-decoration: underline; text-underline-offset: 0.18em; }
-}
-.reminders-view .reminder-row .reminder-title[aria-current='true'] { color: var(--planner-accent, #0e6a73); }
 .reminder-title-text { display: block; font-size: 13.5px; font-weight: 550; }
 .reminder-statuses {
   display: flex;
@@ -241,20 +168,6 @@ div.reminder-state { display: grid; justify-items: center; gap: 10px; }
   font-size: 11.5px;
 }
 .reminders-view .reminder-statuses .k-icon { inline-size: 12px; block-size: 12px; margin-inline-end: 3px; }
-.reminder-sep { color: var(--planner-text-muted, GrayText); }
-.reminder-overdue, .reminder-repeat { display: inline-flex; align-items: center; }
-.reminder-overdue { color: var(--planner-warning, #8f5f14); font-weight: 650; }
-.reminder-delivery-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-block-start: 3px;
-  color: var(--planner-text-secondary, CanvasText);
-  font-size: 11.5px;
-}
-.reminders-view .reminder-delivery-state .k-icon { inline-size: 12px; block-size: 12px; }
-.reminder-delivery-state[data-state='failed'] { color: var(--planner-error, #b84a4c); }
-.reminder-delivery-state[data-state='accepted_by_provider'] { color: var(--planner-success, #207d58); }
 
 /* Delivery: workspace, browser and permission state at a glance. */
 .delivery-summary {
@@ -317,10 +230,9 @@ div.reminder-state { display: grid; justify-items: center; gap: 10px; }
 .reminder-task-results button { justify-content: flex-start; inline-size: 100%; text-align: start; }
 
 @media (max-width: 50rem) {
-  .reminders-view .reminder-ghost, .reminders-view .reminder-tabs button, .reminder-weekdays label { min-block-size: 44px; }
+  .reminders-view .reminder-ghost, .reminder-weekdays label { min-block-size: 44px; }
   .reminders-view .reminder-ghost { padding-inline: 12px; font-size: 12.5px; }
   .reminder-row { padding: 12px 13px; min-block-size: 52px; }
-  .reminders-view .reminder-row .reminder-title { min-block-size: 28px; font-size: 14px; }
   .reminder-panel-head { flex-wrap: wrap; }
   .reminder-row > .reminder-ghost { margin-inline-start: 37px; }
 }

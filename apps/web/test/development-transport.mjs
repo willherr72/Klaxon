@@ -390,7 +390,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   },
                 });
               } else if (['projects:list', 'steps:list', 'links:list', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status',
-                // Read by the phone Tasks, Notes and Projects pages; empty unless a test scripts them.
+                // Read by the Tasks and Notes pages and the phone Projects page; empty unless a test scripts them.
                 'agenda:unplannedCommitments', 'dayNotes:get', 'organization:lanes',
                 // Read by the phone Settings list for its Workspaces row.
                 'workspaces:getStartupPreference'].includes(modification.udfPath)
@@ -404,7 +404,8 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   'planning:getPreferences': {timezone:'UTC',revision:0,workHours:[],breaks:[],bufferMinutes:0,
                     discretionaryMinutes:0,lockManuallyMovedBlocks:true},
                   'planning:getDayPlan': args.envelope ? { plan: null } : null,
-                  'reminders:get': null,
+                  // One reminder read by its ID; a test names the reminders that exist.
+                  'reminders:get': fixture.reminder?.(args) ?? null,
                   'delivery:status': { available: false, enabled: false, grantRevision: 0, device: null },
                   'agenda:unplannedCommitments': { items: [], nextCursor: null },
                   'dayNotes:get': { note: null },
