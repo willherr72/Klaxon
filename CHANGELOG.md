@@ -5,6 +5,19 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.7] — 2026-12-03
+
+### Klaxon Planner
+
+- **Phone redesign.** Every phone screen follows the new design. The bottom bar is Today, Calendar, Backlog, PRs and More. Calendar, Tasks, Projects, Notes, Reminders, Dot and Settings each have a page made for a phone.
+- **Simpler task screen.** A task opens to its title, four quick chips, notes and steps; the rest is under **More options**. Edits save by themselves, so there is no Save button.
+- **Connect Linear and GitHub with one key.** In **Settings → Integrations**, choose **Connect Linear** or **Connect GitHub** and paste a personal API key or access token. Klaxon finds your account and its teams or repositories.
+- **Longer agent access.** A credential for an agent or MCP client can now last up to six months.
+- **Desktop.** A slimmer top bar with Board, Tasks, Calendar, Pull requests and Notes, the page in a rounded panel, and a full-height side panel on the Board. Inbox moved under **More**.
+- **Android back button.** Back closes the open sheet or page first, instead of leaving the screen.
+- **New look.** A new app icon, a restyled sign-in screen, the Inter typeface and thin scrollbars.
+- **Fixed.** Card shadows are drawn. Pull requests has repository filters and compact lanes.
+
 ## [2.0.6] — 2026-12-02
 
 ### Klaxon Planner
