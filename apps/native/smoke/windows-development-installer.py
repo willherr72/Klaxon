@@ -71,6 +71,22 @@ def verify_pinned_maintenance(script, hook):
     ] or len(owner) != 4 or not owner[2].startswith("Abort ") or owner[3] != "${EndIf}"):
         raise ValueError("Expected a foreign uninstaller path to abort the operation")
     require_owner = "!insertmacro RequirePinnedInstallOwner"
+    # The maintenance page's "Uninstall before installing" removes the registration and leaves uninstall.exe behind.
+    # The install that follows is accepted only if that uninstaller was registered to this folder when setup opened.
+    noted = r"""$PlannerUninstallerAtStart != '$\"$INSTDIR\uninstall.exe$\"'"""
+    folder = commands(hook, "!macro RequirePinnedInstallFolder", "!macroend")
+    if (folder[:3] != [*owner[:2], "${AndIf} " + noted] or len(folder) != 5
+            or not folder[3].startswith("Abort ") or folder[4] != "${EndIf}"):
+        raise ValueError("Expected an uninstaller that was never this product's to abort the installation")
+    key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Klaxon Planner"
+    if ("!define MUI_CUSTOMFUNCTION_GUIINIT NotePlannerInstall" not in hook.splitlines() or
+        [line for line in commands(hook, "Function NotePlannerInstall", "FunctionEnd") if not line.startswith(";")] != [
+            "!ifdef KLAXON_PLANNER_PIN",
+            f'ReadRegStr $PlannerUninstallerAtStart HKCU "{key}" "UninstallString"',
+            "Call CheckInstalledPlannerOrigin",
+            "!else", 'StrCpy $PlannerUninstallerAtStart ""', "!endif",
+        ] or hook.count("$PlannerUninstallerAtStart") != 3):
+        raise ValueError("Expected only Klaxon Planner's registered uninstaller to be noted, once, as setup opens")
     if commands(hook, "!macro NSIS_HOOK_PREINSTALL", "!macroend") != [
         r'${If} ${FileExists} "$INSTDIR\klaxon.exe"',
         'Abort "Klaxon is installed in this folder. Choose a separate folder for ${PRODUCTNAME}."',
@@ -79,7 +95,7 @@ def verify_pinned_maintenance(script, hook):
         '!if "${ALLOWDOWNGRADES}" == "false"',
         'ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"',
         "!insertmacro CheckPinnedInstallVersion", "!endif",
-        r'${If} ${FileExists} "$INSTDIR\uninstall.exe"', require_owner, "${EndIf}",
+        r'${If} ${FileExists} "$INSTDIR\uninstall.exe"', "!insertmacro RequirePinnedInstallFolder", "${EndIf}",
     ] or commands(hook, "!macro NSIS_HOOK_PREUNINSTALL", "!macroend") != [require_owner]:
         raise ValueError("Expected version and ownership checks before replacing or removing the application")
     version_check = commands(hook, "!macro CheckPinnedInstallVersion", "!macroend")
@@ -131,7 +147,7 @@ def verify_owner_downgrade_policy(config, script):
 
 def verify_planner_pin_hook(hook, script):
     key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Klaxon Planner"
-    if ('!define MUI_CUSTOMFUNCTION_GUIINIT CheckInstalledPlannerOrigin' not in hook or
+    if ("Call CheckInstalledPlannerOrigin" not in commands(hook, "Function NotePlannerInstall", "FunctionEnd") or
         commands(hook, "  Function CheckInstalledPlannerOrigin", "  FunctionEnd") != [
             f'ReadRegStr $R0 HKCU "{key}" "PlannerOrigin"', "!insertmacro CheckPlannerOrigin",
         ] or commands(hook, "  !macro NSIS_HOOK_POSTINSTALL", "  !macroend") != [
