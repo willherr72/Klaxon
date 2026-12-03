@@ -11,6 +11,7 @@
   import ProviderSignIn from './ProviderSignIn.svelte';
   import LinearApiKey from './LinearApiKey.svelte';
   import GithubToken from './GithubToken.svelte';
+  import QuickConnect from './QuickConnect.svelte';
   import StatusPill from './StatusPill.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -88,6 +89,12 @@
   let filterOpener: HTMLButtonElement | undefined;
   let consentOpen = $state(false), consentDirty = $state(false);
   let consentOpener = $state<HTMLButtonElement>();
+  /** Which one-step connect form is open. */
+  let quickOpen = $state<'linear' | 'github'>();
+  /** Providers that connect from one pasted key and have no connection yet (on a provider's own page, just that one). */
+  const quickProviders = $derived((['linear', 'github'] as const).filter(candidate =>
+    (provider === undefined || provider === candidate) &&
+    !page?.page.some(row => row.provider === candidate && row.state !== 'disconnected')));
   let savedConsentId = $state<string>();
   let savedConsentOpener: HTMLButtonElement | undefined;
   let busy = $state(false), notice = $state(''), error = $state('');
@@ -363,9 +370,10 @@
       <h2 class="k-settings-title" id="integrations-heading" bind:this={heading} tabindex="-1">Integrations</h2>
       <p class="k-settings-desc">Linear, Outlook and GitHub connections. Stored credentials are never shown here.</p>
     </div>
-    {#if page && !loadFailed && !consentOpen}
+    {#if page && !loadFailed && !consentOpen && !quickOpen}
       <div class="k-settings-row-control">
-        <button class="k-primary" bind:this={consentOpener} disabled={blocked || !!confirmation}
+        <!-- With a one-step connect on offer, the form is the longer way round (Outlook, a GitHub App, hand-picked teams). -->
+        <button class:k-primary={!quickProviders.length} bind:this={consentOpener} disabled={blocked || !!confirmation}
           onclick={() => { error = notice = ''; consentOpen = true; }}><Icon name="plus" />Add connection</button>
       </div>
     {/if}
@@ -382,6 +390,18 @@
   {#if consentOpen}
     <ConnectionConsent {client} {workspaceId} {workspaceName} {workspacePublicId} {disabled} authorized={!!page && !loadFailed} {onUnauthenticated}
       onDirtyChange={dirty => consentDirty = dirty} onClose={closeConsent} />
+  {/if}
+  {#if page && !loadFailed && !consentOpen && quickProviders.length}
+    <!-- Linear and GitHub connect from one pasted key; a provider that already has a connection is managed in its row. -->
+    <div class="controls quick-connect">
+      {#each quickProviders as quick (quick)}
+        {#if !quickOpen || quickOpen === quick}
+          <QuickConnect {client} {workspaceId} provider={quick} primary disabled={blocked || !!confirmation} {onUnauthenticated}
+            onOpenChange={open => { quickOpen = open ? quick : undefined; if (open) error = notice = ''; }}
+            onConnected={message => { error = ''; notice = message; }} />
+        {/if}
+      {/each}
+    </div>
   {/if}
   {#if attempt && !busy}<button onclick={submit} {disabled}>Retry change</button>{/if}
   {#if loadFailed}

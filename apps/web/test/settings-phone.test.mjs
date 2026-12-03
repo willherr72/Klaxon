@@ -596,3 +596,31 @@ test('a locked page still opens every row and changes nothing', async t => {
   assert.equal(await page.getByRole('button', { name: 'Issue credential' }).isDisabled(), true);
   assert.equal(await output(page, 'Mutations'), '[]');
 });
+
+test('with nothing connected, the Linear and GitHub pages lead with a one-step connect and Outlook keeps the form', async t => {
+  const page = await open(t, 'empty');
+  await openRow(page, 'linear', 'Linear');
+  const connectLinear = page.getByRole('button', { name: 'Connect Linear', exact: true });
+  await connectLinear.waitFor();
+  // Each provider's page offers its own connect only.
+  assert.equal(await page.getByRole('button', { name: 'Connect GitHub', exact: true }).isVisible(), false);
+  await connectLinear.click();
+  await page.getByLabel('Linear API key', { exact: true }).waitFor();
+  assert.deepEqual(await smallTargets(page), []);
+  assert.equal(await overflow(page), 390);
+  await shots(page, 'settings-phone-connect-linear');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
+
+  await openRow(page, 'github', 'GitHub');
+  await page.getByRole('button', { name: 'Connect GitHub', exact: true }).click();
+  await page.getByLabel('GitHub personal access token', { exact: true }).waitFor();
+  assert.equal(await overflow(page), 390);
+  await shots(page, 'settings-phone-connect-github');
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
+
+  await openRow(page, 'outlook', 'Outlook calendar');
+  assert.equal(await page.getByRole('button', { name: /^Connect (Linear|GitHub)$/ }).filter({ visible: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Add connection', exact: true }).isVisible(), true);
+});

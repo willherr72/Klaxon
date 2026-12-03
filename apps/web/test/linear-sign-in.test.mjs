@@ -35,7 +35,8 @@ before(async () => {
       const writes = [];
       let publish;
       const client = { onUpdate(ref, args, receive) {
-        publish = changes => receive({page:[{...row,...changes}],isDone:true,continueCursor:''});
+        // '#empty' is a workspace with no connections yet.
+        publish = changes => receive({page:location.hash === '#empty' && !changes.provider ? [] : [{...row,...changes}],isDone:true,continueCursor:''});
         queueMicrotask(() => publish({}));
         return () => {};
       }, mutation(ref, args) {
@@ -43,7 +44,7 @@ before(async () => {
           url:authorizationUrl => resolve({authorizationUrl}), fail:code => reject(code ? new ConvexError(code) : new Error())}));
       }, action(ref, args) {
         return new Promise((resolve,reject) => writes.push({name:getFunctionName(ref),args,
-          done:() => resolve(null), fail:data => reject(data ? new ConvexError(typeof data === 'string' ? {code:data} : data) : new Error())}));
+          done:value => resolve(value ?? null), fail:data => reject(data ? new ConvexError(typeof data === 'string' ? {code:data} : data) : new Error())}));
       }};
       globalThis.fixture = {writes, publish: changes => publish(changes)};
       mount(Integrations, {target:document.querySelector('main'), props:{client,workspaceId:'workspace-a',
@@ -374,4 +375,111 @@ test('a GitHub personal access token connects the saved consent and names the re
   await page.getByRole('button', { name:'Use a personal access token', exact:true }).waitFor({ state:'detached' });
   assert.equal(page.context().pages().length, 1);
   assert.deepEqual(outside, []);
+});
+
+async function openEmpty(t) {
+  const context = await browser.newContext();
+  t.after(() => context.close());
+  const outside = [];
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url());
+    const path = url.pathname === '/' ? '/index.html' : url.pathname;
+    if (url.origin !== planner || !assets.has(path)) { outside.push(url.origin + path); return route.abort(); }
+    return route.fulfill({ body:assets.get(path), contentType:
+      path.endsWith('.css') ? 'text/css' : path.endsWith('.js') ? 'text/javascript' : 'text/html' });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(3000);
+  await page.goto(planner + '/#empty');
+  await page.getByText('No connections on this page.').waitFor();
+  return { page, outside };
+}
+
+test('with no connections, Linear connects from one pasted key and says what it found', async t => {
+  const { page, outside } = await openEmpty(t);
+  const key = 'lin_api_' + 'Fixture0'.repeat(5);
+  // Both one-step connects are offered; the longer form stays available beside them.
+  await page.getByRole('button', { name:'Connect GitHub', exact:true }).waitFor();
+  await page.getByRole('button', { name:'Add connection', exact:true }).waitFor();
+  await page.getByRole('button', { name:'Connect Linear', exact:true }).click();
+  // One form at a time.
+  assert.equal(await page.getByRole('button', { name:'Connect GitHub', exact:true }).count(), 0);
+  await page.getByRole('heading', { name:'Connect Linear', exact:true }).waitFor();
+  const field = page.getByLabel('Linear API key', { exact:true });
+  assert.equal(await field.evaluate(element => globalThis.document.activeElement === element), true);
+  assert.equal(await field.getAttribute('type'), 'password');
+  assert.equal(await page.getByRole('link', { name:/Linear.s key settings/ }).getAttribute('href'), 'https://linear.app/settings/account/security');
+  const connect = page.getByRole('button', { name:'Connect', exact:true });
+  await field.fill('not-a-key');
+  await connect.click();
+  await page.getByRole('alert').filter({ hasText:'starts with lin_api_' }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+
+  await field.fill(' ' + key + ' ');
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  await page.getByRole('status').filter({ hasText:'Checking the key with Linear' }).waitFor();
+  const first = await page.evaluate(() => { const { name, args } = globalThis.fixture.writes[0]; return { name, args }; });
+  assert.equal(first.name, 'linearApiKey:setup');
+  assert.match(first.args.operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(first.args, { workspaceId:'workspace-a', operationId:first.args.operationId, apiKey:key });
+  // An unconfirmed attempt is retried as the same operation, so it cannot record a second consent.
+  await page.evaluate(() => globalThis.fixture.writes[0].fail());
+  await page.getByRole('alert').filter({ hasText:'could not check this key' }).waitFor();
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes[1].args.operationId), first.args.operationId);
+  // A refusal ends that attempt; the next one is new.
+  await page.evaluate(() => globalThis.fixture.writes[1].fail('LINEAR_API_KEY_NO_TEAMS'));
+  await page.getByRole('alert').filter({ hasText:'not a member of any team' }).waitFor();
+  await connect.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
+  assert.notEqual(await page.evaluate(() => globalThis.fixture.writes[2].args.operationId), first.args.operationId);
+  await page.evaluate(() => globalThis.fixture.writes[2].done({ publicId:'linear-new', teams:3, moreTeams:false, created:true }));
+  await field.waitFor({ state:'detached' });
+  await page.getByRole('status').filter({ hasText:'Linear connected with 3 teams.' }).waitFor();
+  // The new connection arrives in the list, and Linear's one-step connect steps aside for its row.
+  await page.evaluate(() => globalThis.fixture.publish({ provider:'linear', publicId:'linear-new', state:'active', revision:2, grantedScopes:['read'], resourceCount:3 }));
+  await page.getByText('Granted scopes · read').waitFor();
+  assert.equal(await page.getByRole('button', { name:'Connect Linear', exact:true }).count(), 0);
+  await page.getByRole('button', { name:'Connect GitHub', exact:true }).waitFor();
+  assert.equal(page.context().pages().length, 1);
+  assert.deepEqual(outside, []);
+});
+
+test('GitHub connects from one pasted token, explains single sign-on, and can be cancelled', async t => {
+  const { page, outside } = await openEmpty(t);
+  const token = 'github_pat_' + 'A1b2C3d4E5'.repeat(4);
+  const opener = page.getByRole('button', { name:'Connect GitHub', exact:true });
+  await opener.click();
+  const field = page.getByLabel('GitHub personal access token', { exact:true });
+  await field.fill('gho_' + 'A'.repeat(36));
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.getByRole('alert').filter({ hasText:'starts with github_pat_ or ghp_' }).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+  // Cancel forgets what was typed and hands focus back.
+  await page.getByRole('button', { name:'Cancel', exact:true }).click();
+  assert.equal(await opener.evaluate(element => globalThis.document.activeElement === element), true);
+  await opener.click();
+  assert.equal(await field.inputValue(), '');
+
+  await field.fill(token);
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  const write = await page.evaluate(() => { const { name, args } = globalThis.fixture.writes[0]; return { name, args }; });
+  assert.deepEqual(write, { name:'githubToken:setup', args:{ workspaceId:'workspace-a', operationId:write.args.operationId, token } });
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('GITHUB_TOKEN_SSO'));
+  await page.getByRole('alert').filter({ hasText:'Configure SSO' }).waitFor();
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.evaluate(() => globalThis.fixture.writes[1].done({ publicId:'github-new', repositories:2, moreRepositories:false, checks:false, created:true }));
+  await page.getByRole('status').filter({ hasText:'GitHub connected with 2 repositories, without check status.' }).waitFor();
+  await field.waitFor({ state:'detached' });
+  assert.deepEqual(outside, []);
+});
+
+test('a provider that already has a connection is managed in its row, not connected again', async t => {
+  const { page } = await open(t);
+  assert.equal(await page.getByRole('button', { name:'Connect Linear', exact:true }).count(), 0);
+  await page.getByRole('button', { name:'Connect GitHub', exact:true }).waitFor();
 });

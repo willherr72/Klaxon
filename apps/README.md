@@ -56,6 +56,8 @@ If a second planner saves while you’re editing, review its saved text alongsid
 | Web Push | Enable workspace delivery and enroll each browser in **Reminders → Delivery settings**. The backend stores the subscription encrypted. The browser’s push service carries an encrypted message with occurrence identifiers and a due time. The visible title is **Klaxon reminder**. [Delivery setup and receipt meanings](../docs/v2-operations.md#web-push-delivery) |
 | Workspace backup | **Settings → Workspace backup → Export workspace** downloads readable JSON. Anyone with the file can read its planning data. Restore creates a separate workspace with dormant reminders. Accounts, sessions and provider credentials stay outside the archive. [Backup contents and restore](../docs/backup-restore.md) |
 
+To connect Linear or GitHub, open **Settings → Integrations**, choose **Connect Linear** or **Connect GitHub**, and paste a personal API key or access token; Klaxon finds your account and its teams or repositories. Outlook uses **Add connection**. An agent or MCP credential can last from one hour to six months. [Connecting providers](../docs/v2-operations.md#provider-connections-in-the-local-draft)
+
 Disconnecting a provider stops further imports. Purging is a separate action for cached provider data. Local task edits, manual links and copies already exported can remain.
 
 The planned first owner rollout installs **Klaxon Planner** alongside v1 on Windows and Android. Keep using v1 while comparing the imported tasks, reminders and notes in Planner. Retain each device's encrypted `.klaxonbak` and leave Planner reminder delivery off during the comparison. [Migration and rollback](../docs/migration.md#owner-approved-cutover-and-rollback)

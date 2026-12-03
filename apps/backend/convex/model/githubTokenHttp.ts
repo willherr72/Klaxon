@@ -79,3 +79,54 @@ export async function verifyGithubToken(send: typeof fetch, token: string, repos
     return { kind: "unverified" };
   }
 }
+
+export type GithubTokenAccount =
+  | { kind: "account"; id: number; login: string; repositories: string[]; moreRepositories: boolean }
+  | { kind: "rejected" | "unverified" | "sso" | "no_repositories" };
+
+const accountQuery = "query KlaxonGithubAccount { viewer { databaseId login repositories(first: 100, " +
+  "affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], " +
+  "orderBy: { field: PUSHED_AT, direction: DESC }) { totalCount nodes { nameWithOwner isArchived pullRequests(first: 1) { totalCount } } } } }";
+
+/**
+ * One request finds who a personal access token belongs to and the repositories whose pull requests it can read, most
+ * recently pushed first, so the owner can connect by pasting the token alone. Archived repositories and ones the token
+ * cannot read pull requests in are left out. A connection holds at most 64 repositories.
+ */
+export async function discoverGithubAccount(send: typeof fetch, token: string): Promise<GithubTokenAccount> {
+  try {
+    const response = await send("https://api.github.com/graphql", {
+      method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: "Bearer " + token, Accept: "application/json", "Content-Type": "application/json",
+        "User-Agent": "Klaxon" },
+      body: JSON.stringify({ query: accountQuery }),
+    });
+    if (response.status === 401) return { kind: "rejected" };
+    if (response.status !== 200) return { kind: response.headers.has("x-github-sso") ? "sso" : "unverified" };
+    const body = await readBoundedJson(response, 256 * 1024);
+    if (!record(body)) return { kind: "unverified" };
+    const viewer = record(body.data) ? body.data.viewer : undefined;
+    // Errors on single repositories (no pull request access, single sign-on) only leave those repositories out.
+    if (!record(viewer) || !Number.isSafeInteger(viewer.databaseId) || (viewer.databaseId as number) <= 0 ||
+        !validGithubAdminLogin(viewer.login) || !record(viewer.repositories) || !Array.isArray(viewer.repositories.nodes)) {
+      return { kind: response.headers.has("x-github-sso") ? "sso" : "unverified" };
+    }
+    const seen = new Set<string>();
+    const readable: string[] = [];
+    for (const node of viewer.repositories.nodes) {
+      if (!record(node) || typeof node.nameWithOwner !== "string" || !validRepository(node.nameWithOwner) ||
+          node.isArchived === true || !record(node.pullRequests)) continue;
+      const key = node.nameWithOwner.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      readable.push(node.nameWithOwner);
+    }
+    if (!readable.length) return { kind: response.headers.has("x-github-sso") ? "sso" : "no_repositories" };
+    const total = Number.isSafeInteger(viewer.repositories.totalCount) ? viewer.repositories.totalCount as number : readable.length;
+    return { kind: "account", id: viewer.databaseId as number, login: viewer.login, repositories: readable.slice(0, 64),
+      moreRepositories: readable.length > 64 || total > viewer.repositories.nodes.length };
+  } catch {
+    // Network and parse errors never echo the token.
+    return { kind: "unverified" };
+  }
+}

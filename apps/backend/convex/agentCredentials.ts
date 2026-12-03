@@ -7,7 +7,9 @@ import { agentAuthArgs, agentScope, authorizeAgent, chargeAgentQuota, credential
 import { oauthBindings, oauthPrincipal, samePrincipal } from "./model/agentBindings";
 import { boundedPage } from "./model/pagination";
 
-const MAX_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+// A credential may last up to six months, so an MCP client set up once keeps working for a season.
+// The owner can still choose a shorter life, and revoke one at any time.
+export const MAX_LIFETIME_MS = 184 * 24 * 60 * 60 * 1000;
 
 // Charge before business logic so a rejected task operation still consumes quota.
 export const chargeAgentRequest = internalMutation({

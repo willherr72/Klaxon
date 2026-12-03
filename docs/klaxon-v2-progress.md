@@ -108,6 +108,14 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 - **Sign-in server line.** The owner build no longer prints the deployment's host name under the form.
 - **Still different.** The artboard's "Needs your review" lane, authors, diff sizes and "Add to Today" on pull requests need data the backend does not hold. Its Board cards also list a task's steps and a linked pull request's check state; the Board shows priority, status and references, but not those two.
 
+**Connecting by key, and longer agent credentials.** With the interface settled, the owner asked for Linear and GitHub to connect by API key and token, and for MCP credentials that last up to six months.
+
+- **Before.** A key or token could only complete a connection that had first been saved through **Add connection**, which asks for the Linear viewer ID and team IDs, or the GitHub username and repository names, typed by hand.
+- **One-step connect.** `linearApiKey:setup` and `githubToken:setup` take only the key. Each asks the provider for the account and what the key covers, records the same consent the form would, and seals the key through the existing path. They refuse a caller who cannot manage the workspace before any request leaves for the provider. Settings shows **Connect Linear** and **Connect GitHub** for a provider with no connection, on desktop and on the phone's provider pages.
+- **Limits kept.** A connection still holds at most 64 teams or repositories. GitHub keeps the 64 most recently pushed that the token can read, and asks for check status only when every one allows it. A key for a connected account replaces its credential and keeps the saved selection.
+- **Agent credentials.** The ceiling rose from 30 days to 184, and Settings offers 30 days, 90 days and 6 months beside the shorter choices.
+- **Not verified.** Neither setup has been run against Linear or GitHub; in the tests a stand-in answers for the provider. Linear's `viewer.teams` field was checked against its published schema. The hosted backend needs a deploy before the app can use either.
+
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.

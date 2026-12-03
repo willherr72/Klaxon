@@ -245,6 +245,9 @@
             <option value={24}>1 day</option>
             <option value={168}>7 days</option>
             <option value={336}>14 days</option>
+            <option value={720}>30 days</option>
+            <option value={2160}>90 days</option>
+            <option value={4392}>6 months</option>
           </select>
         </label>
         <div class="scopes">

@@ -86,6 +86,12 @@ test.each([
   } finally { vi.unstubAllEnvs(); }
 });
 
+test("a credential can be issued for six months", async () => {
+  const { owner, args } = await setup();
+  const sixMonths = Date.now() + 183 * 24 * 60 * 60 * 1000;
+  expect(await owner.mutation(anyApi.agentCredentials.issue, { ...args, expiresAt: sixMonths })).toMatchObject({ expiresAt: sixMonths });
+});
+
 test("owners register only a digest and list safe credential metadata", async () => {
   const { t, owner, token, tokenHash, args, issue, listArgs } = await setup();
   await expect(t.mutation(anyApi.agentCredentials.issue, args)).rejects.toThrow(/UNAUTHENTICATED/);
@@ -93,6 +99,10 @@ test("owners register only a digest and list safe credential metadata", async ()
   await expect(owner.mutation(anyApi.agentCredentials.issue, { ...args, tokenHash: token }))
     .rejects.toThrow(/INVALID_AGENT_CREDENTIAL/);
   await expect(owner.mutation(anyApi.agentCredentials.issue, { ...args, expiresAt: Date.now() - 1 }))
+    .rejects.toThrow(/INVALID_AGENT_CREDENTIAL/);
+  // Six months is the longest life the app offers (183 days); anything past the 184-day ceiling is refused.
+  const day = 24 * 60 * 60 * 1000;
+  await expect(owner.mutation(anyApi.agentCredentials.issue, { ...args, expiresAt: Date.now() + 185 * day }))
     .rejects.toThrow(/INVALID_AGENT_CREDENTIAL/);
   const issued = await issue();
   expect(issued).toMatchObject({ label: "Planner", scopes: ["tasks:read"], expiresAt: args.expiresAt });
