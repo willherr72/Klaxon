@@ -123,6 +123,13 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 - **Checked against GitHub.** The repository lookup that one-step connect sends was run once, read-only, with the build machine's own GitHub sign-in: it returned without errors.
 - **Not run.** The loopback suite, which drives two signed-in planners against a disposable Convex backend, needs Windows and runs only for pull requests to the `v2` branch. The owner's use of the test builds against the hosted backend is the end-to-end coverage for this work.
 
+**Windows reinstall refused its own folder.** After 2.0.7 the owner reported "This folder does not belong to Klaxon Planner" from the Windows installer, and the same from the uninstaller, with Planner missing from Add or remove programs.
+
+- **Cause.** With Planner installed, the setup wizard's maintenance page offers "Uninstall before installing". Tauri's template then runs the previous uninstaller in place (`_?=`), which deletes the product's registry key and files but cannot delete the `uninstall.exe` it is running from. The pinned-installer hook judged ownership by the registry alone, so it saw an unregistered `uninstall.exe`, refused the install, and left nothing installed. The leftover uninstaller refused for the same reason.
+- **Fix.** The hook notes the registered uninstaller when the installer window opens, before any page can run it, and accepts the folder when the uninstaller is the product's now or was then. A foreign `uninstall.exe` is still refused, with a message that says what to do.
+- **Verified.** The hook compiles in an installer with the Modern UI pages, with warnings as errors, and the hook test's script compiles; both on Linux with `makensis`. Running the test needs Windows.
+- **Machines already stuck** need the leftover folder, or its `uninstall.exe`, deleted once by hand.
+
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.

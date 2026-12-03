@@ -43,6 +43,12 @@ Section
     ${{If}} $R0 == "legacy"
       StrCpy $INSTDIR "$EXEDIR\Klaxon"
     ${{EndIf}}
+    ; "/noted" stands in for the installer window opening while this folder's uninstaller was still registered.
+    ClearErrors
+    ${{GetOptions}} $R1 "/noted" $R2
+    ${{IfNot}} ${{Errors}}
+      StrCpy $PlannerUninstallerAtStart '$\"$INSTDIR\uninstall.exe$\"'
+    ${{EndIf}}
     !insertmacro NSIS_HOOK_PREINSTALL
     FileOpen $R2 "$INSTDIR\planner-proof" w
     FileClose $R2
@@ -89,7 +95,25 @@ SectionEnd
                 raise RuntimeError(f"Preinstall changed the v1 fixture containing {filenames}")
             for name in filenames:
                 (legacy / name).unlink()
-        print(f"Passed {len(cases)} NSIS version decisions, same/cross-origin maintenance and foreign-folder protection")
+        # "Uninstall before installing" on the maintenance page runs the previous uninstaller in place. That removes
+        # the registration and cannot delete the running uninstall.exe. The install that follows must still be
+        # accepted in that folder, and only when the uninstaller was this product's as the installer opened.
+        (planner / "planner-proof").unlink()
+        (planner / "uninstall.exe").write_bytes(sentinel)
+        for noted, accepted in [(False, False), (True, True)]:
+            result = subprocess.run([directory / "check.exe", "/folder=planner", *(["/noted"] if noted else [])],
+                                    cwd=directory, env=env, timeout=30)
+            copied = (planner / "planner-proof").exists()
+            if (result.returncode == 0) != accepted or copied != accepted:
+                raise RuntimeError(f"Leftover uninstaller, noted at start {noted}: exit {result.returncode}, copied {copied}")
+        # The same note does not open another product's folder.
+        (legacy / "uninstall.exe").write_bytes(sentinel)
+        (planner / "planner-proof").unlink()
+        result = subprocess.run([directory / "check.exe", "/folder=legacy"], cwd=directory, env=env, timeout=30)
+        if result.returncode == 0 or (legacy / "planner-proof").exists():
+            raise RuntimeError("A folder with an unregistered uninstall.exe was accepted without a note")
+        print(f"Passed {len(cases)} NSIS version decisions, same/cross-origin maintenance, foreign-folder protection "
+              "and reinstall after the maintenance page's uninstall")
 
 
 if __name__ == "__main__":

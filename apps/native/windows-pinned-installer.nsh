@@ -7,6 +7,21 @@
   ${EndIf}
 !macroend
 
+; The maintenance page offers "Uninstall before installing". It runs the previous uninstaller in place, which removes
+; the product's registry key and files but cannot delete the uninstall.exe it is running from. Judged by the registry
+; alone, the product's own folder then looks foreign and the install that follows is refused, leaving nothing
+; installed. So the registered uninstaller is noted once, when the installer opens, before any page can run it.
+Var PlannerUninstallerAtStart
+
+; An existing uninstall.exe may be replaced when it is this product's now, or was when the installer opened.
+!macro RequirePinnedInstallFolder
+  ReadRegStr $R0 SHCTX "${UNINSTKEY}" "UninstallString"
+  ${If} $R0 != '$\"$INSTDIR\uninstall.exe$\"'
+  ${AndIf} $PlannerUninstallerAtStart != '$\"$INSTDIR\uninstall.exe$\"'
+    Abort "This folder has an uninstall.exe that does not belong to ${PRODUCTNAME}. Choose another folder. If the file is left over from an earlier ${PRODUCTNAME}, delete it and run setup again."
+  ${EndIf}
+!macroend
+
 ; Compare the installed version again in the install section. Silent and update
 ; invocations can reach it without a selection on the maintenance page.
 !macro CheckPinnedInstallVersion
@@ -32,7 +47,6 @@
 
   ; Check before a maintenance page can invoke the previous uninstaller.
   ; This include precedes Tauri's UNINSTKEY definition.
-  !define MUI_CUSTOMFUNCTION_GUIINIT CheckInstalledPlannerOrigin
   Function CheckInstalledPlannerOrigin
     ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Klaxon Planner" "PlannerOrigin"
     !insertmacro CheckPlannerOrigin
@@ -42,6 +56,17 @@
     WriteRegStr SHCTX "${UNINSTKEY}" "PlannerOrigin" "${KLAXON_PLANNER_PIN}"
   !macroend
 !endif
+
+; Runs when the installer's window opens, before the maintenance page. A silent install has no window and no
+; maintenance page, so the registry is still intact when its files are copied.
+; This include precedes Tauri's UNINSTKEY definition, hence the spelled-out key.
+!define MUI_CUSTOMFUNCTION_GUIINIT NotePlannerInstall
+Function NotePlannerInstall
+  ReadRegStr $PlannerUninstallerAtStart HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Klaxon Planner" "UninstallString"
+  !ifdef KLAXON_PLANNER_PIN
+    Call CheckInstalledPlannerOrigin
+  !endif
+FunctionEnd
 
 !macro NSIS_HOOK_PREINSTALL
   ${If} ${FileExists} "$INSTDIR\klaxon.exe"
@@ -55,7 +80,7 @@
     !insertmacro CheckPinnedInstallVersion
   !endif
   ${If} ${FileExists} "$INSTDIR\uninstall.exe"
-    !insertmacro RequirePinnedInstallOwner
+    !insertmacro RequirePinnedInstallFolder
   ${EndIf}
 !macroend
 
