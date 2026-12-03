@@ -279,11 +279,61 @@
 .kp-sheet-body { flex: 1; min-block-size: 0; overflow-y: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 
 /*
- * On a computer: the same page in a centred column, with its sheets as dialogs in the middle of the window
- * and a pointer's hover on what can be pressed.
+ * On a computer: the same page in a centred column, with its sheets as dialogs in the middle of the window,
+ * the approved desktop sizes (14px text, 28px controls, 8px cards) and a pointer's hover on what can be pressed.
+ * Nothing here applies at phone width.
  */
 @media (min-width: 50.01rem) {
-  .kp { box-sizing: border-box; inline-size: 100%; max-inline-size: 720px; margin-inline: auto; padding-block-start: 8px; }
+  .kp { --kp-card-hover: color-mix(in srgb, var(--planner-hover) 55%, var(--planner-surface)); }
+  /* The page itself, not a list nested in it or the body of a dialog. */
+  .kp:where(:not(.kp .kp, .kp-sheet-body)) { box-sizing: border-box; inline-size: 100%; max-inline-size: 760px; margin-inline: auto; padding-block-start: 8px; }
+
+  /* Header: the title and its line share a baseline, as on the Board and Pull requests. */
+  .kp-head { gap: 6px; margin-inline-end: 0; padding-block-end: 8px; }
+  .kp-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+  .kp-status { padding-inline-end: 6px; }
+
+  /* A pointer needs no 44px target: controls are drawn at the size they take clicks. */
+  .kp-iconbtn { inline-size: 28px; block-size: 28px; min-block-size: 28px; border-radius: 6px; }
+  .kp-iconbtn:disabled { opacity: 0.55; }
+  .kp-iconbtn .k-icon { inline-size: 16px; block-size: 16px; }
+  .kp-sm { block-size: 28px; min-block-size: 28px; padding: 0 10px; border-radius: 6px; font-size: 13px; }
+  .kp-sm::before, .kp-chip::before { content: none; }
+  .kp-seg { gap: 2px; padding: 2px; border-radius: 8px; }
+  .kp-seg button { block-size: 26px; min-block-size: 26px; padding: 0 12px; border-radius: 6px; font-size: 13px; }
+  .kp-chips { gap: 8px; }
+  .kp-chip { block-size: 28px; min-block-size: 28px; padding: 0 12px; border-radius: 14px; font-size: 13px; }
+
+  .kp-list { gap: 6px; }
+  .kp-card { padding: 8px 12px; border-radius: 8px; }
+  .kp-card-title { font-size: 14px; line-height: 20px; }
+  .kp-card-title::after { border-radius: 8px; }
+  .kp-check { inline-size: 18px; block-size: 18px; margin-block-start: 1px; }
+  .kp-check::before { inset: -5px; }
+  .kp .kp-check .k-icon { inline-size: 10px; block-size: 10px; }
+  .kp-meta { padding-inline-start: 28px; }
+  .kp-meta-flush { padding-inline-start: 0; }
+
+  .kp-add { min-block-size: 36px; border-radius: 8px; }
+  .kp-add .k-icon { inline-size: 16px; block-size: 16px; }
+  .kp .kp-add input { block-size: 36px; min-block-size: 36px; }
+  .kp-row { min-block-size: 40px; padding: 4px 0; }
+  .kp-nav { min-block-size: 44px; padding: 6px 12px; border-radius: 8px; }
+  .kp-day { block-size: 54px; min-block-size: 54px; border-radius: 8px; }
+  /* The dot sits clear of the number instead of touching it. */
+  .kp-day-name { line-height: 16px; }
+  .kp-day[data-marked]::after { inset-block-end: 4px; }
+
+  /* An empty list keeps the place its rows would take, so the message is not stranded under the heading. */
+  .kp-empty { margin: 0; padding: 40px 16px; border: 1px dashed var(--planner-border); border-radius: 8px; text-align: center; }
+  /* Loading takes the same room without the frame, which would only flash. */
+  .kp-empty[role='status'] { border-color: transparent; }
+  .kp-sheet .kp-empty { padding: 4px 0; border: 0; text-align: start; }
+
+  /* The whole card or row takes the click, so the keyboard's focus ring goes around all of it. */
+  .kp :is(.kp-card, .kp-row):has(:is(.kp-card-title, .kp-row-main):focus-visible) { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
+  .kp :is(.kp-card-title, .kp-row-main):focus-visible { outline: none; }
+
   .kp-sheet {
     inline-size: min(480px, calc(100vw - 48px));
     max-block-size: min(720px, calc(100dvh - 96px));
@@ -293,11 +343,20 @@
     box-shadow: var(--planner-card-shadow), var(--planner-shadow);
   }
   .kp-sheet-grab { display: none; }
-  .kp-sheet-head { padding-block-start: 12px; }
+  .kp-sheet-head { gap: 8px; padding: 14px 14px 6px 20px; }
+  .planner-shell .planner-view .kp-sheet-head h2, .kp-sheet-head h2 { font-size: 16px; line-height: 24px; }
+  .kp-sheet-head .kp-iconbtn { inline-size: 28px; block-size: 28px; min-block-size: 28px; border-radius: 6px; }
+  .kp-sheet-head .kp-iconbtn .k-icon { inline-size: 16px; block-size: 16px; }
+  .kp-sheet-body { padding: 4px 20px 20px; }
 }
 @media (hover: hover) {
   .kp :is(.kp-iconbtn, .kp-sm:not(.kp-sm-primary), .kp-chip:not([aria-pressed='true'])):not(:disabled):hover { background: var(--planner-hover); color: var(--planner-text); }
+  .kp-sheet .kp-iconbtn:hover { background: var(--planner-hover); color: var(--planner-text); }
   .kp .kp-sm-primary:not(:disabled):hover { background: var(--planner-accent-strong); }
-  .kp :is(.kp-card, .kp-nav, .kp-list > li):has(:is(button, a):hover) { background: var(--planner-surface-raised); }
+  /* A card lights up under the pointer when the card itself is what a click opens. */
+  .kp .kp-card:has(.kp-card-title:hover), .kp :is(a, button):is(.kp-card, .kp-nav):not(:disabled):hover { background: var(--kp-card-hover, var(--planner-surface-raised)); }
+  .kp .kp-row:has(.kp-row-main:hover) { background: var(--kp-card-hover, var(--planner-hover)); }
   .kp .kp-seg button:not([aria-selected='true'], [aria-pressed='true']):hover { color: var(--planner-text); }
+  .kp .kp-check:not(:disabled, .kp-check-on):hover { border-color: var(--planner-accent); }
+  .kp .kp-day:not([aria-pressed='true']):hover { background: var(--planner-hover); }
 }

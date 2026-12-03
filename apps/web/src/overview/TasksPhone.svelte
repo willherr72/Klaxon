@@ -254,7 +254,7 @@
   {/if}
 {/snippet}
 
-<section class="kp" aria-labelledby="tasks-heading">
+<section class="kp tasks" aria-labelledby="tasks-heading">
   <header class="kp-head">
     <div class="kp-title">
       <h1 id="tasks-heading" tabindex="-1">Tasks</h1>
@@ -385,4 +385,23 @@
   .tasks-row { align-items: center; }
   .tasks-bell { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 22px; block-size: 22px; color: var(--planner-warning); }
   .tasks-bell :global(.k-icon) { inline-size: 16px; block-size: 16px; }
+
+  /*
+   * On a computer the three views sit beside the title, at the size of their labels. The week's arrows lead its row,
+   * so they stay under the pointer while the weeks go by, and the way back to this week follows the week's name.
+   */
+  @media (min-width: 50.01rem) {
+    .tasks { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+    .tasks > :global(.kp-head) { padding-block-end: 0; }
+    .tasks > :global(.kp-seg) { justify-self: end; }
+    .tasks > :global(.kp-seg button) { flex: none; }
+    .tasks > :global([role='tabpanel']) { grid-column: 1 / -1; }
+    /* Pulled out by the arrows' own padding, so the first arrow lines up with the headings under it. */
+    .tasks-week { justify-content: flex-start; gap: 2px; margin: 4px 0 0 -6px; }
+    .tasks-week :global(.kp-iconbtn) { order: -1; inline-size: 28px; block-size: 28px; min-block-size: 28px; }
+    .tasks-week :global(.kp-iconbtn)::before { content: none; }
+    .tasks-week-label { flex: none; margin-inline: 8px 6px; }
+    .tasks-first { margin-block-start: 8px; }
+    .tasks-bell { inline-size: 18px; block-size: 20px; }
+  }
 </style>

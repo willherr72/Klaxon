@@ -366,65 +366,70 @@
     <WeekStrip selected={shown} {today} {marked} label="Days of this week" markedLabel="has a note" onSelect={select} />
   {/if}
 
-  {#if conflict}
-    <div class="kp-card notes-notice" role="group" aria-label="Note changed on another device">
-      <p role="status">This note changed on another device.</p>
-      <div class="notes-actions">
-        <button class="kp-sm kp-sm-primary" disabled={!reviewable} onclick={keepMine}>Keep mine</button>
-        <button class="kp-sm" disabled={!reviewable} onclick={useSaved}>Use saved</button>
+  <!-- The day's note with what the page has to say about it. A phone lists these one under another; a computer gives them their own column. -->
+  <div class="notes-main">
+    {#if conflict}
+      <div class="kp-card notes-notice" role="group" aria-label="Note changed on another device">
+        <p role="status">This note changed on another device.</p>
+        <div class="notes-actions">
+          <button class="kp-sm kp-sm-primary" disabled={!reviewable} onclick={keepMine}>Keep mine</button>
+          <button class="kp-sm" disabled={!reviewable} onclick={useSaved}>Use saved</button>
+        </div>
       </div>
-    </div>
-  {:else if draft?.failed}
-    <div class="kp-card notes-notice" role="group" aria-label="Note not saved">
-      <p role="alert">Could not save this note. Your text is kept here.</p>
-      <div class="notes-actions">
-        <button class="kp-sm" disabled={locked} onclick={retry}>Try again</button>
-        <button class="kp-sm" onclick={discard}>Discard my text</button>
+    {:else if draft?.failed}
+      <div class="kp-card notes-notice" role="group" aria-label="Note not saved">
+        <p role="alert">Could not save this note. Your text is kept here.</p>
+        <div class="notes-actions">
+          <button class="kp-sm" disabled={locked} onclick={retry}>Try again</button>
+          <button class="kp-sm" onclick={discard}>Discard my text</button>
+        </div>
       </div>
-    </div>
-  {:else if draft && offline}
-    <p class="kp-note" role="status">Offline. Your text saves when you reconnect.</p>
-  {/if}
+    {:else if draft && offline}
+      <p class="kp-note" role="status">Offline. Your text saves when you reconnect.</p>
+    {/if}
 
-  {#each heldElsewhere as date (date)}
-    <div class="kp-card notes-notice" role="group" aria-label={`Note for ${dayName(date)} not saved`}>
-      <p role="status">Your text for {dayName(date)} is not saved yet.</p>
-      <div class="notes-actions"><button class="kp-sm" onclick={() => select(date)}>Open that day</button></div>
-    </div>
-  {/each}
+    {#each heldElsewhere as date (date)}
+      <div class="kp-card notes-notice" role="group" aria-label={`Note for ${dayName(date)} not saved`}>
+        <p role="status">Your text for {dayName(date)} is not saved yet.</p>
+        <div class="notes-actions"><button class="kp-sm" onclick={() => select(date)}>Open that day</button></div>
+      </div>
+    {/each}
 
-  {#if zoneError && !shown}
-    <p class="kp-error" role="alert">Could not load planning preferences.</p>
-    <button class="kp-sm kp-more" disabled={offline} onclick={() => { zoneReload += 1; }}>Try again</button>
-  {:else if readError === 'duplicate'}
-    <p class="kp-error" role="alert">Multiple notes share this date. Inspect the workspace export in Settings to see each note.</p>
-  {:else if readError}
-    <p class="kp-error" role="alert">Could not load the note for this date.</p>
-    <button class="kp-sm kp-more" disabled={offline} onclick={() => { reload += 1; }}>Try again</button>
-  {/if}
+    {#if zoneError && !shown}
+      <p class="kp-error" role="alert">Could not load planning preferences.</p>
+      <button class="kp-sm kp-more" disabled={offline} onclick={() => { zoneReload += 1; }}>Try again</button>
+    {:else if readError === 'duplicate'}
+      <p class="kp-error" role="alert">Multiple notes share this date. Inspect the workspace export in Settings to see each note.</p>
+    {:else if readError}
+      <p class="kp-error" role="alert">Could not load the note for this date.</p>
+      <button class="kp-sm kp-more" disabled={offline} onclick={() => { reload += 1; }}>Try again</button>
+    {/if}
 
-  {#if shown && (note !== undefined || draft)}
-    <!-- The card repeats the text in a hidden layer that sets its height, so the field grows with the note instead of scrolling. -->
-    <div class="notes-card" data-text={text}>
-      <textarea aria-label={`Note for ${dayName(shown)}`} placeholder="Write a note for this day" maxlength={maxLength} value={text}
-        readonly={locked || note === undefined} oninput={event => edit(event.currentTarget.value)}></textarea>
-    </div>
-  {:else if !readError && !(zoneError && !shown)}
-    <p class="kp-empty" role="status">{offline ? 'Offline. Notes load when you reconnect.' : 'Loading notes…'}</p>
-  {/if}
+    {#if shown && (note !== undefined || draft)}
+      <!-- The card repeats the text in a hidden layer that sets its height, so the field grows with the note instead of scrolling. -->
+      <div class="notes-card" data-text={text}>
+        <textarea aria-label={`Note for ${dayName(shown)}`} placeholder="Write a note for this day" maxlength={maxLength} value={text}
+          readonly={locked || note === undefined} oninput={event => edit(event.currentTarget.value)}></textarea>
+      </div>
+    {:else if !readError && !(zoneError && !shown)}
+      <p class="kp-empty" role="status">{offline ? 'Offline. Notes load when you reconnect.' : 'Loading notes…'}</p>
+    {/if}
+  </div>
 
   {#if earlier.length}
-    <h2 class="kp-group">Earlier this week</h2>
-    <ul class="kp-list">
-      {#each earlier as date (date)}
-        <li>
-          <button class="kp-card notes-earlier" onclick={() => select(date)}>
-            <span class="notes-earlier-date">{dayName(date)}</span>
-            <span class="notes-earlier-line">{firstLine(date)}</span>
-          </button>
-        </li>
-      {/each}
-    </ul>
+    <div class="notes-earlier-block">
+      <h2 class="kp-group">Earlier this week</h2>
+      <ul class="kp-list">
+        {#each earlier as date (date)}
+          <li>
+            <button class="kp-card notes-earlier" onclick={() => select(date)}>
+              <span class="notes-earlier-date">{dayName(date)}</span>
+              <span class="notes-earlier-line">{firstLine(date)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    </div>
   {/if}
 
   {#if toast}
@@ -464,4 +469,32 @@
     text-align: start; cursor: pointer; }
   .notes-earlier-date { color: var(--planner-text-muted); font-size: 12px; }
   .notes-earlier-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* On a phone the two groups are not boxes of their own: what is in them lines up with the rest of the page. */
+  .notes-main, .notes-earlier-block { display: contents; }
+
+  @media (min-width: 50.01rem) {
+    .notes :global(.kp-day-name) { line-height: 16px; }
+    .notes-card { border-radius: 8px; }
+    .notes-card::after, .notes-card textarea { padding: 16px 20px; }
+    .notes-card textarea { border-radius: 8px; }
+    /* The ring goes around the card, which is the field as far as the eye can tell. One pixel: it is there for as long as the note is being written. */
+    .notes-card:focus-within { box-shadow: 0 0 0 1px var(--planner-accent), var(--kp-shadow); }
+    .notes-card textarea:focus-visible { outline: none; }
+    .notes-earlier { gap: 2px; }
+  }
+  /*
+   * A window wide enough for two columns: the note takes the height of the window, and the week with its earlier
+   * notes moves beside it.
+   */
+  @media (min-width: 64rem) {
+    .notes { display: grid; grid-template-columns: minmax(0, 1fr) 296px; grid-template-rows: auto auto 1fr; gap: 8px 24px;
+      max-inline-size: 1040px; min-block-size: calc(100dvh - var(--planner-header, 44px) - 56px); }
+    .notes-head { grid-column: 1 / -1; padding-block-end: 4px; }
+    .notes :global(.kp-week) { grid-column: 2; grid-row: 2; margin-inline: 0; }
+    .notes-main { display: flex; flex-direction: column; gap: 8px; grid-column: 1; grid-row: 2 / span 2; min-inline-size: 0; }
+    .notes-card { flex: 1; margin-block-start: 0; }
+    .notes-earlier-block { display: flex; flex-direction: column; gap: 6px; grid-column: 2; grid-row: 3; align-self: start; min-inline-size: 0; }
+    /* Two lines of the note fit beside it; a phone has room for one. */
+    .notes-earlier-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+  }
 </style>

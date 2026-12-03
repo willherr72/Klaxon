@@ -104,7 +104,7 @@
   const moreActive = $derived(moreRoutes.some(current));
   /** What each row of the phone More sheet leads to, in a few words. */
   const moreHints = $derived<Partial<Record<PlannerRoute, string>>>({
-    today: 'Today, upcoming and waiting',
+    today: 'Upcoming, waiting and no date',
     projects: 'Work and personal',
     dayNotes: 'Day notes',
     reminders: remindersDue === undefined ? 'Due and upcoming' : remindersDue === 0 ? 'Nothing due'

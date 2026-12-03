@@ -182,7 +182,7 @@ test('phones follow the mockup: no top bar, a five-tab bottom bar, and everythin
   // More stays short: each row is a name with a few words under it. Inbox, Calendar and Capture are reached elsewhere.
   const moreRows = page.getByRole('navigation', { name: 'More planner destinations' });
   assert.deepEqual(await moreRows.locator('.planner-link-label').allTextContents(), ['Tasks', 'Projects', 'Dot', 'Settings']);
-  assert.equal(await moreRows.getByRole('link', { name: 'Tasks', exact: true }).locator('.planner-sheet-hint').textContent(), 'Today, upcoming and waiting');
+  assert.equal(await moreRows.getByRole('link', { name: 'Tasks', exact: true }).locator('.planner-sheet-hint').textContent(), 'Upcoming, waiting and no date');
   await tasks.press('Escape');
   assert.equal(await tasks.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);

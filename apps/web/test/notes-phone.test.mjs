@@ -99,19 +99,19 @@ before(async () => {
           },
         };
       </script>
-      <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="background: var(--planner-background); min-block-size: 100vh">
-        <div class="planner-view">
-          {#if mounted}
-            <NotesPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'} localDate={date}
-              onSelectDate={next => {
-                selected = [...selected, next];
-                // As the app does when the route changes: it forgets what the page last reported.
-                dirty = false;
-                date = next;
-              }} onDirtyChange={value => dirty = value}
-              onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
-          {/if}
-        </div>
+      {#snippet content()}
+        {#if mounted}
+          <NotesPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'} localDate={date}
+            onSelectDate={next => {
+              selected = [...selected, next];
+              // As the app does when the route changes: it forgets what the page last reported.
+              dirty = false;
+              date = next;
+            }} onDirtyChange={value => dirty = value}
+            onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
+        {/if}
+      {/snippet}
+      {#snippet outputs()}
         <!-- Out of sight, so a screenshot shows the page alone. -->
         <div style="position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%)">
           <output aria-label="Mutations">{JSON.stringify(mutations)}</output>
@@ -119,7 +119,30 @@ before(async () => {
           <output aria-label="Unsaved text">{dirty ? 'yes' : 'no'}</output>
           <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
         </div>
-      </div>`),
+      {/snippet}
+      {#if params.get('frame') === 'desktop'}
+        <!-- The app's desktop frame: the top bar on the window chrome and the page in the rounded panel. -->
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'}>
+          <div class="planner-workspace">
+            <header class="planner-header">
+              <span class="planner-brand planner-header-brand">Klaxon</span>
+              <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
+                {#each ['Board', 'Tasks', 'Calendar', 'Notes', 'Reminders', 'Dot'] as name (name)}
+                  <a href={'#/' + name.toLowerCase()} aria-current={name === 'Notes' ? 'page' : undefined}>{name}</a>
+                {/each}
+              </div></nav></div>
+            </header>
+            <main class="planner-main"><div class="planner-view"><div class="planner-page">{@render content()}</div></div></main>
+          </div>
+          <!-- At the top, so the hidden outputs add nothing to the height of the page. -->
+          <div style="position: absolute; inset-block-start: 0">{@render outputs()}</div>
+        </div>
+      {:else}
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="background: var(--planner-background); min-block-size: 100vh">
+          <div class="planner-view">{@render content()}</div>
+          {@render outputs()}
+        </div>
+      {/if}`),
     ]);
     const result = await build({
       root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
@@ -136,8 +159,8 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(t, { scenario = 'data', date, theme = 'dark' } = {}) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+async function open(t, { scenario = 'data', date, theme = 'dark', desktop } = {}) {
+  const context = await browser.newContext({ viewport: desktop ?? { width: 390, height: 844 } });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -150,7 +173,7 @@ async function open(t, { scenario = 'data', date, theme = 'dark' } = {}) {
   const page = await context.newPage();
   // The planner's today is the artboard's Wednesday; timers keep running.
   await page.clock.setFixedTime(new Date(`${wednesday}T10:00:00Z`));
-  await page.goto(`${origin}${appPath}?scenario=${scenario}&theme=${theme}${date ? `&date=${date}` : ''}`);
+  await page.goto(`${origin}${appPath}?scenario=${scenario}&theme=${theme}${date ? `&date=${date}` : ''}${desktop ? '&frame=desktop' : ''}`);
   return page;
 }
 
@@ -511,4 +534,117 @@ test('loading, offline and failed reads explain themselves, and a locked page is
   await page.waitForFunction(() => globalThis.document.querySelector('.kp-status').textContent === 'Saved');
   assert.deepEqual((await mutations(page)).map(entry => [entry.args.expectedRevision, entry.args.body]), [[4, 'Typed on the train']]);
   assert.equal(await field(page).isEditable(), true);
+});
+
+// The same page in a computer's window, inside the app's desktop frame.
+const desktops = [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }];
+const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
+const rect = locator => locator.evaluate(element => {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  return { x, y, width, height, right: x + width, bottom: y + height };
+});
+const css = (locator, property) => locator.evaluate((element, name) => globalThis.getComputedStyle(element).getPropertyValue(name), property);
+
+test('on a computer the note takes the height of the window, with the week and its earlier notes beside it', async t => {
+  for (const desktop of desktops) for (const theme of ['dark', 'light']) {
+    const tag = (desktop.width === 1440 ? '' : '-1920') + (theme === 'dark' ? '' : '-light');
+    const page = await open(t, { desktop, theme });
+    await field(page).waitFor();
+    const column = await rect(page.locator('section.notes'));
+    assert.equal(column.width, 1040);
+    assert.equal(column.x + column.width / 2, desktop.width / 2);
+    // The note is the left column and reaches the foot of the panel: 8px of window chrome and the page's 32px under it.
+    const card = await rect(page.locator('.notes-card'));
+    assert.equal(card.x, column.x);
+    assert.equal(card.bottom, desktop.height - 40);
+    assert.ok(card.width >= 700, `note is ${card.width}px wide`);
+    assert.equal((await rect(field(page))).height, card.height);
+    // Nothing to scroll while the note is shorter than the window.
+    assert.deepEqual(await page.evaluate(() => [globalThis.document.documentElement.scrollWidth, globalThis.document.documentElement.scrollHeight]),
+      [desktop.width, desktop.height]);
+    // The week and the earlier notes are the right column, starting level with the note.
+    const strip = await rect(page.getByRole('group', { name: 'Days of this week' }));
+    assert.ok(strip.x > card.right && strip.right === column.right && strip.y === card.y, `week at ${JSON.stringify(strip)}`);
+    const heading = await rect(page.getByRole('heading', { level: 2, name: 'Earlier this week' }));
+    assert.ok(heading.x === strip.x && heading.y > strip.bottom);
+    const earlier = page.locator('.notes-earlier');
+    assert.equal((await rect(earlier.first())).width, strip.width);
+    // Beside the note there is room for two lines of an earlier one.
+    assert.equal((await rect(earlier.first().locator('.notes-earlier-line'))).height, 40);
+    // The dot under a day with a note sits clear of the number.
+    const day = page.getByRole('button', { name: 'Tuesday, December 1, has a note' });
+    assert.ok((await rect(day.locator('.kp-day-number'))).bottom <= (await rect(day)).bottom - 8);
+    assert.deepEqual(await page.getByRole('button', { name: 'Pick a date' }).evaluate(element => [element.offsetWidth, element.offsetHeight]), [28, 28]);
+    await shot(page, `notes-desktop${tag}.png`);
+
+    // Hover on a day and on an earlier note.
+    const thursday = page.getByRole('button', { name: 'Thursday, December 3' });
+    await thursday.hover();
+    assert.notEqual(await css(thursday, 'background-color'), 'rgba(0, 0, 0, 0)');
+    const resting = await css(earlier.first(), 'background-color');
+    await earlier.first().hover();
+    assert.notEqual(await css(earlier.first(), 'background-color'), resting);
+    await page.mouse.move(0, 0);
+
+    // The keyboard goes from the header through the week to the note, then to the earlier notes.
+    await page.getByRole('heading', { level: 1 }).focus();
+    const order = [];
+    for (let step = 0; step < 11; step++) {
+      await page.keyboard.press('Tab');
+      order.push(await page.evaluate(() => (globalThis.document.activeElement.getAttribute('aria-label') ?? globalThis.document.activeElement.textContent).trim().slice(0, 19)));
+    }
+    assert.deepEqual(order, ['Pick a date', 'Monday, November 30', 'Tuesday, December 1', 'Wednesday, December', 'Thursday, December ',
+      'Friday, December 4', 'Saturday, December ', 'Sunday, December 6', 'Note for Wednesday,', 'Tuesday, December 1', 'Monday, November 30']);
+    // While typing, the ring is around the card.
+    await field(page).focus();
+    assert.match(await css(page.locator('.notes-card'), 'box-shadow'), theme === 'dark' ? /^rgb\(114, 207, 210\) 0px 0px 0px 1px,/ : /^rgb\(14, 106, 115\) 0px 0px 0px 1px,/);
+    assert.equal(await css(field(page), 'outline-style'), 'none');
+    if (theme === 'dark' && desktop.width === 1440) await shot(page, 'notes-desktop-focus.png');
+
+    // A note longer than the window makes the card taller, and the page scrolls; the note itself never does.
+    await field(page).fill(Array.from({ length: 60 }, (_, index) => `Line ${index + 1}`).join('\n'));
+    assert.equal((await rect(page.locator('.notes-card'))).height, 60 * 24 + 32);
+    assert.equal(await field(page).evaluate(element => element.scrollHeight <= element.clientHeight), true);
+    assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollHeight) > desktop.height);
+
+    // A day without a note or earlier notes: the empty note still fills the window.
+    const empty = await open(t, { desktop, theme, date: '2026-12-10' });
+    await field(empty, 'Thursday, December 10').waitFor();
+    assert.equal((await rect(empty.locator('.notes-card'))).bottom, desktop.height - 40);
+    assert.equal(await empty.getByRole('heading', { level: 2 }).count(), 0);
+    await shot(empty, `notes-empty-desktop${tag}.png`);
+  }
+});
+
+test('on a computer the notices sit above the note in its column, and a day is chosen from the week beside it', async t => {
+  const desktop = desktops[0];
+  const page = await open(t, { desktop });
+  await field(page).waitFor();
+  await field(page).fill('Mine');
+  await page.evaluate(day => globalThis.remoteSave(day, 'Saved elsewhere'), wednesday);
+  const notice = page.getByRole('group', { name: 'Note changed on another device' });
+  await notice.waitFor();
+  const [box, card] = [await rect(notice), await rect(page.locator('.notes-card'))];
+  assert.deepEqual([box.x, box.width], [card.x, card.width]);
+  assert.equal(card.y, box.bottom + 8);
+  assert.equal(card.bottom, desktop.height - 40);
+  assert.equal((await rect(notice.getByRole('button', { name: 'Keep mine' }))).height, 28);
+  await shot(page, 'notes-desktop-conflict.png');
+  await notice.getByRole('button', { name: 'Keep mine' }).click();
+  await page.waitForFunction(() => globalThis.document.querySelector('.kp-status').textContent === 'Saved');
+
+  await page.getByRole('button', { name: 'Thursday, December 3' }).click();
+  await field(page, 'Thursday, December 3').waitFor();
+  assert.deepEqual(await output(page, 'Selected dates'), ['2026-12-03']);
+  assert.deepEqual(await page.locator('.notes-earlier-date').allTextContents(), ['Wednesday, December 2', 'Tuesday, December 1', 'Monday, November 30']);
+
+  // A window too narrow for two columns keeps the phone's order in one centred column.
+  const narrow = await open(t, { desktop: { width: 900, height: 800 } });
+  await field(narrow).waitFor();
+  const strip = await rect(narrow.getByRole('group', { name: 'Days of this week' }));
+  const note = await rect(narrow.locator('.notes-card'));
+  assert.ok(strip.bottom <= note.y && (await rect(narrow.getByRole('heading', { level: 2 }))).y > note.bottom);
+  assert.equal(note.width, 760);
+  assert.equal(await narrow.evaluate(() => globalThis.document.documentElement.scrollWidth), 900);
+  await shot(narrow, 'notes-desktop-narrow.png');
 });

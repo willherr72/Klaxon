@@ -123,16 +123,34 @@ before(async () => {
           },
         };
       </script>
-      <div class="planner-shell" data-planner-theme="dark">
-        <div class="planner-view">
-          {#key linked}
-            <RemindersPhone {client} userId="u" workspaceId="w" workspacePublicId="personal"
-              connectionCount={scenario.startsWith('offline') ? undefined : 1} initialReminderPublicId={linked}
-              onCloseLinkedReminder={() => { fixture.closedLinked++; linked = undefined; }} onOpenTask={id => fixture.opened.push(id)}
-              onDirtyChange={dirty => { fixture.dirty = dirty; }} onUnauthenticated={() => fixture.signedOut++} onWorkspaceUnavailable={() => {}} />
-          {/key}
+      {#snippet content()}
+        {#key linked}
+          <RemindersPhone {client} userId="u" workspaceId="w" workspacePublicId="personal"
+            connectionCount={scenario.startsWith('offline') ? undefined : 1} initialReminderPublicId={linked}
+            onCloseLinkedReminder={() => { fixture.closedLinked++; linked = undefined; }} onOpenTask={id => fixture.opened.push(id)}
+            onDirtyChange={dirty => { fixture.dirty = dirty; }} onUnauthenticated={() => fixture.signedOut++} onWorkspaceUnavailable={() => {}} />
+        {/key}
+      {/snippet}
+      {#if params.get('frame') === 'desktop'}
+        <!-- The app's desktop frame: the top bar on the window chrome and the page in the rounded panel. -->
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'}>
+          <div class="planner-workspace">
+            <header class="planner-header">
+              <span class="planner-brand planner-header-brand">Klaxon</span>
+              <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
+                {#each ['Board', 'Tasks', 'Calendar', 'Notes', 'Reminders', 'Dot'] as name (name)}
+                  <a href={'#/' + name.toLowerCase()} aria-current={name === 'Reminders' ? 'page' : undefined}>{name}</a>
+                {/each}
+              </div></nav></div>
+            </header>
+            <main class="planner-main"><div class="planner-view"><div class="planner-page">{@render content()}</div></div></main>
+          </div>
         </div>
-      </div>`),
+      {:else}
+        <div class="planner-shell" data-planner-theme="dark">
+          <div class="planner-view">{@render content()}</div>
+        </div>
+      {/if}`),
     ]);
     const result = await build({
       root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
@@ -149,9 +167,9 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(t, { scenario = 'data', linked, time = wednesday } = {}) {
+async function open(t, { scenario = 'data', linked, time = wednesday, desktop, theme = 'dark' } = {}) {
   // The browser sits in another time zone than the planner: times must follow the planner's.
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'Europe/Berlin' });
+  const context = await browser.newContext({ viewport: desktop ?? { width: 390, height: 844 }, timezoneId: 'Europe/Berlin' });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -164,7 +182,7 @@ async function open(t, { scenario = 'data', linked, time = wednesday } = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await page.clock.setFixedTime(new Date(time));
-  await page.goto(`${origin}${appPath}?scenario=${scenario}${linked ? `&linked=${linked}` : ''}`);
+  await page.goto(`${origin}${appPath}?scenario=${scenario}${linked ? `&linked=${linked}` : ''}${desktop ? `&frame=desktop&theme=${theme}` : ''}`);
   return page;
 }
 
@@ -501,4 +519,165 @@ test('loading, offline, empty and failed reads say what is happening', async t =
 
   const signedOut = await open(t, { scenario: 'signed-out' });
   await signedOut.waitForFunction(() => globalThis.fixture.signedOut === 1);
+});
+
+// The same page in a computer's window, inside the app's desktop frame.
+const desktops = [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }];
+const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
+const rect = locator => locator.evaluate(element => {
+  const { x, y, width, height } = element.getBoundingClientRect();
+  return { x, y, width, height, right: x + width, bottom: y + height };
+});
+const css = (locator, property) => locator.evaluate((element, name) => globalThis.getComputedStyle(element).getPropertyValue(name), property);
+/**
+ * Escape closes a dialog at once, but the page hears of it a moment later and then tidies up, which includes putting
+ * the focus back. Wait for that, so the next key press is not overtaken by it.
+ */
+const settled = page => page.locator('dialog .kp-sheet-body').waitFor({ state: 'detached' });
+/** Where the keyboard's focus is: in the open dialog, or nowhere on the page behind it. */
+const focusPlace = page => page.evaluate(() => {
+  const active = globalThis.document.activeElement;
+  return !active || active === globalThis.document.body ? 'none' : active.closest('dialog[open]') ? 'dialog' : 'page';
+});
+
+test('on a computer the page is a centred column: due reminders in one line each, what is coming up in one panel', async t => {
+  for (const desktop of desktops) for (const theme of ['dark', 'light']) {
+    const tag = (desktop.width === 1440 ? '' : '-1920') + (theme === 'dark' ? '' : '-light');
+    const page = await open(t, { desktop, theme });
+    await due(page).first().waitFor();
+    const column = await rect(page.locator('section.kp'));
+    assert.equal(column.width, 760);
+    assert.equal(column.x + column.width / 2, desktop.width / 2);
+    assert.equal((await rect(page.locator('.kp-add'))).height, 36);
+    // A due reminder: its title and line on the left, its answers at the end of the same card, at pointer size.
+    const first = due(page).first();
+    const [card, title, done] = [await rect(first), await rect(first.locator('.kp-card-title')), await rect(first.locator('.kp-sm-primary'))];
+    assert.equal(card.height, 58);
+    assert.ok(done.y < title.bottom + 18 && done.x > title.x + 300, `Done at ${JSON.stringify(done)}`);
+    assert.equal(done.height, 28);
+    assert.equal(Math.round((await rect(first.locator('.kp-sm').last())).right), card.right - 12);
+    // Coming up: one panel, a 40px row each, the small line at the far end.
+    const list = page.getByRole('list', { name: 'Coming up' });
+    assert.notEqual(await css(list, 'background-color'), 'rgba(0, 0, 0, 0)');
+    const row = coming(page).first();
+    assert.equal((await rect(row)).height, 40);
+    assert.equal(Math.round((await rect(row.locator('.kp-sub'))).right), column.right - 12);
+    assert.equal((await rect(row.locator('.kp-sub'))).y < (await rect(row)).bottom, true);
+    // On a computer the last row does not call it a phone.
+    const notify = page.getByRole('button', { name: /^Notifications on this computer/ });
+    assert.match(await notify.textContent(), /On\s*$/);
+    assert.equal((await rect(notify)).height, 44);
+    assert.equal(await page.getByText(/this phone/).count(), 0);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), desktop.width);
+    await shot(page, `reminders-desktop${tag}.png`);
+
+    // Hover: the card and the row a click would open, not the card whose button is under the pointer.
+    const resting = await css(first, 'background-color');
+    await first.locator('.kp-card-title').hover({ position: { x: 5, y: 5 } });
+    assert.notEqual(await css(first, 'background-color'), resting);
+    await first.locator('.kp-sm-primary').hover();
+    assert.equal(await css(first, 'background-color'), resting);
+    const rowResting = await css(row, 'background-color');
+    await row.getByRole('button').hover();
+    assert.notEqual(await css(row, 'background-color'), rowResting);
+    await page.mouse.move(0, 0);
+
+    // Typing a title offers the times under the field; Enter moves to them.
+    const field = page.getByRole('textbox', { name: 'Remind me to' });
+    await field.fill('Call the dentist');
+    const times = page.getByRole('group', { name: 'When to remind you' });
+    assert.equal((await rect(button(times, 'In 1 hour'))).height, 28);
+    await field.press('Enter');
+    assert.equal(await focused(button(times, 'In 1 hour')), true);
+    await shot(page, `reminders-adding-desktop${tag}.png`);
+
+    // More options: the editor is a dialog in the middle of the window, inside it at every size.
+    const more = button(times, 'More options');
+    await more.focus();
+    await page.keyboard.press('Enter');
+    const editor = page.getByRole('dialog', { name: 'New reminder' });
+    await editor.getByRole('textbox', { name: 'Title' }).waitFor();
+    const sheet = await rect(editor);
+    assert.equal(sheet.width, 480);
+    assert.equal(sheet.x + sheet.width / 2, desktop.width / 2);
+    assert.ok(Math.abs(sheet.y + sheet.height / 2 - desktop.height / 2) <= 1 && sheet.y >= 48, `dialog at ${JSON.stringify(sheet)}`);
+    assert.equal(await css(editor, 'border-top-left-radius'), '12px');
+    assert.equal(await editor.locator('.kp-sheet-grab').isVisible(), false);
+    assert.deepEqual(await button(editor, 'Close').evaluate(element => [element.offsetWidth, element.offsetHeight]), [28, 28]);
+    assert.equal(await focusPlace(page), 'dialog');
+    await shot(page, `reminders-editor-desktop${tag}.png`);
+    // Tab stays in the dialog; Escape closes it and gives the focus back to the button that opened it.
+    for (let step = 0; step < 14; step++) {
+      await page.keyboard.press('Tab');
+      assert.notEqual(await focusPlace(page), 'page');
+    }
+    await page.keyboard.press('Escape');
+    await settled(page);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await focused(more), true);
+    await field.fill('');
+
+    // A reminder opened from the keyboard: the ring is around its whole row, and Escape returns there.
+    const entra = page.getByRole('button', { name: /^Ask IT about the Entra approval/ });
+    await entra.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    const entraRow = coming(page).filter({ hasText: 'Ask IT about the Entra approval' });
+    assert.equal(await css(entraRow, 'outline-style'), 'solid');
+    assert.equal(await css(entra, 'outline-style'), 'none');
+    if (theme === 'dark' && desktop.width === 1440) await shot(page, 'reminders-desktop-focus.png');
+    await page.keyboard.press('Enter');
+    const reminder = page.getByRole('dialog', { name: 'Ask IT about the Entra approval' });
+    await reminder.getByText('Fri, 2:00 pm').waitFor();
+    assert.equal((await rect(reminder)).width, 480);
+    assert.equal((await rect(button(reminder, 'Edit'))).height, 28);
+    await shot(page, `reminders-sheet-desktop${tag}.png`);
+    // Delete asks first, in the same dialog.
+    await button(reminder, 'Delete').click();
+    await reminder.getByText('Delete this reminder? This cannot be undone.').waitFor();
+    assert.equal(await focused(button(reminder.getByRole('group', { name: 'Delete reminder' }), 'Cancel')), true);
+    if (theme === 'dark' && desktop.width === 1440) await shot(page, 'reminders-delete-desktop.png');
+    await page.keyboard.press('Escape');
+    await settled(page);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await focused(entra), true);
+    // A click on the dimmed window closes it too.
+    await entra.click();
+    await reminder.waitFor();
+    await page.mouse.click(40, desktop.height - 40);
+    await settled(page);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+
+    // Notifications: the dialog carries the same name, with its three facts one under another.
+    await notify.click();
+    const settings = page.getByRole('dialog', { name: 'Notifications on this computer' });
+    await settings.getByText('Workspace Web Push').waitFor();
+    const facts = await settings.locator('.delivery-summary > div').evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().x)));
+    assert.equal(facts.length, 3);
+    assert.equal(new Set(facts).size, 1);
+    await shot(page, `reminders-notifications-desktop${tag}.png`);
+    await button(settings, 'Close').click();
+    await settled(page);
+    assert.equal(await focused(notify), true);
+
+    // No reminders: the message keeps the place of the list, between the field and the last row.
+    const empty = await open(t, { desktop, theme, scenario: 'empty' });
+    const message = empty.getByText('No reminders yet.');
+    await message.waitFor();
+    assert.equal((await rect(message)).width, 760);
+    assert.equal(await css(message, 'text-align'), 'center');
+    await shot(empty, `reminders-empty-desktop${tag}.png`);
+  }
+});
+
+test('the word for the device follows the width of the window', async t => {
+  const page = await open(t, { desktop: desktops[0] });
+  await page.getByRole('button', { name: /^Notifications on this computer/ }).waitFor();
+  // A window narrowed to a phone's width gets the phone layout and the phone's word.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const row = page.getByRole('button', { name: /^Notifications on this phone/ });
+  await row.waitFor();
+  assert.equal((await rect(row)).height, 52);
+  await row.click();
+  await page.getByRole('dialog', { name: 'Notifications on this phone' }).waitFor();
 });

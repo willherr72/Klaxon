@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
   import { bareClock, cardClock } from '../board/board-contract';
@@ -56,6 +57,8 @@
   /** The native Android app delivers reminders itself, so Web Push says nothing about this phone there. */
   const showsDelivery = !nativeDevelopment;
   const deviceId = showsDelivery ? installDeviceId() : undefined;
+  /** The width at which the app lays itself out for a phone; wider than this, the page is on a computer and says so. */
+  const phoneWidth = new MediaQuery('(max-width: 50rem)', true);
 
   let now = $state(Date.now());
   let preferences = $state.raw<{ timezone: string; revision: number }>();
@@ -237,7 +240,8 @@
   /** The reminder in the sheet: its own live read, or the listed copy until that arrives. Null once it is gone. */
   const selected = $derived(!selectedId ? undefined : detail?.id === selectedId ? detail.value
     : [...due, ...coming].find(reminder => reminder.publicId === selectedId));
-  const sheetTitle = $derived(view === 'notifications' ? 'Notifications on this phone' : view === 'new' ? 'New reminder'
+  const notificationsTitle = $derived(`Notifications on this ${phoneWidth.current ? 'phone' : 'computer'}`);
+  const sheetTitle = $derived(view === 'notifications' ? notificationsTitle : view === 'new' ? 'New reminder'
     : view === 'edit' ? 'Edit reminder' : selected?.title ?? 'Reminder');
   const edited = $derived(Boolean(edit && JSON.stringify(edit.values) !== JSON.stringify(edit.baseline)));
   const dirty = $derived(edited || confirmingDelete || deliveryDirty);
@@ -350,7 +354,7 @@
 
   function snooze(reminder: Reminder, choice: 'hour' | 'tomorrow', after: (() => void) | undefined = undefined) {
     if (!reminder.occurrence) return;
-    // An hour counts from now, or from the due time if that is somehow later: the rule the full Reminders page uses.
+    // An hour counts from now, or from the due time if that is somehow later, so a late reminder is never snoozed into the past.
     const snoozeUntil = choice === 'hour' ? Math.max(Date.now(), reminder.occurrence.triggerAt) + hourMs : quickTime('tomorrow');
     if (snoozeUntil === undefined) return;
     void apply({ kind: 'snooze', args: { ...target(reminder), occurrencePublicId: reminder.occurrence.publicId, snoozeUntil } },
@@ -573,7 +577,7 @@
 
   <button class="kp-nav rp-notify" onclick={() => open('notifications')}>
     <Icon name="reminder" size={20} class="rp-bell" />
-    <span class="kp-nav-text">Notifications on this phone{#if notifications}<span class="kp-sub"
+    <span class="kp-nav-text">{notificationsTitle}{#if notifications}<span class="kp-sub"
       data-tone={notifications === 'On' ? 'success' : undefined}>{notifications}</span>{/if}</span>
     <Icon name="right" />
   </button>
@@ -698,4 +702,33 @@
   .rp-panel :global(.reminder-delivery .reminder-panel-head) { padding: 0 0 12px; }
   .rp-panel :global(.reminder-delivery-body) { padding-inline: 0; }
   .rp-panel :global(.delivery-summary > div) { padding-inline: 0; }
+
+  /* On a computer a due reminder is one line with its answers at the end, and what is coming up is one panel of rows. */
+  @media (min-width: 50.01rem) {
+    .rp-card { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding-block: 10px; }
+    .rp-card > div:first-child { flex: 1 1 16rem; min-inline-size: 0; }
+    .rp-title { font-size: 14px; line-height: 20px; }
+    .rp-line { line-height: 18px; }
+    .rp-actions { gap: 8px; }
+    /* The answers stay above the card's own click area. */
+    .rp-card .rp-actions { position: relative; z-index: 1; flex: none; }
+
+    .kp-rows { border-radius: 8px; background: var(--kp-card); box-shadow: var(--kp-shadow); }
+    .rp-row { min-block-size: 40px; padding: 0 12px; }
+    .rp-row:first-child { border-block-start: 0; border-start-start-radius: 8px; border-start-end-radius: 8px; }
+    .rp-row:last-child { border-end-start-radius: 8px; border-end-end-radius: 8px; }
+    /* Inside the panel the keyboard's ring is drawn within the row, so it does not cut across the rows next to it. */
+    .rp-row:has(.kp-row-main:focus-visible) { border-radius: 8px; outline-offset: -2px; }
+    .rp-when { flex-basis: 84px; }
+    /* Title, then its small line at the far end of the row. */
+    .rp-row .kp-row-main { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding-block: 10px; }
+    .rp-row :global(.kp-sub) { flex: none; }
+    .rp-notify { min-block-size: 44px; margin-block-start: 8px; }
+    .rp-notify :global(.rp-bell) { inline-size: 18px; block-size: 18px; }
+
+    .rp-message { padding-inline: 20px; }
+    .rp-facts { grid-template-columns: 84px minmax(0, 1fr); margin: 0 0 4px; }
+    /* Three facts in a 440px dialog would leave a hole in a two-column grid, so they go one under another. */
+    .rp-panel :global(.delivery-summary) { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>

@@ -126,11 +126,11 @@ before(async () => {
           },
         };
       </script>
-      <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="background: var(--planner-background); min-block-size: 100vh">
-        <div class="planner-view">
-          <DotPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'}
-            onDirtyChange={value => dirty = value} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
-        </div>
+      {#snippet content()}
+        <DotPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'}
+          onDirtyChange={value => dirty = value} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
+      {/snippet}
+      {#snippet outputs()}
         <!-- Out of sight, so a screenshot shows the page alone. -->
         <div style="position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%)">
           <output aria-label="Writes">{JSON.stringify(writes)}</output>
@@ -138,7 +138,30 @@ before(async () => {
           <output aria-label="Decision pending">{dirty ? 'yes' : 'no'}</output>
           <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
         </div>
-      </div>`),
+      {/snippet}
+      {#if params.get('frame') === 'desktop'}
+        <!-- The app's desktop frame: the top bar on the window chrome and the page in the rounded panel. -->
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'}>
+          <div class="planner-workspace">
+            <header class="planner-header">
+              <span class="planner-brand planner-header-brand">Klaxon</span>
+              <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
+                {#each ['Board', 'Tasks', 'Calendar', 'Notes', 'Reminders', 'Dot'] as name (name)}
+                  <a href={'#/' + name.toLowerCase()} aria-current={name === 'Dot' ? 'page' : undefined}>{name}</a>
+                {/each}
+              </div></nav></div>
+            </header>
+            <main class="planner-main"><div class="planner-view"><div class="planner-page">{@render content()}</div></div></main>
+          </div>
+          <!-- At the top, so the hidden outputs add nothing to the height of the page. -->
+          <div style="position: absolute; inset-block-start: 0">{@render outputs()}</div>
+        </div>
+      {:else}
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="background: var(--planner-background); min-block-size: 100vh">
+          <div class="planner-view">{@render content()}</div>
+          {@render outputs()}
+        </div>
+      {/if}`),
     ]);
     const result = await build({
       root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
@@ -155,9 +178,9 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(t, { scenario = 'data', theme = 'dark', at = now } = {}) {
+async function open(t, { scenario = 'data', theme = 'dark', at = now, desktop } = {}) {
   // The device is in another time zone than the planner: every time on the page is the plan's own.
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'Europe/Berlin' });
+  const context = await browser.newContext({ viewport: desktop ?? { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'Europe/Berlin' });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -171,7 +194,7 @@ async function open(t, { scenario = 'data', theme = 'dark', at = now } = {}) {
   page.setDefaultTimeout(5000);
   // Timers keep running at this fixed time.
   await page.clock.setFixedTime(new Date(at));
-  await page.goto(`${origin}${appPath}?scenario=${scenario}&theme=${theme}`);
+  await page.goto(`${origin}${appPath}?scenario=${scenario}&theme=${theme}${desktop ? '&frame=desktop' : ''}`);
   return page;
 }
 
@@ -549,4 +572,82 @@ test('empty, loading, offline, failed and locked states explain themselves', asy
   await page.evaluate(() => globalThis.setConnection(2));
   await card(page, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
   await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
+});
+
+// The same page in a computer's window, inside the app's desktop frame.
+const desktops = [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }];
+const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
+
+test('on a computer the page is a centred column with pointer-sized buttons, and the keyboard decides a suggestion', async t => {
+  for (const desktop of desktops) for (const theme of ['dark', 'light']) {
+    const tag = (desktop.width === 1440 ? '' : '-1920') + (theme === 'dark' ? '' : '-light');
+    const page = await open(t, { desktop, theme });
+    const today = card(page, 'Plan for today');
+    await today.waitFor();
+    const [x, , width] = await box(page.locator('section.dot'));
+    assert.equal(width, 760);
+    assert.equal(x + width / 2, desktop.width / 2);
+    // The title and its line share a row; the briefing and the cards take the column.
+    const [, titleY, , titleHeight] = await box(page.getByRole('heading', { level: 1 }));
+    assert.ok((await box(page.locator('.kp-title p')))[1] < titleY + titleHeight);
+    assert.equal((await box(page.getByRole('region', { name: 'Today\'s briefing' })))[2], 760);
+    assert.equal((await box(today))[2], 760);
+    // Pointer sizes: 28px buttons, a 44px last row.
+    const approve = today.getByRole('button', { name: 'Approve' });
+    assert.equal((await box(approve))[3], 28);
+    assert.equal((await box(today.getByRole('button', { name: 'Reject' })))[3], 28);
+    const row = page.getByRole('link', { name: /What Dot may do on its own/ });
+    assert.equal((await box(row))[3], 44);
+    // A full date fits the first column of a change.
+    const carried = card(page, 'Carry two tasks to tomorrow');
+    const when = carried.locator('.dot-when').first();
+    assert.equal(await when.evaluate(element => element.scrollWidth <= element.clientWidth), true);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), desktop.width);
+    await shot(page, `dot-desktop${tag}.png`);
+
+    // Hover: the row that leads somewhere, and the buttons. A card is not a button, so it stays as it is.
+    const resting = (await style(row, 'background-color'))[0];
+    await row.hover();
+    assert.notEqual((await style(row, 'background-color'))[0], resting);
+    const cardResting = (await style(today, 'background-color'))[0];
+    const rejectResting = (await style(today.getByRole('button', { name: 'Reject' }), 'background-color'))[0];
+    await today.getByRole('button', { name: 'Reject' }).hover();
+    assert.notEqual((await style(today.getByRole('button', { name: 'Reject' }), 'background-color'))[0], rejectResting);
+    assert.equal((await style(today, 'background-color'))[0], cardResting);
+    await page.mouse.move(0, 0);
+
+    // The keyboard walks the buttons in reading order, with a ring on each, and Enter decides.
+    await page.getByRole('heading', { level: 1 }).focus();
+    const order = [];
+    for (let step = 0; step < 5; step++) {
+      await page.keyboard.press('Tab');
+      order.push(await page.evaluate(() => globalThis.document.activeElement.textContent.trim().slice(0, 12)));
+    }
+    assert.deepEqual(order, ['Approve', 'Reject', 'Approve', 'Reject', 'What Dot may']);
+    await approve.focus();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal((await style(approve, 'outline-style'))[0], 'solid');
+    if (theme === 'dark' && desktop.width === 1440) await shot(page, 'dot-desktop-focus.png');
+    await page.keyboard.press('Enter');
+    await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
+    assert.equal(await today.count(), 0);
+    // The button left with its card; the focus is on the message about it, not lost.
+    await page.waitForFunction(() => globalThis.document.activeElement?.textContent.trim() === 'Suggestion approved.');
+    assert.deepEqual((await writes(page)).map(write => [write.name, write.args.publicId]), [['agentPlans:approve', 'plan-today']]);
+
+    // Everything a plan can carry still fits the column.
+    const detailed = await open(t, { desktop, theme, scenario: 'detailed' });
+    await card(detailed, 'Plan for Fri, Dec 4').waitFor();
+    assert.equal(await detailed.evaluate(() => globalThis.document.documentElement.scrollWidth), desktop.width);
+    await shot(detailed, `dot-detailed-desktop${tag}.png`);
+
+    // Nothing waiting: the message keeps the place of the list, between its heading and the last row.
+    const empty = await open(t, { desktop, theme, scenario: 'empty' });
+    const message = empty.getByText('Nothing waiting. Dot\'s suggestions show up here.');
+    await message.waitFor();
+    assert.equal((await box(message))[2], 760);
+    assert.deepEqual(await style(message, 'text-align', 'border-top-style'), ['center', 'dashed']);
+    await shot(empty, `dot-empty-desktop${tag}.png`);
+  }
 });

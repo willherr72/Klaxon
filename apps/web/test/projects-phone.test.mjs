@@ -438,7 +438,7 @@ test('Project options renames, moves and archives the open project', async t => 
   assert.equal((await mutations(page)).length, 2);
   await sheet.getByRole('button', { name: 'Archive project' }).click();
   await sheet.getByRole('button', { name: 'Archive', exact: true }).click();
-  await page.getByText('Archived “Klaxon 2”').waitFor();
+  await page.getByText('Archived “Klaxon 2”').first().waitFor();
   // Back on the list, without the project, with focus on the title.
   const title = page.getByRole('heading', { level: 1, name: 'Projects' });
   await title.waitFor();
