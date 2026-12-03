@@ -3,9 +3,9 @@
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { conflictRevision, errorCode, taskPlanReviewLimitMessage } from '../contracts';
-  import { calendarApi, placementConflicts, type Preferences } from '../calendar/calendar-contract';
+  import { calendarApi, calendarEventLabels, placementConflicts, type Preferences } from '../calendar/calendar-contract';
   import { adoptDeviceTimezone } from '../overview/device-timezone';
-  import { addDays, localDate, queries, type NavCounts } from '../overview/queries';
+  import { addDays, localDate, queries, type NavCounts, type Schedule } from '../overview/queries';
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
@@ -35,6 +35,9 @@
   let panel = $state<Panel>(readPreference('klaxon.board.panel', boardPanels, 'calendar'));
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
   let board = $state<Board>();
+  /** The first shown day's meetings and time blocks: card times and, on phones, the next-meeting card. */
+  let schedule = $state<{ localDate: string; value: Schedule }>();
+  let panelView = $state<{ showSheet: (id: Panel) => void }>();
   let readError = $state('');
   let busy = $state<string>();
   let planning = $state<string>();
@@ -121,8 +124,43 @@
   });
 
   $effect(() => {
+    if (!from || !timezone) return;
+    const day = from;
+    // Best effort: without the schedule, cards just show no times.
+    return watchQuery(client, queries.schedule, { workspaceId, localDate: day, timezone, view: 'day' },
+      value => { schedule = { localDate: day, value }; }, () => {});
+  });
+
+  const blockStarts = $derived.by(() => {
+    const starts: Record<string, number> = {};
+    if (!schedule || schedule.localDate !== from) return starts;
+    for (const block of schedule.value.blocks) {
+      if (!block.taskPublicId) continue;
+      const known = starts[block.taskPublicId];
+      if (known === undefined || block.startAt < known) starts[block.taskPublicId] = block.startAt;
+    }
+    return starts;
+  });
+
+  /** The meeting in progress or next to start on the shown day; busy-only blocks of another calendar count too. */
+  const nextMeeting = $derived.by(() => {
+    if (!schedule || schedule.localDate !== from) return undefined;
+    return schedule.value.events.filter(event => !event.allDay && event.availability !== 'free' && event.endAt > now)
+      .sort((a, b) => a.startAt - b.startAt)[0];
+  });
+
+  function untilLabel(startAt: number) {
+    const minutes = Math.round((startAt - now) / 60_000);
+    if (minutes <= 0) return 'Now';
+    if (minutes < 60) return `Next · in ${minutes} min`;
+    const hours = Math.floor(minutes / 60), rest = minutes % 60;
+    return `Next · in ${hours} h${rest ? ` ${rest} min` : ''}`;
+  }
+
+  $effect(() => {
     if (!from) return;
-    const args = { workspaceId, from, days: boardDays };
+    // Today's column also lists carried-over, due and follow-up work, as the Today page did.
+    const args = { workspaceId, from, days: boardDays, ...(timezone && today ? { today: { localDate: today, timezone } } : {}) };
     return watch(boardQueries.board, args, value => { board = value; }, 'the board');
   });
 
@@ -245,9 +283,25 @@
   }
 
   function deadlineLabel(task: BoardTask, date: string) {
-    if (!task.deadline) return undefined;
-    if (task.deadline.kind === 'instant') return timeFormat.format(task.deadline.at);
-    return task.deadline.date === date ? 'Today' : shortDate.format(at(task.deadline.date));
+    if (!task.deadline || task.status === 'done') return undefined;
+    const { deadline } = task;
+    const dueDate = deadline.kind === 'instant' ? localDate(deadline.at, timezone || 'UTC') : deadline.date;
+    const label = deadline.kind === 'instant'
+      ? (dueDate === date ? '' : shortDate.format(at(dueDate)) + ', ') + timeFormat.format(deadline.at)
+      : dueDate === date ? 'Today' : shortDate.format(at(dueDate));
+    const late = deadline.kind === 'instant' ? deadline.at < now : Boolean(today) && dueDate < today;
+    return late ? `Overdue · ${label}` : label;
+  }
+
+  function carryLabel(task: BoardTask) {
+    if (task.carry === 'earlier' && task.plannedDate) return `From ${dayPhrase(task.plannedDate).replace(/^\w/, letter => letter.toUpperCase())}`;
+    if (task.carry === 'followUp') return 'Follow up';
+    return undefined;
+  }
+
+  function timeLabel(task: BoardTask, date: string) {
+    const start = date === from && task.status !== 'done' ? blockStarts[task.publicId] : undefined;
+    return start === undefined ? undefined : timeFormat.format(start);
   }
 
   function summary(tasks: BoardTask[]) {
@@ -257,7 +311,24 @@
   }
 </script>
 
-<section class="board" aria-labelledby="board-heading" data-layout={effectiveLayout}>
+<section class="board" aria-label="Board" data-layout={effectiveLayout}>
+  {#if phone}
+    {@const stats = columns?.[0] ? summary(columns[0].tasks) : undefined}
+    <!-- Phones: one compact header for the shown day, as in the approved mockup. -->
+    <header class="board-phone-head">
+      <div class="board-phone-title">
+        <h1 id="board-heading">{focusDay}</h1>
+        {#if from}<p>{weekday.format(at(from))}, {longDate.format(at(from))}{stats?.total ? ` · ${stats.done} of ${stats.total} done` : ''}</p>{/if}
+      </div>
+      {#if offset !== 0}<button class="board-today" disabled={!today} onclick={() => { offset = 0; }}>Today</button>{/if}
+      <button class="board-iconbtn" aria-label="Previous day" disabled={!today} onclick={() => { offset -= 1; }}><Icon name="left" size={18} /></button>
+      <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={18} /></button>
+    </header>
+    {#if stats}
+      <div class="board-progress board-phone-progress" role="img" aria-label={`${stats.done} of ${stats.total} done`}><span
+        style:inline-size={`${stats.percent}%`}></span></div>
+    {/if}
+  {:else}
   <div class="board-toolbar">
     <h1 class="board-sr" id="board-heading">Board</h1>
     <button class="board-iconbtn" aria-label="Previous day" disabled={!today} onclick={() => { offset -= 1; }}><Icon name="left" size={16} /></button>
@@ -272,6 +343,7 @@
       </div>
     {/if}
   </div>
+  {/if}
 
   {#if readError}<p class="board-error" role="alert">{readError}</p>{/if}
 
@@ -296,6 +368,21 @@
                 : `${weekday.format(at(column.localDate))}, ${longDate.format(at(column.localDate))}`}</div>
               <div class="board-progress" aria-hidden="true"><span style:inline-size={`${stats.percent}%`}></span></div>
             </header>
+            {#if phone}
+              <!-- The schedule lives in a sheet on phones; this card is its entry, led by the next meeting. -->
+              <button class="board-next" onclick={() => panelView?.showSheet('calendar')}>
+                <span class="board-next-bar" aria-hidden="true"></span>
+                <span class="board-next-text">
+                  {#if nextMeeting && column.localDate === today}
+                    <span class="board-next-when">{untilLabel(nextMeeting.startAt)}</span>
+                    <span class="board-next-what">{calendarEventLabels(nextMeeting).label} · {timeFormat.format(nextMeeting.startAt)}</span>
+                  {:else}
+                    <span class="board-next-when">{column.localDate === today ? 'No more meetings today' : `Schedule for ${dayPhrase(column.localDate)}`}</span>
+                  {/if}
+                </span>
+                <span class="board-next-link">Schedule</span>
+              </button>
+            {/if}
             <form class="board-add" onsubmit={event => { event.preventDefault(); void add(column.localDate); }}>
               <Icon name="plus" size={15} />
               <label class="board-sr" for={`board-add-${column.localDate}`}>Add a task for {dayPhrase(column.localDate)}</label>
@@ -308,19 +395,20 @@
               {#each column.tasks as task (task.publicId)}
                 <li>
                   <BoardCard {task} busy={busy === task.publicId} disabled={disabled || offline}
-                    deadlineLabel={deadlineLabel(task, column.localDate)} onToggle={toggle} onOpen={onOpenTask}
+                    deadlineLabel={deadlineLabel(task, column.localDate)} timeLabel={timeLabel(task, column.localDate)}
+                    carryLabel={carryLabel(task)} onToggle={toggle} onOpen={onOpenTask}
                     onDragStart={startDrag} onDragEnd={endDrag} />
                 </li>
               {/each}
             </ul>
             {#if column.partial}<a class="board-more" href="#/upcoming">More tasks planned for this day</a>{/if}
-            {#if !column.tasks.length}<p class="board-empty">Nothing planned.</p>{/if}
+            {#if !column.tasks.length}<p class="board-empty">{column.localDate === today ? 'Nothing planned, due or carried over.' : 'Nothing planned.'}</p>{/if}
           </section>
         {/each}
       {/if}
     </div>
 
-    <BoardPanel {client} {workspaceId} {connectionCount} disabled={disabled || offline} {phone} {timezone} localDate={from}
+    <BoardPanel bind:this={panelView} {client} {workspaceId} {connectionCount} disabled={disabled || offline} {phone} {timezone} localDate={from}
       dayLabel={from ? dayPhrase(from) : 'today'} dayTitle={focusDay}
       {panel} {inboxCount} {planning} onPanel={setPanel} onPlan={task => plan(task, from)} {onOpenTask}
       dragging={dragged && dragged.status !== 'done' ? { title: dragged.title, minutes: dragged.estimateMinutes || defaultBlockMinutes } : undefined}

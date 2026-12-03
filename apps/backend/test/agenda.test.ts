@@ -222,6 +222,46 @@ test("Board returns consecutive day columns with open work first, completed work
   await expect(outsider.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days: 1 })).rejects.toThrow(/WORKSPACE_UNAVAILABLE/);
 });
 
+test("Board's today column also lists carried-over, due and follow-up work, labeled once each", async () => {
+  const t = convexTest({ schema, modules: {
+    "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
+    "../convex/agenda.ts": () => import("../convex/agenda"),
+    "../convex/workspaces.ts": () => import("../convex/workspaces"),
+  } });
+  const a = await t.run(async ({ db }) => db.insert("users", {}));
+  const owner = t.withIdentity({ subject: a });
+  const { _id: workspaceId } = await owner.mutation(anyApi.workspaces.ensurePersonal, {});
+  const endOfToday = Date.parse("2026-11-05T06:00:00Z"); // Midnight in Chicago (CDT ended Nov 1).
+  await t.run(async ({ db }) => {
+    await db.insert("tasks", taskRecord(workspaceId, "planned", { plannedDate: "2026-11-04", rank: 1 }));
+    await db.insert("tasks", taskRecord(workspaceId, "rolled", { plannedDate: "2026-11-02", rank: 2 }));
+    await db.insert("tasks", taskRecord(workspaceId, "rolled-done", { plannedDate: "2026-11-02", status: "done" }));
+    await db.insert("tasks", taskRecord(workspaceId, "late", { deadline: { kind: "date", date: "2026-11-03" }, rank: 3 }));
+    await db.insert("tasks", taskRecord(workspaceId, "tonight", { deadline: { kind: "instant", at: endOfToday - 60_000 }, rank: 4 }));
+    await db.insert("tasks", taskRecord(workspaceId, "tomorrow-due", { deadline: { kind: "instant", at: endOfToday + 60_000 } }));
+    // Earlier plan and a due date: listed once, as due.
+    await db.insert("tasks", taskRecord(workspaceId, "both", { plannedDate: "2026-11-01", deadline: { kind: "date", date: "2026-11-04" }, rank: 5 }));
+    await db.insert("tasks", taskRecord(workspaceId, "chase", { status: "waiting", followUpDate: "2026-11-04", rank: 6 }));
+    await db.insert("tasks", taskRecord(workspaceId, "chase-later", { status: "waiting", followUpDate: "2026-11-06" }));
+    // Planned today and overdue: it stays a planned row.
+    await db.insert("tasks", taskRecord(workspaceId, "planned-late", { plannedDate: "2026-11-04", deadline: { kind: "date", date: "2026-11-01" }, rank: 7 }));
+  });
+  const today = { localDate: "2026-11-04", timezone: "America/Chicago" };
+  const board = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-04", days: 2, today });
+  const rows = (index: number) => board.columns[index].tasks.map((task: { publicId: string; carry?: string }) => [task.publicId, task.carry]);
+  expect(rows(0)).toEqual([["planned", undefined], ["rolled", "earlier"], ["late", "due"], ["tonight", "due"],
+    ["both", "due"], ["chase", "followUp"], ["planned-late", undefined]]);
+  // Only the viewer's today carries work; other days list what is planned on them.
+  expect(rows(1)).toEqual([]);
+  const later = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-05", days: 1, today });
+  expect(later.columns[0].tasks).toEqual([]);
+  // Without a today, the column is plans only, as before.
+  const plain = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-04", days: 1 });
+  expect(plain.columns[0].tasks.map((task: { publicId: string }) => task.publicId)).toEqual(["planned", "planned-late"]);
+  await expect(owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-04", days: 1,
+    today: { localDate: "2026-11-04", timezone: "Not/AZone" } })).rejects.toThrow(/INVALID_ARGUMENT/);
+});
+
 test("Board cards show a GitHub pull request reference and hide a Linear mirror the owner cannot read", async () => {
   const t = convexTest({ schema, modules: {
     "../convex/_generated/server.ts": () => import("../convex/_generated/server"),

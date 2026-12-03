@@ -58,6 +58,12 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Tabs.** A tab row at the top of each view switches between Today, Upcoming and Waiting. The tabs use the planner's unsaved-change guards, and on phones each tab is 44px tall.
 - **Links.** The routes are unchanged, so existing links to `#/today`, `#/upcoming` and `#/waiting` still work.
 
+**Phone Board matches the mockup (2.0.6).** After installing 2.0.5, the owner found the phone Board unlike the approved mockup. Today showed "Nothing planned", and the panel was a row of buttons mid-page.
+
+- **Today's column.** It again lists the work the Today page listed: unfinished tasks planned on earlier days ("From Yesterday"), deadlines due by the end of today (overdue ones say "Overdue"), and follow-ups that are due. `agenda:board` takes the viewer's today to include them. Each task appears once.
+- **Phone layout.** One compact day header with ‹ › and "1 of 4 done", the progress bar, and a next-meeting card that opens the schedule sheet. Cards show their time block's start.
+- **Phone bottom bar.** Board · Calendar · Inbox · Pull requests · More. Capture moved into More.
+
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
 
 ## Klaxon 2.0 interface redesign (P2-01, P4-06)

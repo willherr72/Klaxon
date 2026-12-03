@@ -41,9 +41,9 @@
   // Today, Upcoming and Waiting are one Tasks page with its own tabs; menus list it once, through Today.
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
   const desktopUtilities = ['today', 'projects', 'capture', 'reminders', 'activity'] as const;
-  // Phones keep four destinations plus More in the bottom bar.
-  const mobileRoutes = ['board', 'inbox', 'capture', 'calendar'] as const;
-  const mobileUtilities = ['today', 'projects', 'pullRequests', 'activity', 'reminders', 'dayNotes', 'settings'] as const;
+  // Phones keep four destinations plus More in the bottom bar, as in the approved mockup.
+  const mobileRoutes = ['board', 'calendar', 'inbox', 'pullRequests'] as const;
+  const mobileUtilities = ['today', 'capture', 'projects', 'reminders', 'dayNotes', 'activity', 'settings'] as const;
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {

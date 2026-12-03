@@ -3,10 +3,14 @@
   import { taskOrigin } from '../ui/task-origin';
   import { formatMinutes, priorityChips, spokenMinutes, type BoardTask } from './board-contract';
 
-  let { task, busy = false, disabled = false, deadlineLabel, onToggle, onOpen, onDragStart, onDragEnd }: {
+  let { task, busy = false, disabled = false, deadlineLabel, timeLabel, carryLabel, onToggle, onOpen, onDragStart, onDragEnd }: {
     task: BoardTask; busy?: boolean; disabled?: boolean;
     /** Formatted deadline in the planner's time zone, when the task has one. */
     deadlineLabel?: string;
+    /** Start of the task's time block on the shown day. */
+    timeLabel?: string;
+    /** Why the task is in today's column without being planned for it ("From Mon", "Follow up"). */
+    carryLabel?: string;
     onToggle: (task: BoardTask) => void; onOpen: (publicId: string) => void;
     onDragStart?: (event: DragEvent, task: BoardTask) => void; onDragEnd?: () => void;
   } = $props();
@@ -31,8 +35,10 @@
         class="board-sr">, estimated {spokenMinutes(task.estimateMinutes)}</span></span>
     {/if}
   </div>
-  {#if task.reference || origin || priority || status || deadlineLabel || task.repeats}
+  {#if timeLabel || carryLabel || task.reference || origin || priority || status || deadlineLabel || task.repeats}
     <div class="board-card-meta">
+      {#if timeLabel}<span class="board-meta-item board-meta-time"><span class="board-sr">Scheduled </span>{timeLabel}</span>{/if}
+      {#if carryLabel}<span class="board-meta-item board-meta-carry">{carryLabel}</span>{/if}
       {#if task.reference}
         <a class="board-badge" data-provider={task.reference.provider} href={task.reference.url} target="_blank" rel="noopener noreferrer"
           aria-label={`${task.reference.label} on ${task.reference.provider === 'linear' ? 'Linear' : 'GitHub'} (opens in a new tab)`}>{task.reference.label}</a>

@@ -381,30 +381,7 @@ button.board-panel-title, a.board-panel-title { cursor: pointer; }
 }
 
 /* Phones: one day, with a row of panel buttons below it that open the panel as a bottom sheet. */
-.board-dock {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  padding: 6px 0;
-}
-.board-dock-button {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  min-block-size: 52px;
-  padding: 6px 2px;
-  border: 1px solid var(--board-faint);
-  border-radius: 10px;
-  background: var(--planner-surface);
-  color: var(--planner-text-secondary);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-.board-dock-button span:not(.board-rail-count):not(.board-sr) { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.board-dock-button .board-rail-count { inset-block-start: 3px; inset-inline-end: 6px; }
-.board-dock-button:focus-visible, .board-sheet-close:focus-visible { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
+.board-sheet-close:focus-visible { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
 .board-sheet {
   box-sizing: border-box;
   inline-size: 100%;
@@ -459,8 +436,47 @@ button.board-panel-title, a.board-panel-title { cursor: pointer; }
 .board-sheet .board-panel-title, .board-sheet .board-panel-link, .board-sheet .board-event button { min-block-size: 44px; }
 .board-sheet .board-panel-link { display: inline-flex; align-items: center; }
 
+/* Phones: the approved mockup's compact day header, next-meeting card and roomier cards. */
+.board-phone-head { display: flex; align-items: center; gap: 2px; padding: 4px 0 8px; }
+.board-phone-title { flex: 1; min-inline-size: 0; }
+.planner-shell .planner-view .board-phone-title h1, .board-phone-title h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.02em; }
+.board-phone-title p { margin: 0; color: var(--planner-text-muted); font-size: 13px; line-height: 18px; }
+.board-phone-head .board-iconbtn { inline-size: 44px; block-size: 44px; }
+.board-phone-head .board-today { min-block-size: 36px; }
+.board-phone-progress { margin-block-end: 12px; }
+.board-next {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-block-size: 52px;
+  margin-block-end: 8px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--planner-progress) 14%, var(--planner-surface));
+  color: var(--planner-text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.board-next:focus-visible { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
+.board-next-bar { flex: 0 0 3px; align-self: stretch; border-radius: 2px; background: var(--planner-progress); }
+.board-next-text { flex: 1; min-inline-size: 0; }
+.board-next-when { display: block; color: var(--planner-text-secondary); font-size: 12px; line-height: 16px; }
+.board-next-what { display: block; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.board-next-link { color: var(--planner-text-secondary); font-size: 12px; }
+.board-meta-time { color: var(--planner-text-secondary); font-variant-numeric: tabular-nums; }
+.board-meta-carry { color: var(--planner-warning); }
+
 @media (max-width: 50rem) {
   .board-body { flex-direction: column; gap: 12px; }
+  /* The phone header already names the day; the column keeps its heading for screen readers. */
+  .board-day { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .board-card-title { font-size: 15px; line-height: 22px; }
+  /* The title keeps a 44px touch target; the check and estimate line up with it. */
+  .board-card-row { align-items: center; }
+  .board-card { padding-block: 6px; }
   .board-columns { overflow: visible; padding: 0; }
   .board-column { flex-basis: 100%; }
   .board-panel { flex: none; display: block; border-inline-start: 0; }

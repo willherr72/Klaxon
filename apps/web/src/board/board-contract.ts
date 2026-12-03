@@ -10,6 +10,8 @@ export type BoardTask = {
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
   waitingPerson?: string; followUpDate?: string;
   origin?: TaskOrigin; originProvider?: string; repeats?: true; reference?: BoardReference;
+  /** Why an open task not planned for today is in today's column: planned earlier, due, or a follow-up date. */
+  carry?: 'earlier' | 'due' | 'followUp';
 };
 export type BoardColumn = { localDate: string; tasks: BoardTask[]; partial: boolean };
 export type Board = { from: string; columns: BoardColumn[] };
@@ -32,7 +34,8 @@ export const boardMutations = {
 };
 
 export const boardQueries = {
-  board: makeFunctionReference<'query', { workspaceId: string; from: string; days: number }, Board>('agenda:board'),
+  board: makeFunctionReference<'query', { workspaceId: string; from: string; days: number;
+    today?: { localDate: string; timezone: string } }, Board>('agenda:board'),
   backlog: makeFunctionReference<'query', { workspaceId: string; filter: { kind: 'rankedStatus'; status: 'inbox' | 'waiting' };
     paginationOpts: { cursor: string | null; numItems: number } }, BacklogPage>('tasks:list'),
 };
