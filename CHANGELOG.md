@@ -5,6 +5,14 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.6] — 2026-12-02
+
+### Klaxon Planner
+
+- **Today on the Board.** The Board's today column again shows unfinished tasks from earlier days, overdue and due-today deadlines, and follow-ups, each labeled. Before this fix it said "Nothing planned".
+- **Phone layout.** The phone Board follows the approved design. It has one compact day header with progress, a next-meeting card that opens your schedule, and the start time of each card's time block.
+- **Phone bottom bar.** The bar is now Board, Calendar, Inbox, Pull requests and More. Capture is in More.
+
 ## [2.0.5] — 2026-12-02
 
 ### Klaxon Planner
