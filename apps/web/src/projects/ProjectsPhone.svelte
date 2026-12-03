@@ -240,8 +240,9 @@
     return monthDay.format(new Date(date + 'T12:00:00Z'));
   }
 
-  // Text typed for a project that has since left the list can no longer be saved, so it does not count.
-  const dirty = $derived(projects.some(project => drafts[project._id]?.trim())
+  // Only what is on screen counts. Text left in another project's Add task field is kept for when that project is
+  // opened again, but it is not shown on the list, so it must not hold back leaving the page.
+  const dirty = $derived(Boolean(selectedId && drafts[selectedId]?.trim())
     || (sheetMode === 'create' && Boolean(newName.trim()))
     || (sheetMode === 'options' && selected !== undefined && editName.trim() !== selected.name));
   $effect(() => {

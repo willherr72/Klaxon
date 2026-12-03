@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { bareClock, boardQueries, cardClock, formatMinutes, spokenMinutes, type BoardTask } from '../board/board-contract';
@@ -10,7 +10,7 @@
   import WeekStrip, { weekOf } from '../ui/WeekStrip.svelte';
   import { watchQuery } from '../watch-query';
   import { calendarClock } from './calendar-clock';
-  import { calendarApi, calendarEventLabels, placementConflicts, type CalendarRange } from './calendar-contract';
+  import { calendarApi, calendarEventLabels, isClosedTaskBlock, placementConflicts, type CalendarRange } from './calendar-contract';
   import '../ui/phone-pages.css';
 
   /** The phone calendar, from the approved artboard: a week strip, one day's hour grid, and a tray of tasks to give a time. */
@@ -33,6 +33,10 @@
   let startTime = $state('');
   /** The time block whose actions are showing. */
   let chosen = $state<string>();
+  /** Remove was tapped for that block, and waits for a second tap. */
+  let confirmingRemove = $state(false);
+  let removeButton = $state<HTMLButtonElement>();
+  let keepButton = $state<HTMLButtonElement>();
   let saving = $state(false);
   let readError = $state('');
   let toast = $state<{ message: string; tone?: 'error'; key: number }>();
@@ -99,7 +103,8 @@
   $effect(() => {
     const day = selected;
     if (!day) return;
-    return watch(boardQueries.board, { workspaceId, from: day, days: 1 },
+    // Today's column also lists carried-over, due and follow-up work, as the Today board does.
+    return watch(boardQueries.board, { workspaceId, from: day, days: 1, ...(timezone && day === today ? { today: { localDate: day, timezone } } : {}) },
       value => { dayTasks = { localDate: day, tasks: value.columns[0]?.tasks ?? [] }; }, 'tasks for this day');
   });
 
@@ -122,13 +127,15 @@
     const items = [
       ...current.blocks.map(block => ({ key: 'block-' + block.publicId, publicId: block.publicId, revision: block.revision,
         startAt: block.startAt, endAt: block.endAt, label: block.title || block.taskTitle || 'Reserved time',
-        detail: block.taskPublicId ? 'Time block' : 'Reserved', kind: 'block' as const, taskPublicId: block.taskPublicId })),
+        detail: block.taskPublicId ? 'Time block' : 'Reserved', kind: 'block' as const, taskPublicId: block.taskPublicId,
+        // The workspace refuses to remove a locked block, or the block of a finished task.
+        held: isClosedTaskBlock(block) ? 'closed' as const : block.locked ? 'locked' as const : undefined })),
       ...current.events.filter(event => !event.allDay).map(event => {
         const { label, statusLabel } = calendarEventLabels(event);
         const anonymous = event.availability === 'busy' && !event.title;
         return { key: 'event-' + event.publicId, publicId: event.publicId, revision: event.revision, startAt: event.startAt, endAt: event.endAt,
           label, detail: anonymous ? 'Private meeting' : statusLabel ?? 'Meeting', kind: anonymous ? 'busy' as const : 'event' as const,
-          taskPublicId: undefined };
+          taskPublicId: undefined, held: undefined };
       }),
     ].map(item => {
       const start = hoursIn(item.startAt);
@@ -173,6 +180,11 @@
   const chosenBlock = $derived(timeline.find(item => item.kind === 'block' && item.publicId === chosen));
   $effect(() => { if (picked && !pickedTask) picked = undefined; });
   $effect(() => { if (chosen && !chosenBlock) chosen = undefined; });
+  // The question belongs to one block: choosing another, or closing the tray, withdraws it.
+  $effect(() => {
+    void chosen;
+    confirmingRemove = false;
+  });
 
   function select(date: string) {
     selected = date;
@@ -228,6 +240,12 @@
     if (pickedTask && match) void block(pickedTask, Number(match[1]) * 60 + Number(match[2]));
   }
 
+  /** Asks before removing, or takes the question back. The tapped button is replaced, so focus moves to what took its place. */
+  function askRemove(ask: boolean) {
+    confirmingRemove = ask;
+    void tick().then(() => (ask ? keepButton : removeButton)?.focus());
+  }
+
   async function remove(item: { publicId: string; revision: number; label: string }) {
     if (locked) return;
     saving = true;
@@ -237,7 +255,12 @@
       chosen = undefined;
       notify(`Removed the time block for “${item.label}”`);
     } catch (error) {
-      if (!refuse(error)) notify('Could not remove the time block. It may have changed on another device.', 'error');
+      if (refuse(error)) return;
+      confirmingRemove = false;
+      const code = errorCode(error);
+      notify(code === 'BLOCK_LOCKED' ? 'This time block is locked. Unlock it on the desktop calendar to remove it.'
+        : code === 'TASK_CLOSED' ? 'This time block stays as a record of its finished task.'
+        : 'Could not remove the time block. It may have changed on another device.', 'error');
     } finally {
       saving = false;
     }
@@ -305,14 +328,28 @@
     <section class="kp-cal-tray" aria-label="To schedule">
       {#if chosenBlock}
         <div class="kp-cal-trayhead"><span class="kp-cal-traytitle">{chosenBlock.label}</span><span>{clock(chosenBlock.startAt)} – {clock(chosenBlock.endAt)}</span></div>
-        <div class="kp-cal-actions">
-          {#if chosenBlock.taskPublicId}
-            {@const taskPublicId = chosenBlock.taskPublicId}
-            <button class="kp-sm" onclick={() => onOpenTask(taskPublicId)}>Open task</button>
-          {/if}
-          <button class="kp-sm" disabled={locked} onclick={() => remove(chosenBlock)}>Remove time block</button>
-          <button class="kp-sm" onclick={() => { chosen = undefined; }}>Close</button>
-        </div>
+        {#if confirmingRemove}
+          <div class="kp-cal-actions" role="group" aria-label="Remove time block">
+            <p class="kp-cal-line">Remove this time block?</p>
+            <button class="kp-sm kp-cal-danger" disabled={locked} onclick={() => remove(chosenBlock)}>Remove</button>
+            <button class="kp-sm" bind:this={keepButton} onclick={() => askRemove(false)}>Cancel</button>
+          </div>
+        {:else}
+          <div class="kp-cal-actions">
+            {#if chosenBlock.held}
+              <p class="kp-cal-line">{chosenBlock.held === 'locked' ? 'Locked on the desktop calendar, so it cannot be removed here.'
+                : 'Its task is finished, so this time block stays as a record.'}</p>
+            {/if}
+            {#if chosenBlock.taskPublicId}
+              {@const taskPublicId = chosenBlock.taskPublicId}
+              <button class="kp-sm" onclick={() => onOpenTask(taskPublicId)}>Open task</button>
+            {/if}
+            {#if !chosenBlock.held}
+              <button class="kp-sm" bind:this={removeButton} disabled={locked} onclick={() => askRemove(true)}>Remove time block</button>
+            {/if}
+            <button class="kp-sm" onclick={() => { chosen = undefined; }}>Close</button>
+          </div>
+        {/if}
       {:else if pickedTask}
         <div class="kp-cal-trayhead"><span class="kp-cal-traytitle">{pickedTask.title}</span><span>Tap a time, or set one</span></div>
         <form class="kp-cal-actions" onsubmit={event => { event.preventDefault(); blockAtTypedTime(); }}>
@@ -374,5 +411,7 @@
     background: var(--kp-card); box-shadow: var(--kp-shadow); color: var(--planner-text); font-weight: 400; white-space: nowrap; cursor: pointer; }
   .kp-cal-dur { padding: 0 6px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 11px; font-weight: 600; line-height: 18px; }
   .kp-cal-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 8px; }
+  .kp-cal-line { flex: 1 0 100%; margin: 0; color: var(--planner-text-secondary); font-size: 13px; }
+  .kp-cal-danger:enabled { color: var(--planner-error); }
   .kp-cal-time input { block-size: 36px; min-block-size: 36px; padding: 0 8px; border: 1px solid var(--planner-border); border-radius: 8px; background: transparent; }
 </style>

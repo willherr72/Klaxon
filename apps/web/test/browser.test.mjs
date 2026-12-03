@@ -2206,7 +2206,7 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   // Task edits save by themselves, so the draft that can hold up navigation is one that cannot be saved: an empty title.
   await detailTitle.fill('');
   await page.evaluate(() => globalThis.history.back());
-  await page.getByRole('alert').getByText(/save or discard/i).waitFor();
+  await page.getByRole('alert').getByText(/changes that are not saved yet/i).waitFor();
   await page.waitForURL('**/#/tasks/crew%2Fbrief%25');
   assert.equal(await detailTitle.inputValue(), '');
   await detail.getByRole('button', { name: /close task/i }).click();
@@ -2833,6 +2833,33 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
   await page.locator('.settings-foot').getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
   await snap('signed-out');
+});
+
+test('turning a wide phone keeps the phone page while it holds unsaved work', { timeout: 120_000 }, async t => {
+  const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 844 } });
+  await signIn(page);
+  const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Reminders', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Reminders', exact: true }).waitFor();
+  await page.getByRole('textbox', { name: 'Remind me to' }).fill('Call the plumber');
+  await page.getByRole('button', { name: 'More options' }).click();
+  const sheet = page.getByRole('dialog', { name: 'New reminder' });
+  await sheet.getByRole('textbox', { name: 'Title' }).fill('Call the plumber today');
+  // Landscape on a wide phone is wider than the phone layout's limit.
+  await page.setViewportSize({ width: 900, height: 420 });
+  await page.waitForTimeout(300);
+  assert.equal(await sheet.getByRole('textbox', { name: 'Title' }).inputValue(), 'Call the plumber today');
+  assert.equal(await page.locator('.k-pagehead').count(), 0);
+  // Once the draft is gone the desktop page takes over.
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await page.locator('.k-pagehead').waitFor();
+  assert.equal(await page.getByRole('dialog', { name: 'New reminder' }).count(), 0);
+  // Without unsaved work the swap is immediate, both ways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.k-pagehead').waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 900, height: 420 });
+  await page.locator('.k-pagehead').waitFor();
 });
 
 test('Today preserves its place around task details', { timeout: 120_000 }, async t => {

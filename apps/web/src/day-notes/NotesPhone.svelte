@@ -1,30 +1,6 @@
-<script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
-  import type { ConvexClient } from 'convex/browser';
-  import { validDate } from '../calendar/calendar-clock';
-  import { conflictRevision, errorCode } from '../contracts';
-  import { recoverDraft } from '../draft-recovery';
-  import { localDate as dateInZone, queries } from '../overview/queries';
-  import Icon from '../ui/Icon.svelte';
-  import Toast from '../ui/Toast.svelte';
-  import WeekStrip, { weekOf } from '../ui/WeekStrip.svelte';
-  import { watchQuery } from '../watch-query';
-  import { getNote, saveNote, type Note, type Save } from './contract';
-  import '../ui/phone-pages.css';
-
-  /** The phone Notes page, from the approved artboard: a week strip, one day's note that saves by itself, and the week's earlier notes. */
-  let { client, workspaceId, connectionCount, disabled = false, localDate: routeDate, onSelectDate, onDirtyChange, onUnauthenticated,
-    onWorkspaceUnavailable }: {
-    client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
-    /** The date in the route (YYYY-MM-DD), or undefined for today. */
-    localDate?: string;
-    /** Ask the app to show another date (it updates the route, then passes the new localDate back). */
-    onSelectDate: (date: string) => void;
-    /** True while there is text that is not saved yet. */
-    onDirtyChange?: (dirty: boolean) => void;
-    onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
-  } = $props();
+<script module lang="ts">
+  import { SvelteMap } from 'svelte/reactivity';
+  import type { Save } from './contract';
 
   /** Text that is not saved yet. Kept per day, so showing another day never drops it. */
   type Draft = {
@@ -37,11 +13,48 @@
     reviewRevision?: number;
     failed?: boolean;
   };
+  /** Text whose save was refused after its page had closed, by workspace. The Notes page for that workspace takes it back. */
+  const orphaned = new SvelteMap<string, Partial<Record<string, Draft>>>();
+</script>
+
+<script lang="ts">
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
+  import type { ConvexClient } from 'convex/browser';
+  import { validDate } from '../calendar/calendar-clock';
+  import { conflictRevision, errorCode } from '../contracts';
+  import { recoverDraft } from '../draft-recovery';
+  import { localDate as dateInZone, queries } from '../overview/queries';
+  import Icon from '../ui/Icon.svelte';
+  import Toast from '../ui/Toast.svelte';
+  import WeekStrip, { weekOf } from '../ui/WeekStrip.svelte';
+  import { watchQuery } from '../watch-query';
+  import { getNote, saveNote, type Note } from './contract';
+  import '../ui/phone-pages.css';
+
+  /** The phone Notes page, from the approved artboard: a week strip, one day's note that saves by itself, and the week's earlier notes. */
+  let { client, workspaceId, connectionCount, disabled = false, localDate: routeDate, onSelectDate, onDirtyChange, onUnauthenticated,
+    onWorkspaceUnavailable }: {
+    client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
+    /** The date in the route (YYYY-MM-DD), or undefined for today. */
+    localDate?: string;
+    /** Ask the app to show another date (it updates the route, then passes the new localDate back). */
+    onSelectDate: (date: string) => void;
+    /**
+     * True while some text cannot be saved without a choice or another try. Text that only waits to be saved does
+     * not count: it is sent when the page is left.
+     */
+    onDirtyChange?: (dirty: boolean) => void;
+    onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
+  } = $props();
+
   /** How long typing must rest before the note is saved. */
   const pause = 800;
   /** The workspace's limit, in characters. */
   const maxLength = 65_536;
   let timezone = $state('');
+  let zoneError = $state(false);
+  let zoneReload = $state(0);
   let now = $state(Date.now());
   /** The saved notes of the shown week, by date; null is a day without a note, a missing date is still loading. */
   let notes = $state<Partial<Record<string, Note | null>>>({});
@@ -72,6 +85,10 @@
   /** The saved note has caught up with the revision a refused save reported, so both versions are known. */
   const reviewable = $derived(!locked && note !== undefined && (note?.revision ?? 0) >= (draft?.reviewRevision ?? 0));
   const dirty = $derived(Object.keys(drafts).length > 0);
+  /** Days whose text cannot send itself: a save failed, or another device changed the note first. */
+  const held = $derived(Object.keys(drafts).filter(unsendable));
+  /** Those days other than the shown one, which has its own notice. */
+  const heldElsewhere = $derived(held.filter(date => date !== shown).sort());
   const status = $derived(draft ? offline || conflict || draft.failed ? 'Not saved' : 'Saving…' : note ? 'Saved' : '');
   const dayFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
   const dayName = (date: string) => dayFormat.format(new Date(date + 'T12:00:00Z'));
@@ -95,8 +112,19 @@
       document.removeEventListener('visibilitychange', hide);
     };
   });
+  // Text whose save was refused once its page had closed comes back here, unless newer text was typed since.
   $effect(() => {
-    const value = dirty;
+    const left = orphaned.get(workspaceId);
+    if (!left) return;
+    untrack(() => {
+      orphaned.delete(workspaceId);
+      drafts = { ...left, ...drafts };
+    });
+  });
+  $effect(() => {
+    const value = held.length > 0;
+    // The app forgets what a page reported whenever the route changes, so say it again for each shown day.
+    void shown;
     untrack(() => onDirtyChange?.(value));
   });
   onDestroy(() => {
@@ -129,8 +157,20 @@
     return mine.reviewRevision !== undefined || (saved !== undefined && (saved?.revision ?? 0) !== mine.expectedRevision);
   }
 
+  function unsendable(date: string) {
+    return Boolean(drafts[date]?.failed) || conflicted(date);
+  }
+
   $effect(() => {
-    const stop = watchQuery(client, queries.preferences, { workspaceId }, value => { timezone = value.timezone; }, error => { refuse(error); });
+    void zoneReload;
+    zoneError = false;
+    const stop = watchQuery(client, queries.preferences, { workspaceId }, value => {
+      zoneError = false;
+      timezone = value.timezone;
+    }, error => {
+      // Without the planner's time zone the page cannot tell which day is today.
+      if (!refuse(error)) zoneError = true;
+    });
     return stop;
   });
 
@@ -139,12 +179,8 @@
   $effect(() => {
     const date = shown;
     untrack(() => {
-      if (previous && previous !== date) {
-        const left = drafts[previous];
-        // Text that only waits for a connection needs no warning: it is sent when the connection returns.
-        if (left && (left.failed || conflicted(previous))) notify(`Your text for ${dayName(previous)} is not saved yet. Open that day to finish.`, 'error');
-        saveAll();
-      }
+      // Text that could not be saved stays with its day; the page keeps saying so above the note until it is settled.
+      if (previous && previous !== date) saveAll();
       previous = date;
     });
   });
@@ -197,7 +233,7 @@
 
   /** Save a day's unsaved text. Typing goes on meanwhile; text typed during a save is saved after it, over the new revision. */
   async function save(date: string) {
-    if (sending.has(date) || drafts[date]?.failed || conflicted(date)) return;
+    if (sending.has(date) || unsendable(date)) return;
     // Read once: after the page is gone, the rest of a save must not depend on its properties.
     const sender = client;
     const scope = workspaceId;
@@ -235,7 +271,13 @@
       if (code) mine.attempt = undefined;
       if (code === 'REVISION_CONFLICT') mine.reviewRevision = conflictRevision(error) ?? request.expectedRevision + 1;
       else mine.failed = true;
-      if (!alive) return;
+      if (!alive) {
+        // Nobody is left to show the refusal, so the text waits for the next time Notes is open.
+        if (code !== 'UNAUTHENTICATED' && code !== 'WORKSPACE_UNAVAILABLE' && code !== 'FORBIDDEN') {
+          orphaned.set(scope, { ...orphaned.get(scope), [date]: $state.snapshot(mine) });
+        }
+        return;
+      }
       if (refuse(error)) denied = true;
       else if (date !== shown) notify(`Could not save the note for ${dayName(date)}. Open that day to finish.`, 'error');
     } finally {
@@ -271,6 +313,11 @@
   /** Replace my text with the saved note. */
   function useSaved() {
     if (reviewable) delete drafts[shown];
+  }
+
+  /** Give up the text that could not be saved, so a save that keeps failing cannot hold the app on Notes. */
+  function discard() {
+    delete drafts[shown];
   }
 
   function retry() {
@@ -330,13 +377,26 @@
   {:else if draft?.failed}
     <div class="kp-card notes-notice" role="group" aria-label="Note not saved">
       <p role="alert">Could not save this note. Your text is kept here.</p>
-      <div class="notes-actions"><button class="kp-sm" disabled={locked} onclick={retry}>Try again</button></div>
+      <div class="notes-actions">
+        <button class="kp-sm" disabled={locked} onclick={retry}>Try again</button>
+        <button class="kp-sm" onclick={discard}>Discard my text</button>
+      </div>
     </div>
   {:else if draft && offline}
     <p class="kp-note" role="status">Offline. Your text saves when you reconnect.</p>
   {/if}
 
-  {#if readError === 'duplicate'}
+  {#each heldElsewhere as date (date)}
+    <div class="kp-card notes-notice" role="group" aria-label={`Note for ${dayName(date)} not saved`}>
+      <p role="status">Your text for {dayName(date)} is not saved yet.</p>
+      <div class="notes-actions"><button class="kp-sm" onclick={() => select(date)}>Open that day</button></div>
+    </div>
+  {/each}
+
+  {#if zoneError && !shown}
+    <p class="kp-error" role="alert">Could not load planning preferences.</p>
+    <button class="kp-sm kp-more" disabled={offline} onclick={() => { zoneReload += 1; }}>Try again</button>
+  {:else if readError === 'duplicate'}
     <p class="kp-error" role="alert">Multiple notes share this date. Inspect the workspace export in Settings to see each note.</p>
   {:else if readError}
     <p class="kp-error" role="alert">Could not load the note for this date.</p>
@@ -349,7 +409,7 @@
       <textarea aria-label={`Note for ${dayName(shown)}`} placeholder="Write a note for this day" maxlength={maxLength} value={text}
         readonly={locked || note === undefined} oninput={event => edit(event.currentTarget.value)}></textarea>
     </div>
-  {:else if !readError}
+  {:else if !readError && !(zoneError && !shown)}
     <p class="kp-empty" role="status">{offline ? 'Offline. Notes load when you reconnect.' : 'Loading notes…'}</p>
   {/if}
 

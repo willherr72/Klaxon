@@ -34,49 +34,90 @@ before(async () => {
         import TasksPhone from '../src/overview/TasksPhone.svelte';
         const params = new URLSearchParams(location.search);
         const pageName = params.get('page') ?? 'calendar';
+        const scenario = params.get('scenario') ?? 'data';
         const today = '2026-12-02';
         const at = (date, clock) => Date.parse(date + 'T' + clock + ':00Z');
         const task = (publicId, title, fields = {}) => ({ publicId, title, status: 'ready', revision: 3, priority: 'normal', rank: 0, plannedDate: today, ...fields });
-        const block = (id, start, end, taskPublicId, taskTitle) => ({ publicId: id, revision: 2, localDate: today, timezone: 'UTC', locked: false,
-          origin: 'manual', startAt: at(today, start), endAt: at(today, end), taskPublicId, taskTitle });
+        const block = (id, start, end, taskPublicId, taskTitle, fields = {}) => ({ publicId: id, revision: 2, localDate: today, timezone: 'UTC', locked: false,
+          origin: 'manual', startAt: at(today, start), endAt: at(today, end), taskPublicId, taskTitle, ...fields });
         const event = (id, date, start, end, title) => ({ publicId: id, revision: 1, localDate: date, timezone: 'UTC', provider: 'outlook',
           allDay: false, availability: 'busy', connectionState: 'active', startAt: at(date, start), endAt: at(date, end), title });
+        // A long planner, three rows to a page: more upcoming work, waiting tasks and undated tasks than one page holds.
+        // Rows keep their place by "order", and a cursor names the last row of its page, as the server's cursors do.
+        const pageRows = 3;
+        const row = (prefix, index, fields = {}) => ({ order: index * 10, publicId: prefix + index, title: prefix.toUpperCase() + ' task ' + index, ...fields });
+        const long = {
+          upcoming: [1, 2, 3, 4, 5, 6, 7].map(index => row('u', index, { date: index < 6 ? '2026-12-03' : '2026-12-04', kind: 'planned' })),
+          waiting: [1, 2, 3, 4, 5].map(index => ({ ...task('', ''), ...row('w', index, { status: 'waiting', plannedDate: undefined }) })),
+          unplanned: [1, 2, 3, 4].map(index => row('n', index, { status: 'ready' })),
+        };
+        const pageOf = (rows, cursor) => {
+          const rest = rows.filter(item => cursor == null || item.order > Number(cursor)).sort((a, b) => a.order - b.order);
+          const items = rest.slice(0, pageRows);
+          return { items: items.map(({ order, ...item }) => item), next: rest.length > pageRows ? String(items.at(-1).order) : null };
+        };
+        let zoneReads = 0;
         const responses = {
-          'planning:getPreferences': () => ({ timezone: 'UTC', publicId: 'prefs', revision: 1 }),
+          // The planner's time zone cannot be read at first; a second try gets it.
+          'planning:getPreferences': () => scenario === 'no-zone' && zoneReads++ === 0 ? new ConvexError({ code: 'INTERNAL' })
+            : { timezone: 'UTC', publicId: 'prefs', revision: 1 },
           'calendar:list': args => ({ localDate: args.localDate, timezone: 'UTC', startAt: 0, endAt: 0, blocks: args.localDate === '2026-11-30' ? [
-              block('b1', '09:30', '11:00', 'c1', 'Fix CSV export dropping time zones'), block('b2', '13:00', '13:45', 'c2', 'Review Klaxon #24')] : [],
+              block('b1', '09:30', '11:00', 'c1', 'Fix CSV export dropping time zones'), block('b2', '13:00', '13:45', 'c2', 'Review Klaxon #24'),
+              // Held: one block locked on the desktop calendar, and one whose task is finished.
+              ...(scenario === 'held' ? [block('b3', '16:00', '16:30', 'c5', 'Prepare the demo', { locked: true }),
+                block('b4', '17:00', '17:30', 'c0', 'Send weekly status', { taskStatus: 'done' })] : [])] : [],
             events: args.localDate === '2026-11-30' ? [event('e1', today, '09:00', '09:15', 'Daily standup'), event('e2', today, '11:30', '12:00', '1:1 with Sam'),
               event('e3', today, '14:00', '15:00', ''), event('e4', '2026-12-04', '10:00', '11:00', 'Release review')] : [] }),
           'agenda:board': args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: args.from === today ? [
             task('c1', 'Fix CSV export dropping time zones', { estimateMinutes: 90 }), task('c3', 'Draft Q1 test plan', { estimateMinutes: 60 }),
-            task('c4', 'Renew parking permit'), task('c0', 'Send weekly status', { status: 'done' })] : [] }] }),
-          'agenda:upcomingPage': args => args.from === '2026-12-03' ? { nextCursor: null, items: [
+            task('c4', 'Renew parking permit'), task('c0', 'Send weekly status', { status: 'done' }),
+            // Today's column also carries work planned earlier, when the page says which day today is.
+            ...(args.today ? [task('c6', 'Chase the overdue invoice', { plannedDate: '2026-11-30' })] : [])] : [] }] }),
+          'agenda:upcomingPage': args => scenario === 'long' ? (page => ({ items: page.items, nextCursor: page.next }))(
+              pageOf(args.from === '2026-12-03' ? long.upcoming : [], args.cursor))
+            : args.from === '2026-12-03' ? { nextCursor: null, items: [
               { date: '2026-12-03', publicId: 'u1', title: 'Ship Klaxon 2.0.7 release', kind: 'planned' },
               { date: '2026-12-03', at: at('2026-12-03', '08:00'), publicId: 'r1', title: 'Take out recycling', kind: 'reminder' },
               { date: '2026-12-04', publicId: 'u2', title: 'Draft Q1 test plan for firmware release', kind: 'deadline' },
               { date: '2026-12-04', publicId: 'w1', title: 'IT approval for Klaxon in Microsoft Entra', kind: 'follow_up' }] }
             : { nextCursor: null, items: [] },
-          'tasks:list': () => ({ isDone: true, continueCursor: 'end', page: [
+          'tasks:list': args => scenario === 'long' ? (page => ({ page: page.items, isDone: page.next === null, continueCursor: page.next ?? 'end' }))(
+              pageOf(long.waiting, args.paginationOpts.cursor))
+            : ({ isDone: true, continueCursor: 'end', page: [
             task('w1', 'IT approval for Klaxon in Microsoft Entra', { status: 'waiting', waitingPerson: 'IT', waitingReason: 'Security review',
               followUpDate: '2026-12-04', revision: 9, plannedDate: undefined }),
             task('w2', 'Vendor quote for the test fixtures', { status: 'waiting', waitingPerson: 'Casey', revision: 4, plannedDate: undefined })] }),
-          'agenda:unplannedCommitments': () => ({ nextCursor: null, items: [
+          'agenda:unplannedCommitments': args => scenario === 'long' ? (page => ({ items: page.items, nextCursor: page.next }))(pageOf(long.unplanned, args.cursor))
+            : ({ nextCursor: null, items: [
             { publicId: 'n1', title: 'Document the busy-only calendar grant', status: 'ready' },
             { publicId: 'n2', title: 'Write MergeLane migration notes', status: 'in_progress' }] }),
         };
         let mutations = $state([]);
         let reads = $state([]);
         let opened = $state('');
+        // Every query the page watches, in the order it started watching.
+        const fixture = globalThis.fixture = { watched: [] };
+        const subscriptions = new Set();
+        const deliver = entry => {
+          if (!subscriptions.has(entry)) return;
+          const value = responses[entry.name]?.(entry.args);
+          if (value === undefined) return;
+          if (value instanceof Error) entry.fail(value); else entry.receive(value);
+        };
+        const publish = () => { for (const entry of [...subscriptions]) deliver(entry); };
+        // Another device plans a task: it lands among the upcoming rows by its order.
+        fixture.addUpcoming = (order, title) => {
+          long.upcoming.push({ order, publicId: 'x' + order, title, date: '2026-12-03', kind: 'planned' });
+          publish();
+        };
         const client = {
           connectionState: () => ({ connectionCount: 1 }),
           onUpdate(query, args, receive, fail) {
-            const name = getFunctionName(query);
-            queueMicrotask(() => {
-              const value = responses[name]?.(args);
-              if (value === undefined) return;
-              if (value instanceof Error) fail(value); else receive(value);
-            });
-            const stop = () => {};
+            const entry = { name: getFunctionName(query), args, receive, fail };
+            fixture.watched.push({ name: entry.name, args });
+            subscriptions.add(entry);
+            queueMicrotask(() => deliver(entry));
+            const stop = () => { subscriptions.delete(entry); };
             stop.getCurrentValue = () => undefined;
             return stop;
           },
@@ -93,6 +134,17 @@ before(async () => {
             const busy = { startAt: at(today, '14:00'), endAt: at(today, '15:00') };
             if (name === 'calendar:apply' && args.command.kind === 'block.create' && args.command.startAt < busy.endAt && busy.startAt < args.command.endAt) {
               throw new ConvexError({ code: 'CALENDAR_CONFLICT', conflicts: [{ kind: 'event', publicId: 'e3', ...busy }] });
+            }
+            // Held: since the page read them, one block was locked on the desktop and the other's task was finished.
+            if (scenario === 'held' && args.command.kind === 'block.remove') {
+              throw new ConvexError({ code: args.command.publicId === 'b1' ? 'BLOCK_LOCKED' : 'TASK_CLOSED' });
+            }
+            if (name === 'tasks:apply' && args.command.kind === 'task.update') {
+              // A finished task leaves every list, and a planned one leaves No date; the lists that watch them hear of it.
+              const gone = list => { const at = list.findIndex(item => item.publicId === args.command.publicId); if (at !== -1) list.splice(at, 1); };
+              if (args.command.patch.status === 'done') Object.values(long).forEach(gone);
+              else gone(long.unplanned);
+              publish();
             }
             return { revision: 4, activityEventId: 'event', targetPublicId: args.command.publicId };
           },
@@ -168,13 +220,18 @@ test('the phone calendar shows the week, the day on an hour grid and the tasks s
   await page.getByRole('img', { name: 'Now, 10:40 am' }).waitFor();
   // Only open tasks without a time are offered.
   const tray = page.getByRole('region', { name: 'To schedule' });
-  assert.deepEqual(await tray.locator('.kp-cal-pick > span:first-child').allTextContents(), ['Draft Q1 test plan', 'Renew parking permit']);
+  // Today's tray also offers work carried over from earlier days, which the board lists only when told which day today is.
+  assert.deepEqual(await tray.locator('.kp-cal-pick > span:first-child').allTextContents(),
+    ['Draft Q1 test plan', 'Renew parking permit', 'Chase the overdue invoice']);
+  const boards = async () => (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'agenda:board').map(read => read.args);
+  assert.deepEqual(await boards(), [{ workspaceId: 'w', from: '2026-12-02', days: 1, today: { localDate: '2026-12-02', timezone: 'UTC' } }]);
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
   await shot(page, 'calendar-phone.png');
 
   // Another day in the strip.
   await strip.getByRole('button', { name: /^Friday, December 4/ }).click();
   await page.getByRole('group', { name: 'Schedule for Friday, December 4' }).getByText('Release review').waitFor();
+  assert.deepEqual((await boards()).at(-1), { workspaceId: 'w', from: '2026-12-04', days: 1 });
   await page.getByRole('button', { name: 'Today', exact: true }).click();
   await grid.getByText('Daily standup').waitFor();
 });
@@ -214,8 +271,51 @@ test('a task from the tray gets a time by typing one or tapping the grid, and a 
   await grid.getByRole('button', { name: /Review Klaxon #24/ }).click();
   await tray.getByRole('button', { name: 'Open task' }).click();
   assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 'c2');
+  // Removing asks first: the first tap only puts the question, and Cancel takes it back.
+  const sent = (await mutations(page)).length;
   await tray.getByRole('button', { name: 'Remove time block' }).click();
+  const confirm = tray.getByRole('group', { name: 'Remove time block' });
+  await confirm.getByText('Remove this time block?').waitFor();
+  await shot(page, 'calendar-remove-phone.png');
+  assert.equal(await confirm.getByRole('button', { name: 'Cancel' }).evaluate(element => element === globalThis.document.activeElement), true);
+  assert.ok((await confirm.getByRole('button', { name: 'Remove', exact: true }).boundingBox()).height >= 36);
+  await confirm.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await confirm.count(), 0);
+  assert.equal((await mutations(page)).length, sent);
+  await tray.getByRole('button', { name: 'Remove time block' }).click();
+  await confirm.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByText('Removed the time block for “Review Klaxon #24”').first().waitFor();
   assert.deepEqual((await mutations(page)).at(-1), { name: 'calendar:apply', command: { kind: 'block.remove', publicId: 'b2', expectedRevision: 2 } });
+});
+
+test('a locked block, or the block of a finished task, says why it cannot be removed', async t => {
+  const page = await open(t, '?page=calendar&scenario=held');
+  const tray = page.getByRole('region', { name: 'To schedule' });
+  const grid = page.getByRole('group', { name: 'Schedule for Wednesday, December 2' });
+  // The workspace would refuse both, so Remove is not offered; the task still opens.
+  await grid.getByRole('button', { name: /Prepare the demo/ }).click();
+  await tray.getByText('Locked on the desktop calendar, so it cannot be removed here.').waitFor();
+  await shot(page, 'calendar-locked-phone.png');
+  assert.deepEqual(await tray.getByRole('button').allTextContents(), ['Open task', 'Close']);
+  await grid.getByRole('button', { name: /Send weekly status/ }).click();
+  await tray.getByText('Its task is finished, so this time block stays as a record.').waitFor();
+  assert.deepEqual(await tray.getByRole('button').allTextContents(), ['Open task', 'Close']);
+  assert.deepEqual(await mutations(page), []);
+
+  // A block locked on the desktop after this page read it: the refusal says so, not that the block changed.
+  await grid.getByRole('button', { name: /Fix CSV export/ }).click();
+  await tray.getByRole('button', { name: 'Remove time block' }).click();
+  await tray.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByText('This time block is locked. Unlock it on the desktop calendar to remove it.').first().waitFor();
+  await page.getByRole('button', { name: 'Dismiss notification' }).click();
+  // The question is withdrawn with the refusal, and choosing another block never carries it over.
+  assert.equal(await tray.getByText('Remove this time block?').count(), 0);
+  await tray.getByRole('button', { name: 'Remove time block' }).click();
+  await grid.getByRole('button', { name: /Review Klaxon #24/ }).click();
+  assert.equal(await tray.getByText('Remove this time block?').count(), 0);
+  await tray.getByRole('button', { name: 'Remove time block' }).click();
+  await tray.getByRole('button', { name: 'Remove', exact: true }).click();
+  await page.getByText('This time block stays as a record of its finished task.').first().waitFor();
 });
 
 test('the phone Tasks page lists what is beyond today as Upcoming, Waiting and No date', async t => {
@@ -264,4 +364,86 @@ test('the Waiting route opens the Tasks page on its Waiting tab', async t => {
   const page = await open(t, '?page=tasks&view=waiting');
   await page.getByText('Waiting on IT').waitFor();
   assert.equal(await page.getByRole('tablist', { name: 'Task views' }).getByRole('tab', { selected: true }).textContent(), 'Waiting · 2');
+});
+
+test('Show more keeps every page live, so a change on any page shows and no row is lost', async t => {
+  const page = await open(t, '?page=tasks&scenario=long');
+  const titles = () => page.locator('.kp-card .kp-card-title').allTextContents();
+  const more = page.getByRole('button', { name: 'Show more' });
+  await page.getByRole('button', { name: 'U task 1', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['U task 1', 'U task 2', 'U task 3']);
+  await more.click();
+  await page.getByRole('button', { name: 'U task 6', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['U task 1', 'U task 2', 'U task 3', 'U task 4', 'U task 5', 'U task 6']);
+
+  // A task finished on the first page: the rows of the second page stay, nothing shows twice, and both pages fill up again.
+  await page.getByRole('button', { name: 'Mark “U task 2” done' }).click();
+  await page.getByText('Completed “U task 2”').first().waitFor();
+  await page.getByRole('button', { name: 'U task 7', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['U task 1', 'U task 3', 'U task 4', 'U task 5', 'U task 6', 'U task 7']);
+  assert.equal(await more.count(), 0);
+  // A task finished on the second page leaves the list, as the message says.
+  await page.getByRole('button', { name: 'Mark “U task 5” done' }).click();
+  await page.getByText('Completed “U task 5”').first().waitFor();
+  assert.deepEqual(await titles(), ['U task 1', 'U task 3', 'U task 4', 'U task 6', 'U task 7']);
+
+  // Another device plans a task that lands on the first page. The row it pushes off that page is still listed.
+  await page.evaluate(() => globalThis.fixture.addUpcoming(15, 'Planned elsewhere'));
+  await page.getByRole('button', { name: 'Planned elsewhere', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['U task 1', 'Planned elsewhere', 'U task 3', 'U task 4', 'U task 6', 'U task 7']);
+  // Each page starts where the page before it ends now.
+  const cursors = (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'agenda:upcomingPage').map(read => read.args.cursor);
+  assert.deepEqual(cursors, [null, '30', '40', '30']);
+  assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['Tomorrow · Thu, Dec 3', 'Fri, Dec 4']);
+});
+
+test('Waiting and No date go past their first page', async t => {
+  const page = await open(t, '?page=tasks&scenario=long');
+  const tabs = page.getByRole('tablist', { name: 'Task views' });
+  const titles = () => page.locator('.kp-card .kp-card-title').allTextContents();
+  const more = page.getByRole('button', { name: 'Show more' });
+  // The tab says there are more than the rows read so far.
+  await tabs.getByRole('tab', { name: 'No date · 3+' }).click();
+  assert.deepEqual(await titles(), ['N task 1', 'N task 2', 'N task 3']);
+  assert.ok((await more.boundingBox()).height >= 36);
+  await more.click();
+  await page.getByRole('button', { name: 'N task 4', exact: true }).waitFor();
+  await shot(page, 'tasks-nodate-more-phone.png');
+  assert.equal(await more.count(), 0);
+  assert.equal(await tabs.getByRole('tab', { selected: true }).textContent(), 'No date · 4');
+  // A task planned from the second page leaves the list.
+  await page.getByRole('button', { name: 'Plan “N task 4” for today' }).click();
+  await page.getByText('Planned “N task 4” for today').first().waitFor();
+  assert.deepEqual(await titles(), ['N task 1', 'N task 2', 'N task 3']);
+
+  await tabs.getByRole('tab', { name: /^Waiting/ }).click();
+  assert.deepEqual(await titles(), ['W task 1', 'W task 2', 'W task 3']);
+  await more.click();
+  await page.getByRole('button', { name: 'W task 5', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['W task 1', 'W task 2', 'W task 3', 'W task 4', 'W task 5']);
+  assert.equal(await more.count(), 0);
+  await page.getByRole('button', { name: 'Mark “W task 4” done' }).click();
+  await page.getByText('Completed “W task 4”').first().waitFor();
+  assert.deepEqual(await titles(), ['W task 1', 'W task 2', 'W task 3', 'W task 5']);
+  const waiting = (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'tasks:list').map(read => read.args);
+  assert.deepEqual(waiting.map(args => [args.filter, args.paginationOpts]), [
+    [{ kind: 'rankedStatus', status: 'waiting' }, { cursor: null, numItems: 25 }],
+    [{ kind: 'rankedStatus', status: 'waiting' }, { cursor: '30', numItems: 25 }]]);
+});
+
+test('a time zone that cannot be read is an error with a way to try again, not an endless wait', async t => {
+  const page = await open(t, '?page=tasks&scenario=no-zone');
+  await page.getByRole('alert').filter({ hasText: 'Could not load planning preferences.' }).waitFor();
+  assert.equal(await page.getByText('Loading upcoming work…').count(), 0);
+  // Waiting does not need the time zone, so it says nothing about it.
+  const tabs = page.getByRole('tablist', { name: 'Task views' });
+  await tabs.getByRole('tab', { name: /^Waiting/ }).click();
+  await page.getByText('Waiting on IT').waitFor();
+  assert.equal(await page.getByRole('alert').count(), 0);
+  // Without a today to count from, the follow-up day is written as its date.
+  assert.equal((await page.locator('.kp-card').first().locator('.kp-meta').last().textContent()).trim(), 'Follow up Dec 4');
+  await tabs.getByRole('tab', { name: 'Upcoming' }).click();
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('heading', { level: 2, name: 'Tomorrow · Thu, Dec 3' }).waitFor();
+  assert.equal(await page.getByRole('alert').count(), 0);
 });

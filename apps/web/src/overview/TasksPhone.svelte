@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { boardMutations, cardClock } from '../board/board-contract';
@@ -23,16 +24,16 @@
 
   type Tab = 'upcoming' | 'waiting' | 'nodate';
   type UpcomingItem = Upcoming['items'][number];
+  /** One page of a list: what it lists, its rows, and where the page after it starts (null at the end). */
+  type Loaded<Row> = { scope: string; rows: Row[]; next: string | null };
   const tabs: readonly Tab[] = ['upcoming', 'waiting', 'nodate'];
   // svelte-ignore state_referenced_locally
   let tab = $state<Tab>(view === 'waiting' ? 'waiting' : 'upcoming');
   let timezone = $state('');
+  let zoneError = $state(false);
+  let zoneReload = $state(0);
   let now = $state(Date.now());
   let weekOffset = $state(0);
-  let upcoming = $state.raw<{ from: string; items: UpcomingItem[]; nextCursor: string | null }>();
-  let loadingMore = $state(false);
-  let waiting = $state.raw<Waiting>();
-  let unplanned = $state.raw<UnplannedCommitments>();
   let errors = $state<Partial<Record<Tab, string>>>({});
   let busy = $state<string>();
   let toast = $state<{ message: string; tone?: 'error'; key: number }>();
@@ -48,8 +49,8 @@
   const weekday = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short' });
   const monthDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
   const at = (date: string) => new Date(date + 'T12:00:00Z');
-  const waitingCount = $derived(counts ? counts.waiting.count + (counts.waiting.partial ? '+' : '') : waiting ? String(waiting.page.length) : '');
-  const noDateCount = $derived(unplanned ? unplanned.items.length + (unplanned.nextCursor ? '+' : '') : '');
+  /** The planner's time zone could not be read, so the page cannot tell which day is today. */
+  const zoneFailed = $derived(zoneError && !timezone);
 
   onMount(() => {
     const timer = window.setInterval(() => { now = Date.now(); }, 60_000);
@@ -68,41 +69,124 @@
     return true;
   }
 
+  /** Watch one page. A page after the first fails through `failed`, so the rows above it keep their place. */
   function watch<Query extends FunctionReference<'query'>>(query: Query, args: FunctionArgs<Query>, where: Tab,
-    receive: (value: FunctionReturnType<Query>) => void, label: string) {
+    receive: (value: FunctionReturnType<Query>) => void, label: string, failed: (() => void) | undefined = undefined) {
     let active = true;
-    delete errors[where];
+    if (!failed) delete errors[where];
     const stop = watchQuery(client, query, args, value => {
       if (!active || denied) return;
-      delete errors[where];
+      if (!failed) delete errors[where];
       receive(value);
     }, error => {
       if (!active || denied) return;
       if (refuse(error)) denied = true;
+      else if (failed) failed();
       else errors[where] = `Could not load ${label}.`;
     });
     return () => { active = false; stop(); };
   }
 
+  /** Keeps one subscription per key: a new key starts one and a missing key stops its own, so the rest are not restarted. */
+  function keep(live: Map<string, () => void>, wanted: Map<string, () => () => void>) {
+    for (const [key, stop] of live) {
+      if (wanted.has(key)) continue;
+      stop();
+      live.delete(key);
+    }
+    untrack(() => { for (const [key, start] of wanted) if (!live.has(key)) live.set(key, start()); });
+  }
+
+  /**
+   * A list read a page at a time. Every page that was asked for stays watched, so a change shows wherever its row
+   * sits, and each page starts where the page before it ends now, so a row that moves between pages is not lost.
+   * `scope` names what is listed: when it changes the list starts again from its first page.
+   */
+  function pagedList<Row>(scope: () => string, id: (row: Row) => string,
+    subscribe: (cursor: string | null, receive: (rows: Row[], next: string | null) => void, failed: (() => void) | undefined) => () => void) {
+    let asked = $state.raw({ scope: '', pages: 1 });
+    const wanted = $derived(asked.scope === scope() ? asked.pages : 1);
+    const pages = new SvelteMap<number, Loaded<Row>>();
+    const live = new Map<string, () => void>();
+    const page = (index: number) => {
+      const loaded = pages.get(index);
+      return loaded?.scope === scope() ? loaded : undefined;
+    };
+    $effect(() => {
+      const key = scope();
+      const starts: [string, () => () => void][] = [];
+      for (let index = 0; key && index < wanted; index++) {
+        const cursor = index ? page(index - 1)?.next : null;
+        if (cursor === undefined || (index > 0 && cursor === null)) break;
+        starts.push([`${key}\n${index}\n${cursor}`, () => subscribe(cursor, (rows, next) => { pages.set(index, { scope: key, rows, next }); },
+          index ? () => {
+            asked = { scope: key, pages: index };
+            notify('Could not load more.', 'error');
+          } : undefined)]);
+      }
+      // A page whose start did not move keeps its subscription.
+      keep(live, new Map(starts));
+    });
+    onDestroy(() => { for (const stop of live.values()) stop(); });
+    const view = $derived.by(() => {
+      // A page whose start has just moved can repeat a row of the page before it until its own answer arrives.
+      const seen: Record<string, true> = {};
+      const rows: Row[] = [];
+      let count = 0;
+      let next: string | null = null;
+      for (let loaded = page(0); loaded; loaded = next !== null && count < wanted ? page(count) : undefined) {
+        for (const row of loaded.rows) {
+          const key = id(row);
+          if (seen[key]) continue;
+          seen[key] = true;
+          rows.push(row);
+        }
+        next = loaded.next;
+        count++;
+      }
+      return { rows, pages: count, more: next !== null, loading: next !== null && count < wanted };
+    });
+    return {
+      get loaded() { return view.pages > 0; },
+      get rows() { return view.rows; },
+      /** The server has rows after the ones shown. */
+      get more() { return view.more; },
+      /** The next page was asked for and has not arrived. */
+      get loading() { return view.loading; },
+      showMore() { if (view.more && !view.loading) asked = { scope: scope(), pages: view.pages + 1 }; },
+    };
+  }
+
   $effect(() => {
-    const stop = watchQuery(client, queries.preferences, { workspaceId }, value => { timezone = value.timezone; }, error => { refuse(error); });
+    void zoneReload;
+    zoneError = false;
+    const stop = watchQuery(client, queries.preferences, { workspaceId }, value => {
+      zoneError = false;
+      timezone = value.timezone;
+    }, error => {
+      if (!refuse(error)) zoneError = true;
+    });
     return stop;
   });
-  $effect(() => {
-    if (!from || !timezone) return;
-    const start = from;
-    return watch(queries.upcoming, { workspaceId, from: start, timezone, cursor: null }, 'upcoming',
-      value => { upcoming = { from: start, items: value.items, nextCursor: value.nextCursor }; }, 'upcoming work');
-  });
-  // Waiting and No date load at once so their tabs can show how many there are.
-  $effect(() => watch(queries.waiting, { workspaceId, filter: { kind: 'rankedStatus', status: 'waiting' },
-    paginationOpts: { cursor: null, numItems: 25 } }, 'waiting', value => { waiting = value; }, 'waiting tasks'));
-  $effect(() => watch(queries.unplanned, { workspaceId, cursor: null }, 'nodate', value => { unplanned = value; }, 'tasks without a date'));
 
-  const shown = $derived(upcoming && upcoming.from === from ? upcoming : undefined);
+  const upcoming = pagedList<UpcomingItem>(() => from && timezone ? `${workspaceId}\n${from}\n${timezone}` : '', item => item.kind + item.publicId,
+    (cursor, receive, failed) => watch(queries.upcoming, { workspaceId, from, timezone, cursor }, 'upcoming',
+      value => receive(value.items, value.nextCursor), 'upcoming work', failed));
+  // Waiting and No date load at once so their tabs can show how many there are.
+  const waiting = pagedList<Waiting['page'][number]>(() => workspaceId, task => task.publicId,
+    (cursor, receive, failed) => watch(queries.waiting, { workspaceId, filter: { kind: 'rankedStatus', status: 'waiting' },
+      paginationOpts: { cursor, numItems: 25 } }, 'waiting', value => receive(value.page, value.isDone ? null : value.continueCursor),
+      'waiting tasks', failed));
+  const unplanned = pagedList<UnplannedCommitments['items'][number]>(() => workspaceId, task => task.publicId,
+    (cursor, receive, failed) => watch(queries.unplanned, { workspaceId, cursor }, 'nodate',
+      value => receive(value.items, value.nextCursor), 'tasks without a date', failed));
+
+  const waitingCount = $derived(counts ? counts.waiting.count + (counts.waiting.partial ? '+' : '')
+    : waiting.loaded ? waiting.rows.length + (waiting.more ? '+' : '') : '');
+  const noDateCount = $derived(unplanned.loaded ? unplanned.rows.length + (unplanned.more ? '+' : '') : '');
   const days = $derived.by(() => {
     const groups: { date: string; items: UpcomingItem[] }[] = [];
-    for (const item of shown?.items ?? []) {
+    for (const item of upcoming.rows) {
       const last = groups.at(-1);
       if (last?.date === item.date) last.items.push(item);
       else groups.push({ date: item.date, items: [item] });
@@ -117,6 +201,8 @@
 
   /** "Fri" within the coming week, otherwise "Dec 9". */
   function dayShort(date: string) {
+    // Before the planner's time zone is known there is no today to count from.
+    if (!today) return monthDay.format(at(date));
     if (date === today) return 'today';
     if (date === addDays(today, 1)) return 'tomorrow';
     return date > today && date < addDays(today, 7) ? weekday.format(at(date)) : monthDay.format(at(date));
@@ -125,20 +211,6 @@
   const weekLabel = $derived(weekOffset === 0 ? 'This week' : weekOffset === 1 ? 'Next week'
     : from ? `Week of ${monthDay.format(at(from))}` : '');
   const kinds = { planned: 'Planned', deadline: 'Due', follow_up: 'Follow up', reminder: 'Reminder' } as const;
-
-  async function loadMore() {
-    const page = shown;
-    if (!page?.nextCursor || loadingMore) return;
-    loadingMore = true;
-    try {
-      const next = await client.query(queries.upcoming, { workspaceId, from: page.from, timezone, cursor: page.nextCursor });
-      if (upcoming === page) upcoming = { from: page.from, items: [...page.items, ...next.items], nextCursor: next.nextCursor };
-    } catch (error) {
-      if (!refuse(error)) notify('Could not load more.', 'error');
-    } finally {
-      loadingMore = false;
-    }
-  }
 
   /** Apply a change to a task that a list names only by ID: read its current revision, then write against it. */
   async function change(publicId: string, title: string, patch: { status: 'done' } | { plannedDate: string }, done: string, failed: string,
@@ -176,6 +248,12 @@
     onclick={() => complete(publicId, title, revision)}></button>
 {/snippet}
 
+{#snippet showMore(list: { more: boolean; loading: boolean; showMore: () => void })}
+  {#if list.more}
+    <button class="kp-sm kp-more" disabled={list.loading || locked} onclick={list.showMore}>{list.loading ? 'Loading…' : 'Show more'}</button>
+  {/if}
+{/snippet}
+
 <section class="kp" aria-labelledby="tasks-heading">
   <header class="kp-head">
     <div class="kp-title">
@@ -195,6 +273,10 @@
 
   <div class="kp" role="tabpanel" id="tasks-panel" aria-labelledby={`tasks-tab-${tab}`}>
     {#if errors[tab]}<p class="kp-error" role="alert">{errors[tab]}</p>{/if}
+    {#if zoneFailed && tab !== 'waiting'}
+      <p class="kp-error" role="alert">Could not load planning preferences.</p>
+      <button class="kp-sm kp-more" disabled={offline} onclick={() => { zoneReload += 1; }}>Try again</button>
+    {/if}
 
     {#if tab === 'upcoming'}
       <div class="kp-head tasks-week">
@@ -203,9 +285,9 @@
         <button class="kp-iconbtn" aria-label="Previous week" disabled={weekOffset <= 0} onclick={() => { weekOffset -= 1; }}><Icon name="left" /></button>
         <button class="kp-iconbtn" aria-label="Next week" onclick={() => { weekOffset += 1; }}><Icon name="right" /></button>
       </div>
-      {#if !shown}
-        {#if !errors.upcoming}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading upcoming work…'}</p>{/if}
-      {:else if !days.length}
+      {#if !upcoming.loaded}
+        {#if !errors.upcoming && !zoneFailed}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading upcoming work…'}</p>{/if}
+      {:else if !days.length && !upcoming.more}
         <p class="kp-empty">Nothing planned or due this week.</p>
       {:else}
         {#each days as day (day.date)}
@@ -231,19 +313,17 @@
             {/each}
           </ul>
         {/each}
-        {#if shown.nextCursor}
-          <button class="kp-sm kp-more" disabled={loadingMore || locked} onclick={loadMore}>{loadingMore ? 'Loading…' : 'Show more'}</button>
-        {/if}
+        {@render showMore(upcoming)}
       {/if}
 
     {:else if tab === 'waiting'}
-      {#if !waiting}
+      {#if !waiting.loaded}
         {#if !errors.waiting}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading waiting tasks…'}</p>{/if}
-      {:else if !waiting.page.length}
+      {:else if !waiting.rows.length && !waiting.more}
         <p class="kp-empty">You are not waiting on anyone.</p>
       {:else}
         <ul class="kp-list tasks-first">
-          {#each waiting.page as task (task.publicId)}
+          {#each waiting.rows as task (task.publicId)}
             <li class="kp-card">
               <div class="kp-card-row">
                 {@render check(task.publicId, task.title, task.revision)}
@@ -259,18 +339,18 @@
             </li>
           {/each}
         </ul>
-        {#if !waiting.isDone}<p class="kp-note">Showing the first {waiting.page.length}.</p>{/if}
+        {@render showMore(waiting)}
       {/if}
 
     {:else}
       <p class="kp-note">Started or ready, with no day planned.</p>
-      {#if !unplanned}
+      {#if !unplanned.loaded}
         {#if !errors.nodate}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading tasks…'}</p>{/if}
-      {:else if !unplanned.items.length}
+      {:else if !unplanned.rows.length && !unplanned.more}
         <p class="kp-empty">Every open task has a day.</p>
       {:else}
         <ul class="kp-list">
-          {#each unplanned.items as task (task.publicId)}
+          {#each unplanned.rows as task (task.publicId)}
             <li class="kp-card">
               <div class="kp-card-row tasks-row">
                 {@render check(task.publicId, task.title, undefined)}
@@ -282,7 +362,7 @@
             </li>
           {/each}
         </ul>
-        {#if unplanned.nextCursor}<p class="kp-note">Showing the first {unplanned.items.length}. Plan some to see the rest.</p>{/if}
+        {@render showMore(unplanned)}
       {/if}
     {/if}
   </div>

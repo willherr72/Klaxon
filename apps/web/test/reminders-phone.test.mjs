@@ -63,10 +63,15 @@ before(async () => {
             : { items: store.filter(item => open(item) && trigger(item) <= args.asOf).toSorted((a, b) => trigger(a) - trigger(b))
               .map(item => ({ ...visible(item), overdue: trigger(item) < args.asOf })), partial: false },
           // Paged: one reminder to a page, oldest due time first, so the finished one fills the first page.
+          // As on the server, a cursor is a place in that order (the due time it follows), not a count of rows, and a
+          // page given an end cursor holds everything up to that place.
           'reminders:list': args => {
             if (scenario !== 'paged') return { page: listed(), isDone: true, continueCursor: 'end' };
-            const index = Number(args.paginationOpts.cursor ?? 0);
-            return { page: listed().slice(index, index + 1), isDone: index + 1 >= store.length, continueCursor: String(index + 1) };
+            const { cursor, endCursor } = args.paginationOpts;
+            fixture.listed.push({ cursor, endCursor });
+            const rest = listed().filter(item => cursor === null || item.dueAt > Number(cursor));
+            if (endCursor !== undefined) return { page: rest.filter(item => item.dueAt <= Number(endCursor)), isDone: false, continueCursor: endCursor };
+            return { page: rest.slice(0, 1), isDone: rest.length <= 1, continueCursor: String(rest[0]?.dueAt ?? cursor) };
           },
           'reminders:get': args => { const found = store.find(item => item.publicId === args.publicId); return found ? visible(found) : null; },
           'delivery:status': () => ({ available: true, enabled: true, grantRevision: 1,
@@ -87,7 +92,7 @@ before(async () => {
         const change = (publicId, fields) => {
           store = store.map(item => item.publicId === publicId ? { ...item, ...fields, revision: item.revision + 1 } : item);
         };
-        const fixture = globalThis.fixture = { writes: [], opened: [], closedLinked: 0, signedOut: 0, dirty: false };
+        const fixture = globalThis.fixture = { writes: [], opened: [], closedLinked: 0, signedOut: 0, dirty: false, listed: [] };
         const client = {
           connectionState: () => ({ isWebSocketConnected: true, connectionCount: 1 }),
           onUpdate(query, args, receive, fail) {
@@ -465,6 +470,20 @@ test('a long list reads past finished reminders by itself, then waits for Show m
   await more.click();
   await page.getByText('2 due · 4 coming up').waitFor();
   assert.equal(await more.count(), 0);
+
+  // A new reminder that falls inside an earlier page (an hour from now, between the dentist and the recycling) must
+  // not push that page's last reminder out of sight: every page but the last is read up to where the next one starts.
+  await page.getByRole('textbox', { name: 'Remind me to' }).fill('Call the plumber');
+  await button(page, 'In 1 hour').click();
+  await page.getByText('Added “Call the plumber” for today, 5:30 pm').first().waitFor();
+  await page.getByText('2 due · 5 coming up').waitFor();
+  assert.deepEqual(await coming(page).getByRole('button').evaluateAll(buttons => buttons.map(item => item.firstChild.textContent)),
+    ['Leave for the dentist', 'Call the plumber', 'Take out recycling', 'Ask IT about the Entra approval', 'Pay quarterly taxes']);
+  // Seven pages: the first six each end at the next one's start, and only the last is open-ended.
+  const ends = new Map((await page.evaluate(() => globalThis.fixture.listed)).map(read => [read.cursor, read.endCursor]));
+  const starts = [...ends.keys()];
+  assert.equal(starts.length, 7);
+  assert.deepEqual([...ends.values()], [...starts.slice(1), undefined]);
 });
 
 test('loading, offline, empty and failed reads say what is happening', async t => {

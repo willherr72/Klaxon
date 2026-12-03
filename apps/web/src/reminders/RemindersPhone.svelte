@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
-  import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
   import { bareClock, cardClock } from '../board/board-contract';
   import { addDays, hourMs, minuteMs } from '../calendar/calendar-clock';
   import { calendarApi } from '../calendar/calendar-contract';
@@ -44,6 +44,13 @@
   const listPage = 50;
   /** Pages read without being asked while none of them holds an upcoming reminder. */
   const autoPages = 4;
+  /**
+   * reminders:list with the far end of a page named. A page that is followed by another keeps to its own stretch of
+   * the list, however many reminders that stretch comes to hold.
+   */
+  const listPages = makeFunctionReference<'query',
+    { workspaceId: string; paginationOpts: { cursor: string | null; endCursor?: string; numItems: number } },
+    Page<Reminder> & { splitCursor?: string | null; pageStatus?: 'SplitRecommended' | 'SplitRequired' | null }>('reminders:list');
   const changedCodes = ['REVISION_CONFLICT', 'REMINDER_UNAVAILABLE', 'OCCURRENCE_UNAVAILABLE', 'INVALID_STATE'];
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   /** The native Android app delivers reminders itself, so Web Push says nothing about this phone there. */
@@ -153,10 +160,32 @@
 
   $effect(() => watch(calendarApi.preferences, { workspaceId }, 'preferences', value => { preferences = value; }, 'planning preferences'));
   $effect(() => watch(remindersApi.due, { workspaceId, asOf, limit: 50 }, 'due', value => { dueRead = value; }, 'reminders'));
+  /** Keeps one subscription per key, so a page whose ends did not move is not read again. */
+  function keep(live: Map<string, () => void>, wanted: Map<string, () => () => void>) {
+    for (const [key, stop] of live) {
+      if (wanted.has(key)) continue;
+      stop();
+      live.delete(key);
+    }
+    untrack(() => { for (const [key, start] of wanted) if (!live.has(key)) live.set(key, start()); });
+  }
+
+  const listWatches = new Map<string, () => void>();
   $effect(() => {
-    const stops = cursors.map(cursor => watch(remindersApi.list, { workspaceId, paginationOpts: { cursor, numItems: listPage } }, 'list',
-      value => { pages = { ...untrack(() => pages), [cursor ?? '']: value }; }, 'reminders'));
-    return () => stops.forEach(stop => stop());
+    // Every page but the last ends where the next one starts. A page that only counted its rows would lose its last
+    // reminder when another is added before it, and the next page, which starts after the old boundary, would not
+    // have it either.
+    const wanted = new Map(cursors.map((cursor, index): [string, () => () => void] => {
+      const endCursor = cursors[index + 1] ?? undefined;
+      return [JSON.stringify([workspaceId, cursor, endCursor]), () => watch(listPages,
+        { workspaceId, paginationOpts: { cursor, numItems: listPage, ...(endCursor !== undefined && { endCursor }) } }, 'list', value => {
+          pages = { ...untrack(() => pages), [cursor ?? '']: value };
+          // A stretch that has outgrown what the server reads at once comes back with a place to cut it in two.
+          const at = cursors.indexOf(cursor);
+          if (value.pageStatus && value.splitCursor && at !== -1 && !cursors.includes(value.splitCursor)) cursors.splice(at + 1, 0, value.splitCursor);
+        }, 'reminders')];
+    }));
+    keep(listWatches, wanted);
   });
   $effect(() => {
     const id = selectedId;
@@ -217,7 +246,10 @@
     const value = dirty;
     untrack(() => onDirtyChange?.(value));
   });
-  onDestroy(() => onDirtyChange?.(false));
+  onDestroy(() => {
+    for (const stop of listWatches.values()) stop();
+    onDirtyChange?.(false);
+  });
 
   /** "today", "yesterday", "Thu" within a week either way, otherwise "Dec 15". */
   function dayWord(date: string) {

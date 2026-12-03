@@ -332,6 +332,23 @@ test('completing a task and adding one send task commands for the open project',
     { kind: 'task.create', publicId: '', title: 'Call the dentist', status: 'ready', projectId: 'p-klaxon' });
 });
 
+test('text left in Add task holds the app back only while its project is open', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  const field = page.getByRole('textbox', { name: 'Add a task to Klaxon' });
+  await field.fill('Half a thought');
+  await settled(page, 'Dirty', 'yes');
+  // Back on the list nothing shows the text, so nothing holds the app on this page.
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await card(page, 'p-klaxon').waitFor();
+  await settled(page, 'Dirty', 'no');
+  // The text is still there when the project is opened again, and counts again.
+  await openKlaxon(page);
+  assert.equal(await field.inputValue(), 'Half a thought');
+  await settled(page, 'Dirty', 'yes');
+  assert.deepEqual(await mutations(page), []);
+});
+
 test('New project opens a sheet that creates a project in the chosen area', async t => {
   const page = await open(t);
   const add = page.getByRole('button', { name: 'New project' });

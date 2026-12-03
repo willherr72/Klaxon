@@ -209,12 +209,19 @@
   /** The release version, set at build time; fixture builds have none. */
   const appVersion = import.meta.env.KLAXON_VERSION as string | undefined;
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
+  /** What the screen's width says now. `phone` follows it, except while a page holds unsaved work. */
+  let narrow = $state(untrack(() => phone));
   $effect(() => {
     const media = window.matchMedia(phoneQuery);
-    const update = () => { phone = media.matches; };
+    const update = () => { narrow = media.matches; };
     update();
     media.addEventListener('change', update);
     return () => media.removeEventListener('change', update);
+  });
+  // Turning a wide phone swaps the phone page for the desktop one, which would discard what is typed in it.
+  // The swap waits until that is saved or discarded.
+  $effect(() => {
+    if (!hasDraft) phone = narrow;
   });
   /** Open pull requests waiting on the owner: changes requested or failing checks. Shown on the phone's PRs tab. */
   let pullRequestAttention = $state<number>();
@@ -530,7 +537,9 @@
   function canNavigate() {
     if (restoringHistory) return false;
     if (!hasDraft && !accountBusy) return true;
-    routeWarning = hasDraft ? 'Save or discard your draft before leaving this view.' : 'Finish signing out before leaving this view.';
+    // An open task saves by itself, so it has no Save or Discard to point to: closing it saves, or asks first.
+    routeWarning = detailDirty ? 'This task has changes that are not saved yet. Try again in a moment, or close the task first.'
+      : hasDraft ? 'Save or discard your draft before leaving this view.' : 'Finish signing out before leaving this view.';
     return false;
   }
 
@@ -1479,10 +1488,18 @@
 {#snippet dayNotesPage(active: Session, personal: Workspace)}
   {#if phone}
     {#key [active, personal._id]}
-      <!-- The phone note saves itself, so choosing another day is never held back as an unsaved draft. -->
+      <!-- The phone note saves itself and keeps unsaved text for each day, so choosing another day is never held back.
+        Leaving Notes is, while some text could not be saved. -->
       <NotesPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
         disabled={accountBusy || Boolean(detailId)} localDate={route.localDate}
-        onSelectDate={date => { if (validDate(date)) navigate(dayNoteHref(date)); }} onUnauthenticated={active.expire}
+        onSelectDate={date => {
+          if (!validDate(date)) return;
+          const held = pageDirty;
+          pageDirty = false;
+          navigate(dayNoteHref(date));
+          if (route.localDate !== date) pageDirty = held;
+        }}
+        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
         onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
     {/key}
   {:else}
@@ -1593,6 +1610,8 @@
           The new workspace may already exist. Signing out discards this retry.
         {:else if uncertainWrite}
           The save may already have been applied. Signing out discards your ability to retry this change.
+        {:else if detailDirty}
+          This task has changes that are not saved yet. Signing out discards them.
         {:else if hasDraft}
           Signing out discards your draft.
         {:else}

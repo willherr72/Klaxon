@@ -59,6 +59,8 @@ before(async () => {
         window.publish = publish;
         window.setConnection = count => { connection = count ?? undefined; };
         window.unmount = () => { mounted = false; };
+        window.remount = () => { mounted = true; };
+        let zoneReads = 0;
         const client = {
           connectionState: () => ({ connectionCount: 1, isWebSocketConnected: true }),
           onUpdate(query, args, receive, fail) {
@@ -68,7 +70,9 @@ before(async () => {
             if (name === 'dayNotes:get') listeners.set(args.localDate, (listeners.get(args.localDate) ?? new Set()).add(deliver));
             queueMicrotask(() => {
               if (stopped || scenario === 'offline') return;
-              if (name === 'planning:getPreferences') deliver({ timezone: 'UTC', publicId: 'prefs', revision: 1 });
+              // The planner's time zone cannot be read at first; a second try gets it.
+              if (name === 'planning:getPreferences' && scenario === 'no-zone' && zoneReads++ === 0) fail(new ConvexError({ code: 'INTERNAL' }));
+              else if (name === 'planning:getPreferences') deliver({ timezone: 'UTC', publicId: 'prefs', revision: 1 });
               else if (name !== 'dayNotes:get') return;
               else if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
               else if (scenario === 'signed-out') fail(new ConvexError('UNAUTHENTICATED'));
@@ -99,7 +103,12 @@ before(async () => {
         <div class="planner-view">
           {#if mounted}
             <NotesPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'} localDate={date}
-              onSelectDate={next => { selected = [...selected, next]; date = next; }} onDirtyChange={value => dirty = value}
+              onSelectDate={next => {
+                selected = [...selected, next];
+                // As the app does when the route changes: it forgets what the page last reported.
+                dirty = false;
+                date = next;
+              }} onDirtyChange={value => dirty = value}
               onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
           {/if}
         </div>
@@ -222,7 +231,8 @@ test('typing saves once after the pause, and a save never interrupts typing', as
   await page.keyboard.press('Control+End');
   await page.keyboard.type(' Then lunch');
   assert.equal(await saveStatus(page).textContent(), 'Saving…');
-  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'yes');
+  // Text that is only waiting to be saved never holds the app back: it is sent when the page is left.
+  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'no');
   // More typing inside the pause restarts it.
   await pause(400);
   await page.keyboard.type('.');
@@ -328,6 +338,8 @@ test('a note changed on another device keeps the typed text until one version is
   // Typing goes on under the notice.
   await field(page).pressSequentially(' too');
   assert.equal(await field(page).inputValue(), 'Mine too');
+  // Text that waits for a choice cannot send itself, so the app is told not to leave the page.
+  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'yes');
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'notes-phone-conflict.png') });
   const keep = notice.getByRole('button', { name: 'Keep mine' });
   assert.equal((await keep.boundingBox()).height, 36);
@@ -336,6 +348,7 @@ test('a note changed on another device keeps the typed text until one version is
   assert.deepEqual((await mutations(page)).map(entry => [entry.args.expectedRevision, entry.args.body]), [[5, 'Mine too']]);
   assert.equal(await notice.count(), 0);
   assert.equal(await field(page).inputValue(), 'Mine too');
+  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'no');
 
   // The workspace refuses a save typed over an older revision, before this device has read the newer one.
   const refused = await open(t);
@@ -372,6 +385,7 @@ test('a save whose answer is lost keeps the text and is tried again as the same 
   assert.equal(retried[0].operationId, retried[1].operationId);
   assert.equal(await notice.count(), 0);
   assert.equal(await field(page).inputValue(), 'Typed once');
+  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'no');
 
   // Typing on is a retry too: the first save is confirmed, then the new text is saved over it.
   const typing = await open(t, { scenario: 'lost-answer' });
@@ -386,6 +400,76 @@ test('a save whose answer is lost keeps the text and is tried again as the same 
   assert.equal(sent[0].operationId, sent[1].operationId);
   assert.notEqual(sent[1].operationId, sent[2].operationId);
   assert.equal(await field(typing).inputValue(), 'Typed once, then more');
+
+  // A save that keeps failing must not hold the app on Notes for good: the text can be given up.
+  const stuck = await open(t, { scenario: 'lost-answer' });
+  await field(stuck).waitFor();
+  await field(stuck).fill('Typed once');
+  const stuckNotice = stuck.getByRole('group', { name: 'Note not saved' });
+  await stuckNotice.waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await stuck.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'notes-phone-not-saved.png') });
+  await stuckNotice.getByRole('button', { name: 'Discard my text' }).click();
+  assert.equal(await stuckNotice.count(), 0);
+  assert.equal(await stuck.getByRole('status', { name: 'Unsaved text' }).textContent(), 'no');
+  assert.equal(await saveStatus(stuck).textContent(), 'Saved');
+  assert.equal((await mutations(stuck)).length, 1);
+});
+
+test('text that cannot be saved holds the app on Notes, on whichever day is shown', async t => {
+  const page = await open(t);
+  await field(page).waitFor();
+  await field(page).fill('Mine');
+  await page.evaluate(day => globalThis.remoteSave(day, 'Saved elsewhere'), wednesday);
+  await page.getByRole('group', { name: 'Note changed on another device' }).waitFor();
+  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'yes');
+
+  // Another day can still be shown. The text stays, the page says where it is, and the app is told again.
+  await page.getByRole('button', { name: 'Thursday, December 3' }).click();
+  await field(page, 'Thursday, December 3').waitFor();
+  const held = page.getByRole('group', { name: 'Note for Wednesday, December 2 not saved' });
+  await held.getByText('Your text for Wednesday, December 2 is not saved yet.').waitFor();
+  await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Unsaved text"]').textContent === 'yes');
+  assert.deepEqual(await mutations(page), []);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'notes-phone-held.png') });
+  const back = held.getByRole('button', { name: 'Open that day' });
+  assert.equal((await back.boundingBox()).height, 36);
+  await back.click();
+  await page.getByRole('group', { name: 'Note changed on another device' }).waitFor();
+  assert.equal(await field(page).inputValue(), 'Mine');
+  assert.equal(await held.count(), 0);
+  await page.getByRole('button', { name: 'Use saved' }).click();
+  assert.equal(await field(page).inputValue(), 'Saved elsewhere');
+  await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Unsaved text"]').textContent === 'no');
+});
+
+test('text refused after the page closed comes back the next time Notes opens', async t => {
+  // Another device saves first, and Notes is left inside the pause: the save sent on the way out is refused.
+  const page = await open(t);
+  await field(page).waitFor();
+  await page.evaluate(day => globalThis.remoteSave(day, 'Saved elsewhere', true), wednesday);
+  await field(page).fill('Mine');
+  await page.evaluate(() => globalThis.unmount());
+  assert.deepEqual((await mutations(page)).map(entry => [entry.args.expectedRevision, entry.args.body]), [[4, 'Mine']]);
+  await page.evaluate(() => globalThis.remount());
+  const notice = page.getByRole('group', { name: 'Note changed on another device' });
+  await notice.waitFor();
+  assert.equal(await field(page).inputValue(), 'Mine');
+  assert.equal(await page.getByRole('status', { name: 'Unsaved text' }).textContent(), 'yes');
+  await notice.getByRole('button', { name: 'Keep mine' }).click();
+  await page.waitForFunction(() => globalThis.document.querySelector('.kp-status').textContent === 'Saved');
+  assert.deepEqual((await mutations(page)).map(entry => [entry.args.expectedRevision, entry.args.body]), [[4, 'Mine'], [5, 'Mine']]);
+
+  // The refusal can also arrive after Notes is open again: the page that is open takes the text.
+  const slow = await open(t, { scenario: 'slow' });
+  await field(slow).waitFor();
+  await slow.evaluate(day => globalThis.remoteSave(day, 'Saved elsewhere', true), wednesday);
+  await field(slow).fill('Mine');
+  await slow.evaluate(() => { globalThis.unmount(); });
+  await slow.evaluate(() => { globalThis.remount(); });
+  await field(slow).waitFor();
+  assert.equal(await field(slow).inputValue(), 'Saved elsewhere');
+  await slow.getByRole('group', { name: 'Note changed on another device' }).waitFor();
+  assert.equal(await field(slow).inputValue(), 'Mine');
 });
 
 test('loading, offline and failed reads explain themselves, and a locked page is read-only', async t => {
@@ -400,6 +484,14 @@ test('loading, offline and failed reads explain themselves, and a locked page is
 
   const signedOut = await open(t, { scenario: 'signed-out' });
   await signedOut.waitForFunction(() => globalThis.document.querySelector('[aria-label="Signed out"]').textContent === 'yes');
+
+  // Without the planner's time zone the page cannot tell which day is today. It says so and offers another try.
+  const noZone = await open(t, { scenario: 'no-zone' });
+  await noZone.getByRole('alert').filter({ hasText: 'Could not load planning preferences.' }).waitFor();
+  assert.equal(await noZone.getByText('Loading notes…').count(), 0);
+  await noZone.getByRole('button', { name: 'Try again' }).click();
+  await field(noZone).waitFor();
+  assert.equal(await noZone.getByRole('alert').count(), 0);
 
   const locked = await open(t, { scenario: 'locked' });
   await field(locked).waitFor();
