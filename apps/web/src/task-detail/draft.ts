@@ -36,13 +36,15 @@ function fieldChanged(field: DraftField, first: TaskDraft, second: TaskDraft) {
     || first.deadlineTimezone !== second.deadlineTimezone);
 }
 
+/** Fields whose text differs from the saved task, including ones that only differ in how they were typed. */
 function changedFields(task: TaskDetail, draft: TaskDraft) {
   const base = taskDraft(task);
   return draftFields.filter(field => fieldChanged(field, base, draft));
 }
 
+/** True when saving the draft would send something, or cannot because a field is invalid. */
 export function isTaskDirty(task: TaskDetail, draft: TaskDraft) {
-  return changedFields(task, draft).length > 0;
+  return changedFields(task, draft).some(field => fieldEdited(field, task, draft));
 }
 
 function requiredTitle(title: string) {
@@ -85,64 +87,97 @@ function editedDeadline(draft: TaskDraft): Deadline | null {
   return { kind: 'instant', at, timezone };
 }
 
+function sameDeadline(first: Deadline | null | undefined, second: Deadline | null | undefined) {
+  if (!first || !second) return !first && !second;
+  if (first.kind === 'date') return second.kind === 'date' && first.date === second.date;
+  return second.kind === 'instant' && first.at === second.at && first.timezone === second.timezone;
+}
+
+/** What saving one field sends: nothing when it only differs from the task in how it was typed. Throws when it is invalid. */
+function fieldPatch(field: DraftField, task: TaskDetail, draft: TaskDraft): DetailPatch {
+  switch (field) {
+    case 'title': {
+      const title = requiredTitle(draft.title);
+      return title === task.title ? {} : { title };
+    }
+    case 'status':
+      return draft.status === 'archived' ? {} : { status: draft.status };
+    case 'rank': {
+      const rank = Number(draft.rank);
+      if (draft.rank === '' || !Number.isFinite(rank) || Math.abs(rank) > rankLimit) {
+        throw new Error('Enter a valid rank.');
+      }
+      return rank === task.rank ? {} : { rank };
+    }
+    case 'estimateMinutes': {
+      const minutes = draft.estimateMinutes === '' ? null : Number(draft.estimateMinutes);
+      if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > estimateLimit)) {
+        throw new Error('Enter an estimate between 0 and 525,600 whole minutes.');
+      }
+      return minutes === (task.estimateMinutes ?? null) ? {} : { estimateMinutes: minutes };
+    }
+    case 'deadlineType': {
+      // A browser reports a whole-minute time without seconds and a time zone may carry a stray space: compare what would be stored.
+      const deadline = editedDeadline(draft);
+      return sameDeadline(deadline, task.deadline) ? {} : { deadline };
+    }
+    case 'plannedDate':
+      return { plannedDate: calendarDate(draft.plannedDate, descriptions.plannedDate) };
+    case 'followUpDate':
+      return { followUpDate: calendarDate(draft.followUpDate, descriptions.followUpDate) };
+    case 'repeat':
+      return { repeat: draft.repeat || null };
+    case 'projectId':
+      // Assignments to project-specific lanes are invalid under a different project.
+      return { projectId: draft.projectId || null, ...(task.laneId ? { laneId: null } : {}) };
+    case 'description':
+      return { description: draft.description || null };
+    case 'waitingPerson':
+      return { waitingPerson: draft.waitingPerson || null };
+    case 'waitingReason':
+      return { waitingReason: draft.waitingReason || null };
+    case 'priority':
+      return { priority: draft.priority };
+  }
+}
+
+/** A field the owner really changed: saving it would send something, or it is invalid. */
+function fieldEdited(field: DraftField, task: TaskDetail, draft: TaskDraft) {
+  try {
+    return Object.keys(fieldPatch(field, task, draft)).length > 0;
+  } catch {
+    return true;
+  }
+}
+
 export function taskPatch(task: TaskDetail, draft: TaskDraft): DetailPatch {
   const patch: DetailPatch = {};
-  for (const field of changedFields(task, draft)) {
-    switch (field) {
-      case 'title': {
-        const title = requiredTitle(draft.title);
-        if (title !== task.title) patch.title = title;
-        break;
-      }
-      case 'status':
-        if (draft.status !== 'archived') patch.status = draft.status;
-        break;
-      case 'rank': {
-        const rank = Number(draft.rank);
-        if (draft.rank === '' || !Number.isFinite(rank) || Math.abs(rank) > rankLimit) {
-          throw new Error('Enter a valid rank.');
-        }
-        if (rank !== task.rank) patch.rank = rank;
-        break;
-      }
-      case 'estimateMinutes': {
-        const minutes = draft.estimateMinutes === '' ? null : Number(draft.estimateMinutes);
-        if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes < 0 || minutes > estimateLimit)) {
-          throw new Error('Enter an estimate between 0 and 525,600 whole minutes.');
-        }
-        if (minutes !== task.estimateMinutes) patch.estimateMinutes = minutes;
-        break;
-      }
-      case 'deadlineType':
-        patch.deadline = editedDeadline(draft);
-        break;
-      case 'plannedDate':
-      case 'followUpDate':
-        patch[field] = calendarDate(draft[field], descriptions[field]);
-        break;
-      case 'repeat':
-        patch.repeat = draft.repeat || null;
-        break;
-      case 'projectId':
-        patch.projectId = draft.projectId || null;
-        // Assignments to project-specific lanes are invalid under a different project.
-        if (task.laneId) patch.laneId = null;
-        break;
-      case 'description':
-      case 'waitingPerson':
-      case 'waitingReason':
-        patch[field] = draft[field] || null;
-        break;
-      case 'priority':
-        patch.priority = draft.priority;
-        break;
-    }
-  }
+  for (const field of changedFields(task, draft)) Object.assign(patch, fieldPatch(field, task, draft));
   // Edits save by themselves, so the rule the planned-date field used to enforce on submit is checked here.
   if (draft.repeat && !draft.plannedDate && ('repeat' in patch || 'plannedDate' in patch)) {
     throw new Error('A repeating task needs a planned date.');
   }
   return patch;
+}
+
+/**
+ * True when the only pending change is a deadline type that was just chosen and has no value yet.
+ * Nothing can be saved, but nothing is wrong either: the owner has not typed the date.
+ */
+export function awaitingDeadline(task: TaskDetail, draft: TaskDraft) {
+  if (draft.deadlineType === (task.deadline?.kind ?? 'none')) return false;
+  if (draft.deadlineType === 'none' || (draft.deadlineType === 'date' ? draft.deadlineDate : draft.deadlineTime)) return false;
+  return changedFields(task, draft).every(field => field === 'deadlineType' || !fieldEdited(field, task, draft));
+}
+
+/** The task as a save of `patch` leaves it, for comparing what was typed since with what the server holds now. */
+export function savedTask(task: TaskDetail, patch: DetailPatch, revision: number): TaskDetail {
+  const saved: Record<string, unknown> = { ...task, revision };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete saved[key];
+    else saved[key] = value;
+  }
+  return saved as TaskDetail;
 }
 
 function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string) => string) {
@@ -166,14 +201,22 @@ export function reviewTaskChanges(
   const before = taskDraft(base);
   const server = taskDraft(latest);
   return changedFields(base, draft)
-    .filter(field => fieldChanged(field, before, server) && fieldChanged(field, draft, server))
+    .filter(field => fieldEdited(field, base, draft) && fieldChanged(field, before, server) && fieldChanged(field, draft, server))
     .map(field => ({
       field: descriptions[field], latest: fieldText(field, server, projectName), mine: fieldText(field, draft, projectName),
     }));
 }
 
+/**
+ * Move the draft onto a newer copy of the task. A field the owner really changed is carried forward. A field that
+ * only differs in how it was typed (a trailing space, a time without seconds) keeps its typed form unless the newer
+ * copy changed that field, so an edit made elsewhere is never overwritten by text that had nothing left to save.
+ */
 export function rebaseTaskDraft(base: TaskDetail, draft: TaskDraft, latest: TaskDetail): TaskDraft {
+  const before = taskDraft(base);
+  const server = taskDraft(latest);
   const carried = changedFields(base, draft)
+    .filter(field => fieldEdited(field, base, draft) || !fieldChanged(field, before, server))
     .filter(field => field !== 'repeat' || canEditRepeat(latest))
     .flatMap(field => field === 'deadlineType' ? deadlineFields : [field]);
   return Object.assign(taskDraft(latest), Object.fromEntries(carried.map(field => [field, draft[field]])));

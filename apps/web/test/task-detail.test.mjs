@@ -131,7 +131,10 @@ before(async () => {
         }
         let open = $state(true);
         let dirty = $state(false);
+        let disabled = $state(false);
         let mountId = $state(0);
+        // While held, writes are received but not answered, as on a slow connection.
+        let gate;
         let expireDraft;
         const pendingWrites = [];
         const recovery = createDraftRecovery(() => 'task-detail');
@@ -185,6 +188,7 @@ before(async () => {
             if (name !== 'tasks:apply' && name !== 'links:apply') throw new Error('Unexpected mutation');
             writes.push(args);
             const { command, operationId } = args;
+            if (gate) await gate.opened;
             if (mode === 'pending-denial' && ['step.update', 'task.update', 'link.add'].includes(command.kind)) {
               return new Promise((_resolve, reject) => { pendingWrites.push(reject); });
             }
@@ -225,6 +229,7 @@ before(async () => {
               }
             } else if (command.kind === 'task.update') {
               if (mode === 'plan-review-limit') throw new ConvexError({ code: 'TASK_PLAN_REVIEW_LIMIT' });
+              if (mode === 'reject-done' && command.patch.status === 'done') throw new ConvexError({ code: 'INVALID_STATE' });
               if (mode === 'conflict' && writes.length === 1) {
                 task = { ...task, title: 'Inspect repaired pump', priority: 'high', revision: 5 };
                 publish();
@@ -239,12 +244,17 @@ before(async () => {
                 if (operationId !== writes[0].operationId) throw new Error('Operation ID changed');
                 revision = task.revision;
               } else {
+                // Like the workspace, refuse a change made against a copy that is no longer the latest.
+                if (command.expectedRevision !== task.revision) throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: task.revision });
                 task = { ...task, ...command.patch, revision: task.revision + 1 };
                 publish();
                 revision = task.revision;
                 if (mode === 'retry' && writes.length === 1) throw new Error('Lost response after commit');
+                // Another device renames the task after this save is stored and before it is acknowledged.
+                if (mode === 'rename-before-ack' && writes.length === 1) remoteUpdate({ title: 'Call Alice' });
               }
             } else if (command.kind.startsWith('task.')) {
+              if (command.expectedRevision !== task.revision) throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: task.revision });
               const status = command.kind === 'task.archive' ? 'archived'
                 : command.kind === 'task.reopen' ? 'ready' : task.archivedFromStatus;
               task = { ...task, status, archivedFromStatus: task.status, revision: task.revision + 1 };
@@ -291,13 +301,20 @@ before(async () => {
               revision, activityEventId: 'activity-event' };
           },
         };
+        function remoteUpdate(patch) {
+          task = { ...task, ...patch, revision: task.revision + 1 };
+          publish();
+        }
         function changeRefresh(patch, metadata = undefined) {
           links = links.map(link => link.publicId !== 'uncached' ? link :
             { ...link, ...(metadata ? { pullRequest: metadata } : {}), githubRefresh: { ...link.githubRefresh, ...patch } });
           publishLinks();
         }
         globalThis.fixture = {
-          writes, reads, changeRefresh, stepWatcherCount: () => stepWatchers.size,
+          writes, reads, changeRefresh, remoteUpdate, stepWatcherCount: () => stepWatchers.size,
+          setDisabled(value) { disabled = value; },
+          hold() { let open; gate = { opened: new Promise(resolve => { open = resolve; }), open }; },
+          release() { const held = gate; gate = undefined; held?.open(); },
           linkWatcherCount: () => linkWatchers.size,
           replaceLinks(next) { links = next; publishLinks(); },
           failLinks(code) { for (const watcher of [...linkWatchers]) watcher.fail(new ConvexError({ code })); },
@@ -323,7 +340,7 @@ before(async () => {
       <output aria-label="Draft state">{dirty ? 'Dirty' : 'Clean'}</output>
       {#if open}
         {#key mountId}
-          <TaskDetail {client} {workspaceId} publicId="task-public" connectionCount={1}
+          <TaskDetail {client} {workspaceId} publicId="task-public" connectionCount={1} {disabled}
             onUnauthenticated={() => { expireDraft = recovery.capture(); open = false; }}
             onClose={() => open = false} onDirtyChange={value => dirty = value} />
         {/key}
@@ -378,6 +395,10 @@ async function open(t, mode = '') {
 }
 
 const writes = page => page.evaluate(() => globalThis.fixture.writes);
+const draftState = (page, state) => page.getByRole('status', { name: 'Draft state' }).filter({ hasText: state }).waitFor();
+const panelClosed = page => page.getByRole('heading', { name: 'Task details' }).waitFor({ state: 'detached' });
+/** Longer than the pause before an edit saves, so a save that was going to be sent has been. */
+const pastAutosave = 1_500;
 
 /** A step's move, edit and delete actions sit behind its own button. */
 async function stepActions(scope, title) {
@@ -956,6 +977,286 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
     patch: { plannedDate: null, estimateMinutes: null,
       deadline: { kind: 'instant', at: Date.parse('2026-12-07T12:34:56.789Z'), timezone: 'America/Chicago' } },
   });
+});
+
+test('a deadline typed as a whole minute or with a stray space saves once, then the task can be completed and closed', async t => {
+  const page = await open(t);
+  const time = page.getByLabel('Deadline time (UTC)');
+  const zone = page.getByLabel('Deadline time zone (optional)');
+  // The browser reports a whole-minute time without seconds, unlike the saved form the field starts with.
+  await time.fill('2026-12-07T12:34');
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await draftState(page, 'Clean');
+  await page.waitForTimeout(pastAutosave);
+  assert.equal((await writes(page)).length, 1);
+  assert.equal(await time.inputValue(), '2026-12-07T12:34');
+  await zone.fill('America/Denver ');
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await draftState(page, 'Clean');
+  await page.waitForTimeout(2 * pastAutosave);
+  const at = Date.parse('2026-12-07T12:34:00.000Z');
+  assert.deepEqual((await writes(page)).map(write => write.command), [
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 4,
+      patch: { deadline: { kind: 'instant', at, timezone: 'America/Chicago' } } },
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 5,
+      patch: { deadline: { kind: 'instant', at, timezone: 'America/Denver' } } },
+  ]);
+  // What was typed stays as typed.
+  assert.equal(await zone.inputValue(), 'America/Denver ');
+  await page.getByRole('button', { name: 'Complete task' }).click();
+  await page.getByRole('button', { name: 'Reopen task' }).waitFor();
+  await page.getByRole('button', { name: 'Close task' }).click();
+  await panelClosed(page);
+  const all = await writes(page);
+  assert.equal(all.length, 3);
+  assert.deepEqual(all[2].command.patch, { status: 'done' });
+});
+
+test('a draft the workspace refused can be kept or discarded when closing', async t => {
+  const page = await open(t, 'plan-review-limit');
+  const priority = page.getByLabel('Priority');
+  const refusal = page.getByRole('alert').filter({ hasText: 'Your task and plans were preserved.' });
+  const close = page.getByRole('button', { name: 'Close task' });
+  const dialog = page.getByRole('dialog', { name: 'Close task details?' });
+  await priority.selectOption('urgent');
+  await refusal.waitFor();
+  await close.click();
+  await dialog.getByText('Closing discards the edits that could not be saved.', { exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await priority.inputValue(), 'urgent');
+  // Putting the field back leaves nothing refused, so the message goes and the task closes without asking.
+  await priority.selectOption('none');
+  await refusal.waitFor({ state: 'detached' });
+  await draftState(page, 'Clean');
+  await priority.selectOption('high');
+  await refusal.waitFor();
+  await close.click();
+  await dialog.getByRole('button', { name: 'Discard and close' }).click();
+  await panelClosed(page);
+  // Each refused draft was sent once: closing never sent it again.
+  assert.deepEqual((await writes(page)).map(write => write.command.patch), [{ priority: 'urgent' }, { priority: 'high' }]);
+});
+
+test('closing while an edit cannot be sent asks first, and staying saves it when the planner is back', async t => {
+  const page = await open(t);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const close = page.getByRole('button', { name: 'Close task' });
+  const dialog = page.getByRole('dialog', { name: 'Close task details?' });
+  const offline = value => page.evaluate(disabled => globalThis.fixture.setDisabled(disabled), value);
+  await title.fill('Check pump offline');
+  await offline(true);
+  await close.click();
+  await dialog.getByText('Your last edit is not saved yet because the planner is offline or busy.', { exact: false }).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(pastAutosave);
+  assert.deepEqual(await writes(page), []);
+  assert.equal(await title.inputValue(), 'Check pump offline');
+  await offline(false);
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.deepEqual((await writes(page))[0].command.patch, { title: 'Check pump offline' });
+  await title.fill('Dropped edit');
+  await offline(true);
+  await close.click();
+  await dialog.getByRole('button', { name: 'Discard and close' }).click();
+  await panelClosed(page);
+  assert.equal((await writes(page)).length, 1);
+});
+
+for (const [button, last] of [
+  ['Complete task', { kind: 'task.update', publicId: 'task-public', expectedRevision: 5, patch: { status: 'done' } }],
+  ['Archive task', { kind: 'task.archive', publicId: 'task-public', expectedRevision: 5 }],
+]) {
+  test(`Close pressed after ${button} saves the edit, finishes that action, then closes`, async t => {
+    const page = await open(t);
+    await page.evaluate(() => globalThis.fixture.hold());
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Check pump');
+    await page.getByRole('button', { name: button }).click();
+    await page.getByText('Saving…', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Close task' }).click();
+    // Close waits its turn. Nothing is dropped and the panel is still open while the edit is on its way.
+    assert.equal((await writes(page)).length, 1);
+    assert.equal(await page.getByRole('heading', { name: 'Task details' }).count(), 1);
+    await page.evaluate(() => globalThis.fixture.release());
+    await panelClosed(page);
+    assert.deepEqual((await writes(page)).map(write => write.command), [
+      { kind: 'task.update', publicId: 'task-public', expectedRevision: 4, patch: { title: 'Check pump' } }, last,
+    ]);
+  });
+}
+
+test('an edit made just before a link save is saved when the link save ends', async t => {
+  const page = await open(t);
+  const section = page.getByRole('region', { name: 'External links' });
+  await section.getByLabel('HTTPS URL').fill('https://external.example/manual');
+  await page.evaluate(() => globalThis.fixture.hold());
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Check pump');
+  await section.getByRole('button', { name: 'Add link' }).click();
+  await section.getByText('Saving link…', { exact: true }).waitFor();
+  // The pause before saving runs out while the link is still being saved.
+  await page.waitForTimeout(pastAutosave);
+  assert.deepEqual((await writes(page)).map(write => write.command.kind), ['link.add']);
+  await draftState(page, 'Dirty');
+  await page.evaluate(() => globalThis.fixture.release());
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.deepEqual((await writes(page))[1].command, {
+    kind: 'task.update', publicId: 'task-public', expectedRevision: 4, patch: { title: 'Check pump' },
+  });
+  await draftState(page, 'Clean');
+});
+
+test('a title typed with a trailing space keeps it and never undoes a rename made elsewhere', async t => {
+  const page = await open(t);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const remote = patch => page.evaluate(change => globalThis.fixture.remoteUpdate(change), patch);
+  await title.fill('Call Bob ');
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await draftState(page, 'Clean');
+  assert.deepEqual((await writes(page))[0].command.patch, { title: 'Call Bob' });
+  // The space is still there for the next word, also after another field changes elsewhere.
+  assert.equal(await title.inputValue(), 'Call Bob ');
+  await remote({ priority: 'high' });
+  await page.waitForFunction(() => globalThis.document.querySelector('select[aria-label="Priority"]').value === 'high');
+  assert.equal(await title.inputValue(), 'Call Bob ');
+  await remote({ title: 'Call Alice' });
+  await page.waitForFunction(() => globalThis.document.querySelector('.task-detail-title textarea').value === 'Call Alice');
+  await page.waitForTimeout(pastAutosave);
+  assert.equal(await title.inputValue(), 'Call Alice');
+  assert.equal((await writes(page)).length, 1);
+  await draftState(page, 'Clean');
+});
+
+test('a rename made elsewhere between a save and its acknowledgement is kept', async t => {
+  const page = await open(t, 'rename-before-ack');
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  await title.fill('Call Bob');
+  await page.waitForFunction(() => globalThis.document.querySelector('.task-detail-title textarea').value === 'Call Alice');
+  await page.waitForTimeout(pastAutosave);
+  assert.equal(await title.inputValue(), 'Call Alice');
+  assert.deepEqual((await writes(page)).map(write => write.command.patch), [{ title: 'Call Bob' }]);
+  await draftState(page, 'Clean');
+});
+
+test('text typed while a save is on its way is saved by a second write', async t => {
+  const page = await open(t);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  await page.evaluate(() => globalThis.fixture.hold());
+  await title.fill('Check pump');
+  await page.getByLabel('Priority').selectOption('high');
+  await page.getByText('Saving…', { exact: true }).waitFor();
+  // The fields stay open during the save.
+  await title.pressSequentially(' today');
+  await page.getByLabel('Description / notes').fill('Bring the kit');
+  await page.evaluate(() => globalThis.fixture.release());
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await draftState(page, 'Clean');
+  assert.deepEqual((await writes(page)).map(write => write.command), [
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 4, patch: { title: 'Check pump', priority: 'high' } },
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 5,
+      patch: { title: 'Check pump today', description: 'Bring the kit' } },
+  ]);
+  assert.equal(await title.inputValue(), 'Check pump today');
+  assert.equal(await page.getByLabel('Priority').inputValue(), 'high');
+  await page.waitForTimeout(pastAutosave);
+  assert.equal((await writes(page)).length, 2);
+});
+
+test('switching away from the app sends a waiting edit at once', async t => {
+  const page = await open(t);
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Check pump');
+  // The phone is locked, or another app comes to the front, before the pause has run out.
+  await page.evaluate(() => {
+    Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.deepEqual((await writes(page)).map(write => write.command), [
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 4, patch: { title: 'Check pump' } }]);
+  await page.getByText('Saved', { exact: true }).waitFor();
+  // Coming back sends nothing more.
+  await page.evaluate(() => {
+    Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(pastAutosave);
+  assert.equal((await writes(page)).length, 1);
+});
+
+test('a change made elsewhere to another field during an edit is kept along with the edit', async t => {
+  const page = await open(t);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  await title.fill('Check pump');
+  await page.evaluate(() => globalThis.fixture.remoteUpdate({ priority: 'high', description: 'From the other device' }));
+  // The workspace refuses a save made against the older copy, so the edit waits for a review instead of overwriting.
+  await page.getByRole('alert').filter({ hasText: 'This item changed elsewhere.' }).filter({ hasText: 'Your draft is still here.' }).waitFor();
+  assert.equal(await title.inputValue(), 'Check pump');
+  await page.getByRole('button', { name: 'Review latest' }).click();
+  await page.getByRole('button', { name: 'Keep my edits' }).click();
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await draftState(page, 'Clean');
+  assert.deepEqual((await writes(page)).map(write => write.command), [
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 4, patch: { title: 'Check pump' } },
+    { kind: 'task.update', publicId: 'task-public', expectedRevision: 5, patch: { title: 'Check pump' } },
+  ]);
+  assert.equal(await title.inputValue(), 'Check pump');
+  assert.equal(await page.getByLabel('Priority').inputValue(), 'high');
+  assert.equal(await page.getByLabel('Description / notes').inputValue(), 'From the other device');
+});
+
+test('a refused Complete does not hold back a later edit, and a queued Close stays open on it', async t => {
+  const page = await open(t, 'reject-done');
+  const priority = page.getByLabel('Priority');
+  const refusal = page.getByRole('alert').filter({ hasText: 'The workspace rejected this change.' });
+  await priority.selectOption('high');
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Complete task' }).click();
+  await refusal.waitFor();
+  // Another device puts the priority back; choosing it again here makes the same draft that was saved before.
+  await page.evaluate(() => globalThis.fixture.remoteUpdate({ priority: 'none' }));
+  await page.waitForFunction(() => globalThis.document.querySelector('select[aria-label="Priority"]').value === 'none');
+  await priority.selectOption('high');
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.deepEqual((await writes(page))[2].command, {
+    kind: 'task.update', publicId: 'task-public', expectedRevision: 6, patch: { priority: 'high' },
+  });
+  // Complete then Close with an edit still to save: the edit is saved, Complete is refused, and the panel stays open to say so.
+  await page.evaluate(() => globalThis.fixture.hold());
+  await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Check pump');
+  await page.getByRole('button', { name: 'Complete task' }).click();
+  await page.getByRole('button', { name: 'Close task' }).click();
+  await page.evaluate(() => globalThis.fixture.release());
+  await refusal.waitFor();
+  await page.waitForTimeout(pastAutosave);
+  assert.equal(await page.getByRole('heading', { name: 'Task details' }).count(), 1);
+  assert.deepEqual((await writes(page)).slice(3).map(write => write.command.patch), [{ title: 'Check pump' }, { status: 'done' }]);
+});
+
+test('an unfinished deadline is not reported as a mistake, and a field message goes away with its cause', async t => {
+  const page = await open(t);
+  const title = page.getByRole('textbox', { name: 'Title', exact: true });
+  const fieldAlert = text => page.getByRole('alert').filter({ hasText: text });
+  // Date only was just chosen: there is no date to check yet.
+  await page.getByLabel('Deadline type').selectOption('date');
+  await page.waitForTimeout(pastAutosave);
+  assert.equal(await fieldAlert(/deadline/i).count(), 0);
+  assert.deepEqual(await writes(page), []);
+  // Another edit that the missing date holds back is explained.
+  await title.fill('Check pump');
+  await fieldAlert('Enter a deadline date.').waitFor();
+  assert.deepEqual(await writes(page), []);
+  await page.getByLabel('Deadline date').fill('2026-12-06');
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.equal(await fieldAlert(/deadline/i).count(), 0);
+  assert.deepEqual((await writes(page))[0].command.patch, { title: 'Check pump', deadline: { kind: 'date', date: '2026-12-06' } });
+  // A field emptied and then put back as it was saved has nothing wrong and nothing to save.
+  await title.fill('');
+  await fieldAlert('Enter a task title.').waitFor();
+  await title.fill('Check pump');
+  await fieldAlert('Enter a task title.').waitFor({ state: 'detached' });
+  await draftState(page, 'Clean');
+  await page.waitForTimeout(pastAutosave);
+  assert.equal((await writes(page)).length, 1);
 });
 
 test('the wrapping title field keeps one line of text and Enter saves only an edited task', async t => {

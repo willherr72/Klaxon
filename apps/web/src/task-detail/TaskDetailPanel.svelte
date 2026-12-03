@@ -7,7 +7,9 @@
     canEditRepeat, detailApi, detailPageSize, sourceLabel, type DetailCommand, type DetailOperation,
     type DetailProps, type Lifecycle, type Project, type Step, type TaskDetail,
   } from './detail-contract';
-  import { isTaskDirty, rebaseTaskDraft, reviewTaskChanges, taskDraft, taskPatch, type TaskDraft } from './draft';
+  import {
+    awaitingDeadline, isTaskDirty, rebaseTaskDraft, reviewTaskChanges, savedTask, taskDraft, taskPatch, type TaskDraft,
+  } from './draft';
   import { readPreference, writePreference } from '../board/board-contract';
   import { watchPages } from '../watch-pages';
   import Icon from '../ui/Icon.svelte';
@@ -18,9 +20,11 @@
       confirmedTask: TaskDetail; confirmedAt: Date; checking: boolean;
     } = $props();
 
-  type Attempt = { operation: DetailOperation; success: string };
+  /** `draft` is set on a save of the draft itself: the draft as it was sent, so a later Complete is never mistaken for it. */
+  type Attempt = { operation: DetailOperation; success: string; draft?: string };
   type Conflict = { command: DetailCommand; revision?: number; missing: boolean };
-  type Confirmation = { kind: 'close' } | { kind: 'delete'; step: Step };
+  /** `paused` is a close asked for while an edit waits for the connection: it is unsaved, not refused. */
+  type Confirmation = { kind: 'close'; paused?: boolean } | { kind: 'delete'; step: Step };
   const confirmationId = $props.id();
   const taskLinkLabel = nativeSession?.platform === 'android' ? 'Android task link' : 'Windows task link';
   let editor: HTMLDivElement;
@@ -64,11 +68,16 @@
   let active = false;
   /** Edits save by themselves this long after the last change, so several quick changes go out as one. */
   const autosaveDelay = 800;
-  /** What to do once the draft is saved: close the panel, or complete the task. */
-  let afterSave = $state.raw<() => void>();
+  /** A complete, reopen, archive or restore to send once the draft is saved. False when it could not be sent. */
+  let afterSave = $state.raw<() => boolean>();
+  /** Close was asked for: the panel closes once the draft is saved and any queued action above has finished. */
+  let closeQueued = $state(false);
   /** The draft that last failed to save. It is not sent again until it changes. */
   let rejectedDraft: string | undefined;
-  let attemptedDraft: string | undefined;
+  /** The invalid-field message is on screen: set by a save that found the draft invalid, cleared when it is valid again. */
+  let showInvalid = $state(false);
+  /** `problem` is the workspace refusing the draft, so it goes away with the edits it refused. */
+  let draftProblem = false;
   /** The step whose actions (move, edit, delete) are showing. */
   let stepMenu = $state<string>();
   /** A complete, reopen, archive or restore is on its way. */
@@ -90,6 +99,7 @@
   });
   const taskInvalid = $derived(pendingPatch instanceof Error);
   const taskDirty = $derived(taskInvalid || Object.keys(pendingPatch).length > 0);
+  const fieldProblem = $derived(showInvalid && pendingPatch instanceof Error ? pendingPatch.message : '');
   const stepDirty = $derived(Boolean(newStep.trim() || (stepEdit && stepTitle !== stepEdit.title)));
   const dirty = $derived(taskDirty || stepDirty || linksDirty || pending || Boolean(retry || conflict));
   const busy = $derived(pending || linksBusy);
@@ -131,27 +141,36 @@
   });
 
   // Autosave: a pause after the last edit saves it. A draft the workspace rejected waits for another edit.
+  // A link save in progress holds it back; it starts again when that ends.
   $effect(() => {
-    if (!base || !draft || !taskDirty || lockFields || pending || waitingRevision !== undefined) return;
+    if (!base || !draft || !taskDirty || lockFields || linksBusy || pending || waitingRevision !== undefined) return;
     if (JSON.stringify($state.snapshot(draft)) === rejectedDraft) return;
     const timer = setTimeout(() => autosave(), autosaveDelay);
     return () => clearTimeout(timer);
   });
 
-  // Run the queued action (close, complete) once nothing is left to save.
+  // Switching away from the app, or locking the phone, sends a waiting edit at once: the app may not come back.
   $effect(() => {
-    const action = afterSave;
-    if (!action || pending || waitingRevision !== undefined) return;
-    untrack(() => {
-      if (retry || conflict || problem) {
-        afterSave = undefined;
-      } else if (taskDirty) {
-        if (!autosave()) afterSave = undefined;
-      } else {
-        afterSave = undefined;
-        action();
-      }
+    const hidden = () => {
+      if (document.visibilityState === 'hidden' && JSON.stringify($state.snapshot(draft)) !== rejectedDraft) autosave();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  });
+
+  // A message about the draft goes away once the draft is valid again, or has nothing left to save.
+  $effect(() => {
+    if (!taskInvalid) showInvalid = false;
+    if (!taskDirty) untrack(() => {
+      if (draftProblem) problem = '';
+      draftProblem = false;
     });
+  });
+
+  // Each save or action that finishes moves the queue on.
+  $effect(() => {
+    if ((!afterSave && !closeQueued) || pending || linksBusy || waitingRevision !== undefined) return;
+    untrack(runQueue);
   });
 
   onMount(() => {
@@ -189,7 +208,7 @@
 
   /** Follow the server's task while keeping what was typed since the last save (and how it was typed). */
   function syncTask(task: TaskDetail | null) {
-    if (task && base && draft && task.status !== 'archived' && isTaskDirty(base, draft)) {
+    if (task && base && draft && task.status !== 'archived') {
       draft = rebaseTaskDraft(base, draft, task);
       base = task;
     } else {
@@ -197,27 +216,50 @@
     }
   }
 
-  /** Save the draft now. False when there is nothing to send or a field is invalid. */
+  function draftSnapshot() {
+    return JSON.stringify($state.snapshot(draft));
+  }
+
+  /** Save the draft now. False when there is nothing to send, a field is invalid, or nothing can be sent yet. */
   function autosave() {
-    if (!base || !draft || lockFields || pending || waitingRevision !== undefined) return false;
+    if (!base || !draft || lockFields || linksBusy || pending || waitingRevision !== undefined) return false;
     const patch = pendingPatch;
-    const snapshot = JSON.stringify($state.snapshot(draft));
+    const snapshot = draftSnapshot();
     if (patch instanceof Error) {
-      problem = patch.message;
+      // A deadline type chosen a moment ago has no date yet. That is not a mistake to point out.
+      showInvalid = !awaitingDeadline(base, draft);
       rejectedDraft = snapshot;
       return false;
     }
     if (Object.keys(patch).length === 0) return false;
-    attemptedDraft = snapshot;
-    void change({ kind: 'task.update', publicId, expectedRevision: base.revision, patch }, 'Saved');
+    void apply({ operation: { workspaceId, operationId: crypto.randomUUID(),
+      command: { kind: 'task.update', publicId, expectedRevision: base.revision, patch } }, success: 'Saved', draft: snapshot });
     return true;
   }
 
-  /** Run an action after the draft is saved; at once when there is nothing to save. */
-  function whenSaved(action: () => void) {
-    if (pending || waitingRevision !== undefined) afterSave = action;
-    else if (taskDirty) { if (autosave()) afterSave = action; }
-    else action();
+  function clearQueue() {
+    afterSave = undefined;
+    closeQueued = false;
+  }
+
+  /**
+   * One step of the queue: save the draft, then send the queued action (complete, archive), then close if that was
+   * asked for. Each waits for the one before it, and a failure clears the queue so the panel stays open on the reason.
+   */
+  function runQueue() {
+    if ((!afterSave && !closeQueued) || pending || linksBusy || waitingRevision !== undefined) return;
+    if (retry || conflict) {
+      clearQueue();
+    } else if (taskDirty) {
+      if (!autosave()) clearQueue();
+    } else if (afterSave) {
+      const action = afterSave;
+      afterSave = undefined;
+      if (!action()) closeQueued = false;
+    } else {
+      closeQueued = false;
+      onClose();
+    }
   }
 
   async function loadProjects() {
@@ -270,17 +312,19 @@
 
   /** Complete, reopen, archive or restore, after saving any edit still in the draft. */
   function lifecycle(kind: Lifecycle | 'complete') {
-    // One at a time: a second press while the first is saving or queued must not send it twice.
-    if (!base || lockLifecycle || afterSave) return;
-    whenSaved(() => {
-      if (!base || lockWrites || taskDirty) return;
+    // One at a time: a second press while the first is saving or queued, or once Close was asked for, must not send it twice.
+    if (!base || lockLifecycle || afterSave || closeQueued) return;
+    afterSave = () => {
+      if (!base || lockWrites || taskDirty) return false;
       const target = { publicId, expectedRevision: base.revision };
       lifecycleBusy = true;
       const sent = kind === 'complete'
         ? change({ ...target, kind: 'task.update', patch: { status: 'done' } }, 'Task completed.')
         : change({ ...target, kind }, { 'task.reopen': 'Task reopened.', 'task.archive': 'Task archived.', 'task.restore': 'Task restored.' }[kind]);
       void sent.finally(() => { lifecycleBusy = false; });
-    });
+      return true;
+    };
+    runQueue();
   }
 
   function completeShortcut(event: KeyboardEvent) {
@@ -302,12 +346,16 @@
     inFlight = attempt;
     confirmedMessage = '';
     problem = '';
+    draftProblem = false;
     retry = undefined;
     try {
       const result = await client.mutation(detailApi.apply, attempt.operation);
       if (!active || inFlight !== attempt) return;
       if (command.kind.startsWith('task.')) {
         rejectedDraft = undefined;
+        // What the draft held when it was sent is saved now. Only text typed since then, or a field the
+        // server's copy has not changed, is carried onto that copy: a rename made elsewhere in the meantime wins.
+        if (attempt.draft !== undefined && command.kind === 'task.update' && base) base = savedTask(base, command.patch, result.revision);
         // The SDK delivers live-query transitions before acknowledging the mutation.
         if (!serverTask || serverTask.revision >= result.revision) syncTask(serverTask);
         else waitingRevision = result.revision;
@@ -318,6 +366,8 @@
       if (active) confirmedMessage = attempt.success;
     } catch (error) {
       if (!active || inFlight !== attempt) return;
+      // Whatever was waiting on this (complete, close) does not go ahead after a failure.
+      clearQueue();
       const code = errorCode(error);
       if (command.kind === 'step.move' && code === 'ORDER_CHANGED') {
         stepPages.restart();
@@ -326,12 +376,12 @@
         problem = 'Too many steps need renumbering for this move. The order was preserved.';
       } else if (code === 'TASK_PLAN_REVIEW_LIMIT') {
         problem = taskPlanReviewLimitMessage;
-        if (command.kind === 'task.update') rejectedDraft = attemptedDraft;
+        refuseDraft(attempt);
       } else if (code === 'REVISION_CONFLICT' || code === 'NOT_FOUND') {
         conflict = { command, revision: conflictRevision(error), missing: code === 'NOT_FOUND' };
       } else if (code) {
         problem = code === 'UNAUTHENTICATED' ? 'Sign in again to save your changes.' : 'The workspace rejected this change.';
-        if (command.kind === 'task.update') rejectedDraft = attemptedDraft;
+        refuseDraft(attempt);
         reportAuth(error);
       } else {
         retry = attempt;
@@ -339,6 +389,13 @@
     } finally {
       if (inFlight === attempt) inFlight = undefined;
     }
+  }
+
+  /** The workspace refused a save of the draft: hold that draft back until it changes. A refused Complete is not one. */
+  function refuseDraft(attempt: Attempt) {
+    if (attempt.draft === undefined) return;
+    rejectedDraft = attempt.draft;
+    draftProblem = true;
   }
 
   async function reviewLatest() {
@@ -461,8 +518,16 @@
   /** Closing saves the draft first. Only work that cannot save by itself asks before it is dropped. */
   function requestClose() {
     if (linksBusy) return;
-    if (taskInvalid || stepDirty || linksDirty || retry || conflict) void ask({ kind: 'close' });
-    else whenSaved(onClose);
+    const refused = taskDirty && draftSnapshot() === rejectedDraft;
+    if (taskInvalid || stepDirty || linksDirty || retry || conflict || refused) {
+      void ask({ kind: 'close' });
+    } else if (taskDirty && lockFields && !pending && waitingRevision === undefined) {
+      // Nothing can be sent now (offline, or the task is being checked), so closing would drop the edit unseen.
+      void ask({ kind: 'close', paused: disabled });
+    } else {
+      closeQueued = true;
+      runQueue();
+    }
   }
 
   function confirmAction() {
@@ -536,7 +601,7 @@
       </button>
     </div>
   {/if}
-  {#if problem}<p class="task-detail-notice" role="alert">{problem}</p>{/if}
+  {#if fieldProblem || problem}<p class="task-detail-notice" role="alert">{fieldProblem || problem}</p>{/if}
 
   {#if base && draft}
     {@const current = base}
@@ -671,7 +736,9 @@
         ? `“${confirmation.step.title}” will be permanently deleted.`
         : retry || linksUnconfirmed
           ? 'A change may already have been saved. Closing discards your ability to retry it from this panel.'
-          : 'Closing discards the edits that could not be saved.'}</p>
+          : confirmation.paused
+            ? 'Your last edit is not saved yet because the planner is offline or busy. If you stay, it is saved as soon as the planner is back. Closing discards it.'
+            : 'Closing discards the edits that could not be saved.'}</p>
       <div class="task-detail-actions">
         <button type="button" bind:this={cancelConfirmation} onclick={() => dialog?.close()}>Cancel</button>
         <button type="button" class="task-detail-destructive" onclick={confirmAction}>

@@ -602,7 +602,7 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await title.fill('');
   androidIntents.take_android_task_link = link.replace(/owner-session$/, 'other-task');
   await signal();
-  await page.getByText('Save or discard your draft before leaving this view.').waitFor();
+  await page.getByText('This task has changes that are not saved yet. Try again in a moment, or close the task first.').waitFor();
   assert.equal(await title.inputValue(), '');
   await page.getByRole('button', { name: 'Close task', exact: true }).click();
   await page.getByRole('button', { name: 'Discard and close', exact: true }).click();
