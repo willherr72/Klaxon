@@ -62,9 +62,13 @@ Var PlannerUninstallerAtStart
 ; This include precedes Tauri's UNINSTKEY definition, hence the spelled-out key.
 !define MUI_CUSTOMFUNCTION_GUIINIT NotePlannerInstall
 Function NotePlannerInstall
-  ReadRegStr $PlannerUninstallerAtStart HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Klaxon Planner" "UninstallString"
   !ifdef KLAXON_PLANNER_PIN
+    ReadRegStr $PlannerUninstallerAtStart HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Klaxon Planner" "UninstallString"
     Call CheckInstalledPlannerOrigin
+  !else
+    ; Only Klaxon Planner is registered under that key. Another product built with this hook notes nothing, so it
+    ; cannot take over Planner's folder, and the registry alone decides for it.
+    StrCpy $PlannerUninstallerAtStart ""
   !endif
 FunctionEnd
 
