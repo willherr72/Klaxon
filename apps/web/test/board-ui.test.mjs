@@ -51,7 +51,10 @@ before(async () => {
         const responses = {
           'planning:getPreferences': () => ({ timezone: 'UTC', publicId: 'prefs', revision: 1 }),
           'agenda:board': args => scenario === 'error' ? new ConvexError({ code: 'INTERNAL' })
-            : scenario === 'signed-out' ? new ConvexError('UNAUTHENTICATED') : { from: args.from, columns: columns(args.from) },
+            : scenario === 'signed-out' ? new ConvexError('UNAUTHENTICATED') : { from: args.from, columns: columns(args.from).map(column =>
+              column.localDate === args.today?.localDate ? { ...column, tasks: [...column.tasks.slice(0, 2),
+                task('t-carried', 'Answer IT about the Entra request', { plannedDate: day(-1), carry: 'earlier' }),
+                ...column.tasks.slice(2)] } : column) },
           'calendar:list': () => ({ blocks: [{ publicId: 'b1', startAt: Date.parse(today + 'T09:30:00Z'), endAt: Date.parse(today + 'T11:00:00Z'),
               taskPublicId: 't-linear', taskTitle: 'Fix CSV export dropping time zones' }],
             events: [{ publicId: 'e1', title: 'Daily standup', startAt: Date.parse(today + 'T09:00:00Z'), endAt: Date.parse(today + 'T09:15:00Z'),
@@ -122,7 +125,7 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(t, { scenario = 'data', width = 1440, height = 900 } = {}) {
+async function open(t, { scenario = 'data', width = 1440, height = 900, time } = {}) {
   const context = await browser.newContext({ viewport: { width, height } });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
@@ -133,6 +136,7 @@ async function open(t, { scenario = 'data', width = 1440, height = 900 } = {}) {
     return route.fulfill({ status: 200, contentType: type, body });
   });
   const page = await context.newPage();
+  if (time) await page.clock.setFixedTime(new Date(time));
   await page.goto(`${origin}${appPath}?scenario=${scenario}`);
   return page;
 }
@@ -155,7 +159,7 @@ test('the board shows day columns with references, priorities, estimates and pro
   assert.match(await card.textContent(), /1:30/);
   assert.match(await card.textContent(), /Urgent priority/);
   assert.match(await card.textContent(), /In progress/);
-  assert.match(await todayColumn.locator('.board-day').textContent(), /1 of 3 done/);
+  assert.match(await todayColumn.locator('.board-day').textContent(), /1 of 4 done/);
   // Planned time counts only open work: 90 + 45 minutes.
   assert.match(await todayColumn.locator('.board-add').textContent(), /2:15/);
   await todayColumn.getByRole('button', { name: 'Review the sync window change', exact: true }).click();
@@ -270,21 +274,48 @@ test('the Day layout focuses one column and phones fit one column without sidewa
   assert.equal(await phone.locator('.board-column').count(), 1);
   assert.equal(await phone.getByRole('group', { name: 'Layout' }).count(), 0);
   assert.equal(await phone.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
-  for (const button of await phone.getByRole('group', { name: 'Side panel' }).getByRole('button').all()) {
+  for (const button of await phone.locator('.board-phone-head button, .board-next').all()) {
     const box = await button.boundingBox();
-    assert.ok(box.width >= 44 && box.height >= 44, `dock button ${box.width}x${box.height}`);
+    assert.ok(box.width >= 44 && box.height >= 44, `phone control ${box.width}x${box.height}`);
   }
 });
 
-test('on phones the side panel opens as a bottom sheet and closes back to its button', async t => {
-  const page = await open(t, { width: 360, height: 760 });
-  const dock = page.getByRole('group', { name: 'Side panel' });
+test('phones follow the mockup: one day header, the next meeting, card times and carried work', async t => {
+  const today = new Date().toISOString().slice(0, 10);
+  const page = await open(t, { width: 390, height: 844, time: today + 'T08:40:00Z' });
   await page.getByRole('region', { name: 'Today' }).waitFor();
-  // No panel content until a button is tapped.
-  assert.equal(await page.getByRole('dialog').count(), 0);
-  assert.equal(await dock.getByRole('button', { name: /^Backlog\s*, 1 in inbox$/ }).count(), 1);
+  assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'Today');
+  // Planned work plus a task carried over from yesterday: one of four done.
+  await page.getByText(/· 1 of 4 done$/).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Today', exact: true }).count(), 0);
+  const next = page.getByRole('button', { name: /Schedule$/ });
+  await next.getByText('Next · in 20 min').waitFor();
+  assert.match(await next.textContent(), /Daily standup · 9:00 AM/);
+  // A card shows when its time block starts, and why carried work is here.
+  await page.locator('[data-task="t-linear"]').getByText('9:30 AM').waitFor();
+  assert.match(await page.locator('[data-task="t-carried"]').textContent(), /From Yesterday/);
+  assert.equal(await page.getByRole('group', { name: 'Side panel' }).count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'board-phone.png') });
 
-  await dock.getByRole('button', { name: 'Pull requests' }).click();
+  // Another day drops the next meeting and offers a way back.
+  await page.getByRole('button', { name: 'Next day' }).click();
+  await page.getByRole('heading', { level: 1, name: 'Tomorrow' }).waitFor();
+  await page.getByRole('button', { name: /Schedule for tomorrow/ }).waitFor();
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Today' }).waitFor();
+});
+
+test('on phones the Schedule card opens the side panel as a bottom sheet and closes back to it', async t => {
+  const page = await open(t, { width: 360, height: 760 });
+  const schedule = page.getByRole('button', { name: /Schedule$/ });
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  // No panel content until the card is tapped.
+  assert.equal(await page.getByRole('dialog').count(), 0);
+
+  await schedule.click();
+  await page.getByRole('dialog', { name: 'Calendar' }).getByText('Daily standup').waitFor();
+  await page.getByRole('dialog', { name: 'Calendar' }).getByRole('tab', { name: 'Pull requests' }).click();
   const sheet = page.getByRole('dialog', { name: 'Pull requests' });
   await sheet.getByText('Close tabs after squash merge').waitFor();
   assert.equal(await sheet.getByRole('tab', { name: 'Pull requests' }).getAttribute('aria-selected'), 'true');
@@ -300,16 +331,16 @@ test('on phones the side panel opens as a bottom sheet and closes back to its bu
   await page.getByRole('dialog', { name: 'Reminders' }).getByRole('link', { name: 'Renew parking permit' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);
-  assert.equal(await page.evaluate(() => globalThis.document.activeElement?.textContent.trim()), 'Pull requests');
+  assert.equal(await schedule.evaluate(element => globalThis.document.activeElement === element), true);
 
   // A tap on the dimmed page closes the sheet.
-  await dock.getByRole('button', { name: 'Calendar' }).click();
+  await schedule.click();
   await page.getByRole('dialog', { name: 'Calendar' }).getByText('Daily standup').waitFor();
   await page.mouse.click(180, 20);
   assert.equal(await page.getByRole('dialog').count(), 0);
 
   // Opening a task closes the sheet so the task is not hidden behind it.
-  await dock.getByRole('button', { name: 'Calendar' }).click();
+  await schedule.click();
   await page.getByRole('dialog', { name: 'Calendar' }).getByRole('button', { name: /Fix CSV export/ }).click();
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-linear');

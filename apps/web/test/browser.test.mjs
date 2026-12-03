@@ -2716,11 +2716,14 @@ test('Today clears confirmed tasks and schedule when the timezone or local day c
 test('the planner opens on the Board by default', { timeout: 120_000 }, async t => {
   const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 760 } });
   await signIn(page);
-  await page.getByRole('heading', { name: 'Board', exact: true }).waitFor();
+  // Phones head the Board with the shown day, as in the approved mockup.
+  await page.getByRole('region', { name: 'Board', exact: true }).getByRole('heading', { level: 1, name: 'Today', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/board');
   await page.getByRole('region', { name: 'Today', exact: true }).waitFor();
-  assert.equal(await page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('link', { name: 'Board', exact: true })
-    .getAttribute('aria-current'), 'page');
+  const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
+  assert.equal(await bar.getByRole('link', { name: 'Board', exact: true }).getAttribute('aria-current'), 'page');
+  assert.deepEqual(await bar.getByRole('link').allTextContents(), ['Board', 'Calendar', 'Inbox', 'Pull requests']);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'planner-board-phone.png') });
 });
 
 test('Today preserves its place around task details and shows the mobile Schedule tab', { timeout: 120_000 }, async t => {

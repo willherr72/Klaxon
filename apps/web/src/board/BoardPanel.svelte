@@ -22,7 +22,7 @@
     dragging, onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onTimeBlock, onUnauthenticated, onWorkspaceUnavailable,
   }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
-    /** Phones show a row of panel buttons that open the panel as a bottom sheet. */
+    /** Phones show the panel as a bottom sheet, opened from the Board's Schedule card. */
     phone?: boolean;
     /** The planner time zone; empty until preferences load. */
     timezone: string;
@@ -269,8 +269,9 @@
     onOpenTask(publicId);
   }
 
-  function openSheet(id: BoardPanel, event: MouseEvent) {
-    opener = event.currentTarget as HTMLElement;
+  /** Phones: open the panel as a bottom sheet on this tab. Focus returns to the control that asked. */
+  export function showSheet(id: BoardPanel) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     onPanel(id);
     sheetOpen = true;
   }
@@ -447,15 +448,6 @@
 
 <aside class="board-panel" aria-label="Side panel">
   {#if phone}
-    <div class="board-dock" role="group" aria-label="Side panel">
-      {#each boardPanels as id (id)}
-        <button class="board-dock-button" aria-haspopup="dialog" onclick={event => openSheet(id, event)}>
-          <Icon name={icons[id]} size={18} /><span>{boardPanelLabels[id]}</span>
-          {#if id === 'backlog' && inboxCount && inboxCount !== '0'}<span class="board-rail-count" aria-hidden="true">{inboxCount}</span><span
-            class="board-sr">, {inboxCount} in inbox</span>{/if}
-        </button>
-      {/each}
-    </div>
     <!-- The backdrop click is a pointer convenience; Escape and the Close button close the sheet from the keyboard. -->
     <dialog class="board-sheet" bind:this={sheet} aria-label={boardPanelLabels[panel]} onclose={sheetClosed} onclick={sheetClick}>
       <div class="board-sheet-head">

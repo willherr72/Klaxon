@@ -151,7 +151,8 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
 test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Inbox', 'Capture', 'Calendar']);
+  // The fixture supplies no Pull requests route, so three links plus More; Capture moved into More.
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Calendar', 'Inbox']);
   for (const link of await navigation.getByRole('link').all()) {
     const box = await link.boundingBox();
     assert.ok(box.height >= 44 && box.y + box.height <= 720);
@@ -169,6 +170,8 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   await more.press('Enter');
   assert.equal(await tasks.count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
+  assert.deepEqual(await page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link').allTextContents(),
+    ['Tasks', 'Capture', 'Settings']);
   await tasks.press('Escape');
   assert.equal(await tasks.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
