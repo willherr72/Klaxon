@@ -5,6 +5,18 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.5] — 2026-12-02
+
+### Klaxon Planner
+
+- **Board.** A new Board opens by default. It shows five days of planned work as columns, or one day on phones and with **Day**. Each card has completion, its estimate, priority and a Linear or GitHub badge that opens the source. Drag a card to another day to plan it, or add a task inline.
+- **Side panel.** The Board's side panel holds the day's Calendar, the Backlog (Inbox and Waiting), Pull requests, due Reminders and Dot's plan. Drag a card onto the panel's calendar to block out time for it. On phones the panel opens as a bottom sheet.
+- **Pull requests.** Open PRs are sorted into MergeLane's lanes: In progress, In review, Approved and Merging. **Open** goes straight to the PR on GitHub.
+- **Navigation.** A top bar replaces the sidebar. **More** lists one **Tasks** entry, whose tabs switch between Today, Upcoming and Waiting. Calendar hour labels read "9 AM".
+- **Connections.** Linear can be connected with a personal API key, for workspaces where you are not an admin. GitHub can be connected with a personal access token instead of a GitHub App.
+- **Sessions.** Sessions last up to a year on your devices and end after 90 idle days.
+- **Phone scrolling.** The narrow layout no longer shows a second scrollbar.
+
 ## [2.0.4] — 2026-11-30
 
 ### Klaxon Planner
