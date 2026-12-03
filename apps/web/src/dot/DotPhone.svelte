@@ -510,4 +510,15 @@
 
   /* The artboard's last row: 52px tall, 8px further down than the cards. */
   .dot-autonomy { min-block-size: 52px; margin-block-start: 8px; padding-block: 0; }
+
+  /* On a computer: the shared desktop sizes, and room for a full date in the first column of a change. */
+  @media (min-width: 50.01rem) {
+    .dot-briefing { padding: 12px 14px; border-radius: 8px; }
+    .dot-card { padding: 12px 14px; }
+    .dot-changes { gap: 6px; }
+    .dot-when { flex-basis: 96px; }
+    .dot :global(.kp-sm) { padding-inline: 12px; }
+    .dot-actions { gap: 8px; }
+    .dot-autonomy { min-block-size: 44px; }
+  }
 </style>

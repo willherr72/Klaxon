@@ -160,7 +160,7 @@ Open **Create account** on the sign-in screen, choose a username and password, a
 
 On Windows, select a separate installation directory for Planner. The installer refuses a directory containing the v1 application (`klaxon.exe`), even if its uninstaller is missing. It also checks ownership before replacing an existing `uninstall.exe`. Ownership is the registry's uninstaller path, or that path as it was when the installer opened: the maintenance page's **Uninstall before installing** runs the previous uninstaller in place, which removes the registry key but cannot delete the `uninstall.exe` it runs from, and the install that follows must still be accepted in that folder. The [compiled hook test](smoke/windows-installer-version.py) exercises both cases in temporary directories.
 
-The local candidate version is **2.0.7** with Android install code **2000007**. The root package declares `klaxonReleaseChannel: "planner-prerelease"`. The Planner and v1 preflights each check that field before accessing release history. A source revision prepared for the legacy stable publisher must declare `v1-stable`.
+The local candidate version is **2.0.8** with Android install code **2000008**. The root package declares `klaxonReleaseChannel: "planner-prerelease"`. The Planner and v1 preflights each check that field before accessing release history. A source revision prepared for the legacy stable publisher must declare `v1-stable`.
 
 Once the owner accepts the comparison, **Use this workspace at startup** in Planner Settings makes future launches open the verified workspace. Each launch checks access for the signed-in account.
 

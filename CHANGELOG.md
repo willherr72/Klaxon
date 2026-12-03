@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.8] — 2026-12-03
+
+### Klaxon Planner
+
+- **Desktop.** The Board fills the window. Tasks, Notes and Reminders are the redesigned pages in a centred column, and Projects, Activity, Capture, Calendar, Inbox and Settings share the same frame, headings and cards. The earlier Today overview and the reminders' history tab are gone.
+- **Windows installer.** Installing again after choosing **Uninstall before installing** no longer stops with "This folder does not belong to Klaxon Planner."
+- **Reminders.** A reminder that was being saved when your session ended comes back after you sign in, with **Retry** to finish it.
+- **Fixed.** Using a button on an error message no longer raises an error as the message goes away.
+
 ## [2.0.7] — 2026-12-03
 
 ### Klaxon Planner

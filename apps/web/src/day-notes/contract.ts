@@ -1,16 +1,4 @@
-import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
-
-export type DayNoteProps = {
-  client: ConvexClient;
-  workspaceId: string;
-  localDate: string;
-  connectionCount?: number;
-  disabled: boolean;
-  onDirtyChange: (dirty: boolean) => void;
-  onUnauthenticated: () => void;
-  onWorkspaceUnavailable?: () => void;
-};
 
 type Scope = { workspaceId: string; localDate: string };
 export type Note = { publicId: string; localDate: string; revision: number; body: string };

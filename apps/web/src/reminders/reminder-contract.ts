@@ -1,22 +1,5 @@
-import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import type { Task } from '../contracts';
-
-export type ReminderProps = {
-  client: ConvexClient;
-  userId: string;
-  workspaceId: string;
-  workspacePublicId: string;
-  initialReminderPublicId?: string;
-  onCloseLinkedReminder?: () => void;
-  onOpenTask: (publicId: string) => void;
-  onUnauthenticated: () => void;
-  onWorkspaceUnavailable?: () => void;
-  connected?: boolean;
-  connectionCount?: number;
-  disabled?: boolean;
-  onDirtyChange?: (dirty: boolean) => void;
-};
 
 export type Recurrence = { kind: 'daily' } | { kind: 'weekly'; weekdays: number[] } |
   { kind: 'monthly'; day: number } | { kind: 'interval'; everySeconds: number };
@@ -58,7 +41,6 @@ export const remindersApi = {
   list: makeFunctionReference<'query', PageArgs & { taskPublicId?: string }, Page<Reminder>>('reminders:list'),
   get: makeFunctionReference<'query', Identity, Reminder | null>('reminders:get'),
   due: makeFunctionReference<'query', Scope & { asOf: number; limit: number }, { items: Reminder[]; partial: boolean }>('reminders:due'),
-  history: makeFunctionReference<'query', PageArgs, Page<Occurrence>>('reminders:history'),
   create: makeFunctionReference<'mutation', Operation & { reminder: ReminderValues }, OperationReceipt>('reminders:create'),
   update: makeFunctionReference<'mutation', Change & { patch: ReminderPatch }, OperationReceipt>('reminders:update'),
   activate: makeFunctionReference<'mutation', Change, OperationReceipt>('reminders:activate'),

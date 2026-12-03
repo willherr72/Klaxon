@@ -33,7 +33,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px;
-    margin-block-end: 21px;
+    margin-block-end: 16px;
   }
   .k-pagehead-text { min-inline-size: 0; }
   .k-eyebrow {
@@ -44,19 +44,18 @@
     font-weight: 600;
   }
   h1 {
-    margin: 5px 0 4px;
-    font-size: 30px;
-    font-weight: 680;
-    letter-spacing: -1.1px;
-    line-height: 1.2;
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 28px;
     color: var(--planner-text);
   }
   h1:focus { outline: none; }
   h1:focus-visible { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
-  .k-page-subtitle { margin: 0; font-size: 12px; color: var(--planner-text-muted); }
+  .k-page-subtitle { margin: 0; font-size: 13px; line-height: 20px; color: var(--planner-text-muted); }
   .k-pagehead-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   @media (max-width: 50rem) {
     .k-pagehead { margin-block-end: 15px; }
-    h1 { font-size: 27px; }
   }
 </style>

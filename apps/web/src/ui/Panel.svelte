@@ -46,9 +46,10 @@
 </svelte:element>
 
 <style>
+  /* A card, as on the Board and the phone pages: the surface on a hairline shadow, no drawn border. */
   .k-panel {
     background: var(--planner-surface);
-    border: 1px solid var(--planner-border);
+    box-shadow: var(--planner-card-shadow);
     border-radius: 10px;
     overflow: hidden;
     min-inline-size: 0;
@@ -58,22 +59,22 @@
     justify-content: space-between;
     align-items: center;
     gap: 10px;
-    padding: 15px 16px;
-    border-block-end: 1px solid var(--planner-border);
+    padding: 12px 16px;
+    border-block-end: 1px solid color-mix(in srgb, var(--planner-border) 60%, transparent);
   }
   .k-panel-flush > .k-panelhead { border-block-end: 0; }
   .k-panelhead-text { min-inline-size: 0; }
   .k-panel-title {
     margin: 0;
-    font-size: 15px;
-    font-weight: 640;
-    letter-spacing: -0.2px;
-    line-height: 1.3;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0;
+    line-height: 20px;
     color: var(--planner-text);
   }
   .k-panel-title:focus { outline: none; }
   .k-panel-title:focus-visible { outline: 2px solid var(--planner-focus); outline-offset: 2px; }
-  .k-subtitle { margin: 2px 0 0; font-size: 12px; color: var(--planner-text-muted); }
+  .k-subtitle { margin: 0; font-size: 12px; line-height: 16px; color: var(--planner-text-muted); }
   .k-panel-actions { display: flex; align-items: center; gap: 4px; flex: none; }
   .k-pill {
     font-size: 11px;

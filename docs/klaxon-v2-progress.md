@@ -130,6 +130,14 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 - **Verified.** The hook compiles in an installer with the Modern UI pages, with warnings as errors, and the hook test's script compiles; both on Linux with `makensis`. Running the test needs Windows.
 - **Machines already stuck** need the leftover folder, or its `uninstall.exe`, deleted once by hand.
 
+**Desktop after 2.0.7.** The owner installed 2.0.7 on Windows and sent three screenshots: the Board stopped two thirds of the way down the window, Tasks was "the old screen, we made this better", and Day notes left a blank band down the right.
+
+- **Board height.** The app wraps every page in one `div`. It had no height, so the Board's `block-size: 100%` resolved to its content. The comparison harness mounted the Board directly under the shell and never showed it; the pages are now screenshotted from the real app build.
+- **One set of pages.** Desktop Tasks, Notes and Reminders now use the same components as phones, in a centred column with their sheets as dialogs and pointer-sized controls. The earlier desktop pages (`PlannerOverview`, the day note form, `ReminderPanel`) and their tests are removed.
+- **One frame.** Every page title is the mockup's 22px heading with no eyebrow. Projects, Activity, Capture and Settings sit in the same centred column and Calendar and Inbox in a wider one; the shared panel is the borderless card used elsewhere; Settings takes the card look of the phone's Settings pages with every section on one page.
+- **Given up on desktop.** The Today overview (focus list, counters, recent activity on one screen) and the reminders' occurrence history tab went with the old pages.
+- **Kept as they were.** Projects and Calendar keep their desktop components, because the phone versions cannot create lanes, or move and resize time blocks.
+
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.

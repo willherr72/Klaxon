@@ -21,11 +21,15 @@
 
   let timer: number | undefined;
   let hovering = false;
+  // Focus leaves a toast as it is taken off the page, and by then the parent may have nothing left to read the tone
+  // from. The tone is kept here so that late event has no need to ask.
+  let stays = false;
+  $effect.pre(() => { stays = tone === 'error'; });
 
   function schedule() {
     window.clearTimeout(timer);
     // Errors stay until dismissed; confirmations fade after a few seconds unless the pointer or focus is on them.
-    if (tone !== 'error' && !hovering) timer = window.setTimeout(onDismiss, timeout);
+    if (!stays && !hovering) timer = window.setTimeout(onDismiss, timeout);
   }
 
   $effect(() => {

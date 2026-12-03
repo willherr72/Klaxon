@@ -11,6 +11,7 @@
   import LegacyImportReview from './LegacyImportReview.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
+  import '../ui/phone-pages.css';
   import './settings.css';
 
   let { client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, onDirtyChange, onWorkspaceCreationUncertain, onStartupWritePending, onWorkspaceLink, onUnauthenticated }: {
@@ -40,6 +41,8 @@
   $effect(() => onDirtyChange(credentialDirty || reviewDirty || policyDirty || integrationDirty || backupDirty || rehearsalDirty || startupDirty));
 </script>
 
+<!-- The same card look as the phone's Settings pages, with every section on one page in a centred column. -->
+<div class="kp k-settings-phone k-settings-all">
 <div class="k-settings">
   <PageHeader title="Settings" subtitle="Appearance, workspace, integrations, Dot automation and your data" />
 
@@ -78,4 +81,5 @@
     <LegacyRehearsal {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink}
       onDirtyChange={(dirty, uncertain) => { rehearsalDirty = dirty; rehearsalUncertain = uncertain; }} />
   {/if}
+</div>
 </div>

@@ -398,7 +398,8 @@ test('workspace withdrawal clears the matching push enrollment and preserves a d
     await page.getByLabel('Password').fill('inert-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     (await reads['planning:getPreferences'].next()).respond({ timezone: 'UTC' });
-    (await reads['agenda:today'].next()).fail('WORKSPACE_UNAVAILABLE');
+    // The Tasks page on this route reads Upcoming once it knows the time zone.
+    (await reads['agenda:upcomingPage'].next()).fail('WORKSPACE_UNAVAILABLE');
     await page.getByText('This workspace is no longer available.', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
