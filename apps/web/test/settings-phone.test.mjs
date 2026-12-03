@@ -348,6 +348,26 @@ test('each row opens its page, and Back returns to the row', async t => {
   assert.equal(await output(page, 'Dirty'), 'no');
 });
 
+test('the back button returns from a page to the list, and from the list it leaves Settings', async t => {
+  const page = await open(t);
+  const start = page.url();
+  await openRow(page, 'agents', 'Agent access');
+  // The page holds one history entry at the same address.
+  assert.equal(page.url(), start);
+  await page.goBack();
+  await title(page, 'Settings').waitFor();
+  assert.equal(await focused(row(page, 'agents')), true);
+  assert.equal(page.url(), start);
+  // Leaving a page with its own Back button gives that entry back, so the next back does not stop on it.
+  await openRow(page, 'backup', 'Backup and restore');
+  await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
+  await title(page, 'Settings').waitFor();
+  await page.waitForFunction(() => globalThis.history.state?.klaxonLayer === undefined);
+  await openRow(page, 'workspaces', 'Workspaces');
+  await page.goBack();
+  await title(page, 'Settings').waitFor();
+});
+
 test('a connection page shows that provider, and the other pages show their sections in full', async t => {
   const page = await open(t);
   await row(page, 'outlook').getByText('Sign in again to keep syncing').waitFor();

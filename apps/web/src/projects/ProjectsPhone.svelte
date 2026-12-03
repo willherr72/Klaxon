@@ -6,6 +6,7 @@
   import { boardMutations } from '../board/board-contract';
   import { errorCode, titleLimit } from '../contracts';
   import { addDays, localDate, queries } from '../overview/queries';
+  import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
@@ -253,6 +254,11 @@
     taskCursors = [];
     void tick().then(() => heading?.focus());
   }
+
+  // The back button closes the sheet, then the open project, before it leaves Projects.
+  // A task drawer over the page takes the back button first.
+  backLayer(() => openId !== undefined && !disabled, back);
+  backLayer(() => sheetMode !== undefined && !disabled, () => sheet?.close());
 
   /** Returns to the list and puts focus back on the card of the project that was open. */
   function back() {

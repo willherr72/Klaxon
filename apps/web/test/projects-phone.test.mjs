@@ -281,6 +281,25 @@ test('a project opens to its open tasks by status, and Back returns to its card'
   assert.equal(await page.locator('.kp-title p').textContent(), 'Personal · Nothing open');
 });
 
+test('the back button closes a sheet, then the open project, and only then leaves Projects', async t => {
+  const page = await open(t);
+  const address = page.url();
+  await openKlaxon(page);
+  await page.getByRole('button', { name: 'Project options' }).click();
+  const sheet = page.getByRole('dialog');
+  await sheet.waitFor();
+  await page.goBack();
+  await sheet.waitFor({ state: 'hidden' });
+  await page.getByRole('heading', { level: 1, name: 'Klaxon' }).waitFor();
+  // The sheet hands focus back to the button that opened it.
+  await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('aria-label') === 'Project options');
+  await page.goBack();
+  await page.getByRole('heading', { level: 1, name: 'Projects' }).waitFor();
+  // Focus returns to the project's card a moment after the list is drawn.
+  await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('data-project') === 'p-klaxon');
+  assert.equal(page.url(), address);
+});
+
 test('completing a task and adding one send task commands for the open project', async t => {
   const page = await open(t);
   await openKlaxon(page);

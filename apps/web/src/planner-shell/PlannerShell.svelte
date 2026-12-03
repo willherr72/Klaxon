@@ -5,6 +5,7 @@
   import { setTheme, theme } from '../ui/theme.svelte';
   import type { IconName } from '../ui/icons';
   import { phoneSheet, type PhoneSheet } from './phone-sheet.svelte';
+  import { backLayer } from '../ui/back-layer.svelte';
   import { routeLabels, type PlannerDestination, type PlannerRoute } from './routes';
   import './planner-shell.css';
 
@@ -190,6 +191,9 @@
     event.preventDefault();
     (detailPanel ?? main)?.focus();
   }
+
+  // On phones the back button closes the More sheet before it leaves the page.
+  backLayer(() => phone && moreOpen, () => { moreOpen = false; });
 
   async function toggleMore() {
     moreOpen = !moreOpen;

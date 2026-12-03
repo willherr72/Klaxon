@@ -3,6 +3,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
   import { errorCode } from '../contracts';
+  import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
   import { setTheme, theme, type Theme } from '../ui/theme.svelte';
   import { watchQuery } from '../watch-query';
@@ -177,6 +178,9 @@
     if (isProvider(key)) show('connections', key, key);
     else show(key as SettingsPage, key);
   }
+
+  // The back button returns from a page to the list. A task drawer over the page takes the back button first.
+  backLayer(() => page !== undefined && !disabled, back);
 
   /** Returns to the list and puts focus back on the row that was opened. */
   function back() {

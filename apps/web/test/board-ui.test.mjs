@@ -357,6 +357,14 @@ test('on phones the Schedule card opens the day as a sheet of meetings and time 
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await schedule.evaluate(element => globalThis.document.activeElement === element), true);
+  // The back button closes the sheet and stays on the Board.
+  const address = page.url();
+  await schedule.click();
+  await sheet.waitFor();
+  await page.goBack();
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(page.url(), address);
+  assert.equal(await schedule.evaluate(element => globalThis.document.activeElement === element), true);
   await schedule.click();
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
   assert.equal(await page.getByRole('dialog').count(), 0);

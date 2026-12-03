@@ -32,6 +32,7 @@
   import CalendarPhone from './calendar/CalendarPhone.svelte';
   import NotesPhone from './day-notes/NotesPhone.svelte';
   import DotPhone from './dot/DotPhone.svelte';
+  import { takeLayerEntry, withoutLayer } from './ui/back-layer.svelte';
   import TasksPhone from './overview/TasksPhone.svelte';
   import ProjectsPhone from './projects/ProjectsPhone.svelte';
   import RemindersPhone from './reminders/RemindersPhone.svelte';
@@ -511,7 +512,9 @@
   }
 
   function writeHistory(next: Route, position: HistoryPosition, replace: boolean) {
-    const state = { ...history.state, klaxonPlanner: { ...position, key: historyKey } };
+    // An open sheet or sub-page holds the entry on top (see ui/back-layer). A new page takes that entry over.
+    const overLayer = takeLayerEntry();
+    const state = { ...withoutLayer(history.state), klaxonPlanner: { ...position, key: historyKey } };
     const url = new SvelteURL(location.href);
     let href = routeHref(next);
     if (url.searchParams.get('workspace') !== documentWorkspaceId) {
@@ -520,7 +523,7 @@
       url.hash = href;
       href = url.href;
     }
-    if (replace) history.replaceState(state, '', href);
+    if (replace || overLayer) history.replaceState(state, '', href);
     else history.pushState(state, '', href);
   }
 

@@ -2809,6 +2809,26 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
   assert.equal(await page.locator('.settings-foot').getByRole('button', { name: 'Sign out', exact: true }).count(), 1);
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, 'Settings');
   await snap('settings');
+  // The back button closes what is open before it leaves a page: a Settings page, then the More sheet.
+  await page.getByRole('button', { name: 'Linear', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Linear', exact: true }).waitFor();
+  await page.goBack();
+  await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/settings');
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('region', { name: 'More' }).getByRole('heading', { name: 'More' }).waitFor();
+  await page.goBack();
+  await page.getByRole('region', { name: 'More' }).waitFor({ state: 'hidden' });
+  assert.equal(new URL(page.url()).hash, '#/settings');
+  // A page opened from the More sheet takes the sheet's place in history: one step back returns to Settings.
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Notes', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Notes', exact: true }).waitFor();
+  await page.goBack();
+  await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).hash, '#/settings');
+  assert.equal(await page.getByRole('region', { name: 'More' }).isVisible(), false);
+
   // With nothing unsaved, Sign out there signs out at once, back to the sign-in screen.
   await page.locator('.settings-foot').getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();

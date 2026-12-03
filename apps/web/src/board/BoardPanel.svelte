@@ -10,6 +10,7 @@
   import { remindersApi, type Reminder } from '../reminders/reminder-contract';
   import { reminderHref } from '../planner-route';
   import AgentPlanReview from '../settings/AgentPlanReview.svelte';
+  import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
   import { watchQuery } from '../watch-query';
@@ -297,6 +298,8 @@
     if (phone && sheetOpen && !sheet.open) sheet.showModal();
     else if ((!phone || !sheetOpen) && sheet.open) sheet.close();
   });
+  // The back button closes the sheet before it leaves the Board.
+  backLayer(() => phone && sheetOpen, () => sheet?.close());
 
   /** The task drawer opens beside the board, so the modal sheet must close first or it would cover the drawer. */
   function openTask(publicId: string) {

@@ -7,6 +7,7 @@
   import { calendarApi } from '../calendar/calendar-contract';
   import { errorCode } from '../contracts';
   import { nativeDevelopment } from '../native-development';
+  import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
@@ -354,6 +355,9 @@
     sheet?.close();
     sheetClosed();
   }
+  // The back button closes the sheet before it leaves Reminders. A reminder opened by its own link already has an
+  // address of its own to go back from, and a task drawer over the page takes the back button first.
+  backLayer(() => view !== undefined && !disabled && !(selectedId !== undefined && selectedId === initialReminderPublicId), closeSheet);
 
   /** Runs for every way out of the sheet: Close, Escape, a tap outside it, or a finished action. */
   function sheetClosed() {
