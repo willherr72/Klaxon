@@ -2293,8 +2293,9 @@ test('Today shows an incomplete Focus section even when it has no visible tasks'
   assert.ok(await partial.isHidden());
 });
 
-test('Today shows the original date of earlier planned work and opens its task on mobile', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/today', viewport: { width: 390, height: 760 } });
+test('Today shows the original date of earlier planned work and opens its task', async t => {
+  // Phones show the Tasks page here instead; the Today page is a desktop page.
+  const { page, transport } = await openDevelopment(t, { hash: '#/today', viewport: { width: 1024, height: 760 } });
   const reads = transport.controlOverviewReads();
   await page.clock.setFixedTime(new Date('2027-01-01T12:00Z'));
   await signIn(page);
@@ -2311,11 +2312,6 @@ test('Today shows the original date of earlier planned work and opens its task o
   agenda.respond(summary);
   await noTasks.waitFor();
   assert.ok(await heading.isHidden());
-  // Only the workspace scrolls on phones; a second, document-level scrollbar means something leaks past the shell.
-  assert.deepEqual(await page.evaluate(() => {
-    const root = globalThis.document.documentElement;
-    return [root.scrollHeight - root.clientHeight, root.scrollWidth - root.clientWidth];
-  }), [0, 0]);
   agenda.respond({ ...summary, earlierPlanned: { items: [earlier], partial: true } });
   await heading.waitFor();
   const opener = tasks.getByRole('button', { name: earlier.title });
@@ -2742,8 +2738,9 @@ test('the planner opens on the Board by default', { timeout: 120_000 }, async t 
   assert.equal(await bar.getByRole('link', { name: 'Today', exact: true }).getAttribute('aria-current'), 'page');
   assert.deepEqual(await bar.locator('.planner-link-label').allTextContents(), ['Today', 'Calendar', 'Backlog', 'PRs', 'More']);
   assert.equal(await page.getByRole('banner').count(), 0);
-  // Calendar opens the day's schedule as a sheet over the Board instead of leaving it. (The Board tests cover Backlog.)
-  await bar.getByRole('button', { name: 'Calendar', exact: true }).click();
+  // The next-meeting card opens the day's schedule as a sheet over the Board. (The Board tests cover Backlog.)
+  assert.equal(await bar.getByRole('link', { name: 'Calendar', exact: true }).getAttribute('href'), '#/calendar');
+  await page.getByRole('button', { name: /Schedule$/ }).click();
   await page.getByRole('dialog', { name: /^Schedule · / }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);
@@ -2763,8 +2760,33 @@ test('the planner opens on the Board by default', { timeout: 120_000 }, async t 
   await page.getByRole('dialog', { name: 'Search and commands' }).waitFor();
 });
 
-test('Today preserves its place around task details and shows the mobile Schedule tab', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/today', viewport: { width: 390, height: 760 } });
+test('on phones the Calendar tab and the pages behind More open their phone layouts', { timeout: 120_000 }, async t => {
+  const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 844 } });
+  await signIn(page);
+  const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
+  const snap = name => process.env.KLAXON_SCREENSHOT_DIR
+    ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `planner-${name}-phone.png`) }) : undefined;
+  // Calendar is the full calendar: a week strip over the day's hour grid.
+  await bar.getByRole('link', { name: 'Calendar', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Calendar', exact: true }).waitFor();
+  await page.getByRole('group', { name: 'Days of this week' }).getByRole('button', { pressed: true }).waitFor();
+  await page.getByRole('region', { name: 'To schedule' }).waitFor();
+  assert.equal(await bar.getByRole('link', { name: 'Calendar', exact: true }).getAttribute('aria-current'), 'page');
+  await snap('calendar');
+  for (const name of ['Tasks', 'Projects', 'Notes', 'Reminders']) {
+    await bar.getByRole('button', { name: 'More', exact: true }).click();
+    await page.getByRole('region', { name: 'More' }).getByRole('link', { name, exact: true }).click();
+    await page.getByRole('heading', { level: 1, name, exact: true }).waitFor();
+    // Each is its own phone page: no desktop page header, and nothing wider than the screen.
+    assert.equal(await page.locator('.k-pagehead').count(), 0, name);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, name);
+    await snap(name.toLowerCase());
+  }
+});
+
+test('Today preserves its place around task details', { timeout: 120_000 }, async t => {
+  // Phones show the Tasks page here instead; the Today page is a desktop page.
+  const { page, transport } = await openDevelopment(t, { hash: '#/today', viewport: { width: 1024, height: 760 } });
   await signIn(page);
   await page.getByRole('heading', { name: 'Today', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/today');
@@ -2785,12 +2807,6 @@ test('Today preserves its place around task details and shows the mobile Schedul
     await detail.getByRole('button', { name: 'Close task' }).click();
     await page.waitForURL('**/#/today');
   }
-
-  await page.getByRole('tab', { name: 'Schedule' }).click();
-  await page.getByRole('heading', { name: 'Schedule', exact: true }).waitFor();
-  assert.ok(await page.getByText(due.title, { exact: true }).isHidden());
-  await page.getByRole('tab', { name: 'Tasks' }).click();
-  await page.getByText(due.title, { exact: true }).waitFor();
 });
 
 test('Upcoming shows its selected week and opens planned task details from a direct route', { timeout: 120_000 }, async t => {
@@ -3063,8 +3079,9 @@ test('Waiting can return to the previous page after a failed read using the keyb
   assert.ok(await next.isDisabled());
 });
 
-test('Waiting is reachable from mobile More and opens a task with its follow-up context', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/capture', viewport: { width: 390, height: 760 } });
+test('Waiting is reachable from More and opens a task with its follow-up context', { timeout: 120_000 }, async t => {
+  // The phone Tasks page, with its own Waiting tab, is covered in phone-pages.test.mjs.
+  const { page, transport } = await openDevelopment(t, { hash: '#/capture', viewport: { width: 1024, height: 760 } });
   await signIn(page);
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Tasks', exact: true }).click();
@@ -3165,11 +3182,16 @@ for (const view of [
   });
 }
 
-test('touch users can navigate Today, complete a daily task, and return to the planner', { timeout: 120_000 }, async t => {
+test('touch users can reach More, open a task from Today, complete it, and return to the planner', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t, {
     hash: '#/capture', touch: true, viewport: { width: 320, height: 760 },
   });
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.clientWidth), 320);
+  const item = { ...task('touch-today', 'Review the daily checklist'), priority: 'normal', rank: 0 };
+  transport.board = args => ({ from: args.from, columns: Array.from({ length: args.days }, (_, offset) => {
+    const localDate = new Date(Date.parse(args.from + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10);
+    return { localDate, partial: false, tasks: offset === 0 ? [{ ...item, plannedDate: localDate }] : [] };
+  }) });
   async function checkAction(action) {
     await action.waitFor();
     await action.scrollIntoViewIfNeeded();
@@ -3199,33 +3221,11 @@ test('touch users can navigate Today, complete a daily task, and return to the p
   await tasksLink.focus();
   await page.keyboard.press('Escape');
   assert.ok(await more.evaluate(element => element === globalThis.document.activeElement));
-  // Tasks opens Today; its tabs reach Waiting and back. The bottom bar opens the Board.
-  await more.tap();
-  await tasksLink.tap();
-  const tabs = page.getByRole('navigation', { name: 'Tasks', exact: true });
-  const agendaFirst = await transport.agendaRequested.next();
-  agendaFirst.respond({ planned: [] });
-  const waiting = tabs.getByRole('link', { name: 'Waiting', exact: true });
-  await checkAction(waiting);
-  await waiting.tap();
-  await page.getByRole('heading', { name: 'Waiting', exact: true }).waitFor();
-  await transport.queryAdded.next();
-  transport.publish([]);
-
-  const todayLink = tabs.getByRole('link', { name: 'Today', exact: true });
-  await checkAction(todayLink);
-  await todayLink.tap();
-  const agenda = await transport.agendaRequested.next();
-  const item = { ...task('touch-today', 'Review the daily checklist'), plannedDate: agenda.args.localDate };
-  agenda.respond({ planned: [item] });
-
-  const schedule = page.getByRole('tab', { name: 'Schedule', exact: true });
-  const tasks = page.getByRole('tab', { name: 'Tasks', exact: true });
-  await checkAction(schedule);
-  await schedule.tap();
-  await page.getByRole('heading', { name: 'Schedule', exact: true }).waitFor();
-  await checkAction(tasks);
-  await tasks.tap();
+  // Today in the bottom bar is the Board; its cards open tasks.
+  const todayTab = page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('link', { name: 'Today', exact: true });
+  await checkAction(todayTab);
+  await todayTab.tap();
+  await page.waitForURL('**/#/board');
 
   const opener = page.getByRole('button', { name: item.title, exact: true });
   const detail = page.getByRole('region', { name: 'Task details' });
@@ -3244,7 +3244,7 @@ test('touch users can navigate Today, complete a daily task, and return to the p
   await page.setViewportSize({ width: 320, height: 760 });
 
   await close.press('Enter');
-  await page.waitForURL('**/#/today');
+  await page.waitForURL('**/#/board');
   await opener.and(page.locator(':focus')).waitFor();
   await opener.tap();
   const reopened = await transport.taskRequested.next();
@@ -3262,11 +3262,9 @@ test('touch users can navigate Today, complete a daily task, and return to the p
   reopened.respond(completed);
   await detail.getByText('Task completed.', { exact: true }).waitFor();
   await detail.getByRole('button', { name: 'Reopen task', exact: true }).waitFor();
-  agenda.respond({});
   await close.tap();
-  await page.waitForURL('**/#/today');
-  await tasks.waitFor();
-  await page.getByText('No tasks for today.', { exact: true }).waitFor();
+  await page.waitForURL('**/#/board');
+  await opener.waitFor();
 });
 
 test('a suspended rehearsal guards document unload until its owner recovers the original attempt', { timeout: 90_000 }, async t => {

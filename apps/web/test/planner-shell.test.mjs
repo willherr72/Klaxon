@@ -151,9 +151,10 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
 test('phones follow the mockup: no top bar, a five-tab bottom bar, and everything else through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  // Today is the Board. Calendar and Backlog open sheets over it, so they are buttons; the fixture supplies no Pull requests route.
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today']);
-  assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['Calendar', 'Backlog', 'More']);
+  // Today is the Board and Calendar is the full calendar. Backlog opens a sheet over the Board, so it is a button;
+  // the fixture supplies no Pull requests route.
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Calendar']);
+  assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['Backlog', 'More']);
   assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
   assert.equal(await page.getByRole('banner').count(), 0, 'phones have no top bar');
   for (const tab of [...await navigation.getByRole('link').all(), ...await navigation.getByRole('button').all()]) {
@@ -196,16 +197,16 @@ test('phones follow the mockup: no top bar, a five-tab bottom bar, and everythin
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
 });
 
-test('on phones Calendar and Backlog lead to the Board, and More is a short list with full-size targets', async t => {
+test('on phones Calendar opens the calendar, Backlog leads to the Board, and More is a short list with full-size targets', async t => {
   const page = await open(t, { width: 390, query: '?route=settings' });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  // The sheets live on the Board, so the tab goes there first.
-  await navigation.getByRole('button', { name: 'Calendar' }).click();
-  await page.getByRole('heading', { level: 1, name: 'board' }).waitFor();
-  assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
-  await page.goto(page.url().replace('route=board', 'route=settings'));
+  await navigation.getByRole('link', { name: 'Calendar' }).click();
+  await page.getByRole('heading', { level: 1, name: 'calendar' }).waitFor();
+  assert.equal(await navigation.getByRole('link', { name: 'Calendar' }).getAttribute('aria-current'), 'page');
+  // The Backlog sheet lives on the Board, so its tab goes there first.
   await navigation.getByRole('button', { name: 'Backlog' }).click();
   await page.getByRole('heading', { level: 1, name: 'board' }).waitFor();
+  assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
 
   const more = navigation.getByRole('button', { name: 'More', exact: true });
   const sheet = page.getByRole('region', { name: 'More' });

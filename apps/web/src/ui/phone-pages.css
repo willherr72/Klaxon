@@ -1,0 +1,279 @@
+/*
+ * Phone pages (Calendar, Tasks, Projects, Notes, Reminders), from the approved phone artboards: a 22px title,
+ * cards on the page background, 36px buttons with a 44px touch target, 12px muted labels. These classes are only
+ * used by the phone views, so nothing here needs a width query.
+ */
+.kp {
+  --kp-card: var(--planner-surface);
+  --kp-shadow: var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
+  --kp-faint: color-mix(in srgb, var(--planner-border) 60%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+  color: var(--planner-text);
+  font-size: 14px;
+  line-height: 20px;
+}
+/* One class of weight, and first in the file, so every class rule below it wins. */
+.kp :where(button, input, select, textarea) { font: inherit; color: inherit; }
+.kp-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Header: title over one muted line, then up to three controls. */
+.kp-head { display: flex; align-items: center; gap: 4px; margin-inline-end: -4px; padding-block-end: 4px; }
+.kp-title { flex: 1; min-inline-size: 0; }
+.planner-shell .planner-view .kp-title h1, .kp-title h1 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.02em; }
+.kp-title h1:focus { outline: none; }
+.kp-title p { margin: 0; color: var(--planner-text-muted); font-size: 13px; line-height: 20px; }
+.kp-status { color: var(--planner-text-muted); font-size: 12px; padding-inline-end: 8px; }
+.kp-back { display: flex; align-items: center; margin: -8px 0 0 -12px; color: var(--planner-text-muted); font-size: 13px; }
+
+.kp-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  cursor: pointer;
+}
+.kp-iconbtn .k-icon { inline-size: 18px; block-size: 18px; stroke-width: 2; }
+.kp-iconbtn:disabled { color: var(--planner-text-muted); cursor: default; }
+/* Doubled class: the shell's disabled style would otherwise fill these borderless controls. */
+.kp.kp :is(.kp-iconbtn, .kp-sm, .kp-chip, .kp-check, .kp-card-title, .kp-row-main):disabled { background: transparent; }
+
+/* Small buttons: drawn 36px tall, as designed, with a 44px touch target. */
+.kp-sm {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  block-size: 36px;
+  min-block-size: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--planner-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  font-weight: 400;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.kp-sm::before, .kp-chip::before { content: ''; position: absolute; inset: -5px 0; }
+.kp.kp .kp-sm:disabled { opacity: 0.55; cursor: default; }
+.kp.kp .kp-sm-primary, .kp.kp .kp-sm-primary:disabled { border-color: transparent; background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 500; }
+
+/* Segmented control and filter chips. */
+.kp-seg { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--planner-hover); }
+.kp-seg button {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 36px;
+  min-block-size: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.kp.kp .kp-seg button[aria-selected='true'], .kp.kp .kp-seg button[aria-pressed='true'] {
+  background: var(--kp-card);
+  color: var(--planner-text);
+  box-shadow: var(--kp-shadow);
+}
+.kp-chips { display: flex; flex-wrap: wrap; gap: 12px 8px; }
+.kp-chip {
+  position: relative;
+  box-sizing: border-box;
+  block-size: 32px;
+  min-block-size: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--planner-border);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--planner-text-secondary);
+  font-weight: 400;
+  cursor: pointer;
+}
+.kp.kp .kp-chip[aria-pressed='true'] { border-color: transparent; background: var(--planner-surface-active); color: var(--planner-accent); }
+
+/* Lists of cards under small group labels. */
+.kp-group { margin: 8px 0 0; color: var(--planner-text-muted); font-size: 12px; line-height: 20px; font-weight: 600; letter-spacing: 0.02em; }
+.planner-shell .planner-view .kp-group { font-size: 12px; font-weight: 600; letter-spacing: 0.02em; line-height: 20px; }
+.kp-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.kp-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--kp-card);
+  box-shadow: var(--kp-shadow);
+}
+.kp-card-row { display: flex; align-items: flex-start; gap: 10px; }
+.kp-check {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  inline-size: 22px;
+  block-size: 22px;
+  min-block-size: 0;
+  padding: 0;
+  border: 1.5px solid var(--planner-text-muted);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--planner-on-accent);
+  cursor: pointer;
+}
+/* Measured from inside the 1.5px border: 19px plus 13px on each side is a 45px target. */
+.kp-check::before { content: ''; position: absolute; inset: -13px; }
+.kp-check:disabled { cursor: default; opacity: 0.7; }
+.kp.kp .kp-check-on { border-color: var(--planner-success); background: var(--planner-success); }
+.kp .kp-check .k-icon { inline-size: 12px; block-size: 12px; stroke-width: 4; }
+.kp-card-title {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--planner-text);
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+/* The whole card opens the item; controls inside it sit above that. */
+.kp-card-title::after { content: ''; position: absolute; inset: 0; border-radius: 10px; }
+.kp-card :is(.kp-sm, a.kp-badge) { z-index: 1; }
+.kp-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-inline-start: 32px; color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
+.kp-meta-flush { padding-inline-start: 0; }
+.kp [data-tone='warning'] { color: var(--planner-warning); }
+.kp [data-tone='progress'] { color: var(--planner-progress); }
+.kp [data-tone='success'] { color: var(--planner-success); }
+.kp [data-tone='error'] { color: var(--planner-error); }
+.kp-badge { display: inline-flex; align-items: center; block-size: 18px; padding: 0 6px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 11px; font-weight: 500; }
+.kp-badge[data-kind='waiting'] { background: light-dark(#fbf0dc, #3a2f1c); color: var(--planner-warning); }
+.kp-badge[data-kind='linear'] { background: light-dark(#eeebfd, #2a2640); color: light-dark(#5b4bc4, #b3a6f5); }
+
+/* A 44px "add" row, like Add task on Today. */
+.kp-add {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-block-size: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--kp-card);
+  box-shadow: var(--kp-shadow);
+  color: var(--planner-text-muted);
+}
+.kp-add:focus-within { box-shadow: 0 0 0 2px var(--planner-accent); color: var(--planner-text); }
+.kp-add .k-icon { inline-size: 18px; block-size: 18px; flex: none; }
+.kp .kp-add input { flex: 1; min-inline-size: 0; block-size: 44px; min-block-size: 44px; padding: 0; border: 0; background: transparent; outline: none; }
+.kp .kp-add input:focus-visible { outline: none; }
+.kp-add input::placeholder { color: var(--planner-text-muted); }
+
+/* Plain rows with a hairline above each, and rows that are cards of their own. */
+.kp-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.kp-row { display: flex; align-items: center; gap: 12px; min-block-size: 52px; padding: 6px 0; border-block-start: 1px solid var(--kp-faint); }
+.kp-row-main { flex: 1; min-inline-size: 0; min-block-size: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--planner-text); font-weight: 400; text-align: start; text-decoration: none; cursor: pointer; }
+.kp-sub { display: block; color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
+.kp-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--kp-card);
+  box-shadow: var(--kp-shadow);
+  color: var(--planner-text);
+  font-weight: 400;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.kp-nav > .k-icon:last-child { inline-size: 16px; block-size: 16px; color: var(--planner-text-muted); stroke-width: 2; }
+.kp-nav-text { flex: 1; min-inline-size: 0; }
+.kp-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 32px; block-size: 32px; border-radius: 8px; background: var(--planner-surface-active); color: var(--planner-accent); font-weight: 600; }
+
+.kp-empty, .kp-note { margin: 4px 0; color: var(--planner-text-muted); font-size: 13px; }
+.kp-error { margin: 4px 0; color: var(--planner-error); font-size: 13px; }
+.kp-more { align-self: flex-start; }
+
+/* Week strip: seven days, the chosen one tinted, a dot under days that have something. */
+.kp-week { display: flex; gap: 2px; margin-inline: -4px; }
+.kp-day {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-inline-size: 0;
+  block-size: 56px;
+  min-block-size: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--planner-text);
+  cursor: pointer;
+}
+.kp-day-name { color: var(--planner-text-muted); font-size: 11px; line-height: 20px; font-weight: 400; }
+.kp-day-number { font-size: 15px; line-height: 20px; font-weight: 500; }
+.kp.kp .kp-day[aria-pressed='true'] { background: var(--planner-surface-active); }
+.kp-day[aria-pressed='true'] :is(.kp-day-name, .kp-day-number) { color: var(--planner-accent); }
+.kp-day[data-marked]::after { content: ''; position: absolute; inset-block-end: 6px; inline-size: 4px; block-size: 4px; border-radius: 50%; background: var(--planner-text-muted); }
+.kp-day[aria-pressed='true'][data-marked]::after { background: var(--planner-accent); }
+
+/* Sheets opened from a phone page, in the same shape as the Board's. */
+.kp-sheet {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  max-block-size: calc(100dvh - env(safe-area-inset-top, 0px) - 2rem);
+  margin: auto 0 0;
+  padding: 0 0 env(safe-area-inset-bottom, 0px);
+  border: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--planner-surface);
+  color: var(--planner-text);
+  box-shadow: 0 -10px 30px rgb(0 0 0 / 0.3);
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+}
+.kp-sheet[open] { display: flex; flex-direction: column; }
+.kp-sheet::backdrop { background: var(--planner-scrim); }
+.kp-sheet-grab { flex: none; align-self: center; inline-size: 36px; block-size: 4px; margin-block-start: 8px; border-radius: 2px; background: var(--planner-border); }
+.kp-sheet-head { display: flex; align-items: center; padding: 4px 8px 4px 16px; }
+.planner-shell .planner-view .kp-sheet-head h2, .kp-sheet-head h2 { flex: 1; min-inline-size: 0; margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; letter-spacing: 0; }
+.kp-sheet-body { flex: 1; min-block-size: 0; overflow-y: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px; }

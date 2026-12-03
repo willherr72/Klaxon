@@ -299,7 +299,7 @@
 <style>
   /* Pull requests, from the approved mockup: lane trays of compact cards, then a plain list of finished work. */
   .prs {--tray:light-dark(#eef0f3,#191b20);--merge:light-dark(#5b4bc4,#b3a6f5);
-    --shadow:light-dark(0 0 0 1px rgb(16 24 40 / .05),0 0 0 1px rgb(255 255 255 / .06)),light-dark(0 1px 3px rgb(16 24 40 / .1),0 1px 2px rgb(0 0 0 / .6));
+    --shadow:var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
     --faint:color-mix(in srgb,var(--planner-border) 60%,transparent);
     color:var(--planner-text);font-size:13px;line-height:20px;container-type:inline-size}
   .sr {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

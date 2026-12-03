@@ -54,7 +54,9 @@
   --planner-warning: light-dark(#8f5f14, #e4b36b);
   --planner-error: light-dark(#b84a4c, #e98788);
   --planner-scrim: light-dark(rgb(37 38 49 / 0.32), rgb(0 0 0 / 0.55));
-  --planner-shadow: light-dark(0 14px 40px #28294012, 0 14px 40px #0000004d);
+  /* light-dark() takes colours only, so each shadow keeps one geometry and switches its colour. */
+  --planner-shadow: 0 14px 40px light-dark(#28294012, #0000004d);
+  --planner-card-shadow: 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6));
   /* Geometry. Touch targets stay 44px on phones; desktop pointer rows are compact. */
   --planner-target: 2.25rem;
   --planner-row: 2.75rem;

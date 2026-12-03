@@ -79,9 +79,15 @@ for (const width of [1280, 390]) {
       await page.getByLabel('Username').fill('test-owner');
       await page.getByLabel('Password').fill('inert-password');
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-      const agenda = await fixture.agendaRequested.next();
       const item = { ...task('contrast', 'Check the instrument'), estimateMinutes: 15, description: 'Inspect the housing.' };
-      agenda.respond({ planned: [item] });
+      const phone = width === 390;
+      // Phones show the Tasks page on this route (Upcoming first); desktop shows Today.
+      if (phone) {
+        const upcoming = await fixture.upcomingRequested.next();
+        upcoming.respond([{ date: upcoming.args.from, publicId: item.publicId, title: item.title, kind: 'deadline' }]);
+      } else {
+        (await fixture.agendaRequested.next()).respond({ planned: [item] });
+      }
       const more = page.getByRole('button', { name: 'More', exact: true });
       if (width !== 390) {
         const toggle = page.getByRole('button', { name: /^Switch to (light|dark) theme$/ });
@@ -105,9 +111,18 @@ for (const width of [1280, 390]) {
         if (ratio < threshold) failures.push(line);
       }
       t.diagnostic('Chromium ' + browser.version());
-      await check('Today heading', page.getByRole('heading', { name: 'Today', exact: true }));
-      await check('Today tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Today', exact: true }));
-      await check('Upcoming tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Upcoming', exact: true }));
+      if (phone) {
+        await check('Tasks heading', page.getByRole('heading', { name: 'Tasks', exact: true, level: 1 }));
+        await check('Page subtitle', page.getByText('Everything beyond today', { exact: true }));
+        await check('Selected tab', page.getByRole('tab', { name: 'Upcoming', exact: true }));
+        await check('Other tab', page.getByRole('tab', { name: /^Waiting/ }));
+        await check('Day label', page.getByRole('heading', { level: 2 }).first());
+        await check('Due label', page.getByText('Due', { exact: true }));
+      } else {
+        await check('Today heading', page.getByRole('heading', { name: 'Today', exact: true }));
+        await check('Today tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Today', exact: true }));
+        await check('Upcoming tab', page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Upcoming', exact: true }));
+      }
       // Tasks, which holds Today, lives in the More menu on both widths.
       await more.click();
       const active = page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Tasks', exact: true });
@@ -120,13 +135,12 @@ for (const width of [1280, 390]) {
       await more.click();
       if (width === 390) {
         const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
-        await check('Bottom tab', bar.getByRole('button', { name: 'Calendar', exact: true }));
+        await check('Bottom tab', bar.getByRole('link', { name: 'Calendar', exact: true }));
         await check('Current bottom tab', more);
       }
-      const open = page.getByRole('button', { name: item.title });
+      const open = page.getByRole('button', { name: item.title, exact: true });
       await check('Task name', open);
-      await check('Task estimate', page.getByText('15 min', { exact: true }));
-      if (width === 390) await check('Selected Tasks tab', page.getByRole('tab', { name: 'Tasks' }));
+      if (!phone) await check('Task estimate', page.getByText('15 min', { exact: true }));
       await open.click();
       (await fixture.taskRequested.next()).respond(item);
       const detail = page.getByRole('region', { name: 'Task details' });

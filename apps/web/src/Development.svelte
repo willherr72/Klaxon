@@ -29,6 +29,11 @@
   import CalendarView from './calendar/CalendarView.svelte';
   import ActivityView from './activity/ActivityView.svelte';
   import PullRequestsView from './pull-requests/PullRequestsView.svelte';
+  import CalendarPhone from './calendar/CalendarPhone.svelte';
+  import NotesPhone from './day-notes/NotesPhone.svelte';
+  import TasksPhone from './overview/TasksPhone.svelte';
+  import ProjectsPhone from './projects/ProjectsPhone.svelte';
+  import RemindersPhone from './reminders/RemindersPhone.svelte';
   import PwaControls from './pwa/PwaControls.svelte';
   import RemindersView from './reminders/RemindersView.svelte';
   import AndroidReminders from './reminders/AndroidReminders.svelte';
@@ -196,6 +201,16 @@
 
   const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
   let navCounts = $state.raw<NavCounts>();
+  /** Phones get their own pages for Calendar, Tasks, Projects, Notes and Reminders, from the approved phone artboards. */
+  const phoneQuery = '(max-width: 50rem)';
+  let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
+  $effect(() => {
+    const media = window.matchMedia(phoneQuery);
+    const update = () => { phone = media.matches; };
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  });
   /** Open pull requests waiting on the owner: changes requested or failing checks. Shown on the phone's PRs tab. */
   let pullRequestAttention = $state<number>();
   const shellCounts = $derived(navCounts ? {
@@ -1404,17 +1419,31 @@
 {/snippet}
 
 {#snippet projectsPage(active: Session, personal: Workspace)}
+  {#if phone}
+    {#key [active, personal._id]}
+      <ProjectsPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+        disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty}
+        onUnauthenticated={active.expire} onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
+    {/key}
+  {:else}
   <ProjectsView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
     disabled={!connected || accountBusy || Boolean(detailId)}
     onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
     onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
+  {/if}
 {/snippet}
 
 {#snippet calendarPage(active: Session, personal: Workspace)}
-  <CalendarView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
-    disabled={!connected || accountBusy || Boolean(detailId)}
-    onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-    onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTask} onUnauthenticated={active.expire} />
+  {#if phone}
+    <CalendarPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+      disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
+      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
+  {:else}
+    <CalendarView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
+      disabled={!connected || accountBusy || Boolean(detailId)}
+      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+      onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTask} onUnauthenticated={active.expire} />
+  {/if}
 {/snippet}
 
 {#snippet pullRequestsPage(active: Session, personal: Workspace)}
@@ -1436,6 +1465,15 @@
 {/snippet}
 
 {#snippet dayNotesPage(active: Session, personal: Workspace)}
+  {#if phone}
+    {#key [active, personal._id]}
+      <!-- The phone note saves itself, so choosing another day is never held back as an unsaved draft. -->
+      <NotesPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+        disabled={accountBusy || Boolean(detailId)} localDate={route.localDate}
+        onSelectDate={date => { if (validDate(date)) navigate(dayNoteHref(date)); }} onUnauthenticated={active.expire}
+        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
+    {/key}
+  {:else}
   <section class="day-notes-page" aria-labelledby="day-notes-heading">
     <PageHeader eyebrow="Workspace" title="Day notes" subtitle="One running note for each day." headingId="day-notes-heading">
       {#snippet actions()}
@@ -1465,16 +1503,26 @@
       </Panel>
     {/if}
   </section>
+  {/if}
 {/snippet}
 
 {#snippet remindersPage(active: Session, personal: Workspace)}
   {#key route.reminderPublicId}
+    {#if phone}
+      <RemindersPhone client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
+        initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
+        {connected} connectionCount={connected ? connection?.connectionCount : undefined}
+        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+        disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
+        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+    {:else}
     <RemindersView client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
       initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
       {connected} connectionCount={connection?.connectionCount}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
       disabled={!connected || accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
       onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
+    {/if}
   {/key}
 {/snippet}
 
@@ -1598,6 +1646,14 @@
             <BoardView client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts}
               connectionCount={connected ? connection?.connectionCount : undefined}
               disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
+              onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
+          {/key}
+        {:else if primaryView.kind === 'overview' && phone}
+          {#key [active, workspace._id, primaryView.id]}
+            {@const selectedWorkspace = workspace}
+            <TasksPhone client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}
+              connectionCount={connected ? connection?.connectionCount : undefined} disabled={accountBusy || Boolean(detailId)}
+              onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
           {/key}
         {:else if primaryView.kind === 'overview'}

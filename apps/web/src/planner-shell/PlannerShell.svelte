@@ -81,11 +81,13 @@
   const top = $derived(orderedRoutes(topRoutes, routes));
   const settings = $derived(routes.get('settings'));
   const bottom = $derived.by(() => {
-    const board = routes.get('board'), pullRequests = routes.get('pullRequests');
+    const board = routes.get('board'), calendar = routes.get('calendar'), pullRequests = routes.get('pullRequests');
     const items: BottomItem[] = [];
     if (board) {
+      // Calendar opens the full phone calendar; the day's schedule sheet still opens from the Today screen.
       items.push({ key: 'today', label: 'Today', icon: 'board', destination: board },
-        { key: 'calendar', label: 'Calendar', icon: 'calendar', sheet: 'calendar' },
+        calendar ? { key: 'calendar', label: 'Calendar', icon: 'calendar', destination: calendar }
+          : { key: 'calendar', label: 'Calendar', icon: 'calendar', sheet: 'calendar' },
         { key: 'backlog', label: 'Backlog', icon: 'inbox', sheet: 'backlog', count: counts.inbox, countLabel: 'in the inbox' });
     }
     if (pullRequests) {

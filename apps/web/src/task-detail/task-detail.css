@@ -580,7 +580,7 @@
   color: var(--td-on-accent);
 }
 /* The drawn circle is 26px; its touch target is 44px. */
-.task-detail-editor button.task-detail-done::before { content: ''; position: absolute; inset: -10px; }
+.task-detail-editor button.task-detail-done::before { content: ''; position: absolute; inset: -11px; }
 .task-detail-editor button.task-detail-done:disabled { border-color: var(--td-border); background: transparent; }
 .task-detail-editor button.task-detail-done-on,
 .task-detail-editor button.task-detail-done-on:disabled {
@@ -790,8 +790,7 @@
   .planner-shell .planner-detail { background: var(--planner-background); }
   .task-detail-editor {
     --td-card: var(--planner-surface, #ffffff);
-    --td-card-shadow: light-dark(0 0 0 1px rgb(16 24 40 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.06)),
-      light-dark(0 1px 3px rgb(16 24 40 / 0.1), 0 1px 2px rgb(0 0 0 / 0.6));
+    --td-card-shadow: var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
   }
 }
 @media (forced-colors: active) {

@@ -2,8 +2,7 @@
 .board {
   --board-card: var(--planner-surface);
   --board-card-hover: var(--planner-surface-raised);
-  --board-card-shadow: light-dark(0 0 0 1px rgb(16 24 40 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.06)),
-    light-dark(0 1px 3px rgb(16 24 40 / 0.1), 0 1px 2px rgb(0 0 0 / 0.6));
+  --board-card-shadow: var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
   --board-faint: color-mix(in srgb, var(--planner-border) 60%, transparent);
   display: flex;
   flex-direction: column;
@@ -13,7 +12,8 @@
   line-height: 20px;
 }
 .board-sr { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.board button, .board input { font: inherit; color: inherit; }
+/* One class of weight, and first in the file, so every class rule below it wins. */
+.board :where(button, input) { font: inherit; color: inherit; }
 
 .board-toolbar {
   display: flex;
@@ -541,7 +541,7 @@ button.board-agenda-text { cursor: pointer; }
   .board-empty { margin: 4px 8px; }
   .board-card { position: relative; padding: 10px 12px; border-radius: 10px; }
   .board-check { inline-size: 22px; block-size: 22px; margin-block-start: 0; z-index: 1; }
-  .board-check::before { inset: -11px; }
+  .board-check::before { inset: -13px; }
   .board .board-check .k-icon { inline-size: 12px !important; block-size: 12px !important; stroke-width: 4; }
   .board .board-card-title { min-block-size: 0; font-size: 15px; line-height: 22px; }
   /* The whole card opens the task, so the title needs no taller target of its own. */
