@@ -138,6 +138,10 @@ export function taskPatch(task: TaskDetail, draft: TaskDraft): DetailPatch {
         break;
     }
   }
+  // Edits save by themselves, so the rule the planned-date field used to enforce on submit is checked here.
+  if (draft.repeat && !draft.plannedDate && ('repeat' in patch || 'plannedDate' in patch)) {
+    throw new Error('A repeating task needs a planned date.');
+  }
   return patch;
 }
 

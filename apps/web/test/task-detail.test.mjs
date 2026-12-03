@@ -342,10 +342,12 @@ before(async () => {
 
 after(() => browser?.close());
 
-async function openFixture(t, mode, nativeDevice) {
+async function openFixture(t, mode, nativeDevice, options = {}) {
   const fixtureOrigin = nativeDevice ? 'http://tauri.localhost' : origin;
   const context = await browser.newContext({ viewport: { width: 320, height: 720 }, timezoneId: 'America/Chicago', serviceWorkers: 'block' });
   t.after(() => context.close());
+  // These tests work in the fields and links behind More options, so they start with it open, as a returning user can.
+  if (!options.moreClosed) await context.addInitScript(() => globalThis.localStorage.setItem('klaxon.task.more', 'open'));
   if (nativeDevice) await context.addInitScript(device => {
     globalThis.__KLAXON_NATIVE_DEVELOPMENT__ = { origin: 'http://127.0.0.1:3230', userId: 'fixture', platform: device, androidLoopback: device === 'android' };
     globalThis.noteInvocations = [];
@@ -376,6 +378,13 @@ async function open(t, mode = '') {
 }
 
 const writes = page => page.evaluate(() => globalThis.fixture.writes);
+
+/** A step's move, edit and delete actions sit behind its own button. */
+async function stepActions(scope, title) {
+  const group = scope.getByRole('group', { name: 'Actions for ' + title });
+  if (!await group.count()) await scope.getByRole('button', { name: 'More for ' + title, exact: true }).click();
+  return group;
+}
 
 async function checkNativeNote(t, device) {
   const { page } = await openFixture(t, 'obsidian', device);
@@ -548,9 +557,10 @@ test('an open task stays readable through reconnect and clears on access loss', 
   const unchanged = await transport.taskRequested.next();
   assert.deepEqual(unchanged.args, first.args);
   assert.equal(await title.inputValue(), 'Unsent edit');
-  assert.ok(await detail.getByRole('button', { name: 'Save task' }).isDisabled());
+  // The edit waits, locked, until the task is confirmed again.
+  assert.ok(await title.isDisabled());
   unchanged.respond(updated);
-  await detail.getByRole('button', { name: 'Save task', disabled: false }).waitFor();
+  await detail.getByRole('textbox', { name: 'Title', exact: true, disabled: false }).waitFor();
   assert.equal(await title.inputValue(), 'Unsent edit');
   assert.notEqual(await freshness.getAttribute('datetime'), updatedAt);
   unchanged.fail('WORKSPACE_UNAVAILABLE');
@@ -911,26 +921,25 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Check pump');
   await page.getByLabel('Description / notes').fill('Bring the calibration kit');
   await page.getByLabel('Priority').selectOption('urgent');
-  await page.getByLabel('Rank', { exact: true }).fill('3.5');
   await page.getByLabel('Planned date').fill('2026-12-02');
-  await page.getByLabel('Estimate (minutes)').fill('0');
-  await page.getByText('Waiting details', { exact: true }).click();
+  await page.getByLabel('Estimate').selectOption('15');
+  // The follow-up fields appear once the task is waiting on someone.
   await page.getByLabel('Waiting for').fill('Casey');
   await page.getByLabel('Waiting reason').fill('Permit');
   await page.getByLabel('Follow-up date').fill('2026-12-03');
   await page.getByLabel('Project', { exact: true }).selectOption('project-record');
-  await page.getByRole('button', { name: 'Save task' }).click();
-  await page.getByText('Task saved.', { exact: true }).waitFor();
+  // No Save button: a pause after the last edit sends them all as one change.
+  assert.equal(await page.getByRole('button', { name: /^Save task|Discard task edits/ }).count(), 0);
+  await page.getByText('Saved', { exact: true }).waitFor();
   const [first] = await writes(page);
   assert.deepEqual(first.command, {
     kind: 'task.update', publicId: 'task-public', expectedRevision: 4,
-    patch: { title: 'Check pump', description: 'Bring the calibration kit', priority: 'urgent', rank: 3.5,
-      plannedDate: '2026-12-02', estimateMinutes: 0, waitingPerson: 'Casey', waitingReason: 'Permit',
+    patch: { title: 'Check pump', description: 'Bring the calibration kit', priority: 'urgent',
+      plannedDate: '2026-12-02', estimateMinutes: 15, waitingPerson: 'Casey', waitingReason: 'Permit',
       followUpDate: '2026-12-03', projectId: 'project-record' },
   });
   await page.getByLabel('Deadline type').selectOption('date');
   await page.getByLabel('Deadline date').fill('2026-12-06');
-  await page.getByRole('button', { name: 'Save task' }).click();
   await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
   assert.deepEqual((await writes(page))[1].command, {
     kind: 'task.update', publicId: 'task-public', expectedRevision: 5,
@@ -940,8 +949,7 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
   await page.getByLabel('Deadline time (UTC)').fill('2026-12-07T12:34:56.789');
   await page.getByLabel('Deadline time zone (optional)').fill('America/Chicago');
   await page.getByLabel('Planned date').fill('');
-  await page.getByLabel('Estimate (minutes)').fill('');
-  await page.getByRole('button', { name: 'Save task' }).click();
+  await page.getByLabel('Estimate').selectOption('');
   await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
   assert.deepEqual((await writes(page))[2].command, {
     kind: 'task.update', publicId: 'task-public', expectedRevision: 6,
@@ -961,7 +969,7 @@ test('the wrapping title field keeps one line of text and Enter saves only an ed
   // A long title wraps inside the 320px panel instead of scrolling sideways.
   assert.ok(await title.evaluate(element => element.scrollWidth <= element.clientWidth && element.clientHeight > 50));
   await title.press('Enter');
-  await page.getByText('Task saved.', { exact: true }).waitFor();
+  await page.getByText('Saved', { exact: true }).waitFor();
   assert.deepEqual((await writes(page))[0].command.patch, { title: long + ' under the renewed policy' });
 });
 
@@ -970,24 +978,22 @@ test('retries an ambiguous save with the exact operation while guarding the draf
   const title = page.getByRole('textbox', { name: 'Title', exact: true });
   await title.fill('Check pump after calibration');
   await page.getByLabel('Repeat', { exact: true }).selectOption('daily');
-  await page.getByRole('button', { name: 'Save task' }).click();
   await page.getByText(/Could not confirm/).waitFor();
   assert.equal(await title.inputValue(), 'Check pump after calibration');
   assert.equal(await page.getByRole('status', { name: 'Draft state' }).textContent(), 'Dirty');
   await page.getByRole('button', { name: 'Retry change' }).press('Enter');
-  await page.getByText('Task saved.', { exact: true }).waitFor();
+  await page.getByText('Saved', { exact: true }).waitFor();
   const [first, retry] = await writes(page);
   assert.equal(first.command.patch.repeat, 'daily');
   assert.deepEqual(retry, first);
   assert.equal(await page.getByRole('status', { name: 'Draft state' }).textContent(), 'Clean');
 });
 
-test('a conflicting edit retains the draft and requires review before an explicit save', async t => {
+test('a conflicting edit retains the draft until it is reviewed, then saves it', async t => {
   const page = await open(t, 'conflict');
   const title = page.getByRole('textbox', { name: 'Title', exact: true });
   await title.fill('My pump title');
   await page.getByLabel('Repeat', { exact: true }).selectOption('weekly');
-  await page.getByRole('button', { name: 'Save task' }).click();
   await page.getByRole('button', { name: 'Review latest' }).click();
   await page.getByText('Inspect repaired pump', { exact: true }).waitFor();
   assert.equal(await title.inputValue(), 'My pump title');
@@ -995,8 +1001,7 @@ test('a conflicting edit retains the draft and requires review before an explici
   assert.equal((await writes(page)).length, 1);
   assert.equal(await title.inputValue(), 'My pump title');
   assert.equal(await page.getByLabel('Priority').inputValue(), 'high');
-  await page.getByRole('button', { name: 'Save task' }).click();
-  await page.getByText('Task saved.', { exact: true }).waitFor();
+  await page.getByText('Saved', { exact: true }).waitFor();
   const [first, reviewed] = await writes(page);
   assert.notEqual(reviewed.operationId, first.operationId);
   assert.deepEqual(reviewed.command, {
@@ -1008,15 +1013,13 @@ test('open task follows remote step changes across loaded pages and keeps the re
   const page = await open(t, 'shifting');
   page.setDefaultTimeout(4_000);
   const list = page.getByRole('list', { name: 'Task steps' });
-  const title = page.getByLabel('Title', { exact: true });
   const stepTitle = page.getByLabel('Step title', { exact: true });
   const watchers = () => page.evaluate(() => globalThis.fixture.stepWatcherCount());
   await list.getByRole('checkbox', { name: 'Read gauge' }).waitFor();
   assert.equal(await list.getByRole('listitem').count(), 1);
   await page.getByRole('button', { name: 'Load more steps' }).click();
-  await list.getByRole('group', { name: 'Actions for Check log' }).getByRole('button', { name: 'Edit step' }).click();
+  await (await stepActions(list, 'Check log')).getByRole('button', { name: 'Edit step' }).click();
   await stepTitle.fill('My log entry');
-  await title.fill('My task draft');
   const remote = [
     { ...steps[1], title: 'Log checked remotely', rank: -1, completed: true, revision: 4 },
     { ...steps[0], publicId: 'step-3', title: 'Inspect valve', revision: 1 },
@@ -1026,7 +1029,6 @@ test('open task follows remote step changes across loaded pages and keeps the re
   assert.deepEqual(await list.getByRole('checkbox').evaluateAll(boxes => boxes.map(box => [box.labels[0].innerText, box.checked])),
     [['Log checked remotely', true], ['Inspect valve', false]]);
   assert.equal(await watchers(), 2);
-  assert.equal(await title.inputValue(), 'My task draft');
   assert.equal(await stepTitle.inputValue(), 'My log entry');
   assert.deepEqual(await writes(page), []);
   await page.getByRole('button', { name: 'Save step' }).click();
@@ -1052,8 +1054,8 @@ test('open task follows remote step changes across loaded pages and keeps the re
   const reads = await page.evaluate(() => globalThis.fixture.reads.filter(([name]) => name === 'steps:list'));
   assert.deepEqual(reads.map(([, args]) => [args.paginationOpts.cursor, args.paginationOpts.numItems]),
     [[null, 25], ['step-1', 25], ['step-2', 25]]);
+  // Nothing is left unsaved, so the panel closes without asking.
   await page.getByRole('button', { name: 'Close task' }).click();
-  await page.getByRole('button', { name: 'Discard and close' }).click();
   await list.waitFor({ state: 'detached' });
   assert.equal(await watchers(), 0);
 });
@@ -1062,7 +1064,7 @@ test('a denied step page clears all loaded steps and locks edits until retry', a
   const page = await open(t, 'paged');
   page.setDefaultTimeout(4_000);
   await page.getByRole('button', { name: 'Load more steps' }).click();
-  await page.getByRole('group', { name: 'Actions for Check log' }).getByRole('button', { name: 'Edit step' }).click();
+  await (await stepActions(page, 'Check log')).getByRole('button', { name: 'Edit step' }).click();
   const edit = page.getByLabel('Step title', { exact: true });
   await edit.fill('Private step draft');
   await page.evaluate(() => globalThis.fixture.failSteps('TEMPORARY_READ_FAILURE'));
@@ -1100,7 +1102,7 @@ test('session expiry suspends the unsaved step for the returning owner', async t
   const page = await open(t);
   page.setDefaultTimeout(4_000);
   const edit = page.getByLabel('Step title', { exact: true });
-  await page.getByRole('group', { name: 'Actions for Check log' }).getByRole('button', { name: 'Edit step' }).click();
+  await (await stepActions(page, 'Check log')).getByRole('button', { name: 'Edit step' }).click();
   await edit.fill('Recover this draft');
   await page.evaluate(() => globalThis.fixture.failSteps('UNAUTHENTICATED'));
   await page.getByRole('heading', { name: 'Task details' }).waitFor({ state: 'detached' });
@@ -1113,7 +1115,7 @@ test('a denied step write cannot reappear as a retry when its response is lost',
   const page = await open(t, 'pending-denial');
   page.setDefaultTimeout(4_000);
   const edit = page.getByLabel('Step title', { exact: true });
-  await page.getByRole('group', { name: 'Actions for Check log' }).getByRole('button', { name: 'Edit step' }).click();
+  await (await stepActions(page, 'Check log')).getByRole('button', { name: 'Edit step' }).click();
   await edit.fill('No longer authorized');
   await page.getByRole('button', { name: 'Save step' }).click();
   await page.getByText('Saving…', { exact: true }).waitFor();
@@ -1122,12 +1124,12 @@ test('a denied step write cannot reappear as a retry when its response is lost',
   await page.getByLabel('Draft state').getByText('Clean').waitFor();
   assert.equal(await edit.count(), 0);
   await page.getByRole('button', { name: 'Retry loading steps' }).click();
-  await page.getByRole('group', { name: 'Actions for Check log' }).getByRole('button', { name: 'Edit step' }).click();
+  await (await stepActions(page, 'Check log')).getByRole('button', { name: 'Edit step' }).click();
   await edit.fill('New authorized draft');
   await page.getByRole('button', { name: 'Save step' }).click();
   await page.getByText('Saving…', { exact: true }).waitFor();
   await page.evaluate(() => globalThis.fixture.loseReply(0));
-  assert.ok(await page.getByRole('button', { name: 'Close task' }).isDisabled());
+  assert.equal(await page.getByText('Saving…', { exact: true }).count(), 1);
   await page.evaluate(() => globalThis.fixture.loseReply(1));
   await page.getByRole('button', { name: 'Retry change' }).waitFor();
   assert.equal(await edit.inputValue(), 'New authorized draft');
@@ -1138,10 +1140,9 @@ test('a denied step read keeps an independent task mutation pending', async t =>
   const page = await open(t, 'pending-denial');
   page.setDefaultTimeout(4_000);
   await page.getByLabel('Title', { exact: true }).fill('My task edit');
-  await page.getByRole('button', { name: 'Save task' }).click();
   await page.getByText('Saving…', { exact: true }).waitFor();
   await page.evaluate(() => globalThis.fixture.failSteps('FORBIDDEN'));
-  assert.ok(await page.getByRole('button', { name: 'Close task' }).isDisabled());
+  assert.equal(await page.getByText('Saving…', { exact: true }).count(), 1);
   await page.evaluate(() => globalThis.fixture.loseReply(0));
   await page.getByRole('button', { name: 'Retry change' }).waitFor();
 });
@@ -1171,6 +1172,7 @@ test('step ordering and edits use provider IDs and revisions and permanent delet
   const page = await open(t, 'paged');
   await page.getByRole('button', { name: 'Load more steps' }).click();
   const row = title => page.getByRole('listitem').filter({ hasText: title });
+  await stepActions(page, 'Check log');
   await row('Check log').getByRole('button', { name: 'Move up' }).focus();
   await page.keyboard.press('Enter');
   await page.getByText('Step moved.', { exact: true }).waitFor();
@@ -1184,6 +1186,7 @@ test('step ordering and edits use provider IDs and revisions and permanent delet
   await page.getByText('Step completed.', { exact: true }).waitFor();
   await page.getByLabel('New step').fill('Sign report');
   await page.getByRole('button', { name: 'Add step' }).click();
+  await stepActions(page, 'Sign report');
   await row('Sign report').getByRole('button', { name: 'Delete step' }).click();
   const confirmation = page.getByRole('dialog', { name: 'Delete step?' });
   assert.equal(await confirmation.getByRole('button', { name: 'Cancel' }).evaluate(el => el === globalThis.document.activeElement), true);
@@ -1209,7 +1212,7 @@ test('step ordering and edits use provider IDs and revisions and permanent delet
 test('a stale step move reloads the order and an unconfirmed move retries the reviewed neighbor', async t => {
   const page = await open(t, 'step-order-change');
   const list = page.getByRole('list', { name: 'Task steps' });
-  const moveUp = list.getByRole('group', { name: 'Actions for Check log' }).getByRole('button', { name: 'Move up' });
+  const moveUp = (await stepActions(list, 'Check log')).getByRole('button', { name: 'Move up' });
   await moveUp.click();
   await page.getByText('Step order changed. Review the steps before moving again.').waitFor();
   await list.getByRole('checkbox', { name: 'Inspect connection' }).waitFor();
@@ -1229,9 +1232,10 @@ test('a stale step move reloads the order and an unconfirmed move retries the re
 test('a plan review limit keeps the unsaved priority visible in Task Detail', async t => {
   const page = await open(t, 'plan-review-limit');
   await page.getByLabel('Priority').selectOption('urgent');
-  await page.getByRole('button', { name: 'Save task', exact: true }).click();
   await page.getByText('This change exceeds the number of scheduled records Klaxon can check at once. Your task and plans were preserved.').waitFor();
   assert.equal(await page.getByLabel('Priority').inputValue(), 'urgent');
+  // The rejected draft is not sent again until it changes.
+  await page.waitForTimeout(1_500);
   assert.equal((await writes(page)).length, 1);
 });
 
@@ -1239,24 +1243,23 @@ test('repeat settings require a planned date and save only the edited task field
   const page = await open(t);
   const repeat = page.getByLabel('Repeat', { exact: true });
   const planned = page.getByLabel('Planned date');
-  const save = page.getByRole('button', { name: 'Save task' });
   assert.equal(await repeat.inputValue(), '');
   assert.deepEqual(await repeat.locator('option').allTextContents(), ['No repeat', 'Daily', 'Weekly']);
   await planned.fill('');
   await repeat.selectOption('daily');
   await page.getByText(/one day after its planned date.*keeps its deadline and reminders/).waitFor();
-  await save.click();
+  // Nothing is sent while the repeat has no planned date to count from.
+  await page.getByRole('alert').filter({ hasText: 'A repeating task needs a planned date.' }).waitFor();
   assert.ok(await planned.evaluate(el => el.validity.valueMissing));
   assert.deepEqual(await writes(page), []);
   await planned.fill('2028-02-29');
-  await save.click();
-  await page.getByText('Task saved.', { exact: true }).waitFor();
+  await page.getByText('Saved', { exact: true }).waitFor();
   await repeat.selectOption('weekly');
-  await save.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
   await page.getByRole('status', { name: 'Draft state' }).filter({ hasText: 'Clean' }).waitFor();
   await repeat.selectOption('');
   await planned.fill('');
-  await save.click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
   await page.getByRole('status', { name: 'Draft state' }).filter({ hasText: 'Clean' }).waitFor();
   assert.deepEqual((await writes(page)).map(write => write.command.patch), [
     { repeat: 'daily', plannedDate: '2028-02-29' }, { repeat: 'weekly' }, { repeat: null, plannedDate: null },
@@ -1284,15 +1287,12 @@ test('conflict review preserves other edits if completion made the repeat settin
   const repeat = page.getByLabel('Repeat', { exact: true });
   await repeat.selectOption('weekly');
   await page.getByLabel('Title', { exact: true }).fill('Review completed inspection');
-  const save = page.getByRole('button', { name: 'Save task' });
-  await save.click();
   await page.getByRole('button', { name: 'Review latest' }).click();
   await page.getByText('Repeat is now read-only for this occurrence.', { exact: true }).waitFor({ timeout: 3000 });
   await page.getByRole('button', { name: 'Keep other edits' }).click();
   assert.ok(await repeat.isDisabled());
   assert.equal(await repeat.inputValue(), 'daily');
-  await save.click();
-  await page.getByText('Task saved.', { exact: true }).waitFor();
+  await page.getByText('Saved', { exact: true }).waitFor();
   assert.deepEqual((await writes(page))[1].command, { kind: 'task.update', publicId: 'task-public', expectedRevision: 5,
     patch: { title: 'Review completed inspection' } });
 });

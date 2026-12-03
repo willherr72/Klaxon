@@ -660,11 +660,6 @@
   line-height: 28px;
 }
 
-/* The phone layout hides the top bar's sync state; the sheet shows it beside its title. */
-.planner-shell .planner-sheet .planner-sheet-head .planner-sync {
-  display: inline-flex;
-}
-
 .planner-shell .planner-sheet-close {
   display: inline-grid;
   place-items: center;
@@ -700,23 +695,22 @@
   font-weight: 400;
 }
 
-.planner-shell .planner-sheet .planner-workspace-card {
+.planner-shell .planner-sheet-nav ul {
+  display: grid;
   margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-.planner-shell .planner-sheet .planner-links {
-  gap: 0;
-}
-
-.planner-shell .planner-sheet .planner-links a,
+/* Each row: icon, a name over a short hint, and a chevron. */
 .planner-shell .planner-sheet-row {
   display: flex;
   box-sizing: border-box;
   inline-size: 100%;
-  min-block-size: 48px;
+  min-block-size: 56px;
   align-items: center;
   gap: 12px;
-  padding: 0 4px;
+  padding: 8px 0;
   border: 0;
   border-block-start: 1px solid color-mix(in srgb, var(--planner-border) 60%, transparent);
   border-radius: 0;
@@ -724,45 +718,104 @@
   color: var(--planner-text);
   font-size: 14px;
   font-weight: 400;
+  line-height: 20px;
   text-align: start;
+  text-decoration: none;
 }
 
-.planner-shell .planner-sheet .planner-links :is(a, .planner-sheet-row) .planner-icon,
 .planner-shell .planner-sheet-row .planner-icon {
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--planner-text-muted);
+  stroke-width: 2;
+}
+
+.planner-shell .planner-sheet-row .planner-sheet-chevron {
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--planner-text-muted);
+  stroke-width: 2;
+}
+
+.planner-shell .planner-sheet-text {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.planner-shell .planner-sheet-hint {
+  color: var(--planner-text-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.planner-shell .planner-sheet-pill {
+  display: inline-flex;
+  align-items: center;
+  block-size: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--planner-accent);
+  color: var(--planner-on-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.planner-shell .planner-sheet-row[aria-current='page'],
+.planner-shell .planner-sheet-row[aria-current='page'] > .planner-icon {
+  color: var(--planner-accent);
+}
+
+/* Foot: the workspace and its sync state on one quiet line, with Sign out. */
+.planner-shell .planner-sheet-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid color-mix(in srgb, var(--planner-border) 60%, transparent);
+  color: var(--planner-text-muted);
+  font-size: 12px;
+}
+
+.planner-shell .planner-sheet-foot .planner-sync {
+  display: inline-flex;
+}
+
+.planner-shell .planner-sheet-workspace .workspace-avatar,
+.planner-shell .planner-sheet-workspace small {
+  display: none;
+}
+
+.planner-shell .planner-sheet-workspace .workspace-name {
   color: var(--planner-text-muted);
 }
 
-.planner-shell .planner-sheet .planner-links a[aria-current='page'] {
-  background: transparent;
-  color: var(--planner-accent);
-  font-weight: 500;
-}
-
-.planner-shell .planner-sheet .planner-links a[aria-current='page'] .planner-icon {
-  color: var(--planner-accent);
-}
-
-.planner-shell .planner-sheet-tools {
-  display: grid;
-  margin-block-start: -10px;
+.planner-shell .planner-sheet-sync::before {
+  content: '· ';
 }
 
 .planner-shell .planner-sheet-account {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px 12px;
-  padding-block-start: 12px;
-  border-block-start: 1px solid color-mix(in srgb, var(--planner-border) 60%, transparent);
-}
-
-.planner-shell .planner-sheet-account > :not(.planner-theme) {
-  flex: 1 1 100%;
 }
 
 .planner-shell .planner-sheet-account > button {
-  flex: 0 0 auto;
+  min-block-size: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.planner-shell .planner-sheet-account > :not(button) {
+  flex: 1 1 100%;
 }
 
 /* Sidebar cards: workspace identity and assistant status. */

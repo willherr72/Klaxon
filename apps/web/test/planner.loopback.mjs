@@ -178,8 +178,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
       await page.getByRole('link', { name: 'Return to personal workspace' }).click();
       assert.equal(new URL(page.url()).searchParams.get('workspace'), copy.publicId);
       assert.equal(await titleInput.inputValue(), 'Reviewed restored copy');
-      await page.getByRole('button', { name: 'Save task', exact: true }).click();
-      await page.getByText('Task saved.', { exact: true }).waitFor();
+      await page.getByText('Saved', { exact: true }).waitFor();
       assert.equal((await control.query('tasks:get', { workspaceId: copy._id, publicId })).title, 'Reviewed restored copy');
       assert.equal((await control.query('tasks:get', { workspaceId, publicId })).title, title);
       await page.getByRole('button', { name: 'Close task', exact: true }).click();
@@ -252,6 +251,8 @@ async function reconnectTaskChildren(writer, observer, connection) {
   const timestamp = detail.getByRole('status').filter({ hasText: 'Task last confirmed' }).locator('time');
   const before = await timestamp.getAttribute('datetime');
   await disconnectPlanner(writer, connection);
+  // A step's actions sit behind its own button.
+  await other.getByRole('button', { name: /^More for / }).first().click();
   await other.getByRole('button', { name: 'Edit step', exact: true }).click();
   await other.getByLabel('Step title', { exact: true }).fill('Verify revised line items');
   await other.getByRole('button', { name: 'Save step', exact: true }).click();
@@ -280,16 +281,13 @@ async function checkConcurrentEdit(writer, observer, username, password) {
   const draftTitle = detail(writer).getByLabel('Title', { exact: true });
   await draftTitle.fill(proposedTitle);
   await detail(observer).getByLabel('Priority').selectOption('high');
-  await detail(observer).getByRole('button', { name: 'Save task', exact: true }).click();
-  await detail(observer).getByText('Task saved.', { exact: true }).waitFor();
+  await detail(observer).getByText('Saved', { exact: true }).waitFor();
 
-  await detail(writer).getByRole('button', { name: 'Save task', exact: true }).click();
   await detail(writer).getByRole('button', { name: 'Review latest' }).click();
   assert.equal(await draftTitle.inputValue(), proposedTitle);
   await detail(writer).getByRole('button', { name: 'Keep my edits' }).click();
   assert.equal(await detail(writer).getByLabel('Priority').inputValue(), 'high');
-  await detail(writer).getByRole('button', { name: 'Save task', exact: true }).click();
-  await detail(writer).getByText('Task saved.', { exact: true }).waitFor();
+  await detail(writer).getByText('Saved', { exact: true }).waitFor();
 
   await observer.reload();
   await observer.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
@@ -386,9 +384,8 @@ test(
           assert.ok(await description.inputValue() === longDraft);
           await description.fill('改' + longDraft.slice(1));
           await detail.getByLabel('Title', { exact: true }).fill('Review revised estimate');
-          await detail.getByRole('button', { name: 'Save task', exact: true }).click();
           await observer.getByRole('link', { name: 'Review revised estimate', exact: true }).waitFor();
-          await detail.getByText('Task saved.', { exact: true }).waitFor();
+          await detail.getByText('Saved', { exact: true }).waitFor();
           const title = detail.getByLabel('Title', { exact: true });
           const freshness = detail.getByRole('status').filter({ hasText: 'Task last confirmed' }).locator('time');
           const beforeUndo = await freshness.getAttribute('datetime');
@@ -819,8 +816,7 @@ test('GitHub PR updates and Settings disconnect reach an open task detail on loc
       await detail.getByLabel('Waiting for', { exact: true }).fill('Casey');
       await detail.getByLabel('Waiting reason', { exact: true }).fill('Arrange review with Casey');
       await detail.getByLabel('Follow-up date', { exact: true }).fill(today);
-      await detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       await followUp.getByRole('button', { name: before.title, exact: true }).waitFor();
       assert.equal(await followUp.locator('time').getAttribute('datetime'), today);
       const saved = await task();

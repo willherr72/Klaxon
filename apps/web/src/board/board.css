@@ -431,6 +431,7 @@ button.board-panel-title, a.board-panel-title { cursor: pointer; }
 .board-sheet .board-panel-link { display: inline-flex; align-items: center; min-block-size: 44px; }
 
 .board-agenda, .board-backlog { list-style: none; margin: 0; padding: 0; }
+.board-sheet-foot { display: flex; gap: 20px; margin: 0; padding-block-start: 4px; border-block-start: 1px solid var(--board-faint); }
 .board-agenda-row, .board-backlog-row {
   display: flex;
   gap: 10px;

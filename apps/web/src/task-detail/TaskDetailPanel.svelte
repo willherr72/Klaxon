@@ -8,6 +8,7 @@
     type DetailProps, type Lifecycle, type Project, type Step, type TaskDetail,
   } from './detail-contract';
   import { isTaskDirty, rebaseTaskDraft, reviewTaskChanges, taskDraft, taskPatch, type TaskDraft } from './draft';
+  import { readPreference, writePreference } from '../board/board-contract';
   import { watchPages } from '../watch-pages';
   import Icon from '../ui/Icon.svelte';
   import ExternalLinks from './ExternalLinks.svelte';
@@ -61,12 +62,40 @@
   let linksBusy = $state(false);
   let linksUnconfirmed = $state(false);
   let active = false;
+  /** Edits save by themselves this long after the last change, so several quick changes go out as one. */
+  const autosaveDelay = 800;
+  /** What to do once the draft is saved: close the panel, or complete the task. */
+  let afterSave = $state.raw<() => void>();
+  /** The draft that last failed to save. It is not sent again until it changes. */
+  let rejectedDraft: string | undefined;
+  let attemptedDraft: string | undefined;
+  /** The step whose actions (move, edit, delete) are showing. */
+  let stepMenu = $state<string>();
+  /** A complete, reopen, archive or restore is on its way. */
+  let lifecycleBusy = $state(false);
+  // More options stays the way it was last left, for people who work with it open.
+  const moreKey = 'klaxon.task.more';
+  let moreOpen = $state(readPreference(moreKey, ['open', 'closed'] as const, 'closed') === 'open');
+  let more = $state<HTMLDetailsElement>();
+  $effect(() => writePreference(moreKey, moreOpen ? 'open' : 'closed'));
 
-  const taskDirty = $derived(Boolean(base && draft && isTaskDirty(base, draft)));
+  /** The change the draft would save: empty when nothing differs, an Error when a field is invalid. */
+  const pendingPatch = $derived.by(() => {
+    if (!base || !draft) return {};
+    try {
+      return taskPatch(base, draft);
+    } catch (error) {
+      return error instanceof Error ? error : new Error('Check the task fields.');
+    }
+  });
+  const taskInvalid = $derived(pendingPatch instanceof Error);
+  const taskDirty = $derived(taskInvalid || Object.keys(pendingPatch).length > 0);
   const stepDirty = $derived(Boolean(newStep.trim() || (stepEdit && stepTitle !== stepEdit.title)));
   const dirty = $derived(taskDirty || stepDirty || linksDirty || pending || Boolean(retry || conflict));
   const busy = $derived(pending || linksBusy);
   const lockWrites = $derived(disabled || busy || Boolean(retry || conflict || waitingRevision) || linksUnconfirmed || !serverTask);
+  // Fields stay editable while a save is in flight; typing is never interrupted by saving.
+  const lockFields = $derived(disabled || Boolean(retry || conflict) || linksUnconfirmed || !serverTask || base?.status === 'archived');
   const lockSteps = $derived(lockWrites || base?.status === 'archived' || stepsLoading || Boolean(stepError));
   const taskConflict = $derived(conflict?.command.kind.startsWith('task.') === true);
   const taskComparison = $derived(base && draft && latestTask
@@ -95,10 +124,34 @@
     const latest = serverTask;
     if (waitingRevision !== undefined && (!latest || latest.revision >= waitingRevision)) {
       waitingRevision = undefined;
-      adoptTask(latest);
+      untrack(() => syncTask(latest));
     } else if (!base || (!taskDirty && !pending && !retry && !taskConflict && !waitingRevision && latest !== base)) {
-      untrack(() => adoptTask(latest));
+      untrack(() => syncTask(latest));
     }
+  });
+
+  // Autosave: a pause after the last edit saves it. A draft the workspace rejected waits for another edit.
+  $effect(() => {
+    if (!base || !draft || !taskDirty || lockFields || pending || waitingRevision !== undefined) return;
+    if (JSON.stringify($state.snapshot(draft)) === rejectedDraft) return;
+    const timer = setTimeout(() => autosave(), autosaveDelay);
+    return () => clearTimeout(timer);
+  });
+
+  // Run the queued action (close, complete) once nothing is left to save.
+  $effect(() => {
+    const action = afterSave;
+    if (!action || pending || waitingRevision !== undefined) return;
+    untrack(() => {
+      if (retry || conflict || problem) {
+        afterSave = undefined;
+      } else if (taskDirty) {
+        if (!autosave()) afterSave = undefined;
+      } else {
+        afterSave = undefined;
+        action();
+      }
+    });
   });
 
   onMount(() => {
@@ -132,6 +185,39 @@
   function adoptTask(task: TaskDetail | null) {
     base = task ?? undefined;
     draft = task ? taskDraft(task) : undefined;
+  }
+
+  /** Follow the server's task while keeping what was typed since the last save (and how it was typed). */
+  function syncTask(task: TaskDetail | null) {
+    if (task && base && draft && task.status !== 'archived' && isTaskDirty(base, draft)) {
+      draft = rebaseTaskDraft(base, draft, task);
+      base = task;
+    } else {
+      adoptTask(task);
+    }
+  }
+
+  /** Save the draft now. False when there is nothing to send or a field is invalid. */
+  function autosave() {
+    if (!base || !draft || lockFields || pending || waitingRevision !== undefined) return false;
+    const patch = pendingPatch;
+    const snapshot = JSON.stringify($state.snapshot(draft));
+    if (patch instanceof Error) {
+      problem = patch.message;
+      rejectedDraft = snapshot;
+      return false;
+    }
+    if (Object.keys(patch).length === 0) return false;
+    attemptedDraft = snapshot;
+    void change({ kind: 'task.update', publicId, expectedRevision: base.revision, patch }, 'Saved');
+    return true;
+  }
+
+  /** Run an action after the draft is saved; at once when there is nothing to save. */
+  function whenSaved(action: () => void) {
+    if (pending || waitingRevision !== undefined) afterSave = action;
+    else if (taskDirty) { if (autosave()) afterSave = action; }
+    else action();
   }
 
   async function loadProjects() {
@@ -182,26 +268,19 @@
     problem = '';
   }
 
-  function saveTask(event: SubmitEvent) {
-    event.preventDefault();
-    if (!base || !draft || lockWrites || base.status === 'archived') return;
-    try {
-      const patch = taskPatch(base, draft);
-      if (Object.keys(patch).length === 0) return resetTask();
-      change({ kind: 'task.update', publicId, expectedRevision: base.revision, patch }, 'Task saved.');
-    } catch (error) {
-      problem = error instanceof Error ? error.message : 'Check the task fields.';
-    }
-  }
-
+  /** Complete, reopen, archive or restore, after saving any edit still in the draft. */
   function lifecycle(kind: Lifecycle | 'complete') {
-    if (!base || lockWrites || taskDirty || stepDirty || linksDirty) return;
-    const target = { publicId, expectedRevision: base.revision };
-    if (kind === 'complete') {
-      change({ ...target, kind: 'task.update', patch: { status: 'done' } }, 'Task completed.');
-    } else {
-      change({ ...target, kind }, { 'task.reopen': 'Task reopened.', 'task.archive': 'Task archived.', 'task.restore': 'Task restored.' }[kind]);
-    }
+    // One at a time: a second press while the first is saving or queued must not send it twice.
+    if (!base || lockLifecycle || afterSave) return;
+    whenSaved(() => {
+      if (!base || lockWrites || taskDirty) return;
+      const target = { publicId, expectedRevision: base.revision };
+      lifecycleBusy = true;
+      const sent = kind === 'complete'
+        ? change({ ...target, kind: 'task.update', patch: { status: 'done' } }, 'Task completed.')
+        : change({ ...target, kind }, { 'task.reopen': 'Task reopened.', 'task.archive': 'Task archived.', 'task.restore': 'Task restored.' }[kind]);
+      void sent.finally(() => { lifecycleBusy = false; });
+    });
   }
 
   function completeShortcut(event: KeyboardEvent) {
@@ -228,8 +307,9 @@
       const result = await client.mutation(detailApi.apply, attempt.operation);
       if (!active || inFlight !== attempt) return;
       if (command.kind.startsWith('task.')) {
+        rejectedDraft = undefined;
         // The SDK delivers live-query transitions before acknowledging the mutation.
-        if (!serverTask || serverTask.revision >= result.revision) adoptTask(serverTask);
+        if (!serverTask || serverTask.revision >= result.revision) syncTask(serverTask);
         else waitingRevision = result.revision;
       } else {
         if (command.kind === 'step.create') newStep = '';
@@ -246,10 +326,12 @@
         problem = 'Too many steps need renumbering for this move. The order was preserved.';
       } else if (code === 'TASK_PLAN_REVIEW_LIMIT') {
         problem = taskPlanReviewLimitMessage;
+        if (command.kind === 'task.update') rejectedDraft = attemptedDraft;
       } else if (code === 'REVISION_CONFLICT' || code === 'NOT_FOUND') {
         conflict = { command, revision: conflictRevision(error), missing: code === 'NOT_FOUND' };
       } else if (code) {
         problem = code === 'UNAUTHENTICATED' ? 'Sign in again to save your changes.' : 'The workspace rejected this change.';
+        if (command.kind === 'task.update') rejectedDraft = attemptedDraft;
         reportAuth(error);
       } else {
         retry = attempt;
@@ -357,6 +439,15 @@
   }
 
   const lockedStepActions = $derived(lockSteps || Boolean(stepEdit));
+  const lockLifecycle = $derived(disabled || linksBusy || lifecycleBusy || Boolean(retry || conflict) || linksUnconfirmed || !serverTask
+    || taskInvalid || stepDirty || linksDirty);
+  const stepsDone = $derived(steps.filter(step => step.completed).length);
+
+  async function openMore() {
+    moreOpen = true;
+    await tick();
+    more?.scrollIntoView({ block: 'nearest' });
+  }
 
   async function ask(action: Confirmation) {
     confirmation = action;
@@ -367,10 +458,11 @@
     }
   }
 
+  /** Closing saves the draft first. Only work that cannot save by itself asks before it is dropped. */
   function requestClose() {
-    if (busy) return;
-    if (dirty) void ask({ kind: 'close' });
-    else onClose();
+    if (linksBusy) return;
+    if (taskInvalid || stepDirty || linksDirty || retry || conflict) void ask({ kind: 'close' });
+    else whenSaved(onClose);
   }
 
   function confirmAction() {
@@ -385,17 +477,12 @@
 
 <div class="task-detail-editor" bind:this={editor}>
   <header class="task-detail-heading">
+    <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={requestClose} disabled={linksBusy}><Icon name="left" /></button>
     <h2>Task details</h2>
-    <button type="button" class="task-detail-close" aria-label="Close task" title="Close task" onclick={requestClose} disabled={busy}><Icon name="close" /></button>
+    <p class="task-detail-feedback" role="status">{pending || waitingRevision ? 'Saving…' : confirmedMessage}</p>
   </header>
 
-  {#if taskLink && serverTask}
-    <details>
-      <summary>{taskLinkLabel}</summary>
-      <input aria-label={taskLinkLabel} value={taskLink} readonly onclick={event => event.currentTarget.select()} />
-    </details>
-  {/if}
-
+  <!-- Shown only while the task may be out of date; otherwise it is for assistive technology and support. -->
   <p class="task-detail-source task-detail-freshness" class:stale={checking} role="status">Task last confirmed
     <time datetime={confirmedAt.toISOString()}>{confirmedAt.toLocaleString()}</time>.
     {checking ? 'Waiting for task updates.' : ''}
@@ -450,18 +537,38 @@
     </div>
   {/if}
   {#if problem}<p class="task-detail-notice" role="alert">{problem}</p>{/if}
-  <p class="task-detail-feedback" role="status">{pending || waitingRevision ? 'Saving…' : confirmedMessage}</p>
 
   {#if base && draft}
-    {@const locked = lockWrites || taskDirty || stepDirty || linksDirty}
-    <p class="task-detail-source task-detail-provenance"><span>Source</span> <strong>{sourceLabel(base.source)}</strong></p>
+    {@const current = base}
+    {#snippet lead()}
+      <!-- The round check beside the title completes or reopens; Ctrl+Enter reaches Complete from anywhere. -->
+      {#if current.status === 'done'}
+        <button type="button" class="task-detail-done task-detail-done-on" title="Reopen task" onclick={() => lifecycle('task.reopen')}
+          disabled={lockLifecycle}><Icon name="check" /><span class="task-detail-sr">Reopen task</span></button>
+      {:else if current.status !== 'archived'}
+        <button type="button" class="task-detail-done" bind:this={completeButton} aria-keyshortcuts="Control+Enter Meta+Enter"
+          title="Complete task (Ctrl+Enter or ⌘+Enter)" onclick={() => lifecycle('complete')} disabled={lockLifecycle}><span
+          class="task-detail-sr">Complete task</span></button>
+      {/if}
+    {/snippet}
+    {#snippet statusNote()}
+      <!-- Under the title, as on a Board card: only a status worth noticing. -->
+      {#if current.status === 'in_progress' || current.status === 'waiting' || current.status === 'done' || current.status === 'archived'}
+        <p class="task-detail-status" data-status={current.status}>{current.status === 'waiting' && current.waitingPerson
+          ? `Waiting on ${current.waitingPerson}` : taskStatuses[current.status]}</p>
+      {/if}
+    {/snippet}
+    {#if current.status === 'archived'}
+      <div class="task-detail-actions">
+        <button type="button" class="task-detail-primary" onclick={() => lifecycle('task.restore')} disabled={lockLifecycle}><Icon
+          name="undo" />Restore task</button>
+      </div>
+    {/if}
 
-    <TaskFields task={base} bind:draft {projects} {projectError} {projectsLoading} moreProjects={Boolean(projectsCursor)}
-      {loadProjects} locked={lockWrites || base.status === 'archived'} discardDisabled={pending || Boolean(retry || conflict || waitingRevision)}
-      dirty={taskDirty} onSave={saveTask} onReset={resetTask} />
+    <TaskFields part="main" task={base} bind:draft locked={lockFields} {lead} {statusNote} onFlush={() => { autosave(); }} onMore={openMore} />
 
     <section class="task-detail-section task-detail-steps-section">
-      <h3>Steps</h3>
+      <h3>Steps{#if steps.length} <span class="task-detail-count">{stepsDone} of {steps.length}{stepsCursor ? '+' : ''}</span>{/if}</h3>
       {#if stepsLoading}<p role="status">Loading steps…</p>{/if}
       {#if stepError}
         <p role="alert">{stepError}</p>
@@ -480,21 +587,25 @@
                   }} />
                 <span>{step.title}</span>
               </label>
-              <div class="task-detail-actions" role="group" aria-label={'Actions for ' + step.title}>
-                <button type="button" class="task-detail-step-move" aria-label="Move up" title="Move up"
-                  onclick={event => moveStep(step, steps[index - 1], 'up', event.currentTarget)}
-                  disabled={lockedStepActions || index === 0}><Icon name="left" /></button>
-                <button type="button" class="task-detail-step-move task-detail-step-down" aria-label="Move down" title="Move down"
-                  onclick={event => moveStep(step, steps[index + 1], 'down', event.currentTarget)}
-                  disabled={lockedStepActions || index + 1 === steps.length}><Icon name="left" /></button>
-                <button type="button" aria-label="Edit step" onclick={() => editStep(step)} disabled={lockedStepActions}>Edit</button>
-                <button type="button" aria-label="Delete step" onclick={() => ask({ kind: 'delete', step })} disabled={lockedStepActions}>Delete</button>
-              </div>
+              <!-- One quiet button per step; its move, edit and delete actions show only when asked for. -->
+              <button type="button" class="task-detail-step-menu" aria-label={'More for ' + step.title} title="Step actions"
+                aria-expanded={stepMenu === step.publicId}
+                onclick={() => { stepMenu = stepMenu === step.publicId ? undefined : step.publicId; }}><Icon name="more" /></button>
+              {#if stepMenu === step.publicId}
+                <div class="task-detail-actions" role="group" aria-label={'Actions for ' + step.title}>
+                  <button type="button" class="task-detail-step-move" aria-label="Move up" title="Move up"
+                    onclick={event => moveStep(step, steps[index - 1], 'up', event.currentTarget)}
+                    disabled={lockedStepActions || index === 0}><Icon name="left" /></button>
+                  <button type="button" class="task-detail-step-move task-detail-step-down" aria-label="Move down" title="Move down"
+                    onclick={event => moveStep(step, steps[index + 1], 'down', event.currentTarget)}
+                    disabled={lockedStepActions || index + 1 === steps.length}><Icon name="left" /></button>
+                  <button type="button" aria-label="Edit step" onclick={() => editStep(step)} disabled={lockedStepActions}>Edit</button>
+                  <button type="button" aria-label="Delete step" onclick={() => ask({ kind: 'delete', step })} disabled={lockedStepActions}>Delete</button>
+                </div>
+              {/if}
             </li>
           {/each}
         </ol>
-      {:else if !stepsLoading && !stepError}
-        <p>No steps yet.</p>
       {/if}
       {#if stepsCursor}
         <button type="button" onclick={() => stepPages.loadMore()} disabled={disabled || pending || stepsLoading}>Load more steps</button>
@@ -510,17 +621,23 @@
       {/if}
       {#if base.status !== 'archived' || newStep}
         <form class="task-detail-add-step" onsubmit={addStep}>
-          <label>New step <input bind:value={newStep} maxlength={titleLimit} required disabled={lockedStepActions} /></label>
-          <div class="task-detail-actions">
-            <button disabled={lockedStepActions || !newStep.trim()}>Add step</button>
-            {#if newStep}
+          <label><Icon name="plus" /><span class="task-detail-sr">New step</span>
+            <input bind:value={newStep} maxlength={titleLimit} required disabled={lockedStepActions} placeholder="Add step" /></label>
+          {#if newStep}
+            <div class="task-detail-actions">
+              <button disabled={lockedStepActions || !newStep.trim()}>Add step</button>
               <button type="button" onclick={() => { newStep = ''; }}
                 disabled={pending || Boolean(retry || conflict)}>Clear new step</button>
-            {/if}
-          </div>
+            </div>
+          {/if}
         </form>
       {/if}
     </section>
+
+    <details class="task-detail-more" bind:this={more} bind:open={moreOpen}>
+      <summary><span>More options</span><span class="task-detail-more-hint">Status, project, repeat, links</span><Icon name="right" /></summary>
+      <TaskFields part="more" task={base} bind:draft {projects} {projectError} {projectsLoading} moreProjects={Boolean(projectsCursor)}
+        {loadProjects} locked={lockFields} onFlush={() => { autosave(); }} />
 
     <ExternalLinks {client} {workspaceId} taskId={base._id}
       disabled={Boolean(disabled || pending || retry || conflict || !serverTask)}
@@ -532,23 +649,19 @@
         linksUnconfirmed = state.unconfirmed;
       }} />
 
-    <!-- The lifecycle action closes the panel, as in the reference design; Ctrl+Enter reaches Complete from anywhere. -->
-    <div class="task-detail-actions task-detail-lifecycle">
-      {#if base.status === 'archived'}
-        <button type="button" class="task-detail-primary" onclick={() => lifecycle('task.restore')} disabled={locked}><Icon
-          name="undo" />Restore task</button>
-      {:else}
-        {#if base.status === 'done'}
-          <button type="button" class="task-detail-primary" onclick={() => lifecycle('task.reopen')} disabled={locked}><Icon
-            name="undo" />Reopen task</button>
-        {:else}
-          <button type="button" class="task-detail-primary" bind:this={completeButton} aria-keyshortcuts="Control+Enter Meta+Enter"
-            title="Complete task (Ctrl+Enter or ⌘+Enter)" onclick={() => lifecycle('complete')} disabled={locked}><Icon
-            name="check" />Complete task</button>
-        {/if}
-        <button type="button" class="task-detail-ghost" onclick={() => lifecycle('task.archive')} disabled={locked}>Archive task</button>
+      {#if taskLink && serverTask}
+        <details class="task-detail-link">
+          <summary>{taskLinkLabel}</summary>
+          <input aria-label={taskLinkLabel} value={taskLink} readonly onclick={event => event.currentTarget.select()} />
+        </details>
       {/if}
-    </div>
+      <p class="task-detail-source task-detail-provenance"><span>Source</span> <strong>{sourceLabel(base.source)}</strong></p>
+      {#if base.status !== 'archived'}
+        <div class="task-detail-actions">
+          <button type="button" class="task-detail-ghost" onclick={() => lifecycle('task.archive')} disabled={lockLifecycle}>Archive task</button>
+        </div>
+      {/if}
+    </details>
   {/if}
 
   <dialog bind:this={dialog} onclose={() => { confirmation = undefined; }} aria-labelledby={confirmationId}>
@@ -558,7 +671,7 @@
         ? `“${confirmation.step.title}” will be permanently deleted.`
         : retry || linksUnconfirmed
           ? 'A change may already have been saved. Closing discards your ability to retry it from this panel.'
-          : 'Closing discards your unsaved edits.'}</p>
+          : 'Closing discards the edits that could not be saved.'}</p>
       <div class="task-detail-actions">
         <button type="button" bind:this={cancelConfirmation} onclick={() => dialog?.close()}>Cancel</button>
         <button type="button" class="task-detail-destructive" onclick={confirmAction}>

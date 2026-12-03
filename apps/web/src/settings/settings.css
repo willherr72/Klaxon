@@ -277,3 +277,28 @@
   font-weight: 550;
   cursor: pointer;
 }
+
+/* Phones only: Projects and Activity, which the short More sheet leaves to Settings. */
+.k-settings .k-settings-pages { display: none; }
+@media (max-width: 50rem) {
+  .k-settings .k-settings-pages {
+    display: grid;
+    margin-block-end: 18px;
+    border-radius: 10px;
+    background: var(--planner-surface, #ffffff);
+    box-shadow: light-dark(0 0 0 1px rgb(16 24 40 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.06)),
+      light-dark(0 1px 3px rgb(16 24 40 / 0.1), 0 1px 2px rgb(0 0 0 / 0.6));
+  }
+  .k-settings .k-settings-pages a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: 48px;
+    padding: 0 12px;
+    color: var(--planner-text, #252631);
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .k-settings .k-settings-pages a::after { content: '›'; color: var(--planner-text-muted, #666979); font-size: 18px; }
+  .k-settings .k-settings-pages a + a { border-block-start: 1px solid color-mix(in srgb, var(--planner-border, #e0e2e9) 60%, transparent); }
+}

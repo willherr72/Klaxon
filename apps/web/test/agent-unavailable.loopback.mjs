@@ -111,8 +111,7 @@ test('after agent revocation the owner can edit, schedule a task and see its due
       await page.goto(entry + '#/tasks/' + publicId);
       const detail = page.getByRole('region', { name: 'Task details' });
       await detail.getByLabel('Title', { exact: true }).fill(editedTitle);
-      await detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       const edited = await query('tasks:get', { publicId });
       assert.equal(edited.title, editedTitle);
       assert.equal(edited.revision, 2);

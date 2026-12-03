@@ -71,6 +71,8 @@ for (const width of [1280, 390]) {
         const contentType = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';
         return route.fulfill({ body: assets.get(file), contentType });
       });
+      // Phones choose the theme in Settings, which saves this value; desktop uses the top-bar toggle below.
+      if (width === 390) await context.addInitScript(value => globalThis.localStorage.setItem('klaxon.planner.theme', value), theme);
       const page = await context.newPage();
       page.setDefaultTimeout(5000);
       await page.goto(entry + '#/today');
@@ -80,13 +82,11 @@ for (const width of [1280, 390]) {
       const agenda = await fixture.agendaRequested.next();
       const item = { ...task('contrast', 'Check the instrument'), estimateMinutes: 15, description: 'Inspect the housing.' };
       agenda.respond({ planned: [item] });
-      // The toggle sets an explicit theme; the full choice lives in Settings. Desktop keeps it in the top bar, phones in More.
       const more = page.getByRole('button', { name: 'More', exact: true });
-      if (width === 390) await more.click();
-      const toggle = page.getByRole('button', { name: /^Switch to (light|dark) theme$/ });
-      const offered = await toggle.getAttribute('aria-label') ?? (await toggle.textContent()).trim();
-      if (offered !== `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`) await toggle.click();
-      if (width === 390) await page.getByRole('region', { name: 'More' }).getByRole('button', { name: 'Close', exact: true }).click();
+      if (width !== 390) {
+        const toggle = page.getByRole('button', { name: /^Switch to (light|dark) theme$/ });
+        if (await toggle.getAttribute('aria-label') !== `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`) await toggle.click();
+      }
       assert.equal(await page.getByRole('main').evaluate(el => globalThis.getComputedStyle(el).colorScheme), theme);
       const failures = [];
       async function check(name, locator, pseudo = null) {
@@ -132,16 +132,22 @@ for (const width of [1280, 390]) {
       const detail = page.getByRole('region', { name: 'Task details' });
       const title = detail.getByLabel('Title', { exact: true });
       await title.waitFor();
+      if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/task-${width}-${theme}.png` });
       await check('Detail heading', detail.getByRole('heading', { name: 'Task details' }));
-      await check('Last confirmed time', detail.getByRole('status').filter({ hasText: 'Task last confirmed' }).locator('time'));
       await check('Title input', title);
       await check('Description', detail.getByLabel('Description / notes'));
+      // The quick chips draw their value as text over an invisible control.
+      await check('Planned date chip', detail.locator('.task-detail-chip').filter({ has: page.getByLabel('Planned date') }).locator('span').first());
+      await check('Estimate chip', detail.locator('.task-detail-chip').filter({ has: page.getByLabel('Estimate') }).locator('span').first());
+      await check('Notes label', detail.locator('.task-detail-kicker'));
+      await detail.getByText('More options', { exact: true }).click();
+      await check('More options hint', detail.getByText('Source', { exact: true }));
       await check('Status select', detail.getByRole('combobox', { name: /^Status\b/ }));
       await detail.getByLabel('Deadline type').selectOption('instant');
       const zone = detail.getByPlaceholder('America/Chicago');
       assert.ok(await zone.evaluate(el => el.matches(':placeholder-shown')));
       await check('Deadline timezone placeholder', zone, '::placeholder');
-      await check('Enabled Save task', detail.getByRole('button', { name: 'Save task', disabled: false }));
+      if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/task-more-${width}-${theme}.png`, fullPage: true });
       assert.deepEqual(failures, []);
     });
   }

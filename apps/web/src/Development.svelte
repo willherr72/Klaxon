@@ -3,6 +3,7 @@
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
   import { watchQuery } from './watch-query';
+  import { makeFunctionReference } from 'convex/server';
   import {
     api, conflictRevision, editableStatuses, errorCode, pageSize, taskPlanReviewLimitMessage, taskStatuses, titleLimit,
     type EditableStatus, type Task, type TaskCommand, type TaskOperation, type TaskPage,
@@ -38,6 +39,7 @@
   import { validDate } from './calendar/calendar-clock';
   import PlannerShell from './planner-shell/PlannerShell.svelte';
   import { pullRequestQueries } from './pull-requests/contract';
+  import { remindersApi } from './reminders/reminder-contract';
   import StatusMark from './planner-shell/StatusMark.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
@@ -202,6 +204,31 @@
     waiting: navCounts.waiting.partial ? navCounts.waiting.count + '+' : navCounts.waiting.count,
     pullRequests: pullRequestAttention,
   } : { pullRequests: pullRequestAttention });
+  /** What the phone More sheet says beside Dot's plan and Reminders. Conveniences: a failed read only hides them. */
+  let dotPending = $state<number>();
+  let remindersDue = $state<number | string>();
+  let dueMinute = $state(Math.floor(Date.now() / 60_000));
+  $effect(() => {
+    const timer = setInterval(() => { dueMinute = Math.floor(Date.now() / 60_000); }, 60_000);
+    return () => clearInterval(timer);
+  });
+  const pendingPlans = makeFunctionReference<'query', { workspaceId: string }, unknown[]>('agentPlans:pending');
+  $effect(() => {
+    dotPending = undefined;
+    remindersDue = undefined;
+    const active = session;
+    const current = workspace;
+    if (!active || !current) return;
+    return watchQuery(active.client, pendingPlans, { workspaceId: current._id }, value => { dotPending = value.length; }, () => {});
+  });
+  $effect(() => {
+    const active = session;
+    const current = workspace;
+    if (!active || !current) return;
+    // Re-read on the minute so a reminder counts as due without a reload.
+    return watchQuery(active.client, remindersApi.due, { workspaceId: current._id, asOf: dueMinute * 60_000 + 59_999, limit: 20 },
+      value => { remindersDue = value.partial ? value.items.length + '+' : value.items.length; }, () => {});
+  });
   $effect(() => {
     pullRequestAttention = undefined;
     const active = session;
@@ -1494,7 +1521,7 @@
     reminders: remindersPage, activity: activityPage, pullRequests: pullRequestsPage, settings: settingsPage, dayNotes: dayNotesPage }}
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
-    counts={shellCounts} workspace={workspace ? workspaceCard : undefined}
+    counts={shellCounts} {dotPending} {remindersDue} workspace={workspace ? workspaceCard : undefined}
     sync={!workspace ? undefined : offline ? { label: 'Offline', tone: 'offline' }
       : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
     {#snippet assistant()}

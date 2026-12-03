@@ -87,8 +87,7 @@ test('Activity surfaces a conflict when another planner saves after undo review'
       const title = detail.getByLabel('Title', { exact: true });
       assert.equal(await title.inputValue(), reviewedTitle);
       await title.fill(newerTitle);
-      await detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       const saved = await task();
       assert.equal(saved._id, reviewed._id);
       assert.equal(saved.publicId, publicId);

@@ -157,8 +157,15 @@ async function openRoute(page, name) {
   }
   const link = page.getByRole('link', { name, exact: true });
   if (!await link.count()) await page.getByRole('button', { name: 'More', exact: true }).click();
+  // The phone More sheet is short; pages it leaves out are opened by their address.
+  if (!await link.count() && directRoutes[name]) {
+    await page.keyboard.press('Escape');
+    await page.evaluate(hash => { globalThis.location.hash = hash; }, directRoutes[name]);
+    return;
+  }
   await link.click();
 }
+const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Projects: '#/projects', Activity: '#/activity' };
 
 async function signIn(page, password = 'inert-password', username = 'test-owner') {
   await page.getByLabel('Username').fill(username);
@@ -1361,7 +1368,8 @@ test('keyboard command search opens the matching task and quick capture from the
   const record = task('primer-id','Review primer');
   delete record.source;
   request.respond(record);
-  await page.getByText('Source unavailable', {exact:true}).waitFor();
+  // The source line sits under More options, which starts closed.
+  await page.getByText('Source unavailable', {exact:true}).waitFor({state:'attached'});
   await page.getByRole('button',{name:'Close task'}).click();
   await page.getByRole('button',{name:'Search and commands'}).click();
   await dialog.getByRole('button',{name:'Quick capture',exact:true}).click();
@@ -1387,28 +1395,33 @@ test('keyboard completion uses the focused task and protects edits and other pla
   const notes = detail.getByLabel('Description / notes');
   await notes.press('Control+Enter');
   await notes.fill('Keep my draft');
-  await detail.press('Control+Enter');
-  assert.equal(await notes.inputValue(), 'Keep my draft');
-  assert.ok(await complete.isDisabled());
-  assert.equal(transport.writes.count, 0);
-  await detail.getByRole('button', { name: 'Discard task edits' }).click();
+  // A key held down or still composing never completes the task.
   await detail.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, repeat: true });
   await detail.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   assert.equal(transport.writes.count, 0);
 
+  // From the panel the shortcut saves the draft first, then completes the task it now matches.
   await detail.press('Control+Enter');
   await detail.getByText('Saving…', { exact: true }).waitFor({ timeout: 3000 });
+  const edit = await transport.writes.next();
+  assert.deepEqual(edit.args.command, {
+    kind: 'task.update', publicId: original.publicId, expectedRevision: original.revision, patch: { description: 'Keep my draft' },
+  });
+  const edited = { ...original, description: 'Keep my draft', revision: original.revision + 1 };
+  edit.succeed([edited]);
+  read.respond(edited);
   const write = await transport.writes.next();
   assert.deepEqual(write.args.command, {
-    kind: 'task.update', publicId: original.publicId, expectedRevision: original.revision, patch: { status: 'done' },
+    kind: 'task.update', publicId: original.publicId, expectedRevision: edited.revision, patch: { status: 'done' },
   });
   await detail.press('Control+Enter');
-  const completed = { ...original, status: 'done', revision: original.revision + 1 };
+  const completed = { ...edited, status: 'done', revision: edited.revision + 1 };
   write.succeed([completed]);
   read.respond(completed);
   await detail.getByRole('button', { name: 'Reopen task' }).waitFor();
+  assert.equal(await notes.inputValue(), 'Keep my draft');
   await detail.press('Control+Enter');
-  assert.equal(transport.writes.count, 1);
+  assert.equal(transport.writes.count, 2);
 });
 
 test('Development signs in and shows bounded, reactive task pages and session states', { timeout: 120_000 }, async t => {
@@ -2190,11 +2203,12 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   const detailTitle = detail.getByLabel('Title', { exact: true });
   assert.equal(await detailTitle.inputValue(), 'Crew brief');
   assert.equal(new URL(page.url()).hash, '#/tasks/crew%2Fbrief%25');
-  await detailTitle.fill('Unsaved detail title');
+  // Task edits save by themselves, so the draft that can hold up navigation is one that cannot be saved: an empty title.
+  await detailTitle.fill('');
   await page.evaluate(() => globalThis.history.back());
   await page.getByRole('alert').getByText(/save or discard/i).waitFor();
   await page.waitForURL('**/#/tasks/crew%2Fbrief%25');
-  assert.equal(await detailTitle.inputValue(), 'Unsaved detail title');
+  assert.equal(await detailTitle.inputValue(), '');
   await detail.getByRole('button', { name: /close task/i }).click();
   const confirmClose = page.getByRole('dialog', { name: 'Close task details?' });
   const cancel = confirmClose.getByRole('button', { name: 'Cancel', exact: true });
@@ -2205,7 +2219,7 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   assert.ok(await cancel.and(page.locator(':focus')).isVisible());
   await page.keyboard.press('Escape');
   await confirmClose.waitFor({state:'hidden'});
-  assert.equal(await detailTitle.inputValue(), 'Unsaved detail title');
+  assert.equal(await detailTitle.inputValue(), '');
   await detail.getByRole('button', { name: /close task/i }).click();
   await page.getByRole('button', { name: 'Discard and close' }).click();
   await page.waitForFunction(() => globalThis.document.activeElement?.textContent === 'Crew brief');
@@ -3088,7 +3102,7 @@ test('task detail retries the original revision and operation after forced reaut
   await signIn(page);
   (await transport.taskRequested.next()).respond(original);
   await detail.getByLabel('Title', { exact: true }).fill('Private detail draft');
-  await detail.getByRole('button', { name: 'Save task' }).click();
+  // The edit saves by itself after a short pause.
   const initial = await transport.writes.next();
   assert.equal(initial.args.command.expectedRevision, 7);
   transport.expire();

@@ -34,6 +34,10 @@
     detailLabel?: string;
     /** Badge counts beside navigation items. */
     counts?: Partial<Record<PlannerRoute, number | string>>;
+    /** Dot's suggestions waiting for a decision, shown on the phone More sheet. */
+    dotPending?: number;
+    /** Reminders that are due, named on the phone More sheet. */
+    remindersDue?: number | string;
     sync?: SyncState;
   }
 
@@ -43,8 +47,9 @@
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
   const desktopUtilities = ['today', 'projects', 'capture', 'reminders', 'activity'] as const;
   // Phones follow the approved mockup: no top bar, and a bottom bar of Today, Calendar, Backlog, PRs and More.
-  // Calendar and Backlog open as sheets over the Board; the full pages stay one tap away in More.
-  const mobileUtilities = ['today', 'inbox', 'calendar', 'capture', 'projects', 'reminders', 'dayNotes', 'activity', 'settings'] as const;
+  // Calendar and Backlog open as sheets over the Board. More stays short: Projects, Activity and the theme are in
+  // Settings, the Inbox opens from the Backlog sheet and the full calendar from the Schedule sheet.
+  const mobileUtilities = ['today', 'dayNotes', 'reminders', 'settings'] as const;
   type BottomItem = { key: string; label: string; icon: IconName; destination?: PlannerDestination; sheet?: PhoneSheet;
     count?: number | string; countLabel?: string };
   const phoneQuery = '(max-width: 50rem)';
@@ -56,7 +61,7 @@
 
   let {
     destinations, active, routeKey, onNavigate, children, status, actions, primaryAction, account, workspace, assistant,
-    detail, detailLabel = 'Task details', counts = {}, sync,
+    detail, detailLabel = 'Task details', counts = {}, dotPending, remindersDue, sync,
   }: Props = $props();
 
   const id = $props.id();
@@ -93,6 +98,14 @@
   const barless = $derived(phone && bottom.length > 0);
   const moreRoutes = $derived(orderedRoutes(phone ? mobileUtilities : desktopUtilities, routes));
   const moreActive = $derived(moreRoutes.some(current));
+  /** What each row of the phone More sheet leads to, in a few words. */
+  const moreHints = $derived<Partial<Record<PlannerRoute, string>>>({
+    today: 'Today, upcoming and waiting',
+    dayNotes: 'Day notes',
+    reminders: remindersDue === undefined ? 'Due and upcoming' : remindersDue === 0 ? 'Nothing due'
+      : `${remindersDue} due`,
+    settings: 'Projects, connections, theme and activity',
+  });
   const hasSheet = $derived(bottom.length > 0);
   const effectiveDark = $derived(theme.value === 'dark' || (theme.value === 'system' && systemDark));
 
@@ -222,6 +235,15 @@
   </ul>
 {/snippet}
 
+{#snippet dotRow()}
+  <button class="planner-sheet-row" aria-haspopup="dialog" aria-labelledby={`${sheetId}-dot`} aria-describedby={`${sheetId}-dot-hint`}
+    onclick={() => openBoardSheet('dot')}><Icon name="spark"
+    class="planner-icon" /><span class="planner-sheet-text"><span class="planner-link-label" id={`${sheetId}-dot`}>Dot's plan</span><span
+    class="planner-sheet-hint" id={`${sheetId}-dot-hint`}>{dotPending ? `${dotPending} ${dotPending === 1 ? 'suggestion' : 'suggestions'} waiting for you` : 'No suggestions waiting'}</span></span>{#if dotPending}<span
+    class="planner-sheet-pill" aria-hidden="true">{dotPending}</span>{/if}<Icon
+    name="right" class="planner-sheet-chevron" /></button>
+{/snippet}
+
 {#snippet tab(item: BottomItem)}
   <Icon name={item.icon} class="planner-icon" /><span class="planner-link-label">{item.label}</span>{#if item.count !== undefined && item.count !== 0}<span
     class="planner-tab-count"><span aria-hidden="true">{item.count}</span><span class="planner-sr">, {item.count} {item.countLabel}</span></span>{/if}
@@ -312,29 +334,36 @@
         <span class="planner-sheet-grab" aria-hidden="true"></span>
         <div class="planner-sheet-head">
           <h2>More</h2>
-          {#if sync}
-            <output class="planner-sync" data-tone={sync.tone} aria-label="Sync">
-              <span class="planner-dot" aria-hidden="true"></span>{sync.label}</output>
-          {/if}
           <button class="planner-sheet-close" aria-label="Close" onclick={() => { moreOpen = false; moreButton?.focus(); }}><Icon name="close" /></button>
         </div>
         {#if actions}<div class="planner-sheet-actions">{@render actions()}</div>{/if}
-        {#if moreRoutes.length}
-          <nav aria-label="More planner destinations">{@render links(moreRoutes)}</nav>
-        {/if}
-        <div class="planner-sheet-tools">
-          {#if routes.has('board')}
-            <button class="planner-sheet-row" aria-haspopup="dialog" onclick={() => openBoardSheet('dot')}><Icon name="spark"
-              class="planner-icon" />Dot's plan</button>
+        <nav class="planner-sheet-nav" aria-label="More planner destinations">
+          <ul>
+            {#each moreRoutes as destination (destination.id)}
+              {#if destination.id === 'settings' && routes.has('board')}
+                <li>{@render dotRow()}</li>
+              {/if}
+              <li>
+                <!-- Named by its label alone; the hint is its description. -->
+                <a class="planner-sheet-row" href={destination.href} aria-current={current(destination) ? 'page' : undefined}
+                  aria-labelledby={`${sheetId}-${destination.id}`} aria-describedby={`${sheetId}-${destination.id}-hint`}
+                  onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
+                    class="planner-icon" /><span class="planner-sheet-text"><span class="planner-link-label" id={`${sheetId}-${destination.id}`}>{destination.id === 'today'
+                      ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}</span><span
+                    class="planner-sheet-hint" id={`${sheetId}-${destination.id}-hint`}>{moreHints[destination.id]}</span></span><Icon name="right" class="planner-sheet-chevron" /></a>
+              </li>
+            {/each}
+            {#if !moreRoutes.some(destination => destination.id === 'settings') && routes.has('board')}<li>{@render dotRow()}</li>{/if}
+          </ul>
+        </nav>
+        <div class="planner-sheet-foot">
+          {#if sync}
+            <span class="planner-sync" data-tone={sync.tone}><span class="planner-dot" aria-hidden="true"></span></span>
           {/if}
-          <button class="planner-sheet-row" onclick={() => setTheme(effectiveDark ? 'light' : 'dark')}><Icon
-            name={effectiveDark ? 'sun' : 'moon'} class="planner-icon" />{effectiveDark ? 'Switch to light theme' : 'Switch to dark theme'}</button>
+          {#if workspace}<div class="planner-sheet-workspace">{@render workspace()}</div>{/if}
+          {#if sync}<output class="planner-sheet-sync" aria-label="Sync">{sync.label}</output>{/if}
+          <div class="planner-sheet-account">{@render account?.()}</div>
         </div>
-        {#if workspace}<div class="planner-workspace-card">{@render workspace()}</div>{/if}
-        <div class="planner-sheet-account">
-          {@render account?.()}
-        </div>
-        {@render assistant?.()}
       </section>
     {/if}
     <nav class="planner-bottom" aria-label="Planner">

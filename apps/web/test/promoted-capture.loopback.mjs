@@ -128,8 +128,7 @@ test('a capture edit survives a revision conflict, promotion and restore into a 
       const restored = await reopenFromSearch(copy.workspacePublicId);
       const copyTitle = 'Confirm clearance in the restored workspace';
       await restored.detail.getByLabel('Title', { exact: true }).fill(copyTitle);
-      await restored.detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await restored.detail.getByText('Task saved.', { exact: true }).waitFor();
+      await restored.detail.getByText('Saved', { exact: true }).waitFor();
       const copiedTask = await readTask(copy.workspaceId);
       assert.equal(copiedTask.title, copyTitle);
       assert.deepEqual(copiedTask.tags, tags);

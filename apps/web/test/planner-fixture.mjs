@@ -25,8 +25,15 @@ export async function openRoute(page, name) {
   }
   const link = page.getByRole('link', { name, exact: true }).first();
   if (!await link.isVisible()) await page.getByRole('button', { name: 'More', exact: true }).click();
+  // The phone More sheet is short; pages it leaves out are opened by their address.
+  if (!await link.isVisible() && directRoutes[name]) {
+    await page.keyboard.press('Escape');
+    await page.evaluate(hash => { globalThis.location.hash = hash; }, directRoutes[name]);
+    return;
+  }
   await link.click();
 }
+const directRoutes = { Inbox: '#/inbox', Calendar: '#/calendar', Capture: '#/capture', Projects: '#/projects', Activity: '#/activity' };
 
 export async function withdrawFixtureMembership(admin, workspaceId) {
   assert.equal(new URL(admin.url).hostname, '127.0.0.1');
@@ -68,6 +75,8 @@ export async function assets(output, origin = deployment, mode = 'development') 
 
 export async function pageFor(browser, site, url, connection) {
   const context = await browser.newContext({ serviceWorkers: 'block', locale: 'en-US' });
+  // These suites work in the fields and links behind the task screen's More options, so it starts open.
+  await context.addInitScript(() => globalThis.localStorage.setItem('klaxon.task.more', 'open'));
   await context.route('**/*', async (route) => {
     const request = route.request();
     const target = new URL(request.url());

@@ -496,6 +496,7 @@
     {:else}
       <p class="board-panel-empty">Nothing scheduled.</p>
     {/if}
+    <p class="board-sheet-foot"><a class="board-panel-link" href="#/calendar">Open full calendar</a></p>
   {/if}
 {/snippet}
 
@@ -522,10 +523,11 @@
         {#each inbox as task (task.publicId)}{@render backlogRow(task)}{/each}
         {#each waiting ?? [] as task (task.publicId)}{@render backlogRow(task)}{/each}
       </ul>
-      {#if inboxMore}<a class="board-panel-link" href="#/inbox">More in Inbox</a>{/if}
     {:else}
       <p class="board-panel-empty">Nothing in the backlog.</p>
     {/if}
+    <p class="board-sheet-foot"><a class="board-panel-link" href="#/inbox">{inboxMore ? 'More in Inbox' : 'Open inbox'}</a><a
+      class="board-panel-link" href="#/capture">Capture a thought</a></p>
   {/if}
 {/snippet}
 

@@ -173,8 +173,10 @@ test('phones follow the mockup: no top bar, a five-tab bottom bar, and everythin
   await more.press('Enter');
   assert.equal(await tasks.count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
-  assert.deepEqual(await page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link').allTextContents(),
-    ['Tasks', 'Inbox', 'Calendar', 'Capture', 'Settings']);
+  // More stays short: each row is a name with a few words under it. Inbox, Calendar and Capture are reached elsewhere.
+  const moreRows = page.getByRole('navigation', { name: 'More planner destinations' });
+  assert.deepEqual(await moreRows.locator('.planner-link-label').allTextContents(), ['Tasks', "Dot's plan", 'Settings']);
+  assert.equal(await moreRows.getByRole('link', { name: 'Tasks', exact: true }).locator('.planner-sheet-hint').textContent(), 'Today, upcoming and waiting');
   await tasks.press('Escape');
   assert.equal(await tasks.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
@@ -194,7 +196,7 @@ test('phones follow the mockup: no top bar, a five-tab bottom bar, and everythin
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
 });
 
-test('on phones Calendar and Backlog lead to the Board, and More holds search, the theme and sync state', async t => {
+test('on phones Calendar and Backlog lead to the Board, and More is a short list with full-size targets', async t => {
   const page = await open(t, { width: 390, query: '?route=settings' });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
   // The sheets live on the Board, so the tab goes there first.
@@ -210,11 +212,9 @@ test('on phones Calendar and Backlog lead to the Board, and More holds search, t
   assert.equal(await sheet.count(), 0);
   await more.click();
   await sheet.getByRole('heading', { name: 'More' }).waitFor();
-  const scheme = () => page.getByRole('main').evaluate(element => globalThis.getComputedStyle(element).colorScheme);
-  assert.equal(await scheme(), 'dark');
-  await sheet.getByRole('button', { name: 'Switch to light theme' }).click();
-  assert.equal(await scheme(), 'light');
-  await sheet.getByRole('button', { name: 'Switch to dark theme' }).click();
+  // The theme switch lives in Settings now, not here.
+  assert.equal(await sheet.getByRole('button', { name: /theme/ }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: "Dot's plan", exact: true }).count(), 1);
   for (const control of [...await sheet.getByRole('link').all(), ...await sheet.getByRole('button').all()]) {
     const box = await control.boundingBox();
     assert.ok(box.height >= 44 && box.width >= 44, `sheet control ${box.width}x${box.height}`);
