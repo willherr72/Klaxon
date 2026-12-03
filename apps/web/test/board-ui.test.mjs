@@ -291,6 +291,12 @@ test('phones follow the mockup: one day header, the next meeting, card times and
   assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'Today');
   // Planned work plus a task carried over from yesterday: one of four done.
   await page.getByText(/· 1 of 4 done$/).waitFor();
+  // Typing in Add task rings the row once, not the row and the field inside it.
+  const add = page.getByRole('textbox', { name: 'Add a task for today' });
+  await add.focus();
+  assert.equal(await add.evaluate(element => globalThis.getComputedStyle(element).outlineStyle), 'none');
+  assert.match(await add.evaluate(element => globalThis.getComputedStyle(element.closest('.board-add')).boxShadow), /2px/);
+  await add.blur();
   assert.equal(await page.getByRole('button', { name: 'Today', exact: true }).count(), 0);
   const next = page.getByRole('button', { name: /Schedule$/ });
   await next.getByText('Next · in 20 min').waitFor();
