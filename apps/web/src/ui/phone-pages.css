@@ -1,7 +1,7 @@
 /*
- * Phone pages (Calendar, Tasks, Projects, Notes, Reminders), from the approved phone artboards: a 22px title,
- * cards on the page background, 36px buttons with a 44px touch target, 12px muted labels. These classes are only
- * used by the phone views, so nothing here needs a width query.
+ * The planner's pages (Calendar, Tasks, Projects, Notes, Reminders, Dot, Settings), from the approved phone artboards:
+ * a 22px title, cards on the page background, 36px buttons with a 44px touch target, 12px muted labels.
+ * Phones show them edge to edge. A computer shows the same page in a centred column; see the end of this file.
  */
 .kp {
   --kp-card: var(--planner-surface);
@@ -277,3 +277,27 @@
 .kp-sheet-head { display: flex; align-items: center; padding: 4px 8px 4px 16px; }
 .planner-shell .planner-view .kp-sheet-head h2, .kp-sheet-head h2 { flex: 1; min-inline-size: 0; margin: 0; font-size: 18px; line-height: 28px; font-weight: 600; letter-spacing: 0; }
 .kp-sheet-body { flex: 1; min-block-size: 0; overflow-y: auto; padding: 0 16px 16px; display: flex; flex-direction: column; gap: 12px; }
+
+/*
+ * On a computer: the same page in a centred column, with its sheets as dialogs in the middle of the window
+ * and a pointer's hover on what can be pressed.
+ */
+@media (min-width: 50.01rem) {
+  .kp { box-sizing: border-box; inline-size: 100%; max-inline-size: 720px; margin-inline: auto; padding-block-start: 8px; }
+  .kp-sheet {
+    inline-size: min(480px, calc(100vw - 48px));
+    max-block-size: min(720px, calc(100dvh - 96px));
+    margin: auto;
+    padding: 0;
+    border-radius: 12px;
+    box-shadow: var(--planner-card-shadow), var(--planner-shadow);
+  }
+  .kp-sheet-grab { display: none; }
+  .kp-sheet-head { padding-block-start: 12px; }
+}
+@media (hover: hover) {
+  .kp :is(.kp-iconbtn, .kp-sm:not(.kp-sm-primary), .kp-chip:not([aria-pressed='true'])):not(:disabled):hover { background: var(--planner-hover); color: var(--planner-text); }
+  .kp .kp-sm-primary:not(:disabled):hover { background: var(--planner-accent-strong); }
+  .kp :is(.kp-card, .kp-nav, .kp-list > li):has(:is(button, a):hover) { background: var(--planner-surface-raised); }
+  .kp .kp-seg button:not([aria-selected='true'], [aria-pressed='true']):hover { color: var(--planner-text); }
+}

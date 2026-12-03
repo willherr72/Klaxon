@@ -11,8 +11,6 @@
   } from './contracts';
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
-  import PlannerOverview from './overview/PlannerOverview.svelte';
-  import TaskViewTabs from './overview/TaskViewTabs.svelte';
   import BoardView from './board/BoardView.svelte';
   import { queries as overviewQueries, type NavCounts } from './overview/queries';
   import Icon from './ui/Icon.svelte';
@@ -37,12 +35,10 @@
   import ProjectsPhone from './projects/ProjectsPhone.svelte';
   import RemindersPhone from './reminders/RemindersPhone.svelte';
   import PwaControls from './pwa/PwaControls.svelte';
-  import RemindersView from './reminders/RemindersView.svelte';
   import AndroidReminders from './reminders/AndroidReminders.svelte';
   import { clearReminderPushDevice, reconcileReminderPushBinding } from './reminders/push-device';
   import { nativeTaskLink, parseNativeTaskLink } from './native-task-link';
   import { dayNoteHref, destinations, readRoute, reminderHref, routeHref, taskHref, validReminderLinkId, type Route } from './planner-route';
-  import DayNoteEditor from './day-notes/DayNoteEditor.svelte';
   import { validDate } from './calendar/calendar-clock';
   import PlannerShell from './planner-shell/PlannerShell.svelte';
   import { pullRequestQueries } from './pull-requests/contract';
@@ -169,7 +165,6 @@
   let newTaskOpen = $state(false);
   let newTaskState = $state<NewTaskState>('clean');
   let toast = $state.raw<CreatedTask>();
-  const noteDateFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   function openNewTask() {
     if (!workspace || accountBusy || document.querySelector('dialog:modal')) return;
     newTaskOpen = true;
@@ -1486,9 +1481,8 @@
 {/snippet}
 
 {#snippet dayNotesPage(active: Session, personal: Workspace)}
-  {#if phone}
     {#key [active, personal._id]}
-      <!-- The phone note saves itself and keeps unsaved text for each day, so choosing another day is never held back.
+      <!-- The note saves itself and keeps unsaved text for each day, so choosing another day is never held back.
         Leaving Notes is, while some text could not be saved. -->
       <NotesPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
         disabled={accountBusy || Boolean(detailId)} localDate={route.localDate}
@@ -1502,56 +1496,16 @@
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
         onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
     {/key}
-  {:else}
-  <section class="day-notes-page" aria-labelledby="day-notes-heading">
-    <PageHeader eyebrow="Workspace" title="Day notes" subtitle="One running note for each day." headingId="day-notes-heading">
-      {#snippet actions()}
-        <label class="note-date">Note date
-          <input type="date" value={route.localDate ?? ''} disabled={pageDirty || accountBusy || Boolean(detailId)}
-            onchange={event => {
-              const input = event.currentTarget;
-              if (validDate(input.value)) navigate(dayNoteHref(input.value));
-              input.value = route.localDate ?? '';
-            }} />
-        </label>
-      {/snippet}
-    </PageHeader>
-    {#if route.localDate}
-      <Panel title={noteDateFormat.format(new Date(route.localDate + 'T12:00:00Z'))} subtitle="Saved to this workspace and synced across your devices">
-        <div class="panel-body">
-          <DayNoteEditor client={active.client} workspaceId={personal._id} localDate={route.localDate}
-            connectionCount={connected ? connection?.connectionCount : undefined}
-            disabled={!connected || accountBusy || Boolean(detailId)}
-            onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-            onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-        </div>
-      </Panel>
-    {:else}
-      <Panel label="Day note">
-        <p class="panel-empty"><Icon name="note" />Choose a date to read or write its note.</p>
-      </Panel>
-    {/if}
-  </section>
-  {/if}
 {/snippet}
 
 {#snippet remindersPage(active: Session, personal: Workspace)}
   {#key route.reminderPublicId}
-    {#if phone}
       <RemindersPhone client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
         initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
         {connected} connectionCount={connected ? connection?.connectionCount : undefined}
         onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
         disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-    {:else}
-    <RemindersView client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
-      initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
-      {connected} connectionCount={connection?.connectionCount}
-      onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-      disabled={!connected || accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
-      onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-    {/if}
   {/key}
 {/snippet}
 
@@ -1683,7 +1637,7 @@
         <button onclick={() => loadWorkspace()} disabled={!connected}>Retry opening workspace</button>
       </div>
     {:else if workspace}
-      <div hidden={signingOut || Boolean(signOutError)}>
+      <div class="planner-page" hidden={signingOut || Boolean(signOutError)}>
         {#if primaryView.kind === 'board'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
@@ -1692,20 +1646,11 @@
               disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
           {/key}
-        {:else if primaryView.kind === 'overview' && phone}
+        {:else if primaryView.kind === 'overview'}
           {#key [active, workspace._id, primaryView.id]}
             {@const selectedWorkspace = workspace}
             <TasksPhone client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}
               connectionCount={connected ? connection?.connectionCount : undefined} disabled={accountBusy || Boolean(detailId)}
-              onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
-              onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
-          {/key}
-        {:else if primaryView.kind === 'overview'}
-          <TaskViewTabs view={primaryView.id} onNavigate={navigate} />
-          {#key [active, workspace._id]}
-            {@const selectedWorkspace = workspace}
-            <PlannerOverview client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}
-              connectionCount={connected ? connection?.connectionCount : undefined}
               onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
           {/key}
@@ -1976,18 +1921,6 @@
 
   .capture-page { max-inline-size: 900px; }
 
-  /* Day notes: header with the date picker, then one panel holding the editor. */
-  .day-notes-page { max-inline-size: 900px; }
-  .note-date { display: grid; gap: 3px; color: var(--planner-text-muted); font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
-  .note-date input { min-block-size: 34px; padding: 4px 10px; font-size: 13px; }
-  .panel-body { padding: 14px 16px 16px; }
-  .panel-empty { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: 25px 16px;
-    color: var(--planner-text-muted); font-size: 13px; }
-  .panel-empty :global(.k-icon) { inline-size: 16px; block-size: 16px; }
-  @media (max-width: 50rem) {
-    .note-date input { min-block-size: var(--planner-target); font-size: 16px; }
-    .panel-body { padding: 12px 13px 14px; }
-  }
   .connection, .route-warning { margin-block: 0.25rem; }
   .personal-link { color: var(--planner-accent); }
   .connection { color: var(--planner-warning); }

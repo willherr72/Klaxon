@@ -488,3 +488,11 @@
 .k-settings-phone.kp.kp .k-settings .k-status:is([data-tone='waiting'], [data-tone='warning']) { color: var(--planner-warning); }
 .k-settings-phone.kp.kp .k-settings .k-status[data-tone='error'] { color: var(--planner-error); }
 .k-settings-phone.kp.kp .k-settings .k-status[data-tone='muted'] { color: var(--planner-text-muted); }
+
+/*
+ * Settings on a computer (WorkspaceSettings.svelte): the same cards, with every section on one page.
+ * Each card already carries its heading as the label above it, so the group labels would say it twice.
+ */
+.k-settings-all.kp.kp .k-settings { display: flex; flex-direction: column; gap: 4px; }
+.k-settings-all.kp.kp .k-settings :is(.k-settings-group, .k-settings-pages) { display: none; }
+.k-settings-all.kp.kp .k-settings .k-settings-panel { display: contents; }
