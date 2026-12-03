@@ -91,6 +91,12 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
   assert.equal(await page.getByRole('link', { name: 'Projects', exact: true }).count(), 0);
   assert.equal(await page.getByRole('status', { name: 'Sync' }).textContent(), 'Offline');
+  // Scrolling areas and the page use a thin, themed scrollbar instead of the system's.
+  for (const target of [main, page.locator('html')]) {
+    const bar = await target.evaluate(element => { const style = globalThis.getComputedStyle(element); return [style.scrollbarWidth, style.scrollbarColor]; });
+    assert.equal(bar[0], 'thin');
+    assert.match(bar[1], / rgba\(0, 0, 0, 0\)$/);
+  }
   await page.keyboard.press('Tab');
   assert.equal(await page.locator(':focus').textContent(), 'Skip to content');
   await page.keyboard.press('Enter');

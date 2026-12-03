@@ -79,6 +79,19 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Scrollbars: a thin, quiet thumb on a clear track, in every scrolling area. The width does not inherit, hence the star. */
+.planner-shell,
+.planner-shell * {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--planner-text-muted) 45%, transparent) transparent;
+}
+
+/* The page's own scrollbar sits outside the shell, where the tokens are not defined. */
+html:has(.planner-shell) {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(128 131 146 / 0.5) transparent;
+}
+
 .planner-shell[data-planner-theme='light'] {
   color-scheme: light;
 }
