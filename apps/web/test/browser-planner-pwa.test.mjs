@@ -133,7 +133,8 @@ test('the deployment-pinned PWA installs under its mount and cold-opens only the
   for (const url of urls) {
     assert.ok(url.startsWith(entry), url);
     const path = url.slice(entry.length);
-    assert.ok(shellFiles.has(path) || /^assets\/[\w.-]+\.(?:css|js)$/.test(path), 'unexpected cached URL: ' + url);
+    // The shell's own files only: its page, styles, scripts and the bundled typeface.
+    assert.ok(shellFiles.has(path) || /^assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path), 'unexpected cached URL: ' + url);
   }
 
   await context.close();

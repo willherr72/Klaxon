@@ -47,7 +47,7 @@ export async function prepareAndroidBuild(root, sourceRoot, sdk, java, androidHo
 export async function initAndroidProject(rust, tauri, env, { allowGradleDownloads = false } = {}) {
   tauri("android", "init", "--ci", "--skip-targets-install");
   const gradle = join(rust, "gen/android");
-  // `android init` writes Tauri's placeholder launcher icon; install the Klaxon lamp icon used by v1.
+  // `android init` writes Tauri's placeholder launcher icon; install the Klaxon Planner icon.
   await cp(fileURLToPath(new URL("./android-launcher/res", import.meta.url)), join(gradle, "app/src/main/res"),
     { recursive: true, force: true });
   const wrapper = join(gradle, windows ? "gradlew.bat" : "gradlew");
