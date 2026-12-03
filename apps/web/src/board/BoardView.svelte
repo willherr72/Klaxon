@@ -6,13 +6,14 @@
   import { calendarApi, calendarEventLabels, placementConflicts, type Preferences } from '../calendar/calendar-contract';
   import { adoptDeviceTimezone } from '../overview/device-timezone';
   import { addDays, localDate, queries, type NavCounts, type Schedule } from '../overview/queries';
+  import { phoneSheet } from '../planner-shell/phone-sheet.svelte';
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
   import BoardCard from './BoardCard.svelte';
   import BoardPanel from './BoardPanel.svelte';
   import {
-    boardDays, boardMutations, boardPanels, boardQueries, formatMinutes, readPreference, spokenMinutes, writePreference,
+    bareClock, boardDays, boardMutations, boardPanels, boardQueries, cardClock, formatMinutes, readPreference, spokenMinutes, writePreference,
     type BacklogTask, type Board, type BoardCommand, type BoardPanel as Panel, type BoardTask,
   } from './board-contract';
   import './board.css';
@@ -148,6 +149,16 @@
     return schedule.value.events.filter(event => !event.allDay && event.availability !== 'free' && event.endAt > now)
       .sort((a, b) => a.startAt - b.startAt)[0];
   });
+
+  // The bottom bar's Calendar and Backlog tabs, and More's Dot's plan, open their sheet here.
+  $effect(() => {
+    const kind = phoneSheet.request;
+    if (!kind || !phone || disabled || !panelView) return;
+    phoneSheet.request = undefined;
+    panelView.showSheet(kind);
+  });
+
+  const clock = (instant: number) => cardClock(timeFormat, instant);
 
   function untilLabel(startAt: number) {
     const minutes = Math.round((startAt - now) / 60_000);
@@ -287,7 +298,7 @@
     const { deadline } = task;
     const dueDate = deadline.kind === 'instant' ? localDate(deadline.at, timezone || 'UTC') : deadline.date;
     const label = deadline.kind === 'instant'
-      ? (dueDate === date ? '' : shortDate.format(at(dueDate)) + ', ') + timeFormat.format(deadline.at)
+      ? (dueDate === date ? '' : shortDate.format(at(dueDate)) + ', ') + clock(deadline.at)
       : dueDate === date ? 'Today' : shortDate.format(at(dueDate));
     const late = deadline.kind === 'instant' ? deadline.at < now : Boolean(today) && dueDate < today;
     return late ? `Overdue · ${label}` : label;
@@ -301,7 +312,7 @@
 
   function timeLabel(task: BoardTask, date: string) {
     const start = date === from && task.status !== 'done' ? blockStarts[task.publicId] : undefined;
-    return start === undefined ? undefined : timeFormat.format(start);
+    return start === undefined ? undefined : clock(start);
   }
 
   function summary(tasks: BoardTask[]) {
@@ -314,20 +325,20 @@
 <section class="board" aria-label="Board" data-layout={effectiveLayout}>
   {#if phone}
     {@const stats = columns?.[0] ? summary(columns[0].tasks) : undefined}
-    <!-- Phones: one compact header for the shown day, as in the approved mockup. -->
-    <header class="board-phone-head">
-      <div class="board-phone-title">
-        <h1 id="board-heading">{focusDay}</h1>
-        {#if from}<p>{weekday.format(at(from))}, {longDate.format(at(from))}{stats?.total ? ` · ${stats.done} of ${stats.total} done` : ''}</p>{/if}
-      </div>
-      {#if offset !== 0}<button class="board-today" disabled={!today} onclick={() => { offset = 0; }}>Today</button>{/if}
-      <button class="board-iconbtn" aria-label="Previous day" disabled={!today} onclick={() => { offset -= 1; }}><Icon name="left" size={18} /></button>
-      <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={18} /></button>
-    </header>
-    {#if stats}
-      <div class="board-progress board-phone-progress" role="img" aria-label={`${stats.done} of ${stats.total} done`}><span
-        style:inline-size={`${stats.percent}%`}></span></div>
-    {/if}
+    <!-- Phones: the approved mockup's header for the shown day, pinned above the scrolling cards. -->
+    <div class="board-phone-top">
+      <header class="board-phone-head">
+        <div class="board-phone-title">
+          <h1 id="board-heading">{focusDay}</h1>
+          {#if from}<p>{weekday.format(at(from))}, {longDate.format(at(from))}{stats?.total ? ` · ${stats.done} of ${stats.total} done` : ''}</p>{/if}
+        </div>
+        {#if offset !== 0}<button class="board-today" disabled={!today} onclick={() => { offset = 0; }}>Today</button>{/if}
+        <button class="board-iconbtn" aria-label="Previous day" disabled={!today} onclick={() => { offset -= 1; }}><Icon name="left" size={18} /></button>
+        <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={18} /></button>
+      </header>
+      <div class="board-progress board-phone-progress" role="img" aria-label={stats ? `${stats.done} of ${stats.total} done` : 'No tasks yet'}><span
+        style:inline-size={`${stats?.percent ?? 0}%`}></span></div>
+    </div>
   {:else}
   <div class="board-toolbar">
     <h1 class="board-sr" id="board-heading">Board</h1>
@@ -375,7 +386,7 @@
                 <span class="board-next-text">
                   {#if nextMeeting && column.localDate === today}
                     <span class="board-next-when">{untilLabel(nextMeeting.startAt)}</span>
-                    <span class="board-next-what">{calendarEventLabels(nextMeeting).label} · {timeFormat.format(nextMeeting.startAt)}</span>
+                    <span class="board-next-what">{calendarEventLabels(nextMeeting).label} · {bareClock(timeFormat, nextMeeting.startAt)}</span>
                   {:else}
                     <span class="board-next-when">{column.localDate === today ? 'No more meetings today' : `Schedule for ${dayPhrase(column.localDate)}`}</span>
                   {/if}
@@ -384,7 +395,7 @@
               </button>
             {/if}
             <form class="board-add" onsubmit={event => { event.preventDefault(); void add(column.localDate); }}>
-              <Icon name="plus" size={15} />
+              <Icon name="plus" size={phone ? 18 : 15} />
               <label class="board-sr" for={`board-add-${column.localDate}`}>Add a task for {dayPhrase(column.localDate)}</label>
               <input id={`board-add-${column.localDate}`} placeholder="Add task" autocomplete="off" maxlength="512"
                 disabled={disabled || offline || adding === column.localDate} bind:value={drafts[column.localDate]} />

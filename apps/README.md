@@ -6,6 +6,8 @@ Sign in to the Development web planner with an account enrolled by the deploymen
 
 The planner opens on the **Board**: one column per day, starting today. Each card shows its estimate, priority and any linked Linear issue or GitHub pull request; select the badge to open it in a new tab. Tick the circle to complete a task, type in **Add task** to plan one for that day, and drag a card to another day to move it. Choose **Day** to focus on a single day. Phones always show one day.
 
+On a phone the bottom bar holds **Today**, **Calendar**, **Backlog**, **PRs** and **More**. Calendar opens the day's meetings and time blocks as a sheet, and Backlog opens the Inbox and Waiting tasks with a button to plan each one. More holds search, every other page, Dot's plan, the theme and Sign out.
+
 The panel beside the columns has five tabs. **Calendar** shows that day's Outlook meetings and time blocks. **Backlog** lists Inbox and Waiting tasks; drag one onto a day or choose **Plan for today**. **Pull requests** groups linked PRs that need attention, with **Open** going straight to GitHub. **Reminders** lists what is due, and **Dot's plan** holds Dot's proposals until you apply or dismiss them.
 
 The top bar holds Board, Inbox, Calendar, Pull requests and Day notes. **More** lists Tasks, Projects, Capture, Reminders, Activity and Settings. Tasks opens Today, and its tabs switch between Today, Upcoming and Waiting.

@@ -62,6 +62,23 @@ export function spokenMinutes(minutes: number) {
   return parts.filter(Boolean).join(' ') || '0 minutes';
 }
 
+/** "9:30 am", as the approved mockup writes clock times on cards. */
+export function cardClock(format: Intl.DateTimeFormat, instant: number) {
+  return format.format(instant).replace(/[AP]M$/, period => period.toLowerCase());
+}
+
+/** "9:30", for lists that are already in time order, such as the phone schedule. */
+export function bareClock(format: Intl.DateTimeFormat, instant: number) {
+  return format.format(instant).replace(/\s?[AP]M$/i, '');
+}
+
+/** "45 min", "1h" or "1h 30m". */
+export function durationLabel(minutes: number) {
+  const whole = Math.max(0, Math.round(minutes));
+  if (whole < 60) return `${whole} min`;
+  return `${Math.floor(whole / 60)}h${whole % 60 ? ` ${whole % 60}m` : ''}`;
+}
+
 export const priorityChips: Partial<Record<BoardTask['priority'], { label: string; spoken: string }>> = {
   urgent: { label: 'P1', spoken: 'Urgent priority' },
   high: { label: 'P2', spoken: 'High priority' },

@@ -34,6 +34,25 @@ npm --prefix apps/native run build:android
 
 The command generates the Gradle project under `apps/native/src-tauri/gen/android/` on the first build. The emulator APK is `apps/native/src-tauri/gen/android/app/build/outputs/apk/x86_64/debug/app-x86_64-debug.apk`. Android installs it as `dev.klaxon.v2` with app-private storage. Gradle uses a local debug signing key.
 
+## Local Android test build
+
+To try a change on a phone without cutting a release, build the Planner candidate for the deployment and sign it with this machine's Android debug key. It works on Linux, macOS and Windows.
+
+Install JDK 17, Android SDK platform 36, build-tools 36.0.0 and NDK 27.1.12297006, plus a C compiler for Rust's host build scripts. Then, from the repository root:
+
+```sh
+rustup target add aarch64-linux-android
+cargo fetch --locked --manifest-path apps/native/src-tauri/Cargo.toml
+npm ci --prefix apps/web && npm ci --prefix apps/native
+export JAVA_HOME=<JDK 17> ANDROID_HOME=<Android SDK>
+export KLAXON_PLANNER_ORIGIN=https://<deployment>.convex.cloud
+npm --prefix apps/native run build:android:local
+```
+
+The APK is `apps/native/src-tauri/target/android-owner-session/for-<deployment>/klaxon-planner-local-test.apk`. It installs as **Klaxon Planner Candidate** with its own application ID, beside the released Klaxon Planner, and needs its own sign-in. Later local builds install over it because they use the same debug key. It talks to the live deployment, so it shows real data.
+
+This build is not a release. The first build downloads Gradle and its dependencies. A shipped update still needs the versioned, production-signed artifacts from the [Planner prerelease workflow](../../.github/workflows/planner-prerelease.yml).
+
 ## Open an Obsidian note from the native planner
 
 In the Development or owner-session planner, open Task Detail and map the reference’s vault alias to the vault name or ID used on this device. Choose **Open in Obsidian**. The native command builds the existing-note link from the vault and relative Markdown path. Windows passes that link to the registered URI handler. Android directs the intent to the Obsidian package. If dispatch fails, the same control is available to retry. [Vault mapping and note repair](../obsidian/README.md#reopen-or-repair-a-source-note)

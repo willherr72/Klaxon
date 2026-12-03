@@ -15,7 +15,7 @@ const pinned = 'https://offline-proof-v2.convex.cloud';
 const mount = '/planner/offline-proof-v2/';
 const wrongMount = '/planner/other-pin/';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
 
 async function serve(output) {
   const assets = new Map();

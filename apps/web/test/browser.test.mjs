@@ -16,6 +16,7 @@ const contentTypes = {
   '.css': 'text/css',
   '.html': 'text/html',
   '.js': 'text/javascript',
+  '.woff2': 'font/woff2',
 };
 let developmentOutput;
 let developmentBuild;
@@ -180,7 +181,7 @@ test('Settings handles a denied export and cancels a pending export on navigatio
   await button.click();
   const pending = await transport.exportReads.next();
   assert.ok(await section.getByRole('button', { name: 'Preparing export…' }).isDisabled());
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   await section.waitFor({ state: 'detached' });
   await assert.doesNotReject(pending.removed(), 'unsubscribe when leaving Settings');
   assert.deepEqual(downloads, []);
@@ -224,7 +225,7 @@ test('Settings retains an unconfirmed restore only for its owner and retries the
   (await transport.restoreWrites.next()).fail();
   await page.getByRole('button', { name:'Discard restore retry' }).click();
   await page.getByText('Check Your workspaces for the copy before starting another restore.').waitFor();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   assert.equal(new URL(page.url()).hash, '#/inbox');
 });
 
@@ -1897,7 +1898,7 @@ test('Capture saves a free-text thought and Inbox searches, edits, and promotes 
   creation.succeed();
   await page.getByText('Capture saved.').waitFor();
   assert.equal(await body.inputValue(), '');
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   const { args: list } = await transport.captureQueries.next();
   assert.deepEqual(list, { workspaceId: 'personal-workspace', paginationOpts: { cursor: null, numItems: 25 } });
   const created = capture(creation.args.command.publicId, creation.args.command.body);
@@ -2019,6 +2020,8 @@ for (const touch of [false, true]) {
     const row = region.getByRole('listitem').filter({ hasText: 'Idea: label the breaker panel' });
     const edit = row.getByRole('button', { name: 'Edit capture' });
     await edit.waitFor();
+    // Sign-in leaves the pointer where its button was; park it so a row under that spot is not hovered.
+    if (!touch) await page.mouse.move(0, 0);
     const body = await row.locator('.capture-body').boundingBox();
     const actions = await row.locator('.row-actions').boundingBox();
     const opacity = () => row.locator('.row-actions').evaluate(element => globalThis.getComputedStyle(element).opacity);
@@ -2721,9 +2724,29 @@ test('the planner opens on the Board by default', { timeout: 120_000 }, async t 
   assert.equal(new URL(page.url()).hash, '#/board');
   await page.getByRole('region', { name: 'Today', exact: true }).waitFor();
   const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.equal(await bar.getByRole('link', { name: 'Board', exact: true }).getAttribute('aria-current'), 'page');
-  assert.deepEqual(await bar.getByRole('link').allTextContents(), ['Board', 'Calendar', 'Inbox', 'Pull requests']);
+  // The mockup's phone frame: no top bar, and a bottom bar of Today, Calendar, Backlog, PRs and More.
+  assert.equal(await bar.getByRole('link', { name: 'Today', exact: true }).getAttribute('aria-current'), 'page');
+  assert.deepEqual(await bar.locator('.planner-link-label').allTextContents(), ['Today', 'Calendar', 'Backlog', 'PRs', 'More']);
+  assert.equal(await page.getByRole('banner').count(), 0);
+  // Calendar opens the day's schedule as a sheet over the Board instead of leaving it. (The Board tests cover Backlog.)
+  await bar.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Schedule · / }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(new URL(page.url()).hash, '#/board');
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'planner-board-phone.png') });
+  // Search moved from the top bar into More, and still opens from there.
+  await bar.getByRole('button', { name: 'More', exact: true }).click();
+  const more = page.getByRole('region', { name: 'More' });
+  await more.getByRole('link', { name: 'Tasks', exact: true }).waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'planner-more-phone.png') });
+  await more.getByRole('button', { name: 'Search and commands' }).click();
+  await page.getByRole('dialog', { name: 'Search and commands' }).waitFor();
+  await page.keyboard.press('Escape');
+  // With More closed, Ctrl+K still reaches search.
+  await more.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Search and commands' }).waitFor();
 });
 
 test('Today preserves its place around task details and shows the mobile Schedule tab', { timeout: 120_000 }, async t => {
@@ -3029,7 +3052,7 @@ test('Waiting can return to the previous page after a failed read using the keyb
 test('Waiting is reachable from mobile More and opens a task with its follow-up context', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/capture', viewport: { width: 390, height: 760 } });
   await signIn(page);
-  await page.getByText('More', { exact: true }).click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   await page.getByRole('navigation', { name: 'Tasks', exact: true }).getByRole('link', { name: 'Waiting', exact: true }).click();
   await page.getByRole('heading', { name: 'Waiting', exact: true }).waitFor();
@@ -3052,7 +3075,7 @@ test('Waiting is reachable from mobile More and opens a task with its follow-up 
   await detail.getByRole('button', { name: 'Close task' }).click();
   await page.waitForURL('**/#/waiting');
   await page.getByRole('button', { name: waiting.title }).waitFor();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   const inbox = await transport.queryAdded.next();
   assert.equal(inbox.args.filter.status, 'inbox');
   assert.equal(transport.activeQueries(), 1);
@@ -3254,7 +3277,7 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   await signIn(page, 'inert-password', 'test-other');
   await page.getByLabel('Legacy export files').waitFor();
   assert.equal(await button('Retry rehearsal').count(), 0);
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   await page.waitForURL('**/#/inbox');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await button('Browse workspaces').click();

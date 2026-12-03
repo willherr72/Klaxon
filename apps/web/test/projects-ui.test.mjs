@@ -189,7 +189,7 @@ async function visit(t, viewport) {
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     const path = url.pathname === mount ? `${mount}index.html` : url.pathname;
-    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
     return url.origin === origin && assets.has(path)
       ? route.fulfill({ contentType: types[posix.extname(path)], body: assets.get(path) })
       : route.abort();

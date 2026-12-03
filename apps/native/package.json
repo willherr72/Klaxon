@@ -10,6 +10,7 @@
     "build:windows:planner": "node package-windows-planner.mjs",
     "build:android": "node package.mjs android",
     "build:android:planner": "node package-android-planner.mjs",
+    "build:android:local": "node package-android-local.mjs",
     "build:android:development": "node package-android-development.mjs",
     "tauri": "tauri",
     "build:windows:development": "node package-development.mjs",

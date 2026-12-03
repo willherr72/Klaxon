@@ -100,7 +100,7 @@ async function serve(t, first) {
     const file = path.slice(mount.length) || 'index.html';
     const contents = assets.get(file);
     if (!contents) { response.writeHead(404).end(); return; }
-    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
     response.writeHead(200, { 'Content-Type': types[extname(file)], 'Cache-Control': 'no-store' }).end(contents);
   });
   server.listen(0, '127.0.0.1');

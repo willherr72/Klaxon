@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -130,7 +130,6 @@ android.compileOptions {
 }
 
 if (import.meta.main) {
-  assert.equal(process.platform, "win32", "Use the cached Windows Android builder");
   const { values: { target, "side-by-side": sideBySide, "skip-release-lint": skipReleaseLint,
     "release-lint-report": releaseLintReport, "allow-gradle-downloads": allowGradleDownloads } } = parseArgs({ options: {
     target: { type: "string", default: "aarch64" },
@@ -143,10 +142,12 @@ if (import.meta.main) {
   if (releaseLintReport !== undefined) assert.ok(releaseLintReport && target === "aarch64" && !skipReleaseLint,
     "An arm64 release lint report requires a full arm64 build");
   assert.ok(["aarch64", "x86_64"].includes(target), "Choose aarch64 or x86_64");
+  // The release package comes from the Windows builder. Other hosts build the separately installed candidate for local testing.
+  assert.ok(process.platform === "win32" || !sideBySide, "Use the cached Windows Android builder for the side-by-side package");
   const profile = androidOwnerPackage(process.env.KLAXON_PLANNER_ORIGIN, { sideBySide });
   const java = process.env.JAVA_HOME;
   assert.ok(java, "Set JAVA_HOME to the cached JDK 17");
-  const sdk = process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA, "Android/Sdk");
+  const sdk = process.env.ANDROID_HOME ?? join(process.env.LOCALAPPDATA ?? homedir(), "Android/Sdk");
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, "klaxon-owner-apk-"));
   const output = join(repo, "apps/native/src-tauri/target/android-owner-session", profile.directory);

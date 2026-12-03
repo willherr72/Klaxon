@@ -148,14 +148,17 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
     .getByRole('link', { name: 'Tasks', exact: true }).getAttribute('aria-current'), 'page');
 });
 
-test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
+test('phones follow the mockup: no top bar, a five-tab bottom bar, and everything else through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  // The fixture supplies no Pull requests route, so three links plus More; Capture moved into More.
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Calendar', 'Inbox']);
-  for (const link of await navigation.getByRole('link').all()) {
-    const box = await link.boundingBox();
-    assert.ok(box.height >= 44 && box.y + box.height <= 720);
+  // Today is the Board. Calendar and Backlog open sheets over it, so they are buttons; the fixture supplies no Pull requests route.
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today']);
+  assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['Calendar', 'Backlog', 'More']);
+  assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
+  assert.equal(await page.getByRole('banner').count(), 0, 'phones have no top bar');
+  for (const tab of [...await navigation.getByRole('link').all(), ...await navigation.getByRole('button').all()]) {
+    const box = await tab.boundingBox();
+    assert.ok(box.height === 56 && box.width >= 44 && box.y + box.height <= 720, `tab ${box.width}x${box.height}`);
   }
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
   await page.getByRole('checkbox', { name: 'Allow navigation' }).press('Tab');
@@ -171,7 +174,7 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   assert.equal(await tasks.count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
   assert.deepEqual(await page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link').allTextContents(),
-    ['Tasks', 'Capture', 'Settings']);
+    ['Tasks', 'Inbox', 'Calendar', 'Capture', 'Settings']);
   await tasks.press('Escape');
   assert.equal(await tasks.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
@@ -189,6 +192,36 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   assert.equal(await detail.isVisible(), true);
   assert.equal(await main.getByRole('heading').count(), 0);
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
+});
+
+test('on phones Calendar and Backlog lead to the Board, and More holds search, the theme and sync state', async t => {
+  const page = await open(t, { width: 390, query: '?route=settings' });
+  const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
+  // The sheets live on the Board, so the tab goes there first.
+  await navigation.getByRole('button', { name: 'Calendar' }).click();
+  await page.getByRole('heading', { level: 1, name: 'board' }).waitFor();
+  assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
+  await page.goto(page.url().replace('route=board', 'route=settings'));
+  await navigation.getByRole('button', { name: 'Backlog' }).click();
+  await page.getByRole('heading', { level: 1, name: 'board' }).waitFor();
+
+  const more = navigation.getByRole('button', { name: 'More', exact: true });
+  const sheet = page.getByRole('region', { name: 'More' });
+  assert.equal(await sheet.count(), 0);
+  await more.click();
+  await sheet.getByRole('heading', { name: 'More' }).waitFor();
+  const scheme = () => page.getByRole('main').evaluate(element => globalThis.getComputedStyle(element).colorScheme);
+  assert.equal(await scheme(), 'dark');
+  await sheet.getByRole('button', { name: 'Switch to light theme' }).click();
+  assert.equal(await scheme(), 'light');
+  await sheet.getByRole('button', { name: 'Switch to dark theme' }).click();
+  for (const control of [...await sheet.getByRole('link').all(), ...await sheet.getByRole('button').all()]) {
+    const box = await control.boundingBox();
+    assert.ok(box.height >= 44 && box.width >= 44, `sheet control ${box.width}x${box.height}`);
+  }
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await sheet.count(), 0);
+  assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
 });
 
 test('task details use the full content column at the default Windows width', async t => {

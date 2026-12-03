@@ -28,7 +28,7 @@ On December 2, 2026, the owner chose a board-of-days layout for the planner, bas
 3. **In review**: another person has reviewed it or commented in the conversation.
 4. **In progress**: everything else.
 
-Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, changes requested and check status appear as pills. PRs without live status, and merged or closed PRs, are listed below the lanes. The Board's side panel groups PRs by the same lanes, nearest to merging first.
+Each card has **Open**, which goes to the PR on GitHub, and a chip that opens its task. Draft, review and check status appear as words on the card. PRs without live status, and merged or closed PRs, are listed below the lanes. The Board's side panel groups PRs by the same lanes, nearest to merging first.
 
 - **Fetching.** The GitHub refresh now also reads the draft flag, up to 30 labels, the latest reviews and the last 30 conversation comments.
 - **Privacy.** For reviewers and commenters it reads only the account type and numeric ID, never logins, names or text, and keeps only four booleans.
@@ -45,7 +45,7 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Exclusions.** Completed tasks cannot be dropped on the calendar.
 - **Keyboard.** The Calendar page still offers the same scheduling from the keyboard.
 
-**Phone panel.** On phones, a row of five buttons below the day replaces the stacked panel: Calendar, Backlog, Pull requests, Reminders and Dot's plan. Each button opens that panel as a modal bottom sheet.
+**Phone panel (replaced; see "Phone follows the mockup's phone artboard").** On phones, a row of five buttons below the day replaced the stacked panel: Calendar, Backlog, Pull requests, Reminders and Dot's plan. Each button opens that panel as a modal bottom sheet.
 
 - **Switching.** The sheet's tabs run horizontally and follow the arrow keys.
 - **Closing.** Escape, the Close button or a tap on the dimmed page closes the sheet and returns focus to the button that opened it.
@@ -63,6 +63,20 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Today's column.** It again lists the work the Today page listed: unfinished tasks planned on earlier days ("From Yesterday"), deadlines due by the end of today (overdue ones say "Overdue"), and follow-ups that are due. `agenda:board` takes the viewer's today to include them. Each task appears once.
 - **Phone layout.** One compact day header with ‹ › and "1 of 4 done", the progress bar, and a next-meeting card that opens the schedule sheet. Cards show their time block's start.
 - **Phone bottom bar.** Board · Calendar · Inbox · Pull requests · More. Capture moved into More.
+
+**Phone follows the mockup's phone artboard.** After installing 2.0.6 the owner still found the phone close to the old interface, and asked for the artboard to be followed exactly. The built screens are now compared against a render of the artboard with the same data, in dark and light.
+
+- **No top bar.** Phones drop the Klaxon bar. Search, the theme switch and sync state moved into **More**.
+- **Bottom bar.** Today · Calendar · Backlog · PRs · More, 56px tall on the card surface. Backlog shows the inbox count; PRs shows open pull requests with changes requested or failing checks.
+- **Calendar and Backlog are sheets.** Both open over the Board, from any page. Calendar lists the day's meetings and time blocks in time order: start, a bar colored by kind, the title, then source and length ("Outlook · 30 min", "Time block · 1h 30m"). An untitled busy meeting reads "Private meeting". Backlog lists Inbox and Waiting, each with a button that plans it for the shown day. The earlier tabbed panel sheet is gone.
+- **More.** A sheet in the same style: Search, then Tasks, Inbox, Calendar (the full page), Capture, Projects, Reminders, Day notes, Activity and Settings, then Dot's plan, the theme switch, the workspace and Sign out. Dot's plan opens as a sheet over the Board.
+- **Cards.** The artboard's measurements: 10px radius, 22px check, 15px title, time and badges on one line beneath. The whole card opens the task. Clock times read "9:30 am".
+- **Pull requests.** The page follows the Pull requests artboard at every width: a title with "5 open · 1 needs attention", repository filter chips, **Lane rules**, and lane trays of compact cards. A card shows repository and number, the title as a link, checks and review in words, a chip that opens the linked task, and **Open**. A lane with several pull requests has **Open all**. On phones the lanes stack.
+- **Every phone page.** Titles use the artboard's 22px heading without the eyebrow above it.
+- **Typeface.** The app ships Inter, the artboard's typeface, instead of falling back to the system font.
+- **Not built.** The artboard's "Needs your review" lane, authors, diff sizes and **Add to Today** need data the backend does not read. Backlog rows show a badge only for waiting tasks.
+
+**Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
 

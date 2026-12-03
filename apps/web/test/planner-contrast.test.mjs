@@ -80,11 +80,14 @@ for (const width of [1280, 390]) {
       const agenda = await fixture.agendaRequested.next();
       const item = { ...task('contrast', 'Check the instrument'), estimateMinutes: 15, description: 'Inspect the housing.' };
       agenda.respond({ planned: [item] });
-      // The top-bar toggle sets an explicit theme; the full choice lives in Settings.
-      const toggle = page.getByRole('button', { name: /^Switch to (light|dark) theme$/ });
-      if (await toggle.getAttribute('aria-label') !== `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`) await toggle.click();
-      assert.equal(await page.getByRole('main').evaluate(el => globalThis.getComputedStyle(el).colorScheme), theme);
+      // The toggle sets an explicit theme; the full choice lives in Settings. Desktop keeps it in the top bar, phones in More.
       const more = page.getByRole('button', { name: 'More', exact: true });
+      if (width === 390) await more.click();
+      const toggle = page.getByRole('button', { name: /^Switch to (light|dark) theme$/ });
+      const offered = await toggle.getAttribute('aria-label') ?? (await toggle.textContent()).trim();
+      if (offered !== `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`) await toggle.click();
+      if (width === 390) await page.getByRole('region', { name: 'More' }).getByRole('button', { name: 'Close', exact: true }).click();
+      assert.equal(await page.getByRole('main').evaluate(el => globalThis.getComputedStyle(el).colorScheme), theme);
       const failures = [];
       async function check(name, locator, pseudo = null) {
         await locator.scrollIntoViewIfNeeded();
@@ -115,6 +118,11 @@ for (const width of [1280, 390]) {
       await check('Workspace status', identity.getByText('Personal', { exact: true }));
       await check('Sign out', page.getByRole('button', { name: 'Sign out', exact: true }));
       await more.click();
+      if (width === 390) {
+        const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
+        await check('Bottom tab', bar.getByRole('button', { name: 'Calendar', exact: true }));
+        await check('Current bottom tab', more);
+      }
       const open = page.getByRole('button', { name: item.title });
       await check('Task name', open);
       await check('Task estimate', page.getByText('15 min', { exact: true }));

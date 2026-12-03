@@ -37,6 +37,7 @@
   import DayNoteEditor from './day-notes/DayNoteEditor.svelte';
   import { validDate } from './calendar/calendar-clock';
   import PlannerShell from './planner-shell/PlannerShell.svelte';
+  import { pullRequestQueries } from './pull-requests/contract';
   import StatusMark from './planner-shell/StatusMark.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
@@ -193,11 +194,25 @@
 
   const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
   let navCounts = $state.raw<NavCounts>();
+  /** Open pull requests waiting on the owner: changes requested or failing checks. Shown on the phone's PRs tab. */
+  let pullRequestAttention = $state<number>();
   const shellCounts = $derived(navCounts ? {
     // Numbers, not strings, so the shell can hide an empty (0) badge; a partial count reads "99+".
     inbox: navCounts.inbox.partial ? navCounts.inbox.count + '+' : navCounts.inbox.count,
     waiting: navCounts.waiting.partial ? navCounts.waiting.count + '+' : navCounts.waiting.count,
-  } : {});
+    pullRequests: pullRequestAttention,
+  } : { pullRequests: pullRequestAttention });
+  $effect(() => {
+    pullRequestAttention = undefined;
+    const active = session;
+    const current = workspace;
+    if (!active || !current) return;
+    return watchQuery(active.client, pullRequestQueries.list, { workspaceId: current._id, paginationOpts: { cursor: null, numItems: 50 } },
+      value => {
+        pullRequestAttention = value.page.filter(row => row.verification === 'verified' && row.pullRequest.state === 'open'
+          && (row.pullRequest.followUp === 'changes_requested' || row.pullRequest.followUp === 'checks_failed')).length;
+      }, () => {});
+  });
   $effect(() => {
     navCounts = undefined;
     const active = session;

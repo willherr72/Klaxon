@@ -43,10 +43,10 @@ export function pullRequestGroup(row: TrackedPullRequest): PullRequestGroup {
 
 /** Left to right in the order MergeLane lays out its tab groups; a PR moves rightward as it nears merge. */
 export const pullRequestLanes: readonly { key: PullRequestLane; title: string; hint: string }[] = [
-  { key: 'progress', title: 'In progress', hint: 'No feedback from reviewers yet' },
-  { key: 'review', title: 'In review', hint: 'Another person has reviewed or commented' },
-  { key: 'approved', title: 'Approved', hint: 'Approved with no changes outstanding' },
-  { key: 'merging', title: 'Merging', hint: 'In the Mergify merge queue' },
+  { key: 'progress', title: 'In progress', hint: 'Your PRs with no human feedback yet' },
+  { key: 'review', title: 'In review', hint: 'Comments or reviews from others' },
+  { key: 'approved', title: 'Approved', hint: 'Approved, no open change requests' },
+  { key: 'merging', title: 'Merging', hint: 'Has the mergify-queue label' },
 ];
 
 /** The lane of a verified open PR, or undefined for one without live status or no longer open. */
