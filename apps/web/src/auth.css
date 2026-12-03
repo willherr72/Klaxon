@@ -195,16 +195,6 @@
 .k-auth .k-auth-error p { margin: 0; color: var(--planner-text); }
 .k-auth .k-auth-hint { color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
 
-.k-auth .k-auth-footer {
-  margin: 0;
-  color: var(--planner-text-muted);
-  font-size: 12px;
-  line-height: 16px;
-  text-align: center;
-}
-
-.k-auth .k-auth-footer span { color: var(--planner-text-secondary); font-weight: 500; }
-
 /* Create account and recovery form. */
 .k-auth small { color: var(--planner-text-muted); font-size: 12px; }
 .k-auth .notice { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--planner-hover); font-size: 13px; line-height: 18px; }

@@ -1388,9 +1388,6 @@
           {/if}
         {/if}
       </div>
-      {#if nativeOwner}
-        <p class="k-auth-footer">Signing in to <span>{new URL(nativeOwner.origin).hostname}</span>. You stay signed in on this device until you sign out.</p>
-      {/if}
     </section>
   </main>
 {/snippet}
