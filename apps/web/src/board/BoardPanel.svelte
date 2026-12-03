@@ -10,11 +10,12 @@
   import { remindersApi, type Reminder } from '../reminders/reminder-contract';
   import { reminderHref } from '../planner-route';
   import AgentPlanReview from '../settings/AgentPlanReview.svelte';
+  import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
   import { watchQuery } from '../watch-query';
   import {
-    boardPanelLabels, boardPanels, boardQueries, formatMinutes, spokenMinutes, type BacklogTask, type BoardPanel,
+    bareClock, boardPanelLabels, boardPanels, boardQueries, durationLabel, formatMinutes, spokenMinutes, type BacklogTask, type BoardPanel,
   } from './board-contract';
 
   let {
@@ -22,7 +23,7 @@
     dragging, onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onTimeBlock, onUnauthenticated, onWorkspaceUnavailable,
   }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
-    /** Phones show the panel as a bottom sheet, opened from the Board's Schedule card. */
+    /** Phones show one panel at a time as a bottom sheet: the schedule or the backlog. */
     phone?: boolean;
     /** The planner time zone; empty until preferences load. */
     timezone: string;
@@ -47,7 +48,7 @@
   const icons: Record<BoardPanel, IconName> = {
     calendar: 'calendar', backlog: 'inbox', pullRequests: 'github', reminders: 'reminder', dot: 'spark',
   };
-  const hourHeight = 44;
+  const hourHeight = 52;
   let now = $state(Date.now());
   let schedule = $state<Schedule>();
   let inbox = $state<BacklogTask[]>();
@@ -254,6 +255,41 @@
     onPanel(boardPanels[next]);
     document.getElementById(`board-tab-${boardPanels[next]}`)?.focus();
   }
+  const providerLabels: Record<string, string> = { outlook: 'Outlook', google: 'Google Calendar' };
+  const sheetDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
+  /** The phone schedule: the day's meetings and time blocks as a plain list in time order, all-day entries first. */
+  const agenda = $derived.by(() => {
+    if (!schedule) return [];
+    const minutes = (item: { startAt: number; endAt: number }) => durationLabel((item.endAt - item.startAt) / 60_000);
+    const rows = [
+      ...schedule.blocks.map(block => ({ key: 'block-' + block.publicId, startAt: block.startAt, allDay: false, kind: 'block' as const,
+        label: block.title || block.taskTitle || 'Reserved time', sub: `${block.taskPublicId ? 'Time block' : 'Reserved'} · ${minutes(block)}`,
+        taskPublicId: block.taskPublicId })),
+      ...schedule.events.map(event => {
+        const { label, statusLabel } = calendarEventLabels(event);
+        const anonymous = event.availability === 'busy' && !event.title;
+        // Where it came from, then anything other than plain busy (tentative, free), then how long.
+        const source = anonymous ? 'Private meeting' : providerLabels[event.provider ?? ''] ?? 'Meeting';
+        const parts = [source, event.availability === 'busy' ? undefined : statusLabel, event.allDay ? undefined : minutes(event)];
+        return { key: 'event-' + event.publicId, startAt: event.startAt, allDay: event.allDay, kind: anonymous ? 'busy' as const : 'event' as const,
+          label, sub: parts.filter(Boolean).join(' · '), taskPublicId: undefined };
+      }),
+    ];
+    return rows.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startAt - b.startAt || a.key.localeCompare(b.key));
+  });
+  /** The desktop panel's day head: "WED" over "Dec 2". */
+  const headDay = $derived.by(() => {
+    if (!localDate) return undefined;
+    const noon = new Date(localDate + 'T12:00:00Z');
+    return {
+      weekday: new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short' }).format(noon),
+      date: new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(noon),
+      spoken: new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' }).format(noon),
+    };
+  });
+  const sheetTitle = $derived(panel === 'calendar' && localDate
+    ? `Schedule · ${sheetDay.format(new Date(localDate + 'T12:00:00Z'))}` : panel === 'calendar' ? 'Schedule' : boardPanelLabels[panel]);
+
   let sheet = $state<HTMLDialogElement>();
   let sheetOpen = $state(false);
   let opener: HTMLElement | undefined;
@@ -262,6 +298,8 @@
     if (phone && sheetOpen && !sheet.open) sheet.showModal();
     else if ((!phone || !sheetOpen) && sheet.open) sheet.close();
   });
+  // The back button closes the sheet before it leaves the Board.
+  backLayer(() => phone && sheetOpen, () => sheet?.close());
 
   /** The task drawer opens beside the board, so the modal sheet must close first or it would cover the drawer. */
   function openTask(publicId: string) {
@@ -308,13 +346,21 @@
   </li>
 {/snippet}
 
+{#snippet eventTime(startAt: number, endAt: number, detail: string)}
+  <small><span aria-hidden="true">{bareClock(timeFormat, startAt)} – {bareClock(timeFormat, endAt)}</span><span
+    class="board-sr">{timeFormat.format(startAt)} to {timeFormat.format(endAt)}</span> · {detail}</small>
+{/snippet}
+
 {#snippet content()}
-  <div class="board-panel-body" role="tabpanel" id="board-panel-content" aria-labelledby={`board-tab-${panel}`} tabindex="-1">
+  <div class="board-panel-body" role={phone ? undefined : 'tabpanel'} id="board-panel-content"
+    aria-labelledby={phone ? undefined : `board-tab-${panel}`} tabindex="-1">
     {#if errors[panel]}<p class="board-panel-error" role="alert">{errors[panel]}</p>{/if}
 
     {#if panel === 'calendar'}
-      <header class="board-panel-head">
-        <h2>{dayTitle}</h2>
+      <header class="board-panel-head board-panel-day">
+        <!-- The mockup's day head: a small weekday over the date. Screen readers hear the day's name first. -->
+        <h2><span class="board-sr">{dayTitle}{headDay ? ', ' : ''}</span>{#if headDay}<span class="board-panel-weekday" aria-hidden="true">{headDay.weekday}</span><span
+          aria-hidden="true">{headDay.date}</span><span class="board-sr">{headDay.spoken}</span>{/if}</h2>
         <a class="board-panel-link" href="#/calendar">Open calendar</a>
       </header>
       {#if schedule?.outlookMayBeStale}<p class="board-panel-note" role="status">Outlook may be out of date for this day.</p>{/if}
@@ -326,14 +372,13 @@
             {#each allDay as event (event.publicId)}<li>{calendarEventLabels(event).label}</li>{/each}
           </ul>
         {/if}
-        <p class="board-panel-hint">Drag a task onto a time to block it out.</p>
         <!-- Dropping is a pointer shortcut; Calendar offers the same scheduling from the keyboard. -->
         <div class="board-timeline" class:board-timeline-target={!!dragging} role="group" aria-label={`Time on ${dayLabel}`}
           style:block-size={`${(hourRange.hours.length - 1) * hourHeight}px`}
           ondragover={overTimeline} ondragleave={leaveTimeline} ondrop={dropOnTimeline}>
           {#each hourRange.hours as hour (hour)}
             <div class="board-hour" style:inset-block-start={`${(hour - hourRange.first) * hourHeight}px`} aria-hidden="true">
-              <span>{hourOnlyLabel.format(Date.UTC(2000, 0, 1, hour % 24))}</span>
+              <span>{hourOnlyLabel.format(Date.UTC(2000, 0, 1, hour % 24)).toLowerCase()}</span>
             </div>
           {/each}
           <ul class="board-timeline-items" aria-label={`Schedule for ${dayLabel}`}>
@@ -342,9 +387,9 @@
               <li class="board-event" data-kind={item.kind} {style}>
                 {#if item.taskPublicId}
                   {@const taskPublicId = item.taskPublicId}
-                  <button onclick={() => openTask(taskPublicId)}><b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small></button>
+                  <button onclick={() => openTask(taskPublicId)}><b>{item.label}</b>{@render eventTime(item.startAt, item.endAt, item.detail)}</button>
                 {:else}
-                  <b>{item.label}</b><small>{timeFormat.format(item.startAt)}–{timeFormat.format(item.endAt)} · {item.detail}</small>
+                  <b>{item.label}</b>{@render eventTime(item.startAt, item.endAt, item.detail)}
                 {/if}
               </li>
             {/each}
@@ -361,6 +406,7 @@
           {/if}
         </div>
         {#if !timeline.length && !allDay.length}<p class="board-panel-empty">Nothing scheduled.</p>{/if}
+        <p class="board-panel-hint">Drag a card onto the grid to block time. Meetings are read-only; a striped block is a private meeting shown as Busy.</p>
       {/if}
 
     {:else if panel === 'backlog'}
@@ -446,15 +492,84 @@
   </div>
 {/snippet}
 
+{#snippet agendaList()}
+  {#if schedule?.outlookMayBeStale}<p class="board-panel-note" role="status">Outlook may be out of date for this day.</p>{/if}
+  {#if !timezone || (!schedule && !errors.calendar)}
+    <p class="board-panel-empty" role="status">Loading schedule…</p>
+  {:else if schedule}
+    {#if agenda.length}
+      <ul class="board-agenda" aria-label={`Schedule for ${dayLabel}`}>
+        {#each agenda as item (item.key)}
+          <li class="board-agenda-row" data-kind={item.kind}>
+            <span class="board-agenda-time">{#if item.allDay}All day{:else}<span aria-hidden="true">{bareClock(timeFormat, item.startAt)}</span><span
+              class="board-sr">{timeFormat.format(item.startAt)}</span>{/if}</span>
+            <span class="board-agenda-bar" aria-hidden="true"></span>
+            {#if item.taskPublicId}
+              {@const taskPublicId = item.taskPublicId}
+              <button class="board-agenda-text" onclick={() => openTask(taskPublicId)}><b>{item.label}</b><small>{item.sub}</small></button>
+            {:else}
+              <span class="board-agenda-text"><b>{item.label}</b><small>{item.sub}</small></span>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="board-panel-empty">Nothing scheduled.</p>
+    {/if}
+    <p class="board-sheet-foot"><a class="board-panel-link" href="#/calendar">Open full calendar</a></p>
+  {/if}
+{/snippet}
+
+{#snippet backlogRow(task: BacklogTask)}
+  <li class="board-backlog-row">
+    <span class="board-backlog-text">
+      <button class="board-backlog-title" onclick={() => openTask(task.publicId)}>{task.title}</button>
+      {#if task.status === 'waiting'}
+        <span class="board-badge" data-provider="waiting">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
+      {/if}
+    </span>
+    {#if task.plannedDate !== localDate}
+      <button class="board-plan" disabled={disabled || planning === task.publicId || connectionCount === undefined}
+        onclick={() => onPlan(task)} aria-label={`Plan “${task.title}” for ${dayLabel}`}>{dayTitle}</button>
+    {/if}
+  </li>
+{/snippet}
+
+{#snippet backlogList()}
+  {#if !inbox && !errors.backlog}<p class="board-panel-empty" role="status">Loading backlog…</p>{/if}
+  {#if inbox}
+    {#if inbox.length || waiting?.length}
+      <ul class="board-backlog" aria-label="Backlog">
+        {#each inbox as task (task.publicId)}{@render backlogRow(task)}{/each}
+        {#each waiting ?? [] as task (task.publicId)}{@render backlogRow(task)}{/each}
+      </ul>
+    {:else}
+      <p class="board-panel-empty">Nothing in the backlog.</p>
+    {/if}
+    <p class="board-sheet-foot"><a class="board-panel-link" href="#/inbox">{inboxMore ? 'More in Inbox' : 'Open inbox'}</a><a
+      class="board-panel-link" href="#/capture">Capture a thought</a></p>
+  {/if}
+{/snippet}
+
 <aside class="board-panel" aria-label="Side panel">
   {#if phone}
-    <!-- The backdrop click is a pointer convenience; Escape and the Close button close the sheet from the keyboard. -->
-    <dialog class="board-sheet" bind:this={sheet} aria-label={boardPanelLabels[panel]} onclose={sheetClosed} onclick={sheetClick}>
+    <!-- The approved mockup's sheet: grabber, title, close, then a plain list. A backdrop tap, Escape or Close dismisses it. -->
+    <dialog class="board-sheet" bind:this={sheet} aria-labelledby="board-sheet-title" onclose={sheetClosed} onclick={sheetClick}>
+      <span class="board-sheet-grab" aria-hidden="true"></span>
       <div class="board-sheet-head">
-        {@render rail('horizontal')}
-        <button class="board-sheet-close" onclick={() => sheet?.close()} aria-label="Close panel"><Icon name="close" size={18} /></button>
+        <h2 id="board-sheet-title">{sheetTitle}</h2>
+        <button class="board-sheet-close" onclick={() => sheet?.close()} aria-label="Close"><Icon name="close" size={18} /></button>
       </div>
-      {#if sheetOpen}{@render content()}{/if}
+      <div class="board-sheet-body">
+        {#if sheetOpen}
+          {#if panel === 'calendar' || panel === 'backlog'}
+            {#if errors[panel]}<p class="board-panel-error" role="alert">{errors[panel]}</p>{/if}
+            {#if panel === 'calendar'}{@render agendaList()}{:else}{@render backlogList()}{/if}
+          {:else}
+            {@render content()}
+          {/if}
+        {/if}
+      </div>
     </dialog>
   {:else}
     {@render content()}

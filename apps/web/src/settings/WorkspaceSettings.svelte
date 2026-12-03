@@ -43,6 +43,11 @@
 <div class="k-settings">
   <PageHeader title="Settings" subtitle="Appearance, workspace, integrations, Dot automation and your data" />
 
+  <!-- Phones keep More short, so the page it no longer lists is reached from here. Desktop has it in its More menu. -->
+  <nav class="k-settings-pages" aria-label="More pages">
+    <a href="#/activity">Activity</a>
+  </nav>
+
   <!-- Group labels are visual only; every panel keeps its own heading and landmark. -->
   <div class="k-settings-group" aria-hidden="true">Preferences</div>
   <div class="k-settings-panel">

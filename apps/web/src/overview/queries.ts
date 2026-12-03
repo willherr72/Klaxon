@@ -33,7 +33,7 @@ export type UnplannedCommitments = {
   nextCursor: string | null;
 };
 type Interval = { publicId: string; startAt: number; endAt: number; title?: string };
-export type Schedule = { blocks: (Interval & { taskPublicId?: string; taskTitle?: string })[]; events: (Interval & Pick<CalendarEvent, 'allDay' | 'availability'>)[]; outlookMayBeStale?: boolean };
+export type Schedule = { blocks: (Interval & { taskPublicId?: string; taskTitle?: string })[]; events: (Interval & Pick<CalendarEvent, 'allDay' | 'availability'> & { provider?: string })[]; outlookMayBeStale?: boolean };
 export type Waiting = Omit<TaskPage, 'page'> & { page: AgendaTask[] };
 type Workspace = { workspaceId: string };
 type Day = Workspace & { localDate: string; timezone: string };

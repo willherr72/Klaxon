@@ -145,8 +145,7 @@ test("Windows Development edits the original task after replacing the packaged e
         const editor = page.getByRole("textbox", { name: "Title", exact: true });
         assert.equal(await editor.inputValue(), title);
         await editor.fill(edited);
-        await page.getByRole("button", { name: "Save task", exact: true }).click();
-        await page.getByRole("status").filter({ hasText: "Task saved." }).waitFor();
+        await page.getByRole("status").filter({ hasText: "Saved" }).waitFor();
       }, capture, env);
       assert.equal(capture.hosts.size, 2);
       assert.equal(capture.browsers.size, 2);

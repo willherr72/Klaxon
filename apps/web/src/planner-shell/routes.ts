@@ -11,6 +11,7 @@ export const routeLabels = {
   dayNotes: 'Day notes',
   activity: 'Activity',
   reminders: 'Reminders',
+  dot: 'Dot',
   settings: 'Settings',
 } as const;
 

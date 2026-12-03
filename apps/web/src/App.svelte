@@ -24,7 +24,7 @@
   }
 
   h1 {
-    border-inline-start: 0.25rem solid #ff9d00;
+    border-inline-start: 0.25rem solid #72cfd2;
     margin: 0;
     padding-inline-start: clamp(1rem, 4vw, 2rem);
     font-size: clamp(3rem, 11vw, 6rem);

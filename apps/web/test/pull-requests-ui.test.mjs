@@ -117,13 +117,20 @@ for (const colorScheme of ['light', 'dark']) {
     assert.deepEqual(await titles('In review'), ['Fix reboot recovery']);
     assert.deepEqual(await titles('Approved'), ['Ready to merge']);
     assert.deepEqual(await titles('Merging'), ['Queue me']);
-    const statuses = async (name, n = 0) => panel(page, name).locator('.card').nth(n).getByRole('list', { name: 'Status' })
-      .getByRole('listitem').allTextContents();
-    assert.deepEqual(await statuses('In review'), ['Changes requested', 'Checks failing']);
+    // Each card states its checks, then its review, in words; the leading mark is decoration.
+    const statuses = async (name, n = 0) => (await panel(page, name).locator('.card').nth(n).getByRole('list', { name: 'Status' })
+      .getByRole('listitem').allTextContents()).map(text => text.replace(/^[✓●✗]/u, ''));
+    assert.deepEqual(await statuses('In review'), ['Checks failing', 'Changes requested']);
     assert.deepEqual(await statuses('In progress'), ['Review required']);
-    assert.deepEqual(await statuses('In progress', 1), ['Draft']);
-    assert.deepEqual(await statuses('Approved'), ['Checks passing']);
-    assert.match(await panel(page, 'In review').locator('time').first().textContent(), /^Updated 5 minutes ago$/);
+    assert.deepEqual(await statuses('In progress', 1), ['No reviews yet']);
+    assert.deepEqual(await statuses('Approved'), ['Checks pass', 'Approved']);
+    assert.deepEqual(await statuses('Merging'), ['Queue checks running', 'Approved · in merge queue']);
+    assert.match(await panel(page, 'In progress').locator('.card').nth(1).locator('.repo').textContent(), /^Demo #18\s*·\s*draft · updated 5 minutes ago$/);
+    assert.match(await panel(page, 'In review').locator('time').first().textContent(), /^updated 5 minutes ago$/);
+    assert.equal(await page.locator('.summary').textContent(), '5 open · 1 needs attention');
+    // The title links to the pull request too.
+    assert.equal(await panel(page, 'In review').getByRole('link', { name: 'Fix reboot recovery' }).getAttribute('href'),
+      'https://github.com/Test-Org/Demo/pull/11');
     assert.equal(await panel(page, 'Merging').getByRole('link', { name: 'Open Test-Org/Demo#17 on GitHub (opens in a new tab)' })
       .textContent(), 'Open');
     assert.deepEqual(await panel(page, 'Recently merged or closed').locator('.title').allTextContents(), ['Abandoned', 'Old redesign']);
@@ -145,12 +152,40 @@ test('phone layout keeps 44px targets and no horizontal scroll', async t => {
   await panel(page, 'In progress').waitFor();
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 375);
   for (const control of [...await page.locator('.prs').getByRole('button').all(), ...await page.locator('.prs').getByRole('link').all()]) {
+    await control.evaluate(element => element.scrollIntoView({ block: 'center' }));
     const box = await control.boundingBox();
-    assert.ok(box.height >= 44 && box.width >= 44, `target ${box.width}x${box.height}`);
+    // Controls are drawn compact, as in the phone mockup; a tap 21px above or below the middle must still reach them.
+    const missed = await control.evaluate((element, [x, y]) => [-21, 21].flatMap(offset => {
+      const hit = globalThis.document.elementFromPoint(x, y + offset);
+      return hit === element || element.contains(hit) ? [] : [`${offset}px reaches ${hit?.tagName}.${hit?.className}`];
+    }), [box.x + box.width / 2, box.y + box.height / 2]);
+    assert.ok(!missed.length && box.width >= 44, `target ${box.width}x${box.height} for “${(await control.textContent()).trim()}”: ${missed}`);
     // Panels clip overflow, so scrollWidth alone cannot catch a control pushed past the edge.
     assert.ok(box.x >= 16 && box.x + box.width <= 375 - 16, `control at ${box.x}+${box.width} is clipped`);
   }
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'prs-phone.png'), fullPage: true });
+});
+
+test('the repository filter narrows every lane and Lane rules explains the order', async t => {
+  const page = await open(t, { colorScheme: 'dark' });
+  await panel(page, 'In progress').waitFor();
+  const filter = page.getByRole('group', { name: 'Repository filter' });
+  assert.deepEqual(await filter.getByRole('button').allTextContents(), ['All repositories', 'Repo', 'Demo']);
+  await filter.getByRole('button', { name: 'Repo', exact: true }).click();
+  assert.equal(await filter.getByRole('button', { name: 'Repo', exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.card').count(), 0);
+  assert.deepEqual(await panel(page, 'In progress').locator('.laneempty').allTextContents(), ['Nothing here']);
+  assert.equal(await panel(page, 'Recently merged or closed').count(), 0);
+  assert.equal(await panel(page, 'No live status').getByRole('listitem').count(), 1);
+  await filter.getByRole('button', { name: 'All repositories' }).click();
+  assert.equal(await page.locator('.card').count(), 5);
+
+  const rules = page.getByRole('button', { name: 'Lane rules' });
+  assert.equal(await rules.getAttribute('aria-expanded'), 'false');
+  await rules.click();
+  assert.deepEqual(await page.locator('#pr-lane-rules').getByRole('listitem').allTextContents(), [
+    'Merging — has the mergify-queue label', 'Approved — human approval, no open change requests',
+    'In review — a comment or review from another human', 'In progress — everything else']);
 });
 
 test('empty, failed, offline and signed-out reads each explain themselves', async t => {

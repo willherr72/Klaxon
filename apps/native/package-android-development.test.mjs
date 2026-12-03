@@ -14,26 +14,29 @@ test("a fresh Gradle cache requires explicit dependency resolution for a CI buil
   const cache = join(scratch.path, "cache");
   await mkdir(join(project, "gradle/wrapper"), { recursive: true });
   await writeFile(join(project, "gradle/wrapper/gradle-wrapper.properties"), "distributionUrl=https://example.invalid/gradle-8.14.3-bin.zip");
-  const wrapper = join(project, "gradlew.bat");
-  await writeFile(wrapper, "GradleWrapperMain %*");
+  // Tauri generates a batch wrapper on Windows and a shell wrapper elsewhere; each forwards its arguments once.
+  const windows = process.platform === "win32";
+  const forward = windows ? "GradleWrapperMain %*" : 'exec "$JAVACMD" "$@"';
+  const wrapper = join(project, windows ? "gradlew.bat" : "gradlew");
+  await writeFile(wrapper, forward);
   const init = () => {};
   await assert.rejects(initAndroidProject(scratch.path, init, { GRADLE_USER_HOME: cache }), { code: "ENOENT" });
-  assert.equal(await readFile(wrapper, "utf8"), "GradleWrapperMain %*");
+  assert.equal(await readFile(wrapper, "utf8"), forward);
   await initAndroidProject(scratch.path, init, { GRADLE_USER_HOME: cache }, { allowGradleDownloads: true });
   assert.doesNotMatch(await readFile(wrapper, "utf8"), /--offline/);
   assert.match(await readFile(wrapper, "utf8"), /--init-script/);
   const bin = join(cache, "wrapper/dists/gradle-8.14.3-bin/fixture/gradle-8.14.3/bin");
   await mkdir(bin, { recursive: true });
-  await writeFile(join(bin, "gradle.bat"), "");
-  await writeFile(wrapper, "GradleWrapperMain %*");
+  await writeFile(join(bin, windows ? "gradle.bat" : "gradle"), "");
+  await writeFile(wrapper, forward);
   await initAndroidProject(scratch.path, init, { GRADLE_USER_HOME: cache });
-  assert.match(await readFile(wrapper, "utf8"), /GradleWrapperMain %\* --offline /);
-  // The Klaxon lamp launcher icon replaces Tauri's placeholder, as an adaptive icon on a black background.
+  assert.ok((await readFile(wrapper, "utf8")).startsWith(forward + " --offline "));
+  // The Klaxon Planner launcher icon replaces Tauri's placeholder, as an adaptive icon on the planner's dark surface.
   const res = join(project, "app/src/main/res");
   assert.deepEqual(await readFile(join(res, "mipmap-xxxhdpi/ic_launcher.png")),
     await readFile(new URL("./android-launcher/res/mipmap-xxxhdpi/ic_launcher.png", import.meta.url)));
   assert.match(await readFile(join(res, "mipmap-anydpi-v26/ic_launcher.xml"), "utf8"), /@mipmap\/ic_launcher_foreground/);
-  assert.match(await readFile(join(res, "values/ic_launcher_background.xml"), "utf8"), /#000000/);
+  assert.match(await readFile(join(res, "values/ic_launcher_background.xml"), "utf8"), /#141519/);
 });
 
 test("each canonical Android origin has its own install and output, with exact HTTPS and WSS", () => {

@@ -4,6 +4,8 @@
   import KlaxonMark from '../ui/KlaxonMark.svelte';
   import { setTheme, theme } from '../ui/theme.svelte';
   import type { IconName } from '../ui/icons';
+  import { phoneSheet, type PhoneSheet } from './phone-sheet.svelte';
+  import { backLayer } from '../ui/back-layer.svelte';
   import { routeLabels, type PlannerDestination, type PlannerRoute } from './routes';
   import './planner-shell.css';
 
@@ -19,9 +21,9 @@
     children: Snippet;
     /** Notices that need attention, such as offline or route warnings. Shown in a strip under the top bar. */
     status?: Snippet;
-    /** Controls that stay in the top bar at every width, such as search. */
+    /** Search and other controls. Desktop shows them in the top bar; phones show them in the More sheet. */
     actions?: Snippet;
-    /** The primary top-bar action, such as New task. Hidden on phones, where Capture is in the bottom bar. */
+    /** The primary top-bar action, such as New task. Hidden on phones, where the Board's Add task row replaces it. */
     primaryAction?: Snippet;
     /** Account controls. Desktop shows them in the sidebar footer; phones show them in the More sheet. */
     account?: Snippet;
@@ -33,27 +35,35 @@
     detailLabel?: string;
     /** Badge counts beside navigation items. */
     counts?: Partial<Record<PlannerRoute, number | string>>;
+    /** Dot's suggestions waiting for a decision, shown on the phone More sheet. */
+    dotPending?: number;
+    /** Reminders that are due, named on the phone More sheet. */
+    remindersDue?: number | string;
     sync?: SyncState;
   }
 
-  // Desktop keeps the daily places in the top bar; everything else lives in the More menu.
-  const topRoutes = ['board', 'inbox', 'calendar', 'pullRequests', 'dayNotes'] as const;
+  // Desktop follows the approved mockup's top bar: Board, Tasks, Calendar, Pull requests and Notes.
+  // Everything else lives in the More menu; the Inbox also opens from the Board's Backlog panel.
+  const topRoutes = ['board', 'today', 'calendar', 'pullRequests', 'dayNotes'] as const;
   // Today, Upcoming and Waiting are one Tasks page with its own tabs; menus list it once, through Today.
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
-  const desktopUtilities = ['today', 'projects', 'capture', 'reminders', 'activity'] as const;
-  // Phones keep four destinations plus More in the bottom bar, as in the approved mockup.
-  const mobileRoutes = ['board', 'calendar', 'inbox', 'pullRequests'] as const;
-  const mobileUtilities = ['today', 'capture', 'projects', 'reminders', 'dayNotes', 'activity', 'settings'] as const;
+  const desktopUtilities = ['inbox', 'projects', 'reminders', 'capture', 'activity'] as const;
+  // Phones follow the approved mockup: no top bar, and a bottom bar of Today, Calendar, Backlog, PRs and More.
+  // Calendar and Backlog open as sheets over the Board. More stays short: Activity and the theme are in Settings,
+  // the Inbox opens from the Backlog sheet and the full calendar from the Schedule sheet.
+  const mobileUtilities = ['today', 'projects', 'dayNotes', 'reminders', 'dot', 'settings'] as const;
+  type BottomItem = { key: string; label: string; icon: IconName; destination?: PlannerDestination; sheet?: PhoneSheet;
+    count?: number | string; countLabel?: string };
   const phoneQuery = '(max-width: 50rem)';
 
   const icons: Record<PlannerRoute, IconName> = {
-    board: 'board', today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
-    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
+    board: 'board', today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'pullrequest',
+    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', dot: 'spark', settings: 'settings',
   };
 
   let {
     destinations, active, routeKey, onNavigate, children, status, actions, primaryAction, account, workspace, assistant,
-    detail, detailLabel = 'Task details', counts = {}, sync,
+    detail, detailLabel = 'Task details', counts = {}, dotPending, remindersDue, sync,
   }: Props = $props();
 
   const id = $props.id();
@@ -72,9 +82,37 @@
   const routes = $derived(new Map(destinations.map(destination => [destination.id, destination])));
   const top = $derived(orderedRoutes(topRoutes, routes));
   const settings = $derived(routes.get('settings'));
-  const bottom = $derived(orderedRoutes(mobileRoutes, routes));
+  const bottom = $derived.by(() => {
+    const board = routes.get('board'), calendar = routes.get('calendar'), pullRequests = routes.get('pullRequests');
+    const items: BottomItem[] = [];
+    if (board) {
+      // Calendar opens the full phone calendar; the day's schedule sheet still opens from the Today screen.
+      items.push({ key: 'today', label: 'Today', icon: 'board', destination: board },
+        calendar ? { key: 'calendar', label: 'Calendar', icon: 'calendar', destination: calendar }
+          : { key: 'calendar', label: 'Calendar', icon: 'calendar', sheet: 'calendar' },
+        { key: 'backlog', label: 'Backlog', icon: 'inbox', sheet: 'backlog', count: counts.inbox, countLabel: 'in the inbox' });
+    }
+    if (pullRequests) {
+      items.push({ key: 'prs', label: 'PRs', icon: 'pullrequest', destination: pullRequests, count: counts.pullRequests,
+        countLabel: 'need attention' });
+    }
+    return items;
+  });
+  /** Phones with a bottom bar drop the top bar; a signed-in shell without a workspace keeps it for the account controls. */
+  const barless = $derived(phone && bottom.length > 0);
   const moreRoutes = $derived(orderedRoutes(phone ? mobileUtilities : desktopUtilities, routes));
   const moreActive = $derived(moreRoutes.some(current));
+  /** What each row of the phone More sheet leads to, in a few words. */
+  const moreHints = $derived<Partial<Record<PlannerRoute, string>>>({
+    today: 'Today, upcoming and waiting',
+    projects: 'Work and personal',
+    dayNotes: 'Day notes',
+    reminders: remindersDue === undefined ? 'Due and upcoming' : remindersDue === 0 ? 'Nothing due'
+      : `${remindersDue} due`,
+    dot: dotPending === undefined ? 'Briefing and suggestions'
+      : dotPending ? `${dotPending} ${dotPending === 1 ? 'suggestion' : 'suggestions'} waiting for you` : 'No suggestions waiting',
+    settings: 'Connections, theme and activity',
+  });
   const hasSheet = $derived(bottom.length > 0);
   const effectiveDark = $derived(theme.value === 'dark' || (theme.value === 'system' && systemDark));
 
@@ -100,8 +138,10 @@
     // Paint the page behind the shell (overscroll, native window chrome) in the active theme.
     const root = document.documentElement;
     root.style.colorScheme = effectiveDark ? 'dark' : 'light';
-    root.style.background = effectiveDark ? '#141519' : '#f7f8fa';
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', effectiveDark ? '#141519' : '#f7f8fa');
+    // Desktop shows the darker window chrome around the page panel; phones show the page itself.
+    const colour = phone ? (effectiveDark ? '#141519' : '#f7f8fa') : effectiveDark ? '#0f1013' : '#eceef2';
+    root.style.background = colour;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', colour);
   });
 
   $effect(() => {
@@ -127,6 +167,19 @@
     });
   }
 
+  /** Open a Board sheet from the bottom bar or More, going to the Board first when another page or a task is showing. */
+  async function openBoardSheet(kind: PhoneSheet) {
+    const board = routes.get('board');
+    if (!board) return;
+    moreOpen = false;
+    phoneSheet.request = kind;
+    if (active === 'board' && !detail) return;
+    onNavigate?.(board);
+    await tick();
+    // A refused navigation (an unsaved draft, a pending save) leaves the request unanswered.
+    if (active !== 'board' || detail) phoneSheet.request = undefined;
+  }
+
   function navigate(event: MouseEvent, destination: PlannerDestination) {
     if (!onNavigate || event.defaultPrevented || event.button !== 0 ||
       event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -139,11 +192,14 @@
     (detailPanel ?? main)?.focus();
   }
 
+  // On phones the back button closes the More sheet before it leaves the page.
+  backLayer(() => phone && moreOpen, () => { moreOpen = false; });
+
   async function toggleMore() {
     moreOpen = !moreOpen;
     if (!moreOpen) return;
     await tick();
-    sheet?.querySelector<HTMLElement>('a, button, select')?.focus();
+    sheet?.querySelector<HTMLElement>(phone ? 'nav a, button' : 'a, button, select')?.focus();
   }
 
   /** Close the desktop menu when focus leaves it, so it never lingers behind other controls. */
@@ -164,6 +220,8 @@
 
   function closeMore(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !moreOpen) return;
+    // Escape inside search, which opens from the phone More sheet, closes only search.
+    if (event.target instanceof Element && event.target.closest('dialog')) return;
     event.preventDefault();
     event.stopPropagation();
     moreOpen = false;
@@ -182,21 +240,27 @@
       <li>
         <a href={destination.href} aria-current={current(destination) ? 'page' : undefined}
           onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
-            class="planner-icon" /><span class="planner-link-label">{destination.id === 'today' ? 'Tasks' : routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
+            class="planner-icon" /><span class="planner-link-label">{destination.id === 'today' ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
             class="planner-count"><span aria-hidden="true">{count}</span><span class="planner-sr">, {countLabel(count)}</span></span>{/if}</a>
       </li>
     {/each}
   </ul>
 {/snippet}
 
+{#snippet tab(item: BottomItem)}
+  <Icon name={item.icon} class="planner-icon" /><span class="planner-link-label">{item.label}</span>{#if item.count !== undefined && item.count !== 0}<span
+    class="planner-tab-count"><span aria-hidden="true">{item.count}</span><span class="planner-sr">, {item.count} {item.countLabel}</span></span>{/if}
+{/snippet}
+
 <div class="planner-shell" class:planner-has-nav={destinations.length > 0}
-  class:planner-has-bottom={bottom.length > 0} data-planner-theme={theme.value}>
+  class:planner-has-bottom={bottom.length > 0} class:planner-barless={barless} data-planner-theme={theme.value}>
   <a class="planner-skip" href={`#${contentId}`} onclick={skip}>Skip to content</a>
 
   <!-- While the phone More sheet is open it behaves as a modal: the page behind it is inert. -->
   <div class="planner-workspace" inert={phone && moreOpen}>
+    {#if !barless}
     <header class="planner-header">
-      <span class="planner-brand planner-header-brand"><KlaxonMark size={26} /><span
+      <span class="planner-brand planner-header-brand"><KlaxonMark size={22} /><span
         class="planner-brand-name">Klaxon</span></span>
       {#if top.length || (!phone && moreRoutes.length)}
         <div class="planner-topnav">
@@ -242,6 +306,7 @@
         {/if}
       </div>
     </header>
+    {/if}
     {#if status}<div class="planner-status">{@render status()}</div>{/if}
 
     <main class="planner-main" class:planner-has-detail={detail} id={contentId} tabindex="-1" bind:this={main}>
@@ -261,24 +326,58 @@
     <div class="planner-menu-scrim" aria-hidden="true" onclick={() => { moreOpen = false; }}></div>
   {/if}
   {#if hasSheet}
-    {#if phone && moreOpen}
-      <!-- Pointer convenience only; keyboard users close the sheet with Escape or the More button. -->
-      <div class="planner-scrim" aria-hidden="true" onclick={() => { moreOpen = false; }}></div>
+    {#if phone}
+      {#if moreOpen}
+        <!-- Pointer convenience only; keyboard users close the sheet with Escape or its Close button. -->
+        <div class="planner-scrim" aria-hidden="true" onclick={() => { moreOpen = false; }}></div>
+      {/if}
+      <!-- Stays mounted while closed so search and its Ctrl+K shortcut keep working; CSS hides it. -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <section class="planner-sheet" id={sheetId} aria-label="More" bind:this={sheet} onkeydown={closeMore}>
-        {#if workspace}<div class="planner-workspace-card">{@render workspace()}</div>{/if}
-        {#if moreRoutes.length}
-          <nav aria-label="More planner destinations">{@render links(moreRoutes)}</nav>
-        {/if}
-        <div class="planner-sheet-account">
-          {@render account?.()}
+      <section class="planner-sheet" id={sheetId} aria-label="More" data-open={moreOpen || undefined} bind:this={sheet} onkeydown={closeMore}>
+        <span class="planner-sheet-grab" aria-hidden="true"></span>
+        <div class="planner-sheet-head">
+          <h2>More</h2>
+          <button class="planner-sheet-close" aria-label="Close" onclick={() => { moreOpen = false; moreButton?.focus(); }}><Icon name="close" /></button>
         </div>
-        {@render assistant?.()}
+        {#if actions}<div class="planner-sheet-actions">{@render actions()}</div>{/if}
+        <nav class="planner-sheet-nav" aria-label="More planner destinations">
+          <ul>
+            {#each moreRoutes as destination (destination.id)}
+              <li>
+                <!-- Named by its label alone; the hint is its description. -->
+                <a class="planner-sheet-row" href={destination.href} aria-current={current(destination) ? 'page' : undefined}
+                  aria-labelledby={`${sheetId}-${destination.id}`} aria-describedby={`${sheetId}-${destination.id}-hint`}
+                  onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
+                    class="planner-icon" /><span class="planner-sheet-text"><span class="planner-link-label" id={`${sheetId}-${destination.id}`}>{destination.id === 'today'
+                      ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}</span><span
+                    class="planner-sheet-hint" id={`${sheetId}-${destination.id}-hint`}>{moreHints[destination.id]}</span></span>{#if destination.id === 'dot' && dotPending}<span
+                    class="planner-sheet-pill" aria-hidden="true">{dotPending}</span>{/if}<Icon name="right" class="planner-sheet-chevron" /></a>
+              </li>
+            {/each}
+          </ul>
+        </nav>
+        <div class="planner-sheet-foot">
+          {#if sync}
+            <span class="planner-sync" data-tone={sync.tone}><span class="planner-dot" aria-hidden="true"></span></span>
+          {/if}
+          {#if workspace}<div class="planner-sheet-workspace">{@render workspace()}</div>{/if}
+          {#if sync}<output class="planner-sheet-sync" aria-label="Sync">{sync.label}</output>{/if}
+          <div class="planner-sheet-account">{@render account?.()}</div>
+        </div>
       </section>
     {/if}
     <nav class="planner-bottom" aria-label="Planner">
-      {@render links(bottom, false)}
-      <button class="planner-more" bind:this={moreButton} aria-expanded={moreOpen} aria-controls={moreOpen ? sheetId : undefined}
+      {#each bottom as item (item.key)}
+        {#if item.destination}
+          {@const destination = item.destination}
+          <a class="planner-tab" href={destination.href} aria-current={current(destination) ? 'page' : undefined}
+            onclick={(event) => navigate(event, destination)}>{@render tab(item)}</a>
+        {:else if item.sheet}
+          {@const kind = item.sheet}
+          <button class="planner-tab" aria-haspopup="dialog" onclick={() => openBoardSheet(kind)}>{@render tab(item)}</button>
+        {/if}
+      {/each}
+      <button class="planner-tab planner-more" bind:this={moreButton} aria-expanded={moreOpen} aria-controls={moreOpen ? sheetId : undefined}
         data-active={moreActive || undefined} onclick={toggleMore} onkeydown={closeMore}><Icon name="more" class="planner-icon" /><span
           class="planner-link-label">More</span></button>
     </nav>

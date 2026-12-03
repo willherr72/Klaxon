@@ -28,7 +28,7 @@ On December 2, 2026, the owner chose a board-of-days layout for the planner, bas
 3. **In review**: another person has reviewed it or commented in the conversation.
 4. **In progress**: everything else.
 
-Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, changes requested and check status appear as pills. PRs without live status, and merged or closed PRs, are listed below the lanes. The Board's side panel groups PRs by the same lanes, nearest to merging first.
+Each card has **Open**, which goes to the PR on GitHub, and a chip that opens its task. Draft, review and check status appear as words on the card. PRs without live status, and merged or closed PRs, are listed below the lanes. The Board's side panel groups PRs by the same lanes, nearest to merging first.
 
 - **Fetching.** The GitHub refresh now also reads the draft flag, up to 30 labels, the latest reviews and the last 30 conversation comments.
 - **Privacy.** For reviewers and commenters it reads only the account type and numeric ID, never logins, names or text, and keeps only four booleans.
@@ -45,7 +45,7 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Exclusions.** Completed tasks cannot be dropped on the calendar.
 - **Keyboard.** The Calendar page still offers the same scheduling from the keyboard.
 
-**Phone panel.** On phones, a row of five buttons below the day replaces the stacked panel: Calendar, Backlog, Pull requests, Reminders and Dot's plan. Each button opens that panel as a modal bottom sheet.
+**Phone panel (replaced; see "Phone follows the mockup's phone artboard").** On phones, a row of five buttons below the day replaced the stacked panel: Calendar, Backlog, Pull requests, Reminders and Dot's plan. Each button opens that panel as a modal bottom sheet.
 
 - **Switching.** The sheet's tabs run horizontally and follow the arrow keys.
 - **Closing.** Escape, the Close button or a tap on the dimmed page closes the sheet and returns focus to the button that opened it.
@@ -63,6 +63,67 @@ Each card has **Open**, which goes to the PR on GitHub, and **Task**. Draft, cha
 - **Today's column.** It again lists the work the Today page listed: unfinished tasks planned on earlier days ("From Yesterday"), deadlines due by the end of today (overdue ones say "Overdue"), and follow-ups that are due. `agenda:board` takes the viewer's today to include them. Each task appears once.
 - **Phone layout.** One compact day header with ‹ › and "1 of 4 done", the progress bar, and a next-meeting card that opens the schedule sheet. Cards show their time block's start.
 - **Phone bottom bar.** Board · Calendar · Inbox · Pull requests · More. Capture moved into More.
+
+**Phone follows the mockup's phone artboard.** After installing 2.0.6 the owner still found the phone close to the old interface, and asked for the artboard to be followed exactly. The built screens are now compared against a render of the artboard with the same data, in dark and light.
+
+- **No top bar.** Phones drop the Klaxon bar. Search, the theme switch and sync state moved into **More**.
+- **Bottom bar.** Today · Calendar · Backlog · PRs · More, 56px tall on the card surface. Backlog shows the inbox count; PRs shows open pull requests with changes requested or failing checks.
+- **Calendar and Backlog are sheets.** Both open over the Board, from any page. Calendar lists the day's meetings and time blocks in time order: start, a bar colored by kind, the title, then source and length ("Outlook · 30 min", "Time block · 1h 30m"). An untitled busy meeting reads "Private meeting". Backlog lists Inbox and Waiting, each with a button that plans it for the shown day. The earlier tabbed panel sheet is gone.
+- **More.** A sheet in the same style: Search, then Tasks, Inbox, Calendar (the full page), Capture, Projects, Reminders, Day notes, Activity and Settings, then Dot's plan, the theme switch, the workspace and Sign out. Dot's plan opens as a sheet over the Board.
+- **Cards.** The artboard's measurements: 10px radius, 22px check, 15px title, time and badges on one line beneath. The whole card opens the task. Clock times read "9:30 am".
+- **Pull requests.** The page follows the Pull requests artboard at every width: a title with "5 open · 1 needs attention", repository filter chips, **Lane rules**, and lane trays of compact cards. A card shows repository and number, the title as a link, checks and review in words, a chip that opens the linked task, and **Open**. A lane with several pull requests has **Open all**. On phones the lanes stack.
+- **Every phone page.** Titles use the artboard's 22px heading without the eyebrow above it.
+- **Typeface.** The app ships Inter, the artboard's typeface, instead of falling back to the system font.
+- **Not built.** The artboard's "Needs your review" lane, authors, diff sizes and **Add to Today** need data the backend does not read. Backlog rows show a badge only for waiting tasks.
+
+**Simpler More and task screen.** After trying the test build the owner asked for less: More had eleven rows, and a task opened to every field at once. Both were mocked on the canvas first ("More (phone) · proposal", "Task (phone) · proposal") and approved, with automatic saving.
+
+- **More (phone).** Search, then Tasks, Projects, Notes, Reminders, Dot's plan and Settings, each with a few words under its name, and one foot line with the workspace, sync state and Sign out. Dot's plan shows how many suggestions wait; Reminders shows how many are due. Projects was first moved into Settings; the owner asked for it back on the list.
+- **Moved.** Activity and the theme are reached from Settings. The Backlog sheet links to the Inbox and Capture, and the Schedule sheet to the full calendar. The desktop More menu is unchanged.
+- **Task screen (every width).** Back and a quiet save status; the round check and the title; four chips for day, estimate, priority and due date, each its own control; notes; steps; then **More options** for status, project, repeat, a deadline with a time, waiting, links, the task link, rank and Archive. More options remembers whether it was left open.
+- **Automatic saving.** A pause of under a second after the last edit saves the draft as one change. Fields stay editable while it saves, and what is typed meanwhile is kept. Closing or completing saves first. A change the workspace rejects is not sent again until it is edited. Conflicts and lost replies keep their review and retry notices.
+- **Steps.** Each step shows a check and its title. Move, edit and delete open from the step's own button.
+- **Validation.** A repeating task needs a planned date; that was the Save button's check and is now made before saving.
+- **Kept on purpose.** Rank stays, last under More options, because it is the only control for the order of Inbox and Waiting.
+- **Not run.** The loopback and native smoke scripts were updated for the new screen by hand; they do not run on this machine.
+
+**Phone pages for Calendar, Tasks, Projects, Notes and Reminders.** The pages behind More and the full calendar still used the earlier interface on phones. Each was mocked on the canvas and reviewed, then built as its own phone view; desktop keeps its pages. They share `apps/web/src/ui/phone-pages.css`.
+
+- **Calendar.** The bottom bar's Calendar tab now opens this page; the day's schedule sheet still opens from the next-meeting card on Today. A week strip marks days with meetings or blocks, and one read covers the week. The day is an hour grid with a now line. "To schedule" lists that day's open tasks without a time: tap one, then tap the grid or type a start time. A tapped time block offers its task and its removal. Moving, resizing and Dot's day plan stay on desktop.
+- **Tasks.** Everything beyond today: Upcoming (grouped by day from tomorrow, a week at a time), Waiting, and No date with a button that plans a task for today. Upcoming and No date name a task only by ID, so completing or planning one reads its revision first. The old Today page is not shown on phones, where Today is the Board.
+- **Projects.** Work and Personal lists with an area filter and a count line per project, then a project's open tasks grouped by lane or status, with Add task. The backend has no count query, so each listed project's first page of tasks is read and counted; a longer project reads "3+ open".
+- **Notes.** A week strip with a dot on days that have a note (seven reads), one large note that saves by itself, and earlier notes from the same week. A newer copy from another device asks "Keep mine" or "Use saved".
+- **Reminders.** A "Remind me to…" row with quick times, due reminders with Done, In 1 hour and Tomorrow, what is coming up, a sheet per reminder that reuses the existing editor, and this phone's notification state. Done on a repeating reminder dismisses that occurrence instead of ending the schedule.
+- **Shadows.** Card shadows had never been drawn: `light-dark()` only takes colours, and the declarations wrapped whole shadows in it. `--planner-card-shadow` now holds one valid shadow for the Board, task screen, Pull requests, Settings and the phone pages.
+- **No briefing on Today.** The owner did not want a briefing card on Today, since Dot has its own screen.
+
+**Dot and Settings on phones, the sign-in screen, and the desktop frame.** The owner approved the "Dot" and "Settings" artboards as shown, asked for the sign-in screen to match, and asked how desktop compared with the mockup.
+
+- **Dot.** A page of its own at `#/dot`, listed in the phone's More sheet with the number of suggestions waiting. It shows today's briefing, then one card per pending plan: each time block with its time, tasks it could not place and why, carried tasks, and a changed briefing. Approve and Reject decide in one tap, because the card is the review; the desktop panel keeps its confirm step. The decision rules, error wording and retry of an unconfirmed decision are the ones of `AgentPlanReview.svelte`. The Board no longer opens Dot as a phone sheet.
+- **Settings.** Phones get an index instead of the long page: a theme control, the three connections with their state, Dot's autonomy and agent access, then workspaces, Activity, backup and import, with the version and Sign out at the foot. A row opens one page that hosts the existing section component. Every section stays mounted while hidden, so a draft survives moving between pages and the unsaved-change guards work unchanged. Dot's "What Dot may do on its own" row opens the autonomy page through `settings-page.svelte.ts`.
+- **Sign in.** Same type scale, card and controls as the pages: a 22px title, a borderless card with the shared shadow, 12px field labels, 44px fields and one focus ring. Create account and Recover account use the same styles.
+- **Desktop frame.** Compared with a rendered `Main.dc.html`, desktop differed in the top bar (58px with a border, Inbox and Day notes in the bar, an icon-only search, a workspace card), the Board toolbar and the side panel (short, headed "Today", with AM/PM ranges). It now follows the artboard: a 44px bar on the darker window chrome with the page in a rounded panel; Board, Tasks, Calendar, Pull requests and Notes in the bar, with Inbox under More; search as a field with its shortcut; the workspace as a round avatar. The Board fills the frame, with a 48px toolbar, a full-height side panel headed by the weekday and date, 52px hours, and ranges written "9:30 – 11:00". The toolbar offers Dot's waiting suggestions.
+- **Kept from before, on purpose.** The sync dot, the Settings icon and Sign out in the bar, since the artboard has no account menu yet; counts beside Pull requests; "Day" instead of "Today" on the layout switch, which would otherwise share its name with the Today button; and "Open calendar" where the artboard shows Outlook's sync time, which the planner does not have.
+- **App icon.** The amber lamp no longer fitted the teal interface. Four options were drawn on the canvas ("App icon") and the owner chose the three day columns, which also read as a klaxon's horn. It replaces the lamp in the Android launcher (legacy, round and adaptive, on the `#141519` surface), the Windows icon, the installable web app's icons, the browser tab, sign-in and the desktop top bar. The source is `apps/native/src-tauri/icons/icon.svg`. Klaxon 1 keeps its lamp.
+- **Sign-in server line.** The owner build no longer prints the deployment's host name under the form.
+- **Still different.** The artboard's "Needs your review" lane, authors, diff sizes and "Add to Today" on pull requests need data the backend does not hold. Its Board cards also list a task's steps and a linked pull request's check state; the Board shows priority, status and references, but not those two.
+
+**Connecting by key, and longer agent credentials.** With the interface settled, the owner asked for Linear and GitHub to connect by API key and token, and for MCP credentials that last up to six months.
+
+- **Before.** A key or token could only complete a connection that had first been saved through **Add connection**, which asks for the Linear viewer ID and team IDs, or the GitHub username and repository names, typed by hand.
+- **One-step connect.** `linearApiKey:setup` and `githubToken:setup` take only the key. Each asks the provider for the account and what the key covers, records the same consent the form would, and seals the key through the existing path. They refuse a caller who cannot manage the workspace before any request leaves for the provider. Settings shows **Connect Linear** and **Connect GitHub** for a provider with no connection, on desktop and on the phone's provider pages.
+- **Limits kept.** A connection still holds at most 64 teams or repositories. GitHub keeps the 64 most recently pushed that the token can read, and asks for check status only when every one allows it. A key for a connected account replaces its credential and keeps the saved selection.
+- **Agent credentials.** The ceiling rose from 30 days to 184, and Settings offers 30 days, 90 days and 6 months beside the shorter choices.
+- **Not verified.** Neither setup has been run against Linear or GitHub; in the tests a stand-in answers for the provider. Linear's `viewer.teams` field was checked against its published schema. The hosted backend needs a deploy before the app can use either.
+
+**Before the 2.0.7 release: the back button and an independent review.** The owner asked what was left before a release meant for real use.
+
+- **Back button.** On Android, back walks the WebView's history. A page inside Settings, an open project and the sheets were plain state, so back left the whole screen. Each now holds one history entry at the same address while open (`apps/web/src/ui/back-layer.svelte.ts`); the router sees no change, and a page opened from an open layer takes that entry over.
+- **Review.** Three independent read-only reviews covered task autosave, the one-step connect backend, and the seven phone pages. They found a save loop on a deadline with a whole-minute time, a rejected draft that could not be closed, check status dropped for good by one failed request, the connect form unmounting mid-request, notes lost when leaving with a failed save, "Show more" overwritten by the live first page, and a locked time block that could never be removed, among smaller items. The fixes and their tests are in the commits that follow the review.
+- **Checked against GitHub.** The repository lookup that one-step connect sends was run once, read-only, with the build machine's own GitHub sign-in: it returned without errors.
+- **Not run.** The loopback suite, which drives two signed-in planners against a disposable Convex backend, needs Windows and runs only for pull requests to the `v2` branch. The owner's use of the test builds against the hosted backend is the end-to-end coverage for this work.
+
+**Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
 

@@ -120,8 +120,7 @@ test('Settings resets five exhausted retries and the planner keeps the local edi
       const title = detail.getByLabel('Title', { exact: true });
       const localTitle = 'Order pump seal';
       await title.fill(localTitle);
-      await detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       const savedTask = await readTask();
       assert.equal(savedTask.title, localTitle);
       assert.equal(savedTask.revision, task.revision + 1);

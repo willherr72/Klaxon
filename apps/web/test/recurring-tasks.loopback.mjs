@@ -44,8 +44,7 @@ test('the planner advances a repeating task once and a restored workspace can co
       const detail = page.getByRole('region', { name: 'Task details' });
       await detail.getByLabel('Planned date', { exact: true }).fill('2027-03-07');
       await detail.getByLabel('Repeat', { exact: true }).selectOption('weekly');
-      await detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       await detail.getByRole('button', { name: 'Complete task', exact: true }).click();
       const nextLink = detail.getByRole('link', { name: 'Open next occurrence', exact: true });
       await nextLink.waitFor();

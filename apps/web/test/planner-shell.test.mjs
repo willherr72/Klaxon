@@ -26,7 +26,7 @@ before(async () => {
         mount(Fixture, { target: document.querySelector('#app') });`),
       writeFile(join(scratch, 'Fixture.svelte'), `<script>
         import PlannerShell from '../src/planner-shell/PlannerShell.svelte';
-        const destinations = ['settings', 'calendar', 'waiting', 'inbox', 'today', 'board', 'capture'].map(id => ({
+        const destinations = ['settings', 'calendar', 'waiting', 'inbox', 'today', 'board', 'capture', 'projects', 'dot'].map(id => ({
           id, href: '?route=' + id,
         }));
         const params = new URLSearchParams(location.search);
@@ -84,34 +84,41 @@ test('desktop links show supplied routes in planner order and hand focus to acce
   const page = await open(t);
   const main = page.getByRole('main');
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Inbox', 'Calendar']);
+  // The mockup's top bar: Today, Upcoming and Waiting appear once, as Tasks.
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Tasks', 'Calendar']);
   // Settings is a top-bar icon; less frequent places wait in the More menu until it opens.
   assert.equal(await page.getByRole('link', { name: 'Settings', exact: true }).count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
   assert.equal(await page.getByRole('link', { name: 'Projects', exact: true }).count(), 0);
   assert.equal(await page.getByRole('status', { name: 'Sync' }).textContent(), 'Offline');
+  // Scrolling areas and the page use a thin, themed scrollbar instead of the system's.
+  for (const target of [main, page.locator('html')]) {
+    const bar = await target.evaluate(element => { const style = globalThis.getComputedStyle(element); return [style.scrollbarWidth, style.scrollbarColor]; });
+    assert.equal(bar[0], 'thin');
+    assert.match(bar[1], / rgba\(0, 0, 0, 0\)$/);
+  }
   await page.keyboard.press('Tab');
   assert.equal(await page.locator(':focus').textContent(), 'Skip to content');
   await page.keyboard.press('Enter');
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
-  const inbox = navigation.getByRole('link', { name: 'Inbox', exact: true });
+  const tasks = navigation.getByRole('link', { name: 'Tasks', exact: true });
   await page.getByRole('checkbox', { name: 'Allow navigation' }).uncheck();
-  await inbox.press('Enter');
-  assert.equal(await inbox.evaluate(element => globalThis.document.activeElement === element), true);
+  await tasks.press('Enter');
+  assert.equal(await tasks.evaluate(element => globalThis.document.activeElement === element), true);
   assert.equal(await navigation.getByRole('link', { name: 'Board', exact: true }).getAttribute('aria-current'), 'page');
   await page.getByRole('checkbox', { name: 'Allow navigation' }).check();
-  await inbox.press('Enter');
-  assert.match(page.url(), /\?route=inbox$/);
-  assert.equal(await inbox.getAttribute('aria-current'), 'page');
+  await tasks.press('Enter');
+  assert.match(page.url(), /\?route=today$/);
+  assert.equal(await tasks.getAttribute('aria-current'), 'page');
   assert.equal(await main.evaluate(element => globalThis.document.activeElement === element), true);
   await page.getByRole('button', { name: 'Open task' }).click();
   const detail = page.getByRole('region', { name: 'Task details' });
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
-  // Desktop details open as a drawer docked to the right edge, over the plan.
+  // Desktop details open as a drawer docked at the right of the frame (8px inside the window), over the plan.
   await detail.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
   const detailBox = await detail.boundingBox();
   const viewportEdge = await page.evaluate(() => globalThis.document.documentElement.clientWidth);
-  assert.ok(Math.abs(detailBox.x + detailBox.width - viewportEdge) <= 1, `drawer ends at ${detailBox.x + detailBox.width}, viewport ${viewportEdge}`);
+  assert.ok(Math.abs(detailBox.x + detailBox.width - (viewportEdge - 8)) <= 1, `drawer ends at ${detailBox.x + detailBox.width}, viewport ${viewportEdge}`);
   assert.ok(detailBox.width <= 441 && detailBox.width >= 400);
   assert.equal(await main.getByRole('heading', { level: 1 }).isVisible(), true);
   await detail.getByRole('button', { name: 'Close task' }).click();
@@ -124,38 +131,40 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
   await more.click();
   const menu = page.getByRole('navigation', { name: 'More planner destinations' });
-  // Today, Upcoming and Waiting appear once, as Tasks.
-  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Tasks', 'Capture']);
-  assert.equal(await menu.getByRole('link', { name: 'Tasks', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Inbox', 'Projects', 'Capture']);
+  assert.equal(await menu.getByRole('link', { name: 'Inbox', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
   await page.keyboard.press('Escape');
   assert.equal(await menu.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
   await more.click();
-  await menu.getByRole('link', { name: 'Tasks', exact: true }).click();
-  assert.match(page.url(), /\?route=today$/);
+  await menu.getByRole('link', { name: 'Inbox', exact: true }).click();
+  assert.match(page.url(), /\?route=inbox$/);
   assert.equal(await menu.count(), 0);
   assert.equal(await more.getAttribute('data-active'), 'true');
   await more.click();
-  assert.equal(await menu.getByRole('link', { name: 'Tasks', exact: true }).getAttribute('aria-current'), 'page');
+  assert.equal(await menu.getByRole('link', { name: 'Inbox', exact: true }).getAttribute('aria-current'), 'page');
   // Moving focus out of the menu closes it.
   await page.getByRole('button', { name: 'Open task' }).focus();
   assert.equal(await menu.count(), 0);
 
-  // Tasks is also the current entry while Waiting is shown.
+  // Tasks, in the top bar, is the current entry while Waiting is shown.
   const waiting = await open(t, { query: '?route=waiting' });
-  await waiting.getByRole('button', { name: 'More', exact: true }).click();
-  assert.equal(await waiting.getByRole('navigation', { name: 'More planner destinations' })
+  assert.equal(await waiting.getByRole('navigation', { name: 'Planner', exact: true })
     .getByRole('link', { name: 'Tasks', exact: true }).getAttribute('aria-current'), 'page');
 });
 
-test('mobile keeps supplied bottom links in reach and exposes remaining routes through More', async t => {
+test('phones follow the mockup: no top bar, a five-tab bottom bar, and everything else through More', async t => {
   const page = await open(t, { width: 320 });
   const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
-  // The fixture supplies no Pull requests route, so three links plus More; Capture moved into More.
-  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Board', 'Calendar', 'Inbox']);
-  for (const link of await navigation.getByRole('link').all()) {
-    const box = await link.boundingBox();
-    assert.ok(box.height >= 44 && box.y + box.height <= 720);
+  // Today is the Board and Calendar is the full calendar. Backlog opens a sheet over the Board, so it is a button;
+  // the fixture supplies no Pull requests route.
+  assert.deepEqual(await navigation.getByRole('link').allTextContents(), ['Today', 'Calendar']);
+  assert.deepEqual(await navigation.getByRole('button').allTextContents(), ['Backlog', 'More']);
+  assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
+  assert.equal(await page.getByRole('banner').count(), 0, 'phones have no top bar');
+  for (const tab of [...await navigation.getByRole('link').all(), ...await navigation.getByRole('button').all()]) {
+    const box = await tab.boundingBox();
+    assert.ok(box.height === 56 && box.width >= 44 && box.y + box.height <= 720, `tab ${box.width}x${box.height}`);
   }
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
   await page.getByRole('checkbox', { name: 'Allow navigation' }).press('Tab');
@@ -170,8 +179,10 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   await more.press('Enter');
   assert.equal(await tasks.count(), 1);
   assert.equal(await page.getByRole('link', { name: 'Waiting', exact: true }).count(), 0);
-  assert.deepEqual(await page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link').allTextContents(),
-    ['Tasks', 'Capture', 'Settings']);
+  // More stays short: each row is a name with a few words under it. Inbox, Calendar and Capture are reached elsewhere.
+  const moreRows = page.getByRole('navigation', { name: 'More planner destinations' });
+  assert.deepEqual(await moreRows.locator('.planner-link-label').allTextContents(), ['Tasks', 'Projects', 'Dot', 'Settings']);
+  assert.equal(await moreRows.getByRole('link', { name: 'Tasks', exact: true }).locator('.planner-sheet-hint').textContent(), 'Today, upcoming and waiting');
   await tasks.press('Escape');
   assert.equal(await tasks.count(), 0);
   assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
@@ -189,6 +200,37 @@ test('mobile keeps supplied bottom links in reach and exposes remaining routes t
   assert.equal(await detail.isVisible(), true);
   assert.equal(await main.getByRole('heading').count(), 0);
   assert.equal(await detail.evaluate(element => globalThis.document.activeElement === element), true);
+});
+
+test('on phones Calendar opens the calendar, Backlog leads to the Board, and More is a short list with full-size targets', async t => {
+  const page = await open(t, { width: 390, query: '?route=settings' });
+  const navigation = page.getByRole('navigation', { name: 'Planner', exact: true });
+  await navigation.getByRole('link', { name: 'Calendar' }).click();
+  await page.getByRole('heading', { level: 1, name: 'calendar' }).waitFor();
+  assert.equal(await navigation.getByRole('link', { name: 'Calendar' }).getAttribute('aria-current'), 'page');
+  // The Backlog sheet lives on the Board, so its tab goes there first.
+  await navigation.getByRole('button', { name: 'Backlog' }).click();
+  await page.getByRole('heading', { level: 1, name: 'board' }).waitFor();
+  assert.equal(await navigation.getByRole('link', { name: 'Today' }).getAttribute('aria-current'), 'page');
+
+  const more = navigation.getByRole('button', { name: 'More', exact: true });
+  const sheet = page.getByRole('region', { name: 'More' });
+  assert.equal(await sheet.count(), 0);
+  await more.click();
+  await sheet.getByRole('heading', { name: 'More' }).waitFor();
+  // The theme switch lives in Settings now, not here.
+  assert.equal(await sheet.getByRole('button', { name: /theme/ }).count(), 0);
+  // Dot is a page of its own, with what is waiting said under its name.
+  const dot = sheet.getByRole('link', { name: 'Dot', exact: true });
+  assert.equal(await dot.locator('.planner-sheet-hint').textContent(), 'Briefing and suggestions');
+  assert.equal(await dot.getAttribute('href'), '?route=dot');
+  for (const control of [...await sheet.getByRole('link').all(), ...await sheet.getByRole('button').all()]) {
+    const box = await control.boundingBox();
+    assert.ok(box.height >= 44 && box.width >= 44, `sheet control ${box.width}x${box.height}`);
+  }
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await sheet.count(), 0);
+  assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
 });
 
 test('task details use the full content column at the default Windows width', async t => {

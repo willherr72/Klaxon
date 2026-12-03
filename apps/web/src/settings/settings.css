@@ -277,3 +277,214 @@
   font-weight: 550;
   cursor: pointer;
 }
+
+/* Phones only: Activity, which the short More sheet leaves to Settings. */
+.k-settings .k-settings-pages { display: none; }
+@media (max-width: 50rem) {
+  .k-settings .k-settings-pages {
+    display: grid;
+    margin-block-end: 18px;
+    border-radius: 10px;
+    background: var(--planner-surface, #ffffff);
+    box-shadow: var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
+  }
+  .k-settings .k-settings-pages a {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-block-size: 48px;
+    padding: 0 12px;
+    color: var(--planner-text, #252631);
+    font-size: 14px;
+    text-decoration: none;
+  }
+  .k-settings .k-settings-pages a::after { content: '›'; color: var(--planner-text-muted, #666979); font-size: 18px; }
+  .k-settings .k-settings-pages a + a { border-block-start: 1px solid color-mix(in srgb, var(--planner-border, #e0e2e9) 60%, transparent); }
+}
+
+/*
+ * Phone Settings (SettingsPhone.svelte): the same sections, one page at a time, in the look of the phone pages.
+ * Each section is a card on the page background with its heading as the small label above it. Buttons are drawn
+ * 36px tall with a 44px touch target; fields are 44px tall and as wide as the card. The long prefix outranks the
+ * shell's control rules and each section's own styles, so nothing here depends on the order the styles load in.
+ */
+.k-settings-phone [hidden] { display: none !important; }
+.k-settings-phone.kp.kp .k-settings { display: block; max-inline-size: none; color: var(--planner-text); font-size: 14px; line-height: 20px; }
+.k-settings-phone.kp.kp .k-settings .k-settings-page { display: flex; flex-direction: column; gap: 16px; }
+
+.k-settings-phone.kp.kp .k-settings .k-settings-section {
+  position: relative;
+  margin-block-start: 28px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--kp-card);
+  box-shadow: var(--kp-shadow);
+}
+/* The section heading: the label above its card, like the groups on the list. */
+.k-settings-phone.kp.kp .k-settings .k-settings-section > .k-settings-row:first-child .k-settings-title {
+  position: absolute;
+  inset-block-start: -28px;
+  inset-inline-start: 0;
+  color: var(--planner-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 20px;
+}
+.k-settings-phone.kp.kp .k-settings :is(.k-settings-title, h3, h4, legend, .stream strong, li strong) {
+  margin: 0;
+  color: var(--planner-text);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+.k-settings-phone.kp.kp .k-settings legend { padding: 0 0 8px; }
+
+.k-settings-phone.kp.kp .k-settings .k-settings-row { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 10px; padding: 12px; }
+.k-settings-phone.kp.kp .k-settings .k-settings-row-text { flex: none; }
+.k-settings-phone.kp.kp .k-settings .k-settings-desc { margin: 0; color: var(--planner-text-muted); font-size: 13px; line-height: 20px; }
+.k-settings-phone.kp.kp .k-settings .k-settings-meta { color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
+.k-settings-phone.kp.kp .k-settings .k-settings-row-control { justify-content: flex-start; }
+.k-settings-phone.kp.kp .k-settings .k-settings-head { border: 0; }
+.k-settings-phone.kp.kp .k-settings .k-settings-body { gap: 12px; padding: 0 12px 12px; color: var(--planner-text); font-size: 14px; }
+.k-settings-phone.kp.kp .k-settings .k-settings-head + .k-settings-body { padding-block-start: 0; }
+.k-settings-phone.kp.kp .k-settings .k-settings-item { gap: 10px; padding: 12px; }
+.k-settings-phone.kp.kp .k-settings .k-settings-item-head { align-items: center; }
+
+/* Separators inside a card are the list's faint hairline. */
+.k-settings-phone.kp.kp .k-settings :is(section, article, ul, li, th, td, .k-settings-item, .k-settings-row, .k-settings-body, .pages) {
+  border-color: var(--kp-faint);
+}
+.k-settings-phone.kp.kp .k-settings :is(p, small, dd, li, code) { overflow-wrap: anywhere; }
+.k-settings-phone.kp.kp .k-settings p { color: var(--planner-text-secondary); font-size: 14px; line-height: 20px; }
+.k-settings-phone.kp.kp .k-settings small { display: block; color: var(--planner-text-muted); font-size: 12px; font-weight: 400; line-height: 16px; }
+.k-settings-phone.kp.kp .k-settings [role='alert'] { color: var(--planner-error); }
+
+/* Buttons. */
+.k-settings-phone.kp.kp .k-settings button {
+  position: relative;
+  box-sizing: border-box;
+  justify-self: start;
+  max-inline-size: 100%;
+  min-block-size: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--planner-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  text-align: start;
+}
+.k-settings-phone.kp.kp .k-settings button::before { content: ''; position: absolute; inset: -4px 0; }
+.k-settings-phone.kp.kp .k-settings button.k-primary {
+  border-color: transparent;
+  background: var(--planner-accent);
+  color: var(--planner-on-accent);
+  font-weight: 500;
+}
+.k-settings-phone.kp.kp .k-settings button:disabled { opacity: 0.55; cursor: default; }
+@media (hover: hover) {
+  .k-settings-phone.kp.kp .k-settings button:not(.k-primary, :disabled):hover { background: var(--planner-hover); }
+  .k-settings-phone.kp.kp .k-settings button.k-primary:not(:disabled):hover { background: var(--planner-accent-strong); }
+}
+.k-settings-phone.kp.kp .k-settings :is(.k-settings-actions, .controls, .actions, .row-actions, nav) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Fields: a small label over a control as wide as the card. */
+.k-settings-phone.kp.kp .k-settings label {
+  display: grid;
+  gap: 6px;
+  color: var(--planner-text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 16px;
+}
+.k-settings-phone.kp.kp .k-settings label:has(> input[type='checkbox'], > input[type='radio']) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 44px;
+  color: var(--planner-text);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+.k-settings-phone.kp.kp .k-settings input:is([type='checkbox'], [type='radio']) { flex: none; inline-size: 18px; block-size: 18px; margin: 0; }
+.k-settings-phone.kp.kp .k-settings :is(select, textarea, input:not([type='checkbox'], [type='radio'], [type='file'])) {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-block-size: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--planner-control-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+.k-settings-phone.kp.kp .k-settings textarea { padding-block: 10px; }
+.k-settings-phone.kp.kp .k-settings :is(select, textarea, input):disabled { border-color: var(--planner-border); background: transparent; opacity: 0.55; }
+.k-settings-phone.kp.kp .k-settings input[type='file'] { box-sizing: border-box; inline-size: 100%; min-block-size: 44px; color: var(--planner-text-muted); font-size: 13px; font-weight: 400; letter-spacing: 0; }
+.k-settings-phone.kp.kp .k-settings input[type='file']::file-selector-button {
+  box-sizing: border-box;
+  min-block-size: 36px;
+  margin-block: 4px;
+  padding: 6px 12px;
+  border: 1px solid var(--planner-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--planner-text);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+/* Groups of fields lose their box. A label written beside its field, not around it, sits as close as the others. */
+.k-settings-phone.kp.kp .k-settings fieldset { gap: 12px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.k-settings-phone.kp.kp .k-settings fieldset > label[for] { margin-block-end: -6px; }
+.k-settings-phone.kp.kp .k-settings .scopes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 12px; }
+/* A run window: the day on its own line, start and end side by side, Remove under them. */
+.k-settings-phone.kp.kp .k-settings .window { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 8px; }
+.k-settings-phone.kp.kp .k-settings .window > :first-child { grid-column: 1 / -1; }
+.k-settings-phone.kp.kp .k-settings .window > button { justify-self: start; }
+
+/* Details: a label over its value. */
+.k-settings-phone.kp.kp .k-settings dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; font-size: 14px; }
+.k-settings-phone.kp.kp .k-settings dt { color: var(--planner-text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; line-height: 16px; }
+.k-settings-phone.kp.kp .k-settings dd { margin: 0 0 8px; color: var(--planner-text); }
+.k-settings-phone.kp.kp .k-settings dd:last-child { margin-block-end: 0; }
+.k-settings-phone.kp.kp .k-settings summary { display: flex; align-items: center; min-block-size: 44px; padding-block: 0; color: var(--planner-text); font-size: 14px; font-weight: 400; }
+.k-settings-phone.kp.kp .k-settings summary::before { content: '›'; inline-size: 16px; color: var(--planner-text-muted); font-size: 18px; }
+.k-settings-phone.kp.kp .k-settings details[open] > summary::before { rotate: 90deg; }
+.k-settings-phone.kp.kp .k-settings :is(li, .k-settings-body) > a { display: inline-flex; flex-wrap: wrap; align-items: center; align-content: center; gap: 0 8px; min-block-size: 44px; padding-block: 0; font-weight: 500; }
+.k-settings-phone.kp.kp .k-settings li:last-child { border-block-end: 0; }
+/* A table keeps its words whole and scrolls sideways inside its card. */
+.k-settings-phone.kp.kp .k-settings table { font-size: 13px; }
+.k-settings-phone.kp.kp .k-settings :is(th, td, caption) { overflow-wrap: normal; white-space: nowrap; }
+
+/* Blocks inside a card: tinted, with no outline. */
+.k-settings-phone.kp.kp .k-settings :is(.stream, .disclosure, .k-settings-callout) {
+  gap: 8px;
+  padding: 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--planner-hover);
+  color: var(--planner-text-secondary);
+  font-size: 14px;
+}
+.k-settings-phone.kp.kp .k-settings .k-settings-callout { box-shadow: inset 3px 0 0 var(--planner-warning); }
+.k-settings-phone.kp.kp .k-settings .provider { border: 0; background: var(--planner-hover); }
+
+/* A status is its icon and word in the status colour, without a box. */
+.k-settings-phone.kp.kp .k-settings .k-status { padding: 0; border: 0; background: transparent; font-size: 12px; font-weight: 600; line-height: 16px; }
+.k-settings-phone.kp.kp .k-settings .k-status[data-tone='success'] { color: var(--planner-success); }
+.k-settings-phone.kp.kp .k-settings .k-status:is([data-tone='waiting'], [data-tone='warning']) { color: var(--planner-warning); }
+.k-settings-phone.kp.kp .k-settings .k-status[data-tone='error'] { color: var(--planner-error); }
+.k-settings-phone.kp.kp .k-settings .k-status[data-tone='muted'] { color: var(--planner-text-muted); }

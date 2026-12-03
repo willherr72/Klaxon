@@ -12,7 +12,7 @@
   const search = makeFunctionReference<'query',{workspaceId:string;text:string},Matches>('organization:search');
   const routeIcons: Record<PlannerRoute, IconName> = {
     board: 'board', today: 'home', inbox: 'inbox', upcoming: 'upcoming', calendar: 'calendar', projects: 'layers', waiting: 'hourglass', pullRequests: 'github',
-    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', settings: 'settings',
+    capture: 'pluscircle', dayNotes: 'note', reminders: 'reminder', activity: 'activity', dot: 'spark', settings: 'settings',
   };
   let {client,workspaceId,destinations,disabled,onNavigate,onOpenTask,onCreate,onUnauthenticated}: {
     client:ConvexClient;workspaceId:string;destinations:readonly PlannerDestination[];disabled:boolean;

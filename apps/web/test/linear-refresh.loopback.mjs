@@ -65,8 +65,7 @@ test('Linear team refresh preserves local edits and an opted-in schedule imports
       const source = detail.getByRole('region', { name: 'External links' }).locator('dl[aria-label="Linear source"]');
       await source.getByText('Open', { exact: true }).waitFor();
       await detail.getByLabel('Title', { exact: true }).fill('Inspect seal before startup');
-      await detail.getByRole('button', { name: 'Save task' }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       const edited = await owner.query('tasks:get', { workspaceId, publicId: task.publicId });
       await next.click();
       await source.getByText('In progress', { exact: true }).waitFor();

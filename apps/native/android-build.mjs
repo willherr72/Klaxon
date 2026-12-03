@@ -1,23 +1,27 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const toolRoot = fileURLToPath(new URL("../../", import.meta.url));
 const p0 = "spikes/p0/native";
+// Releases are built on Windows. Linux and macOS can build the same package for local testing.
+const windows = process.platform === "win32";
 
 export async function prepareAndroidBuild(root, sourceRoot, sdk, java, androidHome, variables) {
   const native = join(root, "apps/native");
   const rust = join(native, "src-tauri");
-  const npm = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+  const npm = join(dirname(process.execPath), windows ? "node_modules/npm/bin/npm-cli.js" : "../lib/node_modules/npm/bin/npm-cli.js");
+  const home = process.env.USERPROFILE ?? homedir();
   const env = {
     ...Object.fromEntries(["APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)",
       "SystemRoot", "SystemDrive", "UserProfile", "USERNAME", "TEMP", "TMP", "ComSpec", "PATHEXT",
-      "CARGO_HOME", "RUSTUP_HOME", "GRADLE_USER_HOME"]
+      "CARGO_HOME", "RUSTUP_HOME", "GRADLE_USER_HOME", "HOME", "USER", "LANG", "TMPDIR"]
       .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]])),
-    USERPROFILE: process.env.USERPROFILE,
-    PATH: join(process.env.USERPROFILE, ".cargo/bin") + ";" + process.env.PATH,
+    USERPROFILE: home,
+    PATH: join(home, ".cargo/bin") + delimiter + process.env.PATH,
     JAVA_HOME: java, ANDROID_HOME: sdk, ANDROID_SDK_ROOT: sdk,
     NDK_HOME: join(sdk, "ndk/27.1.12297006"),
     ANDROID_USER_HOME: androidHome,
@@ -43,12 +47,14 @@ export async function prepareAndroidBuild(root, sourceRoot, sdk, java, androidHo
 export async function initAndroidProject(rust, tauri, env, { allowGradleDownloads = false } = {}) {
   tauri("android", "init", "--ci", "--skip-targets-install");
   const gradle = join(rust, "gen/android");
-  // `android init` writes Tauri's placeholder launcher icon; install the Klaxon lamp icon used by v1.
+  // `android init` writes Tauri's placeholder launcher icon; install the Klaxon Planner icon.
   await cp(fileURLToPath(new URL("./android-launcher/res", import.meta.url)), join(gradle, "app/src/main/res"),
     { recursive: true, force: true });
-  const wrapper = join(gradle, "gradlew.bat");
+  const wrapper = join(gradle, windows ? "gradlew.bat" : "gradlew");
   const script = await readFile(wrapper, "utf8");
-  assert.match(script, /GradleWrapperMain %\*/);
+  // The batch wrapper passes its arguments as %*; the shell wrapper ends by running Java with "$@".
+  const forward = windows ? "GradleWrapperMain %*" : 'exec "$JAVACMD" "$@"';
+  assert.equal(script.split(forward).length, 2, "Expected one place where the Gradle wrapper forwards its arguments");
   const wrapperProperties = await readFile(join(gradle, "gradle/wrapper/gradle-wrapper.properties"), "utf8");
   const distribution = /distributionUrl=.*\/(gradle-[\d.]+-bin)\.zip/.exec(wrapperProperties)?.[1];
   assert.ok(distribution);
@@ -57,7 +63,7 @@ export async function initAndroidProject(rust, tauri, env, { allowGradleDownload
       join(env.GRADLE_USER_HOME ?? join(env.USERPROFILE, ".gradle"), "wrapper/dists", distribution),
       { recursive: true },
     );
-    const launcher = join(distribution.replace(/-bin$/, ""), "bin", "gradle.bat");
+    const launcher = join(distribution.replace(/-bin$/, ""), "bin", windows ? "gradle.bat" : "gradle");
     assert.ok(cached.some(path => path.endsWith(launcher)), "The Gradle distribution must already be cached");
   }
   await writeFile(join(gradle, "fixture.init.gradle"), `
@@ -68,8 +74,9 @@ gradle.beforeProject { project ->
 }
 `);
   const offline = allowGradleDownloads ? "" : " --offline";
-  await writeFile(wrapper, script.replace("GradleWrapperMain %*",
-    'GradleWrapperMain %*' + offline + ' --no-daemon -Pkotlin.compiler.execution.strategy=in-process --init-script "%~dp0fixture.init.gradle"'));
+  await writeFile(wrapper, script.replace(forward, forward + offline
+    + " --no-daemon -Pkotlin.compiler.execution.strategy=in-process --init-script "
+    + (windows ? '"%~dp0fixture.init.gradle"' : '"$APP_HOME/fixture.init.gradle"')));
   return gradle;
 }
 

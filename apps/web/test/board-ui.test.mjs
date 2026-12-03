@@ -29,6 +29,7 @@ before(async () => {
         import { getFunctionName } from 'convex/server';
         import { ConvexError } from 'convex/values';
         import BoardView from '../src/board/BoardView.svelte';
+        import { phoneSheet } from '../src/planner-shell/phone-sheet.svelte';
         const scenario = new URLSearchParams(location.search).get('scenario') ?? 'data';
         const day = offset => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
         const today = day(0);
@@ -58,7 +59,7 @@ before(async () => {
           'calendar:list': () => ({ blocks: [{ publicId: 'b1', startAt: Date.parse(today + 'T09:30:00Z'), endAt: Date.parse(today + 'T11:00:00Z'),
               taskPublicId: 't-linear', taskTitle: 'Fix CSV export dropping time zones' }],
             events: [{ publicId: 'e1', title: 'Daily standup', startAt: Date.parse(today + 'T09:00:00Z'), endAt: Date.parse(today + 'T09:15:00Z'),
-              allDay: false, availability: 'busy' }, { publicId: 'e2', title: '', startAt: Date.parse(today + 'T14:00:00Z'),
+              allDay: false, availability: 'busy', provider: 'outlook' }, { publicId: 'e2', title: '', startAt: Date.parse(today + 'T14:00:00Z'),
               endAt: Date.parse(today + 'T15:00:00Z'), allDay: false, availability: 'busy' }] }),
           'tasks:list': args => ({ page: args.filter.status === 'inbox'
             ? [task('i1', 'Retry Linear webhook delivery', { status: 'inbox', revision: 7 })]
@@ -102,9 +103,11 @@ before(async () => {
         };
       </script>
       <div class="planner-shell" data-planner-theme="dark" style="background: var(--planner-background); padding: 16px; block-size: 100vh; box-sizing: border-box">
-        <BoardView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1}
+        <BoardView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1} dotPending={scenario === 'data' ? 2 : undefined}
           counts={{ inbox: { count: 1, partial: false }, waiting: { count: 1, partial: false } }}
           onOpenTask={id => opened = id} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
+        <!-- Stands in for the shell's bottom bar, which asks the Board for a sheet. -->
+        <button onclick={() => { phoneSheet.request = 'backlog'; }}>Bottom bar: Backlog</button>
         <output aria-label="Mutations">{JSON.stringify(mutations)}</output>
         <output aria-label="Opened task">{opened}</output>
         <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
@@ -192,6 +195,18 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   const schedule = panel.getByRole('list', { name: /Schedule for/ });
   await schedule.getByText('Daily standup').waitFor();
   assert.equal(await schedule.getByRole('listitem').count(), 3);
+  // The mockup's day head: a small weekday over the date, with the day named for screen readers.
+  const now = new Date();
+  const head = panel.getByRole('heading', { level: 2 });
+  assert.equal(await head.locator('.board-panel-weekday').textContent(), now.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' }));
+  assert.match(await head.textContent(), /^Today, /);
+  // The panel runs the full height of the board, beside the toolbar.
+  const [panelBox, toolbarBox] = await Promise.all([panel.boundingBox(), page.locator('.board-toolbar').boundingBox()]);
+  assert.ok(Math.abs(panelBox.y - toolbarBox.y) <= 1 && panelBox.height > 700, `panel at ${panelBox.y}, ${panelBox.height}px tall`);
+  // Dot's waiting suggestions are offered from the toolbar and open its panel.
+  await page.getByRole('button', { name: 'Dot has 2 suggestions' }).click();
+  assert.equal(await panel.getByRole('tab', { name: "Dot's plan" }).getAttribute('aria-selected'), 'true');
+  await panel.getByRole('tab', { name: 'Calendar' }).click();
   // A private meeting without a title shows as Busy; a time block opens its task.
   assert.equal(await schedule.getByText('Busy', { exact: true }).count(), 1);
   await schedule.getByRole('button', { name: /Fix CSV export/ }).click();
@@ -228,8 +243,8 @@ test('dropping a card on the calendar blocks time for it and plans it for that d
   const timeline = panel.getByRole('group', { name: 'Time on today' });
   await panel.getByRole('list', { name: /Schedule for/ }).getByText('Daily standup').waitFor();
   const today = new Date().toISOString().slice(0, 10);
-  // The timeline starts at 8:00 with 44px per hour.
-  const at = hours => ({ x: 120, y: (hours - 8) * 44 + 3 });
+  // The timeline starts at 8:00 with 52px per hour.
+  const at = hours => ({ x: 120, y: (hours - 8) * 52 + 3 });
 
   // Tomorrow's task has no estimate: a half-hour block, then it moves to today.
   await page.locator('[data-task="t-tomorrow"]').dragTo(timeline, { targetPosition: at(12) });
@@ -287,12 +302,18 @@ test('phones follow the mockup: one day header, the next meeting, card times and
   assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'Today');
   // Planned work plus a task carried over from yesterday: one of four done.
   await page.getByText(/· 1 of 4 done$/).waitFor();
+  // Typing in Add task rings the row once, not the row and the field inside it.
+  const add = page.getByRole('textbox', { name: 'Add a task for today' });
+  await add.focus();
+  assert.equal(await add.evaluate(element => globalThis.getComputedStyle(element).outlineStyle), 'none');
+  assert.match(await add.evaluate(element => globalThis.getComputedStyle(element.closest('.board-add')).boxShadow), /2px/);
+  await add.blur();
   assert.equal(await page.getByRole('button', { name: 'Today', exact: true }).count(), 0);
   const next = page.getByRole('button', { name: /Schedule$/ });
   await next.getByText('Next · in 20 min').waitFor();
-  assert.match(await next.textContent(), /Daily standup · 9:00 AM/);
+  assert.match(await next.textContent(), /Daily standup · 9:00\s*Schedule$/);
   // A card shows when its time block starts, and why carried work is here.
-  await page.locator('[data-task="t-linear"]').getByText('9:30 AM').waitFor();
+  await page.locator('[data-task="t-linear"]').getByText('9:30 am').waitFor();
   assert.match(await page.locator('[data-task="t-carried"]').textContent(), /From Yesterday/);
   assert.equal(await page.getByRole('group', { name: 'Side panel' }).count(), 0);
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
@@ -306,45 +327,77 @@ test('phones follow the mockup: one day header, the next meeting, card times and
   await page.getByRole('heading', { level: 1, name: 'Today' }).waitFor();
 });
 
-test('on phones the Schedule card opens the side panel as a bottom sheet and closes back to it', async t => {
+test('on phones the Schedule card opens the day as a sheet of meetings and time blocks, and closes back to it', async t => {
   const page = await open(t, { width: 360, height: 760 });
   const schedule = page.getByRole('button', { name: /Schedule$/ });
   await page.getByRole('region', { name: 'Today' }).waitFor();
-  // No panel content until the card is tapped.
+  // No sheet until the card is tapped.
   assert.equal(await page.getByRole('dialog').count(), 0);
 
   await schedule.click();
-  await page.getByRole('dialog', { name: 'Calendar' }).getByText('Daily standup').waitFor();
-  await page.getByRole('dialog', { name: 'Calendar' }).getByRole('tab', { name: 'Pull requests' }).click();
-  const sheet = page.getByRole('dialog', { name: 'Pull requests' });
-  await sheet.getByText('Close tabs after squash merge').waitFor();
-  assert.equal(await sheet.getByRole('tab', { name: 'Pull requests' }).getAttribute('aria-selected'), 'true');
+  const sheet = page.getByRole('dialog', { name: /^Schedule · \w{3}, \w{3} \d+$/ });
+  const rows = sheet.getByRole('list', { name: 'Schedule for today' }).getByRole('listitem');
+  await rows.first().waitFor();
+  // The mockup's list: time, a bar colored by kind, the title, then its source and length. No tabs, no hour grid.
+  assert.deepEqual(await rows.locator('.board-agenda-time [aria-hidden]').allTextContents(), ['9:00', '9:30', '2:00']);
+  assert.deepEqual(await rows.locator('b').allTextContents(), ['Daily standup', 'Fix CSV export dropping time zones', 'Busy']);
+  assert.deepEqual(await rows.locator('small').allTextContents(), ['Outlook · 15 min', 'Time block · 1h 30m', 'Private meeting · 1h']);
+  assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.dataset.kind)), ['event', 'block', 'busy']);
+  assert.equal(await sheet.getByRole('tab').count(), 0);
   const box = await sheet.boundingBox();
   assert.ok(box.y > 0 && Math.round(box.y + box.height) === 760 && box.width === 360, `sheet at ${JSON.stringify(box)}`);
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'board-sheet-phone.png') });
-  for (const control of await sheet.locator('.board-small, .board-panel-link').all()) {
-    const target = await control.boundingBox();
-    assert.ok(target.height >= 44 && target.width >= 44, `sheet control ${target.width}x${target.height}`);
-  }
-  // Tabs inside the sheet run horizontally.
-  await sheet.getByRole('tab', { name: 'Pull requests' }).press('ArrowRight');
-  await page.getByRole('dialog', { name: 'Reminders' }).getByRole('link', { name: 'Renew parking permit' }).waitFor();
+  // A time block opens its task, closing the sheet first so it cannot cover the task.
+  await rows.getByRole('button', { name: /Fix CSV export/ }).click();
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-linear');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+
+  await schedule.click();
+  await sheet.waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await schedule.evaluate(element => globalThis.document.activeElement === element), true);
-
-  // A tap on the dimmed page closes the sheet.
+  // The back button closes the sheet and stays on the Board.
+  const address = page.url();
   await schedule.click();
-  await page.getByRole('dialog', { name: 'Calendar' }).getByText('Daily standup').waitFor();
+  await sheet.waitFor();
+  await page.goBack();
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(page.url(), address);
+  assert.equal(await schedule.evaluate(element => globalThis.document.activeElement === element), true);
+  await schedule.click();
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  // A tap on the dimmed page closes the sheet too.
+  await schedule.click();
+  await sheet.waitFor();
   await page.mouse.click(180, 20);
   assert.equal(await page.getByRole('dialog').count(), 0);
-
-  // Opening a task closes the sheet so the task is not hidden behind it.
-  await schedule.click();
-  await page.getByRole('dialog', { name: 'Calendar' }).getByRole('button', { name: /Fix CSV export/ }).click();
-  assert.equal(await page.getByRole('dialog').count(), 0);
-  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-linear');
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
+});
+
+test('on phones the bottom bar opens the backlog as a sheet that plans each item for the shown day', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  await page.getByRole('button', { name: 'Bottom bar: Backlog' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Backlog', exact: true });
+  const rows = sheet.getByRole('list', { name: 'Backlog' }).getByRole('listitem');
+  await rows.first().waitFor();
+  // Inbox first, then waiting work with its badge; each row has one button named for the shown day.
+  assert.deepEqual(await rows.locator('.board-backlog-title').allTextContents(), ['Retry Linear webhook delivery', 'IT approval for Entra']);
+  assert.deepEqual(await rows.locator('.board-badge').allTextContents(), ['Waiting on IT']);
+  const plan = sheet.getByRole('button', { name: 'Plan “Retry Linear webhook delivery” for today' });
+  assert.equal(await plan.textContent(), 'Today');
+  // Drawn at the mockup's 36px, with a 44px touch target.
+  const box = await plan.boundingBox();
+  assert.equal(box.height, 36);
+  assert.equal(await plan.evaluate((element, [x, y]) => [-21, 21].every(offset => element === globalThis.document.elementFromPoint(x, y + offset)),
+    [box.x + box.width / 2, box.y + box.height / 2]), true);
+  await plan.click();
+  assert.deepEqual((await mutations(page)).at(-1), { name: 'tasks:apply', command: { kind: 'task.update', publicId: 'i1', expectedRevision: 7,
+    patch: { plannedDate: new Date().toISOString().slice(0, 10), status: 'ready' } } });
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
 });
 
 test('read failures explain themselves and a signed-out read hands control back', async t => {

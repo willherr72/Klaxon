@@ -526,6 +526,273 @@
   .task-detail-editor .task-detail-title textarea { font-size: 1.3125rem; }
 }
 
+/*
+ * The simplified task screen, from the approved Task artboard: back, a quiet save status, the check and
+ * title, four quick chips, notes, steps, then everything else behind More options. Edits save by themselves.
+ */
+.task-detail-editor {
+  /* Chips and notes are cards. In the desktop drawer, which is itself a surface, they are a step lighter instead. */
+  --td-card: var(--planner-hover, #eef0f5);
+  --td-card-shadow: none;
+  --td-faint: color-mix(in srgb, var(--td-border) 60%, transparent);
+  gap: 16px;
+}
+.task-detail-editor .task-detail-heading {
+  justify-content: flex-start;
+  gap: 4px;
+  margin-inline-start: -10px;
+  padding-block-end: 0;
+  border-block-end: 0;
+}
+.task-detail-editor .task-detail-heading h2 { flex: 1; font-size: 0.8125rem; font-weight: 400; letter-spacing: 0; }
+.task-detail-editor button.task-detail-close { color: var(--td-text); }
+.task-detail-editor button.task-detail-close .k-icon { inline-size: 20px; block-size: 20px; stroke-width: 2; }
+.task-detail-editor .task-detail-heading .task-detail-feedback { color: var(--td-muted); font-size: 0.75rem; }
+.task-detail-editor .task-detail-heading .task-detail-feedback:empty { block-size: auto; margin: 0; }
+/* A current freshness stamp is for assistive technology; a stale one warns in view. */
+.task-detail-editor > .task-detail-freshness:not(.stale) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.task-detail-editor .task-detail-main > fieldset { gap: 16px; }
+.task-detail-editor .task-detail-lead { display: flex; align-items: flex-start; gap: 12px; }
+.task-detail-editor .task-detail-headline { display: grid; flex: 1; min-inline-size: 0; }
+.task-detail-editor .task-detail-status { color: var(--td-muted); font-size: 0.75rem; line-height: 1.35; }
+.task-detail-editor .task-detail-status[data-status='in_progress'] { color: var(--planner-progress, #336ccb); }
+.task-detail-editor .task-detail-status[data-status='waiting'] { color: var(--planner-warning, #8f5f14); }
+.task-detail-editor .task-detail-status[data-status='done'] { color: var(--planner-success, #207d58); }
+.task-detail-editor button.task-detail-done {
+  position: relative;
+  flex: none;
+  inline-size: 26px;
+  block-size: 26px;
+  min-block-size: 26px;
+  margin-block-start: 4px;
+  padding: 0;
+  border: 1.5px solid var(--td-muted);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--td-on-accent);
+}
+/* The drawn circle is 26px; its touch target is 44px. */
+.task-detail-editor button.task-detail-done::before { content: ''; position: absolute; inset: -11px; }
+.task-detail-editor button.task-detail-done:disabled { border-color: var(--td-border); background: transparent; }
+.task-detail-editor button.task-detail-done-on,
+.task-detail-editor button.task-detail-done-on:disabled {
+  border-color: var(--planner-success, #207d58);
+  background: var(--planner-success, #207d58);
+  color: var(--td-on-accent);
+}
+.task-detail-editor button.task-detail-done-on .k-icon { inline-size: 14px; block-size: 14px; stroke-width: 3.5; }
+@media (hover: hover) {
+  .task-detail-editor button.task-detail-done:not(:disabled):not(.task-detail-done-on):hover { border-color: var(--td-accent); background: transparent; }
+  .task-detail-editor button.task-detail-done-on:not(:disabled):hover { background: var(--planner-success, #207d58); color: var(--td-on-accent); }
+}
+.task-detail-editor .task-detail-title textarea {
+  min-block-size: 2.125rem;
+  padding-block: 0.1rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.4;
+}
+
+.task-detail-editor .task-detail-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.task-detail-editor .task-detail-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  block-size: 36px;
+  padding: 0 12px;
+  border-radius: 18px;
+  background: var(--td-card);
+  box-shadow: var(--td-card-shadow);
+  color: var(--td-muted);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.task-detail-editor .task-detail-chip[data-set] { color: var(--td-text); }
+.task-detail-editor .task-detail-chip .k-icon { color: var(--td-muted); }
+.task-detail-editor .task-detail-chip[data-priority='urgent'],
+.task-detail-editor .task-detail-chip[data-priority='urgent'] .k-icon { color: var(--planner-error, #b84a4c); }
+.task-detail-editor .task-detail-chip[data-priority='high'],
+.task-detail-editor .task-detail-chip[data-priority='high'] .k-icon { color: var(--planner-warning, #8f5f14); }
+/* The real control covers the chip, invisible, so the chip is one large target for the system picker. */
+.task-detail-editor .task-detail-chip :is(input, select, button) {
+  position: absolute;
+  inset: -4px 0;
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: 0;
+  max-inline-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: transparent;
+  opacity: 0;
+  cursor: pointer;
+}
+.task-detail-editor .task-detail-chip :is(input, select, button):disabled { cursor: default; }
+.task-detail-editor .task-detail-chip:has(:disabled) { color: var(--td-muted); box-shadow: 0 0 0 1px var(--td-border); background: transparent; }
+.task-detail-editor .task-detail-chip:has(:focus-visible) { outline: 2px solid var(--td-focus); outline-offset: 2px; }
+
+.task-detail-editor .task-detail-kicker,
+.task-detail-editor .task-detail-section h3 {
+  color: var(--td-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.task-detail-editor .task-detail-count { font-weight: 400; letter-spacing: 0; }
+.task-detail-editor .task-detail-notes { gap: 6px; }
+.task-detail-editor .task-detail-notes textarea,
+.task-detail-editor .task-detail-notes textarea:disabled {
+  min-block-size: 72px;
+  margin: 0;
+  inline-size: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--td-card);
+  box-shadow: var(--td-card-shadow);
+  color: var(--td-secondary);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  resize: none;
+}
+.task-detail-editor .task-detail-notes textarea:focus-visible { outline: 2px solid var(--td-focus); outline-offset: 1px; box-shadow: var(--td-card-shadow); }
+
+/* Steps: plain rows with a round check; the actions of one step open from its own button. */
+.task-detail-editor .task-detail-section { gap: 2px; padding-block-start: 0; }
+.task-detail-editor .task-detail-steps { border-block-start: 0; }
+.task-detail-editor .task-detail-steps > li { gap: 0 8px; padding-block: 0; border-block-end: 0; }
+.task-detail-editor label.task-detail-check { flex: 1 1 0; min-block-size: 40px; font-size: 0.875rem; font-weight: 400; }
+.task-detail-editor .task-detail-check input {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+  min-block-size: 18px;
+  border: 1.5px solid var(--td-muted);
+  border-radius: 50%;
+  background: transparent;
+}
+.task-detail-editor .task-detail-check input:checked {
+  border-color: var(--planner-success, #207d58);
+  background: var(--planner-success, #207d58);
+}
+.task-detail-editor .task-detail-check input:checked::after {
+  content: '';
+  inline-size: 8px;
+  block-size: 4px;
+  margin-block-start: -2px;
+  border: solid var(--td-on-accent);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.task-detail-editor .task-detail-check input:disabled { border-color: var(--td-border); background: transparent; }
+.task-detail-editor .task-detail-check input:checked:disabled { background: var(--planner-success, #207d58); border-color: var(--planner-success, #207d58); }
+.task-detail-editor .task-detail-steps button.task-detail-step-menu { min-inline-size: 40px; min-block-size: 40px; padding: 0; }
+.task-detail-editor .task-detail-steps > li > .task-detail-actions { flex-basis: 100%; justify-content: flex-end; padding-block-end: 4px; }
+.task-detail-editor .task-detail-add-step { gap: 4px; }
+.task-detail-editor .task-detail-add-step label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 40px;
+  color: var(--td-muted);
+  font-size: 0.875rem;
+}
+.task-detail-editor .task-detail-add-step label .k-icon { inline-size: 18px; block-size: 18px; flex: none; }
+.task-detail-editor .task-detail-add-step input,
+.task-detail-editor .task-detail-add-step input:disabled {
+  min-block-size: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 0.875rem;
+}
+.task-detail-editor .task-detail-add-step input:focus-visible { outline: none; box-shadow: 0 1px 0 var(--td-focus); }
+
+/* More options: one closed row until it is wanted. */
+.task-detail-editor .task-detail-more { border-block-start: 1px solid var(--td-faint); }
+.task-detail-editor .task-detail-more > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 48px;
+  padding-block: 0;
+  color: var(--td-text);
+  font-size: 0.875rem;
+  list-style: none;
+}
+.task-detail-editor .task-detail-more > summary::-webkit-details-marker { display: none; }
+.task-detail-editor .task-detail-more > summary > span:first-child { flex: 1; }
+.task-detail-editor .task-detail-more-hint { color: var(--td-muted); font-size: 0.75rem; }
+.task-detail-editor .task-detail-more > summary .k-icon { color: var(--td-muted); }
+.task-detail-editor .task-detail-more[open] > summary .k-icon { transform: rotate(90deg); }
+.task-detail-editor .task-detail-more[open] > summary .task-detail-more-hint { display: none; }
+.task-detail-editor .task-detail-more[open] { display: grid; gap: 14px; }
+.task-detail-editor .task-detail-more[open] > :not(summary) { margin-block-start: 0; }
+/* Option rows read "name … value": the control sits at the end of the row, borderless, and opens the system picker. */
+.task-detail-editor .task-detail-more .task-detail-rows { border-block-start: 1px solid var(--td-faint); }
+.task-detail-editor .task-detail-more .task-detail-row {
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  min-block-size: 48px;
+  padding-block: 0;
+  border-block-end-color: var(--td-faint);
+  font-size: 0.875rem;
+}
+.task-detail-editor .task-detail-more .task-detail-row > .task-detail-hint,
+.task-detail-editor .task-detail-more .task-detail-row-wide > * { grid-column: 1 / -1; }
+.task-detail-editor .task-detail-more .task-detail-row > .task-detail-hint { padding-block-end: 8px; }
+.task-detail-editor .task-detail-more .task-detail-label { color: var(--td-text); font-size: 0.875rem; font-weight: 400; }
+.task-detail-editor .task-detail-more .task-detail-row :is(input, select) {
+  min-block-size: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--td-muted);
+  font-size: 0.875rem;
+  text-align: end;
+  text-align-last: end;
+}
+.task-detail-editor .task-detail-more .task-detail-row :is(input, select):disabled { background: transparent; }
+.task-detail-editor .task-detail-more .task-detail-row-wide { padding-block: 8px; }
+.task-detail-editor .task-detail-more .task-detail-row-wide textarea { font-size: 0.875rem; }
+.task-detail-editor .task-detail-link > summary { min-block-size: var(--td-target); padding-block: 0.45rem; color: var(--td-secondary); font-size: 0.8125rem; }
+.task-detail-editor .task-detail-more .task-detail-provenance { padding-block-start: 12px; border-block-start: 1px solid var(--td-faint); }
+
+@media (min-width: 50.01rem) {
+  [data-planner-detail] > * > .task-detail-editor > .task-detail-heading,
+  [data-planner-detail] > .task-detail-editor > .task-detail-heading {
+    margin: -22px -22px 0 -32px;
+    padding: 10px 22px 0 22px;
+  }
+}
+@media (max-width: 50rem) {
+  .task-detail-editor .task-detail-title textarea { font-size: 1.25rem; }
+  /* On phones the task is its own screen on the page background, with chips and notes as cards. */
+  .planner-shell .planner-detail { background: var(--planner-background); }
+  .task-detail-editor {
+    --td-card: var(--planner-surface, #ffffff);
+    --td-card-shadow: var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
+  }
+}
 @media (forced-colors: active) {
   .task-detail-editor button.task-detail-primary { border-color: ButtonText; }
 }

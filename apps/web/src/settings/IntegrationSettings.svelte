@@ -11,6 +11,7 @@
   import ProviderSignIn from './ProviderSignIn.svelte';
   import LinearApiKey from './LinearApiKey.svelte';
   import GithubToken from './GithubToken.svelte';
+  import QuickConnect from './QuickConnect.svelte';
   import StatusPill from './StatusPill.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -60,8 +61,10 @@
   const healthStates = { ready: 'Ready', exhausted: 'Retries exhausted', deferred: 'Waiting to retry',
     resync_required: 'Calendar refresh required' };
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  let { client, workspaceId, workspaceName, workspacePublicId, disabled, onDirtyChange, onUnauthenticated }: {
+  let { client, workspaceId, workspaceName, workspacePublicId, disabled, provider, onDirtyChange, onUnauthenticated }: {
     client: ConvexClient; workspaceId: string; workspaceName: string; workspacePublicId: string; disabled: boolean;
+    /** Phone Settings shows one provider at a time. The other rows stay mounted, so nothing typed in them is lost. */
+    provider?: 'linear' | 'outlook' | 'github';
     onDirtyChange: (dirty: boolean) => void; onUnauthenticated: () => void;
   } = $props();
   let page = $state.raw<ConnectionPage>();
@@ -86,6 +89,16 @@
   let filterOpener: HTMLButtonElement | undefined;
   let consentOpen = $state(false), consentDirty = $state(false);
   let consentOpener = $state<HTMLButtonElement>();
+  /** Which one-step connect form is open. */
+  let quickOpen = $state<'linear' | 'github'>();
+  /**
+   * Providers that connect from one pasted key and have no connection yet (on a provider's own page, just that one).
+   * A provider whose form is open stays listed: its connection appears in the list partway through connecting, and
+   * the form must live to report how that ended.
+   */
+  const quickProviders = $derived((['linear', 'github'] as const).filter(candidate =>
+    (provider === undefined || provider === candidate) &&
+    (quickOpen === candidate || !page?.page.some(row => row.provider === candidate && row.state !== 'disconnected'))));
   let savedConsentId = $state<string>();
   let savedConsentOpener: HTMLButtonElement | undefined;
   let busy = $state(false), notice = $state(''), error = $state('');
@@ -361,9 +374,10 @@
       <h2 class="k-settings-title" id="integrations-heading" bind:this={heading} tabindex="-1">Integrations</h2>
       <p class="k-settings-desc">Linear, Outlook and GitHub connections. Stored credentials are never shown here.</p>
     </div>
-    {#if page && !loadFailed && !consentOpen}
+    {#if page && !loadFailed && !consentOpen && !quickOpen}
       <div class="k-settings-row-control">
-        <button class="k-primary" bind:this={consentOpener} disabled={blocked || !!confirmation}
+        <!-- With a one-step connect on offer, the form is the longer way round (Outlook, a GitHub App, hand-picked teams). -->
+        <button class:k-primary={!quickProviders.length} bind:this={consentOpener} disabled={blocked || !!confirmation}
           onclick={() => { error = notice = ''; consentOpen = true; }}><Icon name="plus" />Add connection</button>
       </div>
     {/if}
@@ -381,6 +395,18 @@
     <ConnectionConsent {client} {workspaceId} {workspaceName} {workspacePublicId} {disabled} authorized={!!page && !loadFailed} {onUnauthenticated}
       onDirtyChange={dirty => consentDirty = dirty} onClose={closeConsent} />
   {/if}
+  {#if page && !loadFailed && !consentOpen && quickProviders.length}
+    <!-- Linear and GitHub connect from one pasted key; a provider that already has a connection is managed in its row. -->
+    <div class="controls quick-connect">
+      {#each quickProviders as quick (quick)}
+        {#if !quickOpen || quickOpen === quick}
+          <QuickConnect {client} {workspaceId} provider={quick} primary disabled={blocked || !!confirmation} {onUnauthenticated}
+            onOpenChange={open => { quickOpen = open ? quick : undefined; if (open) error = notice = ''; }}
+            onConnected={message => { error = ''; notice = message; }} />
+        {/if}
+      {/each}
+    </div>
+  {/if}
   {#if attempt && !busy}<button onclick={submit} {disabled}>Retry change</button>{/if}
   {#if loadFailed}
     <p role="alert">Connection status unavailable.</p><button onclick={() => reload++}>Reload connections</button>
@@ -395,7 +421,7 @@
         row.provider === 'github' && row.requestedScopes.includes('pull_requests:read') ? 'github' : undefined}
       {@const needsSignIn = signInProvider &&
         (row.state === 'reauthorization_required' || (row.state === 'active' && !row.grantedScopes.length))}
-      <article class="k-settings-item">
+      <article class="k-settings-item" hidden={provider !== undefined && row.provider !== provider}>
         <div class="k-settings-item-head">
           <div>
             <h3 class="k-settings-title"><span class="provider" aria-hidden="true"><Icon name={providerIcons[row.provider] ?? 'link'} /></span>{names[row.provider] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
@@ -605,6 +631,9 @@
         {/if}
       </article>
     {:else}<p class="k-settings-item empty">No connections on this page.</p>{/each}
+    {#if provider && page.page.length && !page.page.some(row => row.provider === provider)}
+      <p class="k-settings-item empty">No {names[provider]} connections on this page.</p>
+    {/if}
     {#if pages.length > 1 || !page.isDone}
       <div class="controls pages">
         {#if pages.length > 1}<button disabled={blocked || !!confirmation} onclick={() => pages = pages.slice(0, -1)}>Previous connections</button>{/if}
@@ -613,7 +642,7 @@
     {/if}
   {/if}
   {#if filterTarget}
-    <div class="k-settings-body filters">
+    <div class="k-settings-body filters" hidden={provider !== undefined && provider !== 'linear'}>
       {#key filterTarget}
         <LinearFilters {client} {workspaceId} publicId={filterTarget} {disabled} {onUnauthenticated}
           onDirtyChange={dirty => filtersDirty = dirty} onClose={closeFilters} />
@@ -624,6 +653,7 @@
 
 <style>
   article, .stream { display: grid; gap: .5rem; }
+  article[hidden], .filters[hidden] { display: none; }
   article > p, article > div > p { color: var(--planner-text-secondary, #515567); font-size: 12.5px; }
   p, h3 { margin: 0; }
   .stream {

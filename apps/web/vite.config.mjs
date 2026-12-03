@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { developmentOrigin, requireDeploymentOrigin } from './build-config.mjs';
 import { plannerPwa } from './src/pwa/build.mjs';
+
+// The release version, shown at the foot of Settings. The native package carries the same number as the installers.
+const { version } = JSON.parse(readFileSync(new URL('../native/package.json', import.meta.url), 'utf8'));
 
 export default defineConfig(({ mode }) => {
   const origin = developmentOrigin(mode, process.env.KLAXON_PUBLIC_DEV_ORIGIN);
@@ -34,6 +38,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.KLAXON_NATIVE_STORAGE_SCOPE': JSON.stringify(sideBySide ? ownerOrigin : null),
       'import.meta.env.KLAXON_PLANNER_ORIGIN': JSON.stringify(ownerOrigin ?? plannerOrigin),
       'import.meta.env.KLAXON_PWA_DIRECTORY': JSON.stringify(pwaDirectory),
+      'import.meta.env.KLAXON_VERSION': JSON.stringify(version),
     },
     plugins: [
       svelte(),

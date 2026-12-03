@@ -34,7 +34,7 @@ test('a dated note opens in full from search, updates across planners and surviv
     const author = await pageFor(browser, site, url);
     await author.goto(entry + '#/today');
     await signIn(author, credentials.username, credentials.password);
-    await author.getByRole('link', { name: 'Day notes', exact: true }).first().click();
+    await author.getByRole('link', { name: 'Notes', exact: true }).first().click();
     const date = '2028-02-29';
     await author.getByLabel('Note date', { exact: true }).fill(date);
     const datedUrl = entry + '#/day-notes/' + date;

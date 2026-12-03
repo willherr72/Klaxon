@@ -6,11 +6,19 @@ Sign in to the Development web planner with an account enrolled by the deploymen
 
 The planner opens on the **Board**: one column per day, starting today. Each card shows its estimate, priority and any linked Linear issue or GitHub pull request; select the badge to open it in a new tab. Tick the circle to complete a task, type in **Add task** to plan one for that day, and drag a card to another day to move it. Choose **Day** to focus on a single day. Phones always show one day.
 
+On a phone the bottom bar holds **Today**, **Calendar**, **Backlog**, **PRs** and **More**. Calendar opens a week strip over the chosen day's hour grid: to give a task a time, tap it under **To schedule**, then tap the grid or type a start time; tap a time block to open its task or remove it. Backlog opens the Inbox and Waiting tasks with a button to plan each one. The Schedule card on Today still lists the day's meetings and time blocks.
+
+Behind **More**, Tasks shows everything beyond today (Upcoming, Waiting, No date), Projects lists your projects and their open tasks, Notes keeps one note per day that saves by itself, and Reminders shows what is due with **Done**, **In 1 hour** and **Tomorrow**. More is a short list: search, Tasks, Projects, Notes, Reminders, Dot and Settings, with Sign out at the foot. The Inbox and Capture open from the Backlog sheet.
+
+**Dot** shows today's briefing and each plan Dot wants approved, with the times it would block and anything it could not place. **Approve** or **Reject** decides in one tap. **Settings** is a short list on a phone: the theme, your Linear, GitHub and Outlook connections with their state, what Dot may do on its own, agent access, workspaces, Activity, backup and import. Tap a row to open it and **Settings** to go back; anything you were typing stays.
+
 The panel beside the columns has five tabs. **Calendar** shows that day's Outlook meetings and time blocks. **Backlog** lists Inbox and Waiting tasks; drag one onto a day or choose **Plan for today**. **Pull requests** groups linked PRs that need attention, with **Open** going straight to GitHub. **Reminders** lists what is due, and **Dot's plan** holds Dot's proposals until you apply or dismiss them.
 
-The top bar holds Board, Inbox, Calendar, Pull requests and Day notes. **More** lists Tasks, Projects, Capture, Reminders, Activity and Settings. Tasks opens Today, and its tabs switch between Today, Upcoming and Waiting.
+On a computer the top bar holds Board, Tasks, Calendar, Pull requests and Notes, then search (Ctrl+K), the theme switch, Settings and Sign out. **More** lists Inbox, Projects, Reminders, Capture and Activity. Tasks opens Today, and its tabs switch between Today, Upcoming and Waiting. When Dot has plans waiting, the Board's toolbar says so and opens them in the side panel.
 
-Open a task with **Enter**, then press **Ctrl+Enter** (or **⌘+Enter** on macOS) to mark it done while Task details has focus. Save or discard any edits first. Text fields and links retain their usual keyboard behavior.
+Open a task to see its title, four quick chips (day, estimate, priority and due date), notes and steps. Tap a chip to change it. Edits save by themselves a moment after you stop; there is no Save button, and closing the task saves first. Less used fields (status, project, repeat, a deadline with a time, who you are waiting on, links and rank) are under **More options**, which stays open or closed as you last left it.
+
+Open a task with **Enter**, then press **Ctrl+Enter** (or **⌘+Enter** on macOS) to mark it done while Task details has focus; an unsaved edit is saved first. Text fields and links retain their usual keyboard behavior.
 
 While a task is open, its steps and external links show changes from other clients. If another client renames the step you’re editing, your draft stays in **Step title**. When you save, choose **Review latest** to compare the saved step with your draft. Choose **Keep my edits** and **Save step** to use your title, or **Discard conflicting edits** to keep the saved title.
 
@@ -26,7 +34,7 @@ To turn a saved thought into an Inbox task, choose **Promote to task** on the ca
 
 If the signed-in Windows or Android Development planner loses its connection, open **Capture**, enter your text, and choose **Save on this device**. Each installation protects one pending capture across app restarts. Once connected, open **Capture** or **Inbox** in the same account and workspace and choose **Sync pending capture**. If the save confirmation is interrupted, use the same button to retry. Choose **Discard pending capture** to remove the local copy. A capture that already reached the workspace stays there.
 
-To move a task earlier in **Inbox** or **Waiting**, open its details, lower its **Rank**, and choose **Save task**. The order applies across pages within the selected status.
+To move a task earlier in **Inbox** or **Waiting**, open its details, open **More options** and lower its **Rank**. The order applies across pages within the selected status.
 
 In **Projects**, choose **Work** or **Personal** under **Project area** to focus the directory and give new projects that area by default. Choose **All areas** to see custom or unassigned projects as well. **Today** brings tasks from every area together.
 
@@ -47,6 +55,8 @@ If a second planner saves while you’re editing, review its saved text alongsid
 | Agents and Obsidian | A connected client can read the data allowed by its workspace credential. A hosted agent can send that data to its model provider. The Obsidian selection command sends the reviewed task title, vault alias and note path when you choose **Send to Klaxon**. You can revoke the credential in planner Settings. [Agent access](../docs/api/README.md) · [Obsidian setup](obsidian/README.md) |
 | Web Push | Enable workspace delivery and enroll each browser in **Reminders → Delivery settings**. The backend stores the subscription encrypted. The browser’s push service carries an encrypted message with occurrence identifiers and a due time. The visible title is **Klaxon reminder**. [Delivery setup and receipt meanings](../docs/v2-operations.md#web-push-delivery) |
 | Workspace backup | **Settings → Workspace backup → Export workspace** downloads readable JSON. Anyone with the file can read its planning data. Restore creates a separate workspace with dormant reminders. Accounts, sessions and provider credentials stay outside the archive. [Backup contents and restore](../docs/backup-restore.md) |
+
+To connect Linear or GitHub, open **Settings → Integrations**, choose **Connect Linear** or **Connect GitHub**, and paste a personal API key or access token; Klaxon finds your account and its teams or repositories. Outlook uses **Add connection**. An agent or MCP credential can last from one hour to six months. [Connecting providers](../docs/v2-operations.md#provider-connections-in-the-local-draft)
 
 Disconnecting a provider stops further imports. Purging is a separate action for cached provider data. Local task edits, manual links and copies already exported can remain.
 

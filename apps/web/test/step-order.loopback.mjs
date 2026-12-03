@@ -60,6 +60,10 @@ test('Task Detail moves tied steps, reviews concurrent edits and tracks changes 
         const labels = steps.getByRole('listitem').locator('label');
         await steps.getByRole('checkbox', { name: 'Check gauge' }).waitFor();
         assert.deepEqual(await labels.allInnerTexts(), titles);
+        // A step's actions sit behind its own button.
+        if (!await steps.getByRole('group', { name: 'Actions for Check gauge' }).count()) {
+          await steps.getByRole('button', { name: 'More for Check gauge', exact: true }).click();
+        }
         await steps.getByRole('group', { name: 'Actions for Check gauge' })
           .getByRole('button', { name: 'Move ' + direction, exact: true }).click();
         await details.getByText('Step moved.', { exact: true }).waitFor();
@@ -84,6 +88,9 @@ test('Task Detail moves tied steps, reviews concurrent edits and tracks changes 
       await move(fresh, 'down', [titles[0], titles[1], titles[3], titles[2], titles[4]]);
       assert.deepEqual(await owner.query('tasks:get', { workspaceId, publicId }), task);
       const openDetail = fresh.getByRole('region', { name: 'Task details' });
+      if (!await openDetail.getByRole('group', { name: 'Actions for Check gauge' }).count()) {
+        await openDetail.getByRole('button', { name: 'More for Check gauge', exact: true }).click();
+      }
       await openDetail.getByRole('group', { name: 'Actions for Check gauge' })
         .getByRole('button', { name: 'Edit step' }).click();
       const draft = openDetail.getByLabel('Step title', { exact: true });

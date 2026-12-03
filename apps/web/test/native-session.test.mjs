@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
 import { interceptDevelopment, task } from './development-transport.mjs';
+// On desktop the Inbox is under More; openRoute opens the menu first when a link is not in the bar.
+import { openRoute } from './planner-fixture.mjs';
 
 const entry = 'http://tauri.localhost/';
 const loopback = 'http://127.0.0.1:3230';
@@ -174,7 +176,7 @@ test('Android Settings reports a document saved only after the picker confirms t
   await backup.getByRole('alert').filter({ hasText: 'Could not save the workspace backup.' }).waitFor();
   assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
   await prepare();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   await backup.waitFor({ state: 'detached' });
   result.resolve(true);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -372,11 +374,16 @@ async function checkOwnerBridge(t, ownerPlatform) {
       assert.deepEqual(read.args, { workspaceId: 'personal-workspace', publicId: row.publicId });
       read.respond(row);
       await title.waitFor();
+      // The task link sits under More options, which stays open once opened.
+      if (!await page.locator('details.task-detail-more').evaluate(element => element.open)) {
+        await page.getByText('More options', { exact: true }).click();
+      }
       await page.getByText('Windows task link', { exact: true }).click();
       assert.equal(await page.getByLabel('Windows task link', { exact: true }).inputValue(), link);
-      await title.fill('Unsaved linked edit');
+      // Task edits save by themselves; a draft that cannot be saved (no title) is what holds an incoming link back.
+      await title.fill('');
       await deliverLink(link.replace(/owner-session$/, 'another-task'));
-      assert.equal(await title.inputValue(), 'Unsaved linked edit');
+      assert.equal(await title.inputValue(), '');
       assert.equal(new URL(page.url()).hash, '#/tasks/owner-session');
       await page.getByRole('button', { name: 'Close task', exact: true }).click();
       await page.getByRole('button', { name: 'Discard and close', exact: true }).click();
@@ -400,7 +407,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(write.args.command.body, 'Candidate tray draft');
     write.succeed();
     await page.getByText('Capture saved.').waitFor();
-    await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+    await openRoute(page, 'Inbox');
     requestStartupCapture();
     await page.reload();
     await body.waitFor();
@@ -544,7 +551,7 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
   assert.equal(await body.inputValue(), '');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
   androidIntents.take_android_share = 'Share from Android';
   // A foregrounded Activity can recover an intent whose readiness signal was missed.
   await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
@@ -570,6 +577,8 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   const read = await transport.taskRequested.next();
   assert.deepEqual(read.args, { workspaceId: 'personal-workspace', publicId: row.publicId });
   read.respond(row);
+  // The task link sits under More options.
+  await page.getByText('More options', { exact: true }).click();
   await page.getByText('Android task link', { exact: true }).click();
   assert.equal(await page.getByLabel('Android task link', { exact: true }).inputValue(), link);
   const title = page.getByRole('textbox', { name: 'Title', exact: true });
@@ -589,11 +598,12 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
     assert.equal(new URL(page.url()).hash, '#/tasks/owner-session');
     assert.equal(transport.taskRequested.count, reads);
   }
-  await title.fill('Unsaved Android title');
+  // Task edits save by themselves; a draft that cannot be saved (no title) is what holds an incoming link back.
+  await title.fill('');
   androidIntents.take_android_task_link = link.replace(/owner-session$/, 'other-task');
   await signal();
-  await page.getByText('Save or discard your draft before leaving this view.').waitFor();
-  assert.equal(await title.inputValue(), 'Unsaved Android title');
+  await page.getByText('This task has changes that are not saved yet. Try again in a moment, or close the task first.').waitFor();
+  assert.equal(await title.inputValue(), '');
   await page.getByRole('button', { name: 'Close task', exact: true }).click();
   await page.getByRole('button', { name: 'Discard and close', exact: true }).click();
   await page.waitForURL('**/#/inbox');
@@ -629,7 +639,7 @@ test('a queued Android share survives a transient bridge failure, with bounded r
   assert.equal(await body.inputValue(), 'Shared during a transient outage');
   assert.equal(transport.captureWrites.count, 0);
   await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
-  await page.getByRole('link', { name: 'Inbox', exact: true }).click();
+  await openRoute(page, 'Inbox');
 
   attempts = 0;
   failures = Infinity;

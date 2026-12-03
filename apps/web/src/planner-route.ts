@@ -19,6 +19,8 @@ export const destinations = [
   dayNotes,
   { id: 'activity', href: '#/activity', kind: 'page' },
   reminders,
+  // Dot's briefing and suggestions. Phones list it under More; desktop reaches it from the Board's Dot panel or search.
+  { id: 'dot', href: '#/dot', kind: 'page' },
   { id: 'settings', href: '#/settings', kind: 'page' },
 ] as const satisfies readonly (PlannerDestination & { kind: 'board' | 'page' | 'overview' })[];
 

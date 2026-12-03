@@ -188,8 +188,7 @@ test('Settings approves a carried task and its placement, briefing, and focus in
       await focusList.getByRole('button', { name: keep.title }).click();
       const details = todayPage.getByRole('region', { name: 'Task details' });
       await details.getByLabel('Priority').selectOption('urgent');
-      await details.getByRole('button', { name: 'Save task' }).click();
-      await details.getByText('Task saved.', { exact: true }).waitFor();
+      await details.getByText('Saved', { exact: true }).waitFor();
       await details.getByRole('button', { name: 'Close task' }).click();
       const flagged = today.getByRole('list', { name: 'Tasks needing schedule review' });
       await flagged.getByRole('button', { name: keep.title }).click();

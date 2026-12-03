@@ -58,7 +58,7 @@ async function openPinnedPlanner(t) {
   t.after(() => browser.close());
   const context = await browser.newContext();
   const transport = await interceptDevelopment(context, t, entry, pinned);
-  const types = { '.js': 'text/javascript', '.css': 'text/css' };
+  const types = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
   await context.route(entry + '**', route => {
     const path = new URL(route.request().url()).pathname.slice('/klaxon/'.length);
     if (!path) {

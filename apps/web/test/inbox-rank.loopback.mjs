@@ -87,8 +87,7 @@ test('a saved rank moves a task across Inbox pages and survives a fresh planner 
       const rank = details.getByRole('spinbutton', { name: 'Rank', exact: true });
       assert.equal(await rank.inputValue(), '27');
       await rank.fill('-1');
-      await details.getByRole('button', { name: 'Save task', exact: true }).click();
-      await details.getByText('Task saved.', { exact: true }).waitFor();
+      await details.getByText('Saved', { exact: true }).waitFor();
       const after = await readTarget();
       assert.deepEqual(after, { ...before, rank: -1, revision: 2, updatedAt: after.updatedAt });
       const reordered = [targetTitle, ...titles.slice(0, -1)];

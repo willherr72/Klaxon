@@ -123,8 +123,7 @@ test('Upcoming pages through a crowded week and moves an undated commitment into
       const detail = page.getByRole('region', { name: 'Task details' });
       const newDate = day.format(dateAfter(9));
       await detail.getByLabel('Planned date', { exact: true }).fill(newDate);
-      await detail.getByRole('button', { name: 'Save task', exact: true }).click();
-      await detail.getByText('Task saved.', { exact: true }).waitFor();
+      await detail.getByText('Saved', { exact: true }).waitFor();
       const saved = await owner.query('tasks:get', { workspaceId, publicId: commitment });
       assert.equal(saved.plannedDate, newDate);
       assert.deepEqual(saved.deadline, { kind: 'date', date: later });

@@ -3,8 +3,6 @@
   import { taskStatuses, errorCode } from '../contracts';
   import { watchPages } from '../watch-pages';
   import Icon from '../ui/Icon.svelte';
-  import type { IconName } from '../ui/icons';
-  import PageHeader from '../ui/PageHeader.svelte';
   import Panel from '../ui/Panel.svelte';
   import { pullRequestLane, pullRequestLanes, pullRequestQueries, type PullRequestLane, type TrackedPullRequest } from './contract';
 
@@ -13,30 +11,39 @@
     onOpenTask: (id: string) => void; onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
-  type Tone = 'error' | 'warning' | 'info' | 'success' | 'accent' | 'muted';
-  type Pill = { icon: IconName; text: string; tone: Tone };
+  type Fact = { mark?: string; text: string; tone?: 'ok' | 'run' | 'bad' | 'warn' };
   type Snapshot = { rows: TrackedPullRequest[]; cursor: string | null; generation: number; at: Date };
 
   const pageSize = 50;
   const lists: { key: 'unverified' | 'finished'; title: string; subtitle: string }[] = [
     { key: 'unverified', title: 'No live status', subtitle: 'Connect GitHub with access to these repositories in Settings to see their status' },
-    { key: 'finished', title: 'Recently merged or closed', subtitle: 'Most recently updated first' },
+    { key: 'finished', title: 'Recently merged or closed', subtitle: 'Linked tasks stay open until you complete them' },
   ];
+  // Lane order and wording follow the approved Pull requests mockup.
+  const laneRules = ['Merging — has the mergify-queue label', 'Approved — human approval, no open change requests',
+    'In review — a comment or review from another human', 'In progress — everything else'];
 
   let snapshot = $state.raw<Snapshot>();
   let loadingMore = $state(false);
   let loadError = $state('');
   let reload = $state(0);
   let now = $state(Date.now());
+  /** Repository shown, or undefined for all of them. */
+  let repository = $state<string>();
+  let showRules = $state(false);
   let pages: ReturnType<typeof watchPages<TrackedPullRequest>> | undefined;
 
   const current = $derived(!!snapshot && !loadError && connectionCount !== undefined && snapshot.generation === connectionCount);
   const newestFirst = (a: TrackedPullRequest, b: TrackedPullRequest) =>
     (b.pullRequest?.sourceUpdatedAt ?? 0) - (a.pullRequest?.sourceUpdatedAt ?? 0) || a.reference.localeCompare(b.reference);
+  const repositories = $derived([...new Set((snapshot?.rows ?? []).map(row => row.repository))].sort((a, b) => a.localeCompare(b)));
+  // A repository that leaves the list (its last PR was unlinked) falls back to all repositories.
+  const shownRepository = $derived(repository && repositories.includes(repository) ? repository : undefined);
   const grouped = $derived.by(() => {
     const out = new Map<PullRequestLane | 'unverified' | 'finished', TrackedPullRequest[]>(
       [...pullRequestLanes.map(lane => lane.key), 'unverified' as const, 'finished' as const].map(key => [key, []]));
     for (const row of snapshot?.rows ?? []) {
+      if (shownRepository && row.repository !== shownRepository) continue;
       const key = pullRequestLane(row) ?? (row.verification === 'verified' ? 'finished' : 'unverified');
       out.get(key)!.push(row);
     }
@@ -44,6 +51,10 @@
     return out;
   });
   const openCount = $derived(pullRequestLanes.reduce((sum, lane) => sum + (grouped.get(lane.key)?.length ?? 0), 0));
+  const attentionCount = $derived(pullRequestLanes.flatMap(lane => grouped.get(lane.key) ?? []).filter(row =>
+    row.pullRequest?.followUp === 'changes_requested' || row.pullRequest?.followUp === 'checks_failed').length);
+  const summary = $derived(!snapshot?.rows.length ? '' : `${openCount} open${attentionCount ? ` · ${attentionCount} need${attentionCount === 1 ? 's' : ''} attention` : ''}`);
+  const shortName = (name: string) => name.slice(name.indexOf('/') + 1);
 
   $effect(() => {
     const timer = setInterval(() => { now = Date.now(); }, 60_000);
@@ -83,19 +94,20 @@
     return () => { active = false; watcher.stop(); if (pages === watcher) pages = undefined; };
   });
 
-  function pills(row: TrackedPullRequest): Pill[] {
-    if (row.verification !== 'verified') return [{ icon: 'lock', text: 'No live status', tone: 'muted' }];
-    const { state, review, checks, draft } = row.pullRequest;
-    if (state === 'merged') return [{ icon: 'checkcircle', text: 'Merged', tone: 'accent' }];
-    if (state === 'closed') return [{ icon: 'close', text: 'Closed', tone: 'muted' }];
-    const out: Pill[] = [];
-    if (draft) out.push({ icon: 'file', text: 'Draft', tone: 'muted' });
-    // The lane already says approved; only what still blocks the merge needs a pill.
-    if (review === 'changes_requested') out.push({ icon: 'alert', text: 'Changes requested', tone: 'warning' });
-    else if (review === 'required') out.push({ icon: 'user', text: 'Review required', tone: 'info' });
-    if (checks === 'failed') out.push({ icon: 'close', text: 'Checks failing', tone: 'error' });
-    else if (checks === 'pending') out.push({ icon: 'clock', text: 'Checks pending', tone: 'muted' });
-    else if (checks === 'passed') out.push({ icon: 'check', text: 'Checks passing', tone: 'success' });
+  /** The card's one-line status facts: checks, then review, as the mockup lists them. */
+  function facts(row: TrackedPullRequest, lane: PullRequestLane): Fact[] {
+    if (row.verification !== 'verified') return [];
+    const { review, checks } = row.pullRequest;
+    const out: Fact[] = [];
+    if (checks === 'passed') out.push({ mark: '✓', text: 'Checks pass', tone: 'ok' });
+    else if (checks === 'pending') out.push({ mark: '●', text: lane === 'merging' ? 'Queue checks running' : 'Checks running', tone: 'run' });
+    else if (checks === 'failed') out.push({ mark: '✗', text: 'Checks failing', tone: 'bad' });
+    if (review === 'changes_requested') out.push({ text: 'Changes requested', tone: 'bad' });
+    else if (lane === 'merging') out.push({ text: review === 'approved' ? 'Approved · in merge queue' : 'In merge queue', tone: 'ok' });
+    else if (review === 'approved') out.push({ text: 'Approved', tone: 'ok' });
+    else if (lane === 'review') out.push({ text: 'Feedback from a reviewer' });
+    else if (review === 'required') out.push({ text: 'Review required', tone: 'warn' });
+    else out.push({ text: 'No reviews yet' });
     return out;
   }
 
@@ -103,12 +115,12 @@
   const absolute = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   function freshness(at: number) {
     const minutes = Math.round((at - now) / 60_000);
-    if (Math.abs(minutes) < 1) return 'Updated just now';
-    if (Math.abs(minutes) < 60) return 'Updated ' + relative.format(minutes, 'minute');
+    if (Math.abs(minutes) < 1) return 'updated just now';
+    if (Math.abs(minutes) < 60) return 'updated ' + relative.format(minutes, 'minute');
     const hours = Math.round(minutes / 60);
-    if (Math.abs(hours) < 24) return 'Updated ' + relative.format(hours, 'hour');
+    if (Math.abs(hours) < 24) return 'updated ' + relative.format(hours, 'hour');
     const days = Math.round(hours / 24);
-    return Math.abs(days) < 30 ? 'Updated ' + relative.format(days, 'day') : 'Updated ' + absolute.format(at);
+    return Math.abs(days) < 30 ? 'updated ' + relative.format(days, 'day') : 'updated ' + absolute.format(at);
   }
 
   function githubHref(row: TrackedPullRequest) {
@@ -118,13 +130,43 @@
     } catch { return undefined; }
   }
 
+  /** GitHub blocks nothing here, but browsers block bursts of new tabs; the first always opens. */
+  function openAll(rows: TrackedPullRequest[]) {
+    for (const row of rows) {
+      const href = githubHref(row);
+      if (href) window.open(href, '_blank', 'noopener,noreferrer');
+    }
+  }
+
   function openTask(row: TrackedPullRequest) {
     if (!disabled) onOpenTask(row.task.publicId);
   }
 </script>
 
 <section class="prs" aria-label="Pull requests">
-  <PageHeader eyebrow="Workspace" title="Pull requests" subtitle="Linked PRs by stage, from first push to the merge queue" />
+  <header class="head">
+    <h1>Pull requests</h1>
+    {#if summary}<span class="summary">{summary}</span>{/if}
+    <span class="spacer"></span>
+    {#if repositories.length > 1}
+      <div class="chips" role="group" aria-label="Repository filter">
+        <button class="chip" aria-pressed={!shownRepository} onclick={() => { repository = undefined; }}>All repositories</button>
+        {#each repositories as name (name)}
+          <button class="chip" aria-pressed={shownRepository === name} onclick={() => { repository = name; }}>{shortName(name)}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if snapshot?.rows.length}
+      <button class="sm" aria-expanded={showRules} aria-controls="pr-lane-rules" onclick={() => { showRules = !showRules; }}>Lane rules</button>
+    {/if}
+  </header>
+  {#if showRules}
+    <div class="rules" id="pr-lane-rules">
+      <strong>Checked in this order, imported from MergeLane:</strong>
+      <ol>{#each laneRules as rule (rule)}<li>{rule}</li>{/each}</ol>
+      <span class="rulesnote">Bots and your own comments don't count.</span>
+    </div>
+  {/if}
 
   {#if snapshot && !current}
     <p class="caption" role="status">Last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
@@ -133,7 +175,7 @@
   {#if loadError}
     <div class="problem" role="alert">
       <Icon name="alert" /><span>{loadError}</span>
-      <button class="ghost" disabled={disabled || connectionCount === undefined} onclick={() => reload++}>Retry</button>
+      <button class="sm" disabled={disabled || connectionCount === undefined} onclick={() => reload++}>Retry</button>
     </div>
   {/if}
 
@@ -144,108 +186,110 @@
   {:else if !snapshot.rows.length}
     <Panel label="No tracked pull requests">
       <div class="emptystate">
-        <span class="emptyicon"><Icon name="github" size={22} /></span>
+        <span class="emptyicon"><Icon name="pullrequest" size={22} /></span>
         <h2>No pull requests tracked yet</h2>
         <p>To track a pull request, open a task and add its GitHub pull request link in the task details.
           Connect GitHub in Settings to see live review, check and merge status here.</p>
       </div>
     </Panel>
   {:else}
-    {#if openCount}
+    {#if openCount || shownRepository}
       <div class="lanes">
         {#each pullRequestLanes as lane (lane.key)}
           {@const rows = grouped.get(lane.key) ?? []}
-          <section class="lane" data-lane={lane.key} aria-labelledby={'lane-' + lane.key}>
-            <header class="lanehead">
+          <section class="tray" data-lane={lane.key} aria-labelledby={'lane-' + lane.key}>
+            <header class="trayhead">
+              <span class="lanedot" aria-hidden="true"></span>
               <h2 id={'lane-' + lane.key}>{lane.title}</h2>
               <span class="count" aria-label={rows.length + (rows.length === 1 ? ' pull request' : ' pull requests')}>{rows.length}</span>
+              <span class="spacer"></span>
+              {#if rows.filter(githubHref).length > 1}
+                <button class="sm openall" aria-label={`Open all ${rows.length} pull requests in ${lane.title} on GitHub`}
+                  onclick={() => openAll(rows)}>Open all</button>
+              {/if}
             </header>
             <p class="hint">{lane.hint}</p>
             {#if rows.length}
               <ul class="cards">
                 {#each rows as row (row.publicId)}
                   {@const href = githubHref(row)}
-                  {@const status = pills(row)}
                   <li class="card">
-                    <p class="title">{row.label || row.task.title}</p>
-                    <p class="meta cardmeta">
-                      <span class="ref">{row.reference}</span>
+                    <p class="repo">
+                      <span>{shortName(row.repository)} #{row.number}</span>
                       {#if row.pullRequest}
-                        <time datetime={new Date(row.pullRequest.sourceUpdatedAt).toISOString()}
-                          title={absolute.format(row.pullRequest.sourceUpdatedAt)}>{freshness(row.pullRequest.sourceUpdatedAt)}</time>
+                        <span aria-hidden="true">·</span>
+                        <span>{row.pullRequest.draft ? 'draft · ' : ''}<time datetime={new Date(row.pullRequest.sourceUpdatedAt).toISOString()}
+                          title={absolute.format(row.pullRequest.sourceUpdatedAt)}>{freshness(row.pullRequest.sourceUpdatedAt)}</time></span>
                       {/if}
                     </p>
-                    {#if status.length}
-                      <ul class="pills" aria-label="Status">
-                        {#each status as pill (pill.text)}
-                          <li class="pill" data-tone={pill.tone}><Icon name={pill.icon} />{pill.text}</li>
-                        {/each}
-                      </ul>
+                    {#if href}
+                      <a class="title" {href} target="_blank" rel="noopener noreferrer">{row.label || row.task.title}</a>
+                    {:else}
+                      <p class="title">{row.label || row.task.title}</p>
                     {/if}
+                    <ul class="facts" aria-label="Status">
+                      {#each facts(row, lane.key) as fact (fact.text)}
+                        <li data-tone={fact.tone}>{#if fact.mark}<span class="factmark" aria-hidden="true">{fact.mark}</span>{/if}{fact.text}</li>
+                      {/each}
+                    </ul>
                     <div class="actions">
+                      <button class="taskchip" disabled={disabled} aria-label={'Open task ' + row.task.title}
+                        onclick={() => openTask(row)}><span>Task: {row.task.title}</span></button>
+                      <span class="spacer"></span>
                       {#if href}
-                        <a class="ghost primary" {href} target="_blank" rel="noopener noreferrer"
-                          aria-label={'Open ' + row.reference + ' on GitHub (opens in a new tab)'}><Icon name="link" /><span>Open</span></a>
+                        <a class="sm" {href} target="_blank" rel="noopener noreferrer"
+                          aria-label={'Open ' + row.reference + ' on GitHub (opens in a new tab)'}>Open</a>
                       {/if}
-                      <button class="ghost" disabled={disabled} aria-label={'Open task ' + row.task.title} onclick={() => openTask(row)}>
-                        <Icon name="list" /><span>Task</span></button>
                     </div>
                   </li>
                 {/each}
               </ul>
             {:else}
-              <p class="laneempty">None</p>
+              <p class="laneempty">Nothing here</p>
             {/if}
           </section>
         {/each}
       </div>
     {/if}
-    <div class="stack">
-      {#each lists as group (group.key)}
-        {@const rows = grouped.get(group.key) ?? []}
-        {#if rows.length}
-          <Panel title={group.title} subtitle={group.subtitle} count={rows.length}>
-            <ul class="rows">
-              {#each rows as row (row.publicId)}
-                {@const href = githubHref(row)}
-                <li class="row">
-                  <span class="mark"><Icon name="github" /></span>
-                  <div class="main">
-                    <p class="title">{row.label || row.reference}</p>
-                    <p class="meta">
-                      <span class="ref">{row.reference}</span>
-                      {#if row.pullRequest}
-                        <span aria-hidden="true">·</span>
-                        <time datetime={new Date(row.pullRequest.sourceUpdatedAt).toISOString()}
-                          title={absolute.format(row.pullRequest.sourceUpdatedAt)}>{freshness(row.pullRequest.sourceUpdatedAt)}</time>
-                      {/if}
-                      <span aria-hidden="true">·</span>
-                      <span class="task">Task: {row.task.title} <span class="sr">({taskStatuses[row.task.status] ?? row.task.status})</span></span>
-                    </p>
-                    <ul class="pills" aria-label="Status">
-                      {#each pills(row) as pill (pill.text)}
-                        <li class="pill" data-tone={pill.tone}><Icon name={pill.icon} />{pill.text}</li>
-                      {/each}
-                    </ul>
-                  </div>
-                  <div class="actions">
-                    <button class="ghost" disabled={disabled} aria-label={'Open task ' + row.task.title} onclick={() => openTask(row)}>
-                      <Icon name="list" /><span>Open task</span></button>
-                    {#if href}
-                      <a class="ghost iconlink" {href} target="_blank" rel="noopener noreferrer"
-                        aria-label={'Open ' + row.reference + ' on GitHub (opens in a new tab)'}><Icon name="link" /><span class="wide">GitHub</span></a>
-                    {/if}
-                  </div>
-                </li>
-              {/each}
-            </ul>
-          </Panel>
-        {/if}
-      {/each}
-    </div>
+    {#each lists as group (group.key)}
+      {@const rows = grouped.get(group.key) ?? []}
+      {#if rows.length}
+        <section class="recent" aria-labelledby={'list-' + group.key}>
+          <div class="recenthead">
+            <h2 id={'list-' + group.key}>{group.title}</h2>
+            <span class="hint">{group.subtitle}</span>
+          </div>
+          <ul class="rows">
+            {#each rows as row (row.publicId)}
+              {@const href = githubHref(row)}
+              {@const state = row.pullRequest?.state}
+              <li class="row">
+                <span class="state" data-tone={state === 'merged' ? 'ok' : state === 'closed' ? 'warn' : undefined}>{state === 'merged'
+                  ? 'Merged' : state === 'closed' ? 'Closed' : 'No status'}</span>
+                <span class="rowrepo">{shortName(row.repository)} #{row.number}</span>
+                <span class="rowtitle">
+                  {#if href}
+                    <a class="title" {href} target="_blank" rel="noopener noreferrer"
+                      aria-label={`${row.label || row.reference}, open ${row.reference} on GitHub (opens in a new tab)`}>{row.label || row.reference}</a>
+                  {:else}
+                    <span class="title">{row.label || row.reference}</span>
+                  {/if}
+                  <button class="taskchip" disabled={disabled} aria-label={'Open task ' + row.task.title}
+                    onclick={() => openTask(row)}><span>Task: {row.task.title} <span class="sr">({taskStatuses[row.task.status] ?? row.task.status})</span></span></button>
+                </span>
+                {#if row.pullRequest}
+                  <time class="when" datetime={new Date(row.pullRequest.sourceUpdatedAt).toISOString()}
+                    title={absolute.format(row.pullRequest.sourceUpdatedAt)}>{freshness(row.pullRequest.sourceUpdatedAt)}</time>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+    {/each}
     {#if snapshot.cursor}
       <div class="more">
-        <button class="ghost" disabled={disabled || !current || loadingMore} onclick={() => pages?.loadMore()}>
+        <button class="sm" disabled={disabled || !current || loadingMore} onclick={() => pages?.loadMore()}>
           {loadingMore ? 'Loading more…' : 'Load more pull requests'}</button>
       </div>
     {/if}
@@ -253,72 +297,84 @@
 </section>
 
 <style>
-  .prs {color:var(--planner-text);container-type:inline-size}
+  /* Pull requests, from the approved mockup: lane trays of compact cards, then a plain list of finished work. */
+  .prs {--tray:light-dark(#eef0f3,#191b20);--merge:light-dark(#5b4bc4,#b3a6f5);
+    --shadow:var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
+    --faint:color-mix(in srgb,var(--planner-border) 60%,transparent);
+    color:var(--planner-text);font-size:13px;line-height:20px;container-type:inline-size}
+  .sr {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  ul, ol {margin:0;padding:0;list-style:none}
+  .spacer {flex:1}
+
+  .head {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:0 0 10px}
+  .prs .head h1 {margin:0;font-size:18px;line-height:28px;font-weight:600;letter-spacing:-.02em}
+  .summary {color:var(--planner-text-muted)}
+  .chips {display:flex;flex-wrap:wrap;gap:6px}
+  .chip {box-sizing:border-box;block-size:28px;min-block-size:28px;padding:0 12px;border:1px solid var(--planner-border);border-radius:14px;
+    background:transparent;color:var(--planner-text-secondary);font:inherit;font-weight:500;cursor:pointer}
+  .chip[aria-pressed='true'] {border-color:transparent;background:var(--planner-surface-active);color:var(--planner-accent)}
+  .sm {box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;block-size:26px;min-block-size:26px;padding:0 10px;
+    border:1px solid var(--planner-border);border-radius:6px;background:transparent;color:var(--planner-text);
+    font:inherit;font-size:12px;font-weight:500;text-decoration:none;white-space:nowrap;cursor:pointer}
+  .sm:disabled {cursor:default;opacity:.55}
+  .sm:focus-visible, .chip:focus-visible, .taskchip:focus-visible, .title:focus-visible {outline:2px solid var(--planner-focus);outline-offset:2px}
+  @media (hover:hover) {.sm:not(:disabled):hover, .chip:not([aria-pressed='true']):hover {background:var(--planner-hover)}}
+  .rules {display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 10px;padding:10px 12px;border-radius:8px;background:var(--planner-surface);
+    box-shadow:var(--shadow);color:var(--planner-text-secondary);font-size:12px}
+  .rules strong {color:var(--planner-text);font-weight:600}
+  .rules ol {display:contents;counter-reset:rule}
+  .rules li {counter-increment:rule}
+  .rules li::before {content:counter(rule) '. '}
+  .rulesnote {color:var(--planner-text-muted)}
+
   .caption {margin:0 0 12px;color:var(--planner-text-muted);font-size:12px}
-  .empty {margin:0;padding:16px;color:var(--planner-text-muted);font-size:13px}
+  .empty {margin:0;padding:16px 0;color:var(--planner-text-muted)}
   .problem {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 12px;padding:10px 12px;font-size:12.5px;border-radius:8px;
     border:1px solid color-mix(in srgb,var(--planner-error) 40%,var(--planner-border));color:var(--planner-text)}
   .problem :global(.k-icon) {color:var(--planner-error);inline-size:16px;block-size:16px}
-  .sr {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  ul {margin:0;padding:0;list-style:none}
-  .stack {display:grid;gap:17px}
 
-  .ghost {box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-block-size:32px;padding:5px 10px;
-    border:1px solid var(--planner-border);border-radius:6px;background:transparent;color:var(--planner-text-secondary);
-    font:inherit;font-size:12px;font-weight:550;text-decoration:none;white-space:nowrap;cursor:pointer}
-  .ghost:disabled {cursor:default;color:var(--planner-text-muted);background:var(--planner-surface-disabled)}
-  .ghost:focus-visible {outline:2px solid var(--planner-focus);outline-offset:2px}
-  .ghost :global(.k-icon) {inline-size:15px;block-size:15px}
-  @media (hover:hover) {.ghost:not(:disabled):hover {background:var(--planner-hover);color:var(--planner-text)}}
+  .lanes {display:flex;align-items:flex-start;gap:14px;margin-block-end:14px;overflow-x:auto}
+  .tray {box-sizing:border-box;flex:1 1 0;min-inline-size:240px;max-inline-size:340px;display:flex;flex-direction:column;padding:8px;border-radius:12px;
+    background:var(--tray);--lane:var(--planner-text-muted)}
+  .tray[data-lane='review'] {--lane:var(--planner-progress)}
+  .tray[data-lane='approved'] {--lane:var(--planner-success)}
+  .tray[data-lane='merging'] {--lane:var(--merge)}
+  .trayhead {display:flex;align-items:center;gap:8px;min-block-size:36px;padding:0 4px}
+  .prs .trayhead h2 {margin:0;font-size:13px;line-height:20px;font-weight:600}
+  .lanedot {inline-size:8px;block-size:8px;border-radius:50%;background:var(--lane)}
+  .count {color:var(--planner-text-muted);font-size:12px;font-variant-numeric:tabular-nums}
+  .openall {block-size:24px;min-block-size:24px;padding:0 8px;font-size:11px}
+  .hint {margin:0;padding:0 4px 6px;color:var(--planner-text-muted);font-size:11px;line-height:16px}
+  .laneempty {margin:0;padding:16px 8px;color:var(--planner-text-muted);font-size:12px;text-align:center}
+  .cards {display:flex;flex-direction:column;gap:8px;padding:4px}
+  .card {display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;background:var(--planner-surface);box-shadow:var(--shadow)}
+  @media (hover:hover) {.card:hover {background:var(--planner-surface-raised)}}
+  .repo {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0;color:var(--planner-text-muted);font-size:11px;line-height:16px}
+  .title {margin:0;color:var(--planner-text);font-size:14px;line-height:20px;text-decoration:none;overflow-wrap:anywhere}
+  @media (hover:hover) {a.title:hover {text-decoration:underline;text-underline-offset:3px}}
+  .facts {display:flex;flex-wrap:wrap;gap:4px 10px;color:var(--planner-text-muted);font-size:11px;line-height:16px}
+  [data-tone='ok'] {color:var(--planner-success)}
+  [data-tone='run'] {color:var(--planner-progress)}
+  [data-tone='bad'] {color:var(--planner-error)}
+  [data-tone='warn'] {color:var(--planner-warning)}
+  .actions {display:flex;align-items:center;gap:6px;min-inline-size:0}
+  .factmark {margin-inline-end:.3em}
+  .taskchip {position:relative;box-sizing:border-box;display:inline-flex;min-inline-size:0;max-inline-size:100%;block-size:20px;min-block-size:20px;padding:0 6px;border:0;
+    border-radius:4px;background:var(--planner-surface-active);color:var(--planner-accent);font:inherit;font-size:11px;font-weight:500;line-height:20px;
+    text-align:start;cursor:pointer}
+  .taskchip > span {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .taskchip:disabled {cursor:default;opacity:.7}
 
-  .row {display:flex;gap:11px;align-items:flex-start;padding:12px 15px;border-block-end:1px solid var(--planner-border)}
-  .row:last-child {border-block-end:0}
-  .mark {display:grid;place-items:center;flex:none;inline-size:30px;block-size:30px;border-radius:8px;
-    background:var(--planner-hover);color:var(--planner-text-secondary)}
-  .main {flex:1;min-inline-size:0}
-  .title {margin:0;font-size:13.5px;font-weight:580;line-height:1.4;overflow-wrap:anywhere}
-  .meta {display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:2px 0 0;color:var(--planner-text-muted);font-size:11.5px}
-  .ref {font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;color:var(--planner-text-secondary)}
-  .task {overflow-wrap:anywhere}
-  .pills {display:flex;flex-wrap:wrap;gap:5px;margin-block-start:7px}
-  .pill {display:inline-flex;align-items:center;gap:4px;padding:2px 7px 2px 5px;border-radius:999px;font-size:11.5px;font-weight:560;
-    border:1px solid color-mix(in srgb,var(--tone) 38%,var(--planner-border));background:color-mix(in srgb,var(--tone) 10%,var(--planner-surface));
-    color:var(--tone);--tone:var(--planner-text-secondary)}
-  .pill :global(.k-icon) {inline-size:13px;block-size:13px}
-  .pill[data-tone='error'] {--tone:var(--planner-error)}
-  .pill[data-tone='warning'] {--tone:var(--planner-warning)}
-  .pill[data-tone='info'] {--tone:var(--planner-info)}
-  .pill[data-tone='success'] {--tone:var(--planner-success)}
-  .pill[data-tone='accent'] {--tone:var(--planner-accent)}
-  .pill[data-tone='muted'] {--tone:var(--planner-text-muted)}
-  .actions {display:flex;flex:none;align-items:center;gap:6px}
-
-  .lanes {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;align-items:start;margin-block-end:17px}
-  .lane {box-sizing:border-box;min-inline-size:0;padding:10px;border:1px solid var(--planner-border);border-radius:10px;
-    background:color-mix(in srgb,var(--planner-surface) 70%,var(--planner-background));--lane:var(--planner-text-muted)}
-  .lane[data-lane='review'] {--lane:var(--planner-info)}
-  .lane[data-lane='approved'] {--lane:var(--planner-success)}
-  .lane[data-lane='merging'] {--lane:var(--planner-accent)}
-  .lanehead {display:flex;align-items:center;gap:8px;padding:2px 4px}
-  .lanehead h2 {margin:0;font-size:13px;font-weight:640;display:flex;align-items:center;gap:7px}
-  .lanehead h2::before {content:'';inline-size:8px;block-size:8px;border-radius:50%;background:var(--lane)}
-  .count {margin-inline-start:auto;min-inline-size:20px;padding:1px 6px;border-radius:999px;background:var(--planner-hover);
-    color:var(--planner-text-secondary);font-size:11.5px;font-weight:600;text-align:center;font-variant-numeric:tabular-nums}
-  .hint {margin:2px 4px 9px;color:var(--planner-text-muted);font-size:11.5px;line-height:1.35}
-  .laneempty {margin:0;padding:14px 4px;color:var(--planner-text-muted);font-size:12px;text-align:center;
-    border:1px dashed var(--planner-border);border-radius:8px}
-  .cards {display:grid;gap:8px}
-  .card {display:grid;gap:4px;padding:10px 11px;border:1px solid var(--planner-border);border-radius:8px;background:var(--planner-surface);
-    border-inline-start:3px solid var(--lane)}
-  .card .title {font-size:13px}
-  .card .meta {margin:0}
-  .cardmeta {flex-direction:column;align-items:flex-start;gap:1px}
-  .card .pills {margin-block-start:3px}
-  .card .actions {margin-block-start:6px}
-  .card .actions > * {flex:1}
-  .primary {border-color:color-mix(in srgb,var(--planner-accent) 45%,var(--planner-border));color:var(--planner-accent)}
-  @container (max-width:62rem) {.lanes {grid-template-columns:repeat(2,minmax(0,1fr))}}
-  @container (max-width:34rem) {.lanes {grid-template-columns:minmax(0,1fr)}}
+  .recent {margin-block-end:14px;border-radius:10px;background:var(--planner-surface);box-shadow:var(--shadow)}
+  .recenthead {display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:10px 12px}
+  .prs .recenthead h2 {margin:0;font-size:13px;line-height:20px;font-weight:600}
+  .recenthead .hint {padding:0;font-size:12px}
+  .row {display:flex;align-items:center;gap:12px;padding:8px 12px;border-block-start:1px solid var(--faint)}
+  .state {flex:none;inline-size:56px;color:var(--planner-text-muted);font-size:12px;font-weight:600}
+  .rowrepo {flex:none;inline-size:110px;color:var(--planner-text-muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rowtitle {flex:1;min-inline-size:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+  .rowtitle .title {font-size:13px}
+  .when {flex:none;color:var(--planner-text-muted);font-size:12px}
 
   .emptystate {display:grid;justify-items:center;gap:6px;padding:34px 20px;text-align:center}
   .emptyicon {display:grid;place-items:center;inline-size:44px;block-size:44px;border-radius:11px;
@@ -327,13 +383,30 @@
   .emptystate p {margin:0;max-inline-size:34rem;color:var(--planner-text-secondary);font-size:13px;line-height:1.5}
   .more {display:flex;justify-content:center;margin-block-start:14px}
 
+  /* Phones: one tray per row and the phone mockup's sizes. Controls are drawn compact, as designed there (36px buttons),
+     with an invisible margin that brings each touch target to 44px. */
   @media (max-width:50rem) {
-    .row {flex-wrap:wrap;padding:13px}
-    .actions {box-sizing:border-box;inline-size:100%;min-inline-size:0;padding-inline-start:41px}
-    .ghost {min-block-size:44px;min-inline-size:44px;padding:8px 12px;font-size:13px}
-    .row .actions .ghost:first-child {flex:1}
-    .card .actions {padding-inline-start:0}
-    .wide {display:none}
-    .title {font-size:14px}
+    .prs {font-size:14px}
+    .prs .head h1 {font-size:22px}
+    /* Rows of controls sit far enough apart that their touch margins do not overlap. */
+    .head {gap:12px;padding-block-end:12px}
+    .lanes {flex-direction:column;align-items:stretch;overflow:visible}
+    .tray {flex:none;min-inline-size:0;max-inline-size:none}
+    .title {font-size:15px;line-height:22px}
+    .repo, .facts, .hint {font-size:12px}
+    .sm, .chip, .taskchip, a.title {position:relative}
+    /* Measured from inside the 1px border, so bordered controls reach one pixel further. */
+    .sm::before, .chip::before, .taskchip::before, a.title::before {content:'';position:absolute;inset-inline:0;inset-block:var(--reach)}
+    .sm {--reach:-5px;block-size:36px;min-block-size:36px;min-inline-size:56px;padding:0 12px;border-radius:8px;font-size:13px}
+    .openall {block-size:36px;min-block-size:36px}
+    .chip {--reach:-7px;block-size:32px;min-block-size:32px;min-inline-size:44px;border-radius:16px;font-size:13px}
+    .chips {gap:12px 8px}
+    .taskchip {--reach:-10px;block-size:24px;min-block-size:24px;min-inline-size:44px;font-size:12px;line-height:24px}
+    a.title {--reach:-11px}
+    .card {gap:8px}
+    .actions {margin-block-start:4px}
+    .row {flex-wrap:wrap;gap:6px 12px;padding-block:12px}
+    .rowrepo {inline-size:auto;flex:1}
+    .rowtitle {flex-basis:100%;gap:10px 8px}
   }
 </style>

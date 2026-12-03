@@ -64,8 +64,7 @@ test('Today and Upcoming show a waiting follow-up on the dates saved in Task Det
       const field = page.getByLabel('Follow-up date', { exact: true });
       assert.equal(await field.inputValue(), missedDate);
       await field.fill(oldDate);
-      await page.getByRole('button', { name: 'Save task', exact: true }).click();
-      await page.getByText('Task saved.', { exact: true }).waitFor();
+      await page.getByText('Saved', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Close task', exact: true }).click();
       await page.waitForURL(entry + '#/today');
       await todayView.getByRole('heading', { name: 'Unplanned', exact: true }).waitFor();
@@ -84,8 +83,7 @@ test('Today and Upcoming show a waiting follow-up on the dates saved in Task Det
       assert.equal(await page.getByRole('textbox', { name: 'Title', exact: true }).inputValue(), title);
       assert.equal(await field.inputValue(), oldDate);
       await field.fill(newDate);
-      await page.getByRole('button', { name: 'Save task', exact: true }).click();
-      await page.getByText('Task saved.', { exact: true }).waitFor();
+      await page.getByText('Saved', { exact: true }).waitFor();
       const saved = await owner.query('tasks:get', { workspaceId, publicId });
       assert.equal(saved.status, 'waiting');
       assert.equal(saved.followUpDate, newDate);

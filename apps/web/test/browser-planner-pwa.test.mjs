@@ -15,7 +15,7 @@ const pinned = 'https://offline-proof-v2.convex.cloud';
 const mount = '/planner/offline-proof-v2/';
 const wrongMount = '/planner/other-pin/';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2' };
 
 async function serve(output) {
   const assets = new Map();
@@ -133,7 +133,8 @@ test('the deployment-pinned PWA installs under its mount and cold-opens only the
   for (const url of urls) {
     assert.ok(url.startsWith(entry), url);
     const path = url.slice(entry.length);
-    assert.ok(shellFiles.has(path) || /^assets\/[\w.-]+\.(?:css|js)$/.test(path), 'unexpected cached URL: ' + url);
+    // The shell's own files only: its page, styles, scripts and the bundled typeface.
+    assert.ok(shellFiles.has(path) || /^assets\/[\w.-]+\.(?:css|js|woff2)$/.test(path), 'unexpected cached URL: ' + url);
   }
 
   await context.close();

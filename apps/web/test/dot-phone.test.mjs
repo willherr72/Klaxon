@@ -1,0 +1,552 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join, posix } from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { chromium } from 'playwright-core';
+import { build } from 'vite';
+
+const webRoot = fileURLToPath(new URL('..', import.meta.url));
+const origin = 'https://dot.test';
+const appPath = '/klaxon/';
+// The approved artboard shows Wednesday, December 2. The planner keeps Chicago time; it is 8:00 am there.
+const now = '2026-12-02T14:00:00Z';
+const briefing = 'The CSV export fix is the one thing that has to land today. You have a clear 90 minutes before the 1:1 with Sam. '
+  + 'The firmware test plan is due Friday and has no time set aside yet.';
+let browser;
+let assets;
+
+before(async () => {
+  const scratch = await mkdtemp(join(webRoot, '.verification-dot-phone-'));
+  try {
+    await Promise.all([
+      writeFile(join(scratch, 'index.html'), `<!doctype html><html lang="en"><head>
+        <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Dot</title><style>body { margin: 0 }</style></head>
+        <body><div id="app"></div><script type="module" src="./main.js"></script></body></html>`),
+      writeFile(join(scratch, 'main.js'), `import { mount } from 'svelte';
+        import '../src/planner-shell/planner-shell.css';
+        import Fixture from './Fixture.svelte';
+        mount(Fixture, { target: document.querySelector('#app') });`),
+      writeFile(join(scratch, 'Fixture.svelte'), `<script>
+        import { getFunctionName } from 'convex/server';
+        import { ConvexError } from 'convex/values';
+        import DotPhone from '../src/dot/DotPhone.svelte';
+        import { settingsPage } from '../src/settings/settings-page.svelte';
+        const params = new URLSearchParams(location.search);
+        const scenario = params.get('scenario') ?? 'data';
+        const timezone = 'America/Chicago';
+        const at = Date.parse;
+        const plan = { publicId: 'plan-today', revision: 3, localDate: '2026-12-02', timezone, expiresAt: at('2026-12-03T00:00:00Z'),
+          baseDayPlanRevision: 2, agentLabel: 'Dot', reason: 'Three time blocks around your meetings', focusTasks: [], carryForwards: [],
+          placements: [
+            { taskPublicId: 'csv', taskTitle: 'Fix CSV export dropping time zones', action: 'add', startAt: at('2026-12-02T15:30:00Z'), endAt: at('2026-12-02T17:00:00Z') },
+            { taskPublicId: 'review', taskTitle: 'Review PR: Refresh Outlook sync window daily', action: 'add', startAt: at('2026-12-02T19:00:00Z'), endAt: at('2026-12-02T19:45:00Z') },
+            { taskPublicId: 'firmware', taskTitle: 'Draft Q1 test plan for firmware release', action: 'add', startAt: at('2026-12-02T21:30:00Z'), endAt: at('2026-12-02T22:30:00Z') },
+          ],
+          unscheduled: [{ taskPublicId: 'permit', taskTitle: 'Renew parking permit', reason: 'capacity' }] };
+        const carry = { publicId: 'plan-carry', revision: 1, localDate: '2026-12-03', timezone, expiresAt: at('2026-12-03T00:00:00Z'),
+          baseDayPlanRevision: null, agentLabel: 'Dot', reason: 'They were planned for yesterday and are still open.', focusTasks: [],
+          placements: [], unscheduled: [], carryForwards: [
+            { taskPublicId: 'login', taskTitle: 'Flaky Android login test', expectedRevision: 4, fromDate: '2026-12-01', toDate: '2026-12-03' },
+            { taskPublicId: 'notes', taskTitle: 'Write MergeLane migration notes', expectedRevision: 2, fromDate: '2026-12-01', toDate: '2026-12-03' },
+          ] };
+        // Everything else a plan can carry: a moved block, a new briefing, focus, kept time, a later day and old Outlook data.
+        const detailed = { publicId: 'plan-friday', revision: 7, localDate: '2026-12-04', timezone, expiresAt: at('2026-12-02T14:10:00Z'),
+          baseDayPlanRevision: 1, agentLabel: 'Dot', reason: '', outlookMayBeStale: true,
+          briefing: 'Friday is for the firmware test plan.', previousBriefing: 'Nothing planned yet.',
+          focusTasks: [{ taskPublicId: 'firmware', taskTitle: 'Draft Q1 test plan' }],
+          confirmedTasks: [{ taskPublicId: 'standup', taskTitle: 'Standup notes' }],
+          placements: [{ taskPublicId: 'firmware', taskTitle: 'Draft Q1 test plan', action: 'move', blockPublicId: 'block',
+            previousStartAt: at('2026-12-04T15:00:00Z'), previousEndAt: at('2026-12-04T16:00:00Z'),
+            startAt: at('2026-12-04T17:30:00Z'), endAt: at('2026-12-04T19:00:00Z') }],
+          unscheduled: [{ taskPublicId: 'permit', taskTitle: 'Renew parking permit', reason: 'missing_estimate', remainingMinutes: 30 }],
+          carryForwards: [{ taskPublicId: 'login', taskTitle: 'Flaky Android login test', expectedRevision: 4, fromDate: '2026-12-01', toDate: '2026-12-04' }] };
+        let plans = scenario === 'empty' ? [] : scenario === 'detailed' ? [detailed] : [plan, carry];
+        let connection = $state(scenario === 'offline' ? undefined : 1);
+        let writes = $state([]);
+        let reads = $state([]);
+        let dirty = $state(false);
+        let signedOut = $state(false);
+        const listeners = new Set();
+        const receipts = new Map();
+        const publish = () => { for (const receive of [...listeners]) receive(plans); };
+        window.settingsPage = settingsPage;
+        // The workspace replaces a suggestion with a newer revision.
+        window.revise = id => { plans = plans.map(row => row.publicId === id ? { ...row, revision: row.revision + 1 } : row); publish(); };
+        window.setConnection = count => { connection = count ?? undefined; };
+        const client = {
+          connectionState: () => ({ connectionCount: 1, isWebSocketConnected: true }),
+          onUpdate(query, args, receive, fail) {
+            const name = getFunctionName(query);
+            let stopped = false;
+            const deliver = value => { if (!stopped) receive(value); };
+            if (name === 'agentPlans:pending') listeners.add(deliver);
+            queueMicrotask(() => {
+              if (stopped || scenario === 'offline') return;
+              reads = [...reads, { name, args }];
+              if (name === 'planning:getPreferences') deliver({ timezone, publicId: 'prefs', revision: 1 });
+              else if (name === 'agenda:today') {
+                if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
+                else deliver({ needsReplan: false, ...(scenario === 'empty' ? {} : { briefing: ${JSON.stringify(briefing)} }) });
+              } else if (name === 'autonomy:get') {
+                if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
+                else deliver({ revision: 1, timezone, taskNames: [], projectNames: [], policy: {
+                  planApplication: scenario === 'detailed' || scenario === 'windows' ? 'automatic' : 'review',
+                  schedule: scenario === 'windows' ? [{ weekday: 0, startMinute: 540, endMinute: 1020 }] : [],
+                  scope: { kind: 'all' }, excludedTaskPublicIds: [], excludedProjectPublicIds: [] } });
+              } else if (name !== 'agentPlans:pending') fail(new Error('Unexpected query ' + name));
+              else if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
+              else if (scenario === 'signed-out') fail(new ConvexError('UNAUTHENTICATED'));
+              else deliver(plans);
+            });
+            const stop = () => { stopped = true; listeners.delete(deliver); };
+            stop.getCurrentValue = () => undefined;
+            return stop;
+          },
+          async mutation(fn, args) {
+            const name = getFunctionName(fn);
+            writes = [...writes, { name, args }];
+            if (scenario === 'slow') await new Promise(resolve => setTimeout(resolve, 600));
+            // An operation sent again gets its first answer, as the server gives it.
+            if (receipts.has(args.operationId)) return receipts.get(args.operationId);
+            if (scenario === 'stale' && name === 'agentPlans:approve') throw new ConvexError({ code: 'PLAN_CONTEXT_CHANGED' });
+            if (scenario === 'gone') throw new ConvexError({ code: 'REVISION_CONFLICT' });
+            if (scenario === 'limit') throw new ConvexError({ code: 'TASK_PLAN_REVIEW_LIMIT' });
+            if (scenario === 'expired-session') throw new ConvexError({ code: 'UNAUTHENTICATED' });
+            // The decision never reaches the workspace.
+            if (scenario === 'lost-request' && writes.length === 1) throw new Error('Connection lost');
+            plans = plans.filter(row => row.publicId !== args.publicId);
+            receipts.set(args.operationId, { publicId: args.publicId, revision: args.expectedRevision + 1 });
+            publish();
+            // The decision lands, but its answer never reaches this device.
+            if (scenario === 'lost-answer' && writes.length === 1) throw new Error('Connection lost');
+            return receipts.get(args.operationId);
+          },
+        };
+      </script>
+      <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="background: var(--planner-background); min-block-size: 100vh">
+        <div class="planner-view">
+          <DotPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'}
+            onDirtyChange={value => dirty = value} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
+        </div>
+        <!-- Out of sight, so a screenshot shows the page alone. -->
+        <div style="position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%)">
+          <output aria-label="Writes">{JSON.stringify(writes)}</output>
+          <output aria-label="Reads">{JSON.stringify(reads)}</output>
+          <output aria-label="Decision pending">{dirty ? 'yes' : 'no'}</output>
+          <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
+        </div>
+      </div>`),
+    ]);
+    const result = await build({
+      root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
+      build: { write: false, modulePreload: false },
+    });
+    assets = new Map(result.output.map(file => [posix.join(appPath, file.fileName), file.source ?? file.code]));
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+  browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
+});
+
+after(async () => {
+  await browser?.close();
+});
+
+async function open(t, { scenario = 'data', theme = 'dark', at = now } = {}) {
+  // The device is in another time zone than the planner: every time on the page is the plan's own.
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-US', timezoneId: 'Europe/Berlin' });
+  t.after(() => context.close());
+  await context.route(`${origin}/**`, async route => {
+    const { pathname } = new URL(route.request().url());
+    const body = assets.get(pathname === appPath ? posix.join(appPath, 'index.html') : pathname);
+    if (body === undefined) return route.fulfill({ status: 404, body: 'Not found' });
+    const type = pathname.endsWith('.js') ? 'text/javascript' : pathname.endsWith('.css') ? 'text/css'
+      : pathname.endsWith('.woff2') ? 'font/woff2' : 'text/html';
+    return route.fulfill({ status: 200, contentType: type, body });
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(5000);
+  // Timers keep running at this fixed time.
+  await page.clock.setFixedTime(new Date(at));
+  await page.goto(`${origin}${appPath}?scenario=${scenario}&theme=${theme}`);
+  return page;
+}
+
+const output = async (page, name) => JSON.parse(await page.getByRole('status', { name }).textContent() || '[]');
+const writes = page => output(page, 'Writes');
+const pending = page => page.getByRole('status', { name: 'Decision pending' }).textContent();
+const subtitle = page => page.locator('.kp-title p').textContent();
+const card = (page, name) => page.getByRole('article', { name });
+const box = async locator => { const { x, y, width, height } = await locator.boundingBox(); return [x, y, width, height]; };
+const style = (locator, ...properties) => locator.evaluate((element, names) => {
+  const computed = globalThis.getComputedStyle(element);
+  return names.map(name => computed.getPropertyValue(name));
+}, properties);
+// A row as it is drawn, and as a screen reader hears it.
+const rows = (locator, heard = false) => locator.locator('.dot-change').evaluateAll((items, spoken) => items.map(item => {
+  const copy = item.cloneNode(true);
+  for (const hidden of copy.querySelectorAll(spoken ? '[aria-hidden="true"]' : '.kp-sr')) hidden.remove();
+  return [...copy.querySelectorAll('.dot-when, .dot-what')].map(part => part.textContent.replace(/\s+/g, ' ').trim());
+}), heard);
+
+test('the page shows the briefing, the suggestions and the autonomy row, at the artboard’s sizes', async t => {
+  const page = await open(t);
+  const today = card(page, 'Plan for today');
+  await today.waitFor();
+  assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'Dot');
+  assert.deepEqual(await style(page.getByRole('heading', { level: 1 }), 'font-size', 'line-height', 'font-weight'), ['22px', '28px', '600']);
+  assert.equal(await subtitle(page), '2 suggestions waiting for you');
+  assert.deepEqual(await style(page.locator('.kp-title p'), 'font-size', 'color'), ['13px', 'rgb(146, 149, 164)']);
+
+  // Today's briefing, on the accent tint with the spark.
+  const brief = page.getByRole('region', { name: 'Today\'s briefing' });
+  assert.equal(await brief.locator('p').textContent(), briefing);
+  assert.equal(await brief.locator('svg[data-icon="spark"]').count(), 1);
+  assert.deepEqual(await box(brief), [16, 76, 358, 130]);
+  assert.deepEqual(await style(brief, 'background-color', 'border-radius', 'padding-top'), ['rgb(23, 53, 57)', '10px', '12px']);
+  assert.deepEqual(await style(brief.getByRole('heading', { level: 2 }), 'font-size', 'font-weight', 'color'), ['12px', '600', 'rgb(114, 207, 210)']);
+  assert.deepEqual((await box(brief.locator('svg'))).slice(2), [16, 16]);
+  // It is the planner's today that is read, not the device's.
+  const reads = await output(page, 'Reads');
+  assert.deepEqual(reads.map(read => read.name).sort(), ['agenda:today', 'agentPlans:pending', 'autonomy:get', 'planning:getPreferences']);
+  assert.deepEqual(reads.find(read => read.name === 'agenda:today').args,
+    { workspaceId: 'w', localDate: '2026-12-02', timezone: 'America/Chicago', asOf: Date.parse(now) });
+  assert.deepEqual(reads.find(read => read.name === 'agentPlans:pending').args, { workspaceId: 'w' });
+  assert.deepEqual(reads.find(read => read.name === 'autonomy:get').args, { workspaceId: 'w' });
+
+  const group = page.getByRole('heading', { level: 2, name: 'Suggestions' });
+  assert.deepEqual(await box(group), [16, 222, 358, 20]);
+  assert.deepEqual(await style(group, 'font-size', 'font-weight'), ['12px', '600']);
+  assert.deepEqual(await page.getByRole('article').evaluateAll(cards => cards.map(item => item.querySelector('h3').textContent)),
+    ['Plan for today', 'Carry two tasks to tomorrow']);
+
+  // The first card: the plan's reason and expiry, three time blocks in the plan's time zone and one task without a place.
+  assert.equal(await today.locator('.dot-card-sub').textContent(), 'Three time blocks around your meetings · expires at 6:00 pm');
+  assert.deepEqual(await rows(today), [
+    ['9:30 – 11:00', 'Fix CSV export dropping time zones'],
+    ['1:00 – 1:45', 'Review PR: Refresh Outlook sync window daily'],
+    ['3:30 – 4:30', 'Draft Q1 test plan for firmware release'],
+    ['Not placed', 'Renew parking permit No free time left that day'],
+  ]);
+  assert.deepEqual((await rows(today, true)).map(row => row[0]), ['9:30 am to 11:00 am', '1:00 pm to 1:45 pm', '3:30 pm to 4:30 pm', 'Not placed']);
+  assert.equal(await today.getByRole('list', { name: 'Changes' }).getByRole('listitem').count(), 4);
+  assert.deepEqual(await box(today), [16, 250, 358, 290]);
+  assert.deepEqual(await style(today, 'background-color', 'border-radius', 'padding-top', 'padding-left', 'row-gap'),
+    ['rgb(27, 29, 35)', '10px', '12px', '12px', '10px']);
+  assert.match((await style(today, 'box-shadow'))[0], /^rgba\(255, 255, 255, 0\.06\) 0px 0px 0px 1px, rgba\(0, 0, 0, 0\.6\) 0px 1px 3px 0px$/);
+  assert.deepEqual(await style(today.getByRole('heading', { level: 3 }), 'font-size', 'line-height', 'font-weight'), ['14px', '20px', '500']);
+  assert.deepEqual(await style(today.locator('.dot-card-sub'), 'font-size', 'color'), ['12px', 'rgb(146, 149, 164)']);
+  const first = today.locator('.dot-change').first();
+  assert.deepEqual(await style(first, 'font-size', 'line-height', 'column-gap'), ['13px', '18px', '10px']);
+  assert.deepEqual((await box(first.locator('.dot-when'))).slice(0, 3), [28, 332, 84]);
+  assert.deepEqual(await style(first.locator('.dot-when'), 'font-size', 'color', 'font-variant-numeric'), ['12px', 'rgb(146, 149, 164)', 'tabular-nums']);
+  assert.deepEqual([(await box(first.locator('.dot-bar')))[0], (await box(first.locator('.dot-bar')))[2]], [122, 3]);
+  assert.equal((await style(first.locator('.dot-bar'), 'background-color'))[0], 'rgb(114, 207, 210)');
+  const unplaced = today.locator('.dot-change[data-kind="unplaced"]');
+  assert.equal((await style(unplaced.locator('.dot-when'), 'color'))[0], 'rgb(228, 179, 107)');
+  assert.equal((await style(unplaced.locator('.dot-bar'), 'background-color'))[0], 'rgb(228, 179, 107)');
+  assert.deepEqual(await style(unplaced.locator('.dot-why'), 'font-size', 'color', 'display'), ['12px', 'rgb(146, 149, 164)', 'block']);
+
+  // Buttons are drawn 36px tall and take touches over 44px.
+  const approve = today.getByRole('button', { name: 'Approve' });
+  const reject = today.getByRole('button', { name: 'Reject' });
+  assert.deepEqual(await box(approve), [28, 492, 87, 36]);
+  assert.deepEqual((await box(reject)).slice(0, 2), [123, 492]);
+  assert.deepEqual(await style(approve, 'background-color', 'color', 'font-weight', 'border-radius'), ['rgb(114, 207, 210)', 'rgb(4, 42, 46)', '500', '8px']);
+  assert.deepEqual(await style(reject, 'background-color', 'border-top-color', 'font-weight'), ['rgba(0, 0, 0, 0)', 'rgb(44, 46, 54)', '400']);
+  for (const button of await page.getByRole('button').all()) {
+    const target = await button.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      const reach = globalThis.getComputedStyle(element, '::before');
+      return { width: rect.width, height: rect.height - Math.min(0, parseFloat(reach.top) || 0) - Math.min(0, parseFloat(reach.bottom) || 0) };
+    });
+    assert.ok(target.height >= 44 && target.width >= 44, `a button takes touches over ${target.width}×${target.height}px`);
+  }
+  // The touch area really belongs to the button: a tap 4px above its drawn edge lands on it.
+  const drawn = await approve.boundingBox();
+  assert.equal(await page.evaluate(([x, y]) => globalThis.document.elementFromPoint(x, y)?.textContent, [drawn.x + 20, drawn.y - 4]), 'Approve');
+
+  // The second card moves two tasks to another day.
+  const carried = card(page, 'Carry two tasks to tomorrow');
+  assert.equal(await carried.locator('.dot-card-sub').textContent(), 'They were planned for yesterday and are still open · expires at 6:00 pm');
+  assert.deepEqual(await rows(carried), [['To Thu, Dec 3', 'Flaky Android login test'], ['To Thu, Dec 3', 'Write MergeLane migration notes']]);
+  assert.deepEqual(await carried.locator('time').evaluateAll(times => times.map(time => time.dateTime)), ['2026-12-03', '2026-12-03']);
+  assert.equal((await style(carried.locator('.dot-bar').first(), 'background-color'))[0], 'rgb(121, 168, 250)');
+  assert.equal((await box(carried))[1], 548);
+
+  // The last row opens Settings on what Dot may do.
+  const row = page.getByRole('link', { name: /What Dot may do on its own/ });
+  assert.equal(await row.locator('.kp-sub').textContent(), 'Asks before changing your plan');
+  assert.equal(await row.getAttribute('href'), '#/settings');
+  const rowBox = await box(row);
+  assert.deepEqual([rowBox[0], rowBox[2], rowBox[3]], [16, 358, 52]);
+  assert.equal(rowBox[1], (await box(carried))[1] + (await box(carried))[3] + 16);
+  assert.deepEqual(await style(row, 'background-color', 'border-radius', 'padding-left'), ['rgb(27, 29, 35)', '10px', '12px']);
+  assert.deepEqual((await box(row.locator('svg'))).slice(2), [16, 16]);
+  assert.equal(await page.evaluate(() => globalThis.settingsPage.request), undefined);
+  await row.click();
+  assert.equal(await page.evaluate(() => globalThis.settingsPage.request), 'autonomy');
+  assert.equal(await page.evaluate(() => globalThis.location.hash), '#/settings');
+
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone.png') });
+
+  // The light theme draws the same page with its own colors.
+  const light = await open(t, { theme: 'light' });
+  await card(light, 'Plan for today').waitFor();
+  assert.equal((await style(light.getByRole('region', { name: 'Today\'s briefing' }), 'background-color'))[0], 'rgb(224, 240, 241)');
+  assert.match((await style(card(light, 'Plan for today'), 'box-shadow'))[0], /^rgba\(16, 24, 40, 0\.05\) 0px 0px 0px 1px, rgba\(16, 24, 40, 0\.1\) 0px 1px 3px 0px$/);
+  assert.deepEqual(await style(card(light, 'Plan for today').getByRole('button', { name: 'Approve' }), 'background-color', 'color'),
+    ['rgb(14, 106, 115)', 'rgb(255, 255, 255)']);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await light.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone-light.png') });
+});
+
+test('one tap on Approve sends the decision once and the card leaves the list', async t => {
+  const page = await open(t, { scenario: 'slow' });
+  const today = card(page, 'Plan for today');
+  await today.getByRole('button', { name: 'Approve' }).click();
+  // No second step: the decision is already out, and nothing else can be decided meanwhile.
+  await today.getByRole('button', { name: 'Approving…' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Confirm/ }).count(), 0);
+  assert.equal(await today.getByRole('button', { name: 'Approving…' }).isDisabled(), true);
+  assert.equal(await today.getByRole('button', { name: 'Reject' }).isDisabled(), true);
+  const other = card(page, 'Carry two tasks to tomorrow');
+  assert.equal(await other.getByRole('button', { name: 'Approve' }).isDisabled(), true);
+  assert.equal(await other.getByRole('button', { name: 'Reject' }).isDisabled(), true);
+  assert.equal(await pending(page), 'yes');
+  assert.equal(await page.getByRole('status').filter({ hasText: 'Submitting decision…' }).count(), 1);
+
+  await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
+  assert.equal(await today.count(), 0);
+  assert.equal(await subtitle(page), '1 suggestion waiting for you');
+  // The tapped button left with its card, so the focus goes to the message instead of getting lost.
+  await page.waitForFunction(() => globalThis.document.activeElement?.textContent.trim() === 'Suggestion approved.');
+  assert.equal(await pending(page), 'no');
+  const [sent, ...rest] = await writes(page);
+  assert.deepEqual(rest, []);
+  assert.equal(sent.name, 'agentPlans:approve');
+  assert.match(sent.args.operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...sent.args, operationId: '' }, { workspaceId: 'w', publicId: 'plan-today', expectedRevision: 3, operationId: '' });
+  // The other suggestion can be decided next, as its own operation.
+  await other.getByRole('button', { name: 'Approve' }).click();
+  await page.waitForFunction(() => globalThis.document.querySelectorAll('article').length === 0);
+  const second = (await writes(page))[1];
+  assert.deepEqual([second.name, second.args.publicId, second.args.expectedRevision], ['agentPlans:approve', 'plan-carry', 1]);
+  assert.notEqual(second.args.operationId, sent.args.operationId);
+  assert.equal(await subtitle(page), 'No suggestions waiting');
+  await page.getByText('Nothing waiting. Dot\'s suggestions show up here.').waitFor();
+});
+
+test('one tap on Reject sends the rejection once and the card leaves the list', async t => {
+  const page = await open(t, { scenario: 'slow' });
+  const carried = card(page, 'Carry two tasks to tomorrow');
+  await carried.getByRole('button', { name: 'Reject' }).click();
+  await carried.getByRole('button', { name: 'Rejecting…' }).waitFor();
+  assert.equal(await carried.getByRole('button', { name: 'Approve' }).isDisabled(), true);
+  await page.getByRole('status').filter({ hasText: 'Suggestion rejected.' }).waitFor();
+  assert.equal(await carried.count(), 0);
+  assert.equal(await card(page, 'Plan for today').count(), 1);
+  assert.deepEqual((await writes(page)).map(write => [write.name, { ...write.args, operationId: '' }]),
+    [['agentPlans:reject', { workspaceId: 'w', publicId: 'plan-carry', expectedRevision: 1, operationId: '' }]]);
+  assert.equal(await pending(page), 'no');
+});
+
+test('a schedule that changed keeps the card, explains itself and only allows rejecting', async t => {
+  const page = await open(t, { scenario: 'stale' });
+  const today = card(page, 'Plan for today');
+  await today.getByRole('button', { name: 'Approve' }).click();
+  await today.getByRole('alert').filter({ hasText: 'The schedule changed after the agent generated this suggestion.' }).waitFor();
+  await today.getByText('This revision can no longer be applied.').waitFor();
+  assert.equal(await today.getByRole('button', { name: 'Approve' }).isDisabled(), true);
+  assert.equal(await today.getByRole('button', { name: 'Reject' }).isEnabled(), true);
+  assert.equal(await pending(page), 'no');
+  // The other suggestion is not affected.
+  assert.equal(await card(page, 'Carry two tasks to tomorrow').getByRole('button', { name: 'Approve' }).isEnabled(), true);
+  await today.getByRole('button', { name: 'Reject' }).click();
+  await page.getByRole('status').filter({ hasText: 'Suggestion rejected.' }).waitFor();
+  assert.equal(await today.count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
+  assert.deepEqual((await writes(page)).map(write => [write.name, write.args.publicId, write.args.expectedRevision]),
+    [['agentPlans:approve', 'plan-today', 3], ['agentPlans:reject', 'plan-today', 3]]);
+  // A newer revision of a refused suggestion can be approved again.
+  const revised = await open(t, { scenario: 'stale' });
+  await card(revised, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
+  await card(revised, 'Plan for today').getByText('This revision can no longer be applied.').waitFor();
+  await revised.evaluate(() => globalThis.revise('plan-today'));
+  await revised.waitForFunction(() => !globalThis.document.body.textContent.includes('This revision can no longer be applied.'));
+  assert.equal(await card(revised, 'Plan for today').getByRole('button', { name: 'Approve' }).isEnabled(), true);
+  assert.equal(await revised.getByRole('alert').count(), 0);
+});
+
+test('a decision that could not be confirmed is tried again as the same operation', async t => {
+  // The request is lost: the card stays and offers the retry itself.
+  const page = await open(t, { scenario: 'lost-request' });
+  const today = card(page, 'Plan for today');
+  await today.getByRole('button', { name: 'Approve' }).click();
+  await today.getByRole('alert').filter({ hasText: 'The decision could not be confirmed. Retry the same decision.' }).waitFor();
+  assert.equal(await pending(page), 'yes');
+  assert.equal(await today.getByRole('button', { name: 'Approve' }).count(), 0);
+  assert.equal(await today.getByRole('button', { name: 'Reject' }).count(), 0);
+  // Until that decision is settled, no other one is taken.
+  assert.equal(await card(page, 'Carry two tasks to tomorrow').getByRole('button', { name: 'Approve' }).isDisabled(), true);
+  const retry = today.getByRole('button', { name: 'Retry decision' });
+  assert.equal((await retry.boundingBox()).height, 36);
+  await page.waitForFunction(() => globalThis.document.activeElement?.textContent === 'Retry decision');
+  await retry.click();
+  await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
+  assert.equal(await today.count(), 0);
+  assert.equal(await page.getByRole('alert').count(), 0);
+  assert.equal(await pending(page), 'no');
+  const sent = await writes(page);
+  assert.deepEqual(sent.map(write => [write.name, write.args.publicId, write.args.expectedRevision]),
+    [['agentPlans:approve', 'plan-today', 3], ['agentPlans:approve', 'plan-today', 3]]);
+  assert.equal(sent[0].args.operationId, sent[1].args.operationId);
+
+  // The answer is lost: the suggestion is already gone from the list, so the retry is offered above it.
+  const answered = await open(t, { scenario: 'lost-answer' });
+  await card(answered, 'Carry two tasks to tomorrow').getByRole('button', { name: 'Reject' }).click();
+  await answered.getByRole('alert').filter({ hasText: 'The decision could not be confirmed. Retry the same decision.' }).waitFor();
+  assert.equal(await card(answered, 'Carry two tasks to tomorrow').count(), 0);
+  assert.equal(await pending(answered), 'yes');
+  assert.equal(await card(answered, 'Plan for today').getByRole('button', { name: 'Approve' }).isDisabled(), true);
+  await answered.getByRole('button', { name: 'Retry decision' }).click();
+  await answered.getByRole('status').filter({ hasText: 'Suggestion rejected.' }).waitFor();
+  const again = await writes(answered);
+  assert.deepEqual(again.map(write => write.name), ['agentPlans:reject', 'agentPlans:reject']);
+  assert.equal(again[0].args.operationId, again[1].args.operationId);
+  assert.equal(await pending(answered), 'no');
+  assert.equal(await card(answered, 'Plan for today').getByRole('button', { name: 'Approve' }).isEnabled(), true);
+});
+
+test('refused decisions say why', async t => {
+  // The suggestion changed under the decision: it leaves the list and the reason is shown above it.
+  const gone = await open(t, { scenario: 'gone' });
+  await card(gone, 'Plan for today').getByRole('button', { name: 'Reject' }).click();
+  await gone.getByRole('alert').filter({ hasText: 'The suggestion changed or is no longer available.' }).waitFor();
+  assert.equal(await card(gone, 'Plan for today').count(), 0);
+  assert.equal(await subtitle(gone), '1 suggestion waiting for you');
+  assert.equal(await pending(gone), 'no');
+
+  // A refusal that leaves the suggestion as it was is shown in its card, and it can be decided again.
+  const limit = await open(t, { scenario: 'limit' });
+  const today = card(limit, 'Plan for today');
+  await today.getByRole('button', { name: 'Approve' }).click();
+  await today.getByRole('alert').filter({ hasText: 'This change exceeds the number of scheduled records Klaxon can check at once.' }).waitFor();
+  assert.equal(await today.getByRole('button', { name: 'Approve' }).isEnabled(), true);
+  assert.equal(await pending(limit), 'no');
+
+  // A session that ended hands over to the app.
+  const session = await open(t, { scenario: 'expired-session' });
+  await card(session, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
+  await session.getByRole('alert').filter({ hasText: 'Sign in again to review suggestions.' }).waitFor();
+  assert.equal(await session.getByRole('status', { name: 'Signed out' }).textContent(), 'yes');
+  assert.equal(await session.getByRole('article').count(), 0);
+});
+
+test('a suggestion expires in place, without buttons', async t => {
+  // Ten seconds before the detailed plan ends; the page notices the moment it does.
+  const page = await open(t, { scenario: 'detailed', at: '2026-12-02T14:09:50Z' });
+  const friday = card(page, 'Plan for Fri, Dec 4');
+  await friday.getByRole('button', { name: 'Approve' }).waitFor();
+  assert.equal(await subtitle(page), '1 suggestion waiting for you');
+  await page.clock.setFixedTime(new Date('2026-12-02T14:10:01Z'));
+  // The page's own timer ends the offer; a tap after the end does nothing either.
+  await friday.getByRole('button', { name: 'Approve' }).click();
+  await friday.getByText('This suggestion expired.').waitFor();
+  assert.equal(await friday.getByRole('button').count(), 0);
+  assert.equal(await subtitle(page), 'No suggestions waiting');
+  assert.deepEqual(await writes(page), []);
+
+  // A decision that is still unconfirmed when its suggestion expires can be settled all the same.
+  const unsettled = await open(t, { scenario: 'lost-request' });
+  const today = card(unsettled, 'Plan for today');
+  await today.getByRole('button', { name: 'Approve' }).click();
+  await today.getByRole('button', { name: 'Retry decision' }).waitFor();
+  await unsettled.clock.setFixedTime(new Date('2026-12-03T00:00:01Z'));
+  await unsettled.evaluate(() => globalThis.revise('plan-carry'));
+  await today.getByText('This suggestion expired.').waitFor();
+  assert.equal(await unsettled.getByRole('status', { name: 'Decision pending' }).textContent(), 'yes');
+  await today.getByRole('button', { name: 'Retry decision' }).click();
+  await unsettled.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
+  assert.equal(await unsettled.getByRole('status', { name: 'Decision pending' }).textContent(), 'no');
+});
+
+test('a plan shows everything it changes', async t => {
+  const page = await open(t, { scenario: 'detailed' });
+  const friday = card(page, 'Plan for Fri, Dec 4');
+  await friday.waitFor();
+  // Without a reason from Dot the card counts its changes.
+  assert.equal(await friday.locator('.dot-card-sub').textContent(),
+    '1 time block, 1 task not placed, 1 task carried forward · expires at 8:10 am');
+  // A date wider than the column keeps its one line.
+  assert.equal((await friday.locator('.dot-change[data-kind="carry"] .dot-when').boundingBox()).height, 18);
+  assert.deepEqual(await rows(friday), [
+    ['11:30 – 1:00', 'Draft Q1 test plan Moved from 9:00'],
+    ['Not placed', 'Renew parking permit Needs an estimate first · 30 min remaining'],
+    ['To Fri, Dec 4', 'Flaky Android login test'],
+  ]);
+  assert.deepEqual((await rows(friday, true))[0], ['11:30 am to 1:00 pm', 'Draft Q1 test plan Moved from 9:00 am']);
+  assert.equal(await friday.getByRole('heading', { level: 4, name: 'New briefing' }).count(), 1);
+  assert.equal(await friday.locator('.dot-new-briefing p').textContent(), 'Friday is for the firmware test plan.');
+  await friday.getByText('Adds Draft Q1 test plan to day focus.').waitFor();
+  await friday.getByText('Keeps the scheduled time of Standup notes and clears its review flag.').waitFor();
+  await friday.getByText('Outlook availability may be out of date for this plan.').waitFor();
+  // Dot may apply plans itself in this workspace, and the last row says so.
+  assert.equal(await page.getByRole('link', { name: /What Dot may do on its own/ }).locator('.kp-sub').textContent(), 'Applies plans on its own');
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone-detailed.png'), fullPage: true });
+
+  const windows = await open(t, { scenario: 'windows' });
+  await windows.getByText('Applies plans on its own, in set hours').waitFor();
+});
+
+test('empty, loading, offline, failed and locked states explain themselves', async t => {
+  // Nothing waiting and no briefing: both places keep their shape and say so quietly.
+  const empty = await open(t, { scenario: 'empty' });
+  await empty.getByText('Nothing waiting. Dot\'s suggestions show up here.').waitFor();
+  assert.equal(await subtitle(empty), 'No suggestions waiting');
+  const brief = empty.getByRole('region', { name: 'Today\'s briefing' });
+  assert.equal(await brief.locator('p').textContent(), 'No briefing for today yet. Dot adds one when it plans your day.');
+  assert.equal(await brief.locator('svg[data-icon="spark"]').count(), 1);
+  assert.equal((await style(brief, 'background-color'))[0], 'rgb(23, 53, 57)');
+  assert.equal(await empty.getByRole('article').count(), 0);
+  assert.equal(await empty.getByRole('link', { name: /What Dot may do on its own/ }).count(), 1);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await empty.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone-empty.png') });
+
+  const offline = await open(t, { scenario: 'offline' });
+  await offline.getByRole('status').filter({ hasText: 'Offline. Suggestions load when you reconnect.' }).waitFor();
+  await offline.getByRole('status').filter({ hasText: 'Offline. The briefing loads when you reconnect.' }).waitFor();
+  // Without the autonomy read the row is still there, without its second line.
+  const row = offline.getByRole('link', { name: 'What Dot may do on its own' });
+  assert.equal(await row.locator('.kp-sub').count(), 0);
+  assert.equal((await row.boundingBox()).height, 52);
+
+  const failed = await open(t, { scenario: 'error' });
+  await failed.getByRole('alert').filter({ hasText: 'Suggestions could not be loaded.' }).waitFor();
+  await failed.getByRole('alert').filter({ hasText: 'Could not load today\'s briefing.' }).waitFor();
+  assert.equal(await subtitle(failed), 'Could not check for suggestions');
+  assert.equal(await failed.getByRole('link', { name: 'What Dot may do on its own' }).locator('.kp-sub').count(), 0);
+  const before = (await output(failed, 'Reads')).filter(read => read.name === 'agentPlans:pending').length;
+  await failed.getByRole('button', { name: 'Reload suggestions' }).click();
+  await failed.waitForFunction(count => JSON.parse(globalThis.document.querySelector('[aria-label="Reads"]').textContent)
+    .filter(read => read.name === 'agentPlans:pending').length === count + 1, before);
+
+  const signedOut = await open(t, { scenario: 'signed-out' });
+  await signedOut.getByRole('alert').filter({ hasText: 'Sign in again to review suggestions.' }).waitFor();
+  assert.equal(await signedOut.getByRole('status', { name: 'Signed out' }).textContent(), 'yes');
+
+  // A locked page, or one that lost its connection, shows the suggestions but takes no decision.
+  const locked = await open(t, { scenario: 'locked' });
+  await card(locked, 'Plan for today').waitFor();
+  assert.deepEqual(await locked.getByRole('article').getByRole('button').evaluateAll(buttons => buttons.map(button => button.disabled)), [true, true, true, true]);
+  const page = await open(t);
+  await card(page, 'Plan for today').waitFor();
+  await page.evaluate(() => globalThis.setConnection());
+  await page.waitForFunction(() => [...globalThis.document.querySelectorAll('article button')].every(button => button.disabled));
+  await page.evaluate(() => globalThis.setConnection(2));
+  await card(page, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
+  await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
+});

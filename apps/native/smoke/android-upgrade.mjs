@@ -135,8 +135,7 @@ test("Android Development retains the session and edited task after upgrade and 
               const editor = page.getByRole("textbox", { name: "Title", exact: true });
               assert.equal(await editor.inputValue(), title);
               await editor.fill(edited);
-              await page.getByRole("button", { name: "Save task", exact: true }).click();
-              await page.getByRole("status").filter({ hasText: "Task saved." }).waitFor();
+              await page.getByRole("status").filter({ hasText: "Saved" }).waitFor();
             });
             const resumed = await sessions();
             assert.equal(resumed.length, 1);
