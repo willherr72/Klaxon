@@ -203,6 +203,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
         .invoke_handler(tauri::generate_handler![
             crate::windows_quick_capture::windows_capture_ready,
             crate::windows_owner_activation::windows_take_task_link,
+            crate::windows_window::windows_window,
             crate::windows_note::windows_open_obsidian_note,
             crate::windows_pending_capture::windows_pending_capture_read,
             crate::windows_pending_capture::windows_pending_capture_save,

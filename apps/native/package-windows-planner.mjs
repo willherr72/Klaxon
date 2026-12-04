@@ -52,7 +52,11 @@ await writeFile(config, JSON.stringify({
   ...(installer && { plugins: { 'deep-link': { desktop: { schemes: [(sideBySide ? 'klaxon-planner-' : 'klaxon-v2-') + slug] } } } }),
   build: { beforeBuildCommand: null, frontendDist: 'target/' + flavor + '/' + rendererDirectory },
   app: {
-    windows: [{ label: 'main', title: sideBySide ? 'Klaxon Planner' : 'Klaxon', width: 720, height: 640, create: false,
+    // No title bar: the planner's own top bar is the place to drag the window by and holds minimize, maximize and
+    // close (apps/web/src/ui/WindowFrame.svelte). The window keeps its shadow and its resizable edges. It opens
+    // centred and no larger than the screen, so those buttons are never off its edge.
+    windows: [{ label: 'main', title: sideBySide ? 'Klaxon Planner' : 'Klaxon', width: 1280, height: 800,
+      minWidth: 360, minHeight: 480, decorations: false, center: true, preventOverflow: true, create: false,
       ...(sideBySide && { dataDirectory: 'for-' + slug }) }],
     security: { csp: "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src "
       + hostedProviderConnections(origin) },

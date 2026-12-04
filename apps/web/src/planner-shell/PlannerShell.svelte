@@ -151,6 +151,8 @@
     if (previous && (current.active !== previous.active || current.key !== previous.key ||
       current.hasDetail !== previous.hasDetail)) {
       moreOpen = false;
+      // A new page starts at its top; the panel is the scroller, so the browser does not do this itself.
+      if (current.active !== previous.active && main) main.scrollTop = 0;
       void tick().then(() => (detailPanel ?? main)?.focus());
     }
   });

@@ -601,11 +601,13 @@ test('on a computer the note takes the height of the window, with the week and i
     assert.equal(await css(field(page), 'outline-style'), 'none');
     if (theme === 'dark' && desktop.width === 1440) await shot(page, 'notes-desktop-focus.png');
 
-    // A note longer than the window makes the card taller, and the page scrolls; the note itself never does.
+    // A note longer than the window makes the card taller, and the page's panel scrolls; the note itself never does,
+    // and the window as a whole stays put under the top bar.
     await field(page).fill(Array.from({ length: 60 }, (_, index) => `Line ${index + 1}`).join('\n'));
     assert.equal((await rect(page.locator('.notes-card'))).height, 60 * 24 + 32);
     assert.equal(await field(page).evaluate(element => element.scrollHeight <= element.clientHeight), true);
-    assert.ok(await page.evaluate(() => globalThis.document.documentElement.scrollHeight) > desktop.height);
+    assert.ok(await page.locator('.planner-main').evaluate(element => element.scrollHeight > element.clientHeight));
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollHeight), desktop.height);
 
     // A day without a note or earlier notes: the empty note still fills the window.
     const empty = await open(t, { desktop, theme, date: '2026-12-10' });

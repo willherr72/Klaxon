@@ -1,0 +1,113 @@
+/*
+ * The Windows app draws its own window frame (see WindowFrame.svelte). `app-region: drag` makes an area behave as a
+ * title bar: it moves the window, a double click maximizes it and a right click opens the system menu.
+ */
+html.k-frameless {
+  --window-controls: 138px;
+  /* Without a top bar, a strip this tall is kept clear at the top of the window. */
+  --window-strip: 32px;
+  --window-bar: 32px;
+}
+
+/* The planner's top bar is the title bar wherever it shows. */
+html.k-frameless:has(.planner-header) {
+  --window-strip: 0px;
+  --window-bar: 44px;
+}
+
+/* The two screens without a top bar start below the strip: signing in, and the phone layout of a narrow window. */
+html.k-frameless .planner-shell.k-auth {
+  padding-block-start: calc(var(--window-strip) + 8px);
+}
+
+html.k-frameless .planner-shell.planner-barless {
+  padding-block-start: var(--window-strip);
+}
+
+.window-strip {
+  position: fixed;
+  z-index: 2147483000;
+  inset: 0 0 auto;
+  block-size: var(--window-strip);
+  app-region: drag;
+}
+
+html.k-frameless .planner-shell .planner-header {
+  padding-inline-end: calc(8px + var(--window-controls));
+  app-region: drag;
+}
+
+/* Everything that takes a click keeps it. A drag area would otherwise swallow the click, whatever is drawn on top. */
+html.k-frameless .planner-header :is(a, button, input, select, textarea, label, summary, output, [role='button'], [tabindex]),
+html.k-frameless :is(dialog, [popover], .planner-menu, .planner-menu-scrim, .planner-sheet, .planner-detail, .k-toast, .window-controls) {
+  app-region: no-drag;
+}
+
+.window-controls {
+  position: fixed;
+  z-index: 2147483001;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  display: flex;
+  block-size: var(--window-bar);
+  /* Outside the shell, so the theme is read from it: dark unless the planner is set to light, as in planner-shell.css. */
+  color-scheme: dark;
+  color: light-dark(#1f2025, #f2f2f4);
+  app-region: no-drag;
+}
+
+html:has(.planner-shell[data-planner-theme='light']) .window-controls {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: light) {
+  html:has(.planner-shell[data-planner-theme='system']) .window-controls {
+    color-scheme: light;
+  }
+}
+
+.window-controls button {
+  display: grid;
+  inline-size: 46px;
+  block-size: 100%;
+  min-block-size: 0;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  cursor: default;
+}
+
+.window-controls svg {
+  inline-size: 10px;
+  block-size: 10px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+}
+
+.window-controls button:hover {
+  background: light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.09));
+}
+
+.window-controls button:active {
+  background: light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.14));
+}
+
+.window-controls .window-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+.window-controls .window-close:active {
+  background: #b22a1b;
+  color: #fff;
+}
+
+@media (forced-colors: active) {
+  .window-controls button:hover { outline: 1px solid Highlight; outline-offset: -1px; }
+}

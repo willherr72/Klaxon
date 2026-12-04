@@ -8,6 +8,8 @@ mod windows_quick_capture;
 mod windows_owner_activation;
 #[cfg(all(windows, feature = "windows-owner-session"))]
 mod windows_owner_session;
+#[cfg(all(windows, feature = "windows-owner-session"))]
+mod windows_window;
 
 #[cfg(all(target_os = "android", feature = "android-owner-session"))]
 mod android_owner_session;

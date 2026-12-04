@@ -73,6 +73,8 @@
   flex: 0 0 280px;
   display: flex;
   flex-direction: column;
+  /* Its width is the flex basis alone. Left to its content, a day with planned time came out wider than the others. */
+  min-inline-size: 0;
   min-block-size: 0;
   border-radius: 10px;
   outline: 2px solid transparent;
@@ -80,6 +82,8 @@
   transition: outline-color 120ms;
 }
 .board[data-layout='day'] .board-column { flex-basis: min(380px, 100%); }
+/* The board works out how many days fit and how wide each is, so a wide window is filled to the side panel. */
+.board[data-layout='board'] .board-column { flex-basis: var(--board-column, 280px); }
 .board-column[data-drop] { outline-color: var(--planner-accent); }
 
 .board-day { padding: 12px 8px 8px; }
@@ -543,7 +547,7 @@ button.board-agenda-text { cursor: pointer; }
 @media (min-width: 50.01rem) {
   .planner-shell .planner-view:has(.board) {
     max-inline-size: none;
-    block-size: calc(100dvh - var(--planner-header) - 8px);
+    block-size: 100%;
     padding: 0;
   }
   /* The side panel runs the full height beside the toolbar and the columns. */

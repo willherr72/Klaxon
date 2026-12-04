@@ -45,7 +45,7 @@ const ownerCommands = nativeOwner
   ? [`${ownerPlatform}_sign_in`, `${ownerPlatform}_session_owner`, 'local_resume', 'local_access', 'local_revoke',
     `${ownerPlatform}_open_obsidian_note`,
     `${ownerPlatform}_pending_capture_read`, `${ownerPlatform}_pending_capture_save`, `${ownerPlatform}_pending_capture_clear`] : [];
-if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_capture_ready', 'windows_take_task_link');
+if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_capture_ready', 'windows_take_task_link', 'windows_window');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');
 
 export function nativeInvoke<T>(command: string, args?: Record<string, unknown>) {

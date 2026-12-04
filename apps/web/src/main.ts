@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 import { mount } from 'svelte';
-import { nativeSession } from './native-development';
+import { nativeOwner, nativeSession } from './native-development';
 import App from './App.svelte';
 
 const target = document.getElementById('app');
@@ -16,6 +16,11 @@ function browserOrigin() {
   return import.meta.env.MODE === 'development'
     ? document.querySelector<HTMLMetaElement>('meta[name="klaxon-development-origin"]')?.content
     : undefined;
+}
+
+// The Windows app has no title bar; the app draws the window's frame on every screen, signed in or not.
+if (nativeOwner?.platform === 'windows') {
+  void import('./ui/WindowFrame.svelte').then(({ default: WindowFrame }) => { mount(WindowFrame, { target: document.body }); });
 }
 
 if (pwaDirectory && !location.pathname.endsWith(`/${pwaDirectory}/`) && !location.pathname.endsWith(`/${pwaDirectory}/index.html`)) {
