@@ -43,6 +43,9 @@
   import PlannerShell from './planner-shell/PlannerShell.svelte';
   import { pullRequestQueries } from './pull-requests/contract';
   import { remindersApi } from './reminders/reminder-contract';
+  import NativeAlerts from './alerts/NativeAlerts.svelte';
+  import AlertsBlocked from './alerts/AlertsBlocked.svelte';
+  import { nativeAlerts } from './alerts/alert-contract';
   import StatusMark from './planner-shell/StatusMark.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
@@ -1499,6 +1502,8 @@
 {/snippet}
 
 {#snippet remindersPage(active: Session, personal: Workspace)}
+  <!-- Android can keep reminders from arriving; where reminders are is where that is said, with the way to allow it. -->
+  {#if nativeAlerts}<AlertsBlocked />{/if}
   {#key route.reminderPublicId}
       <RemindersPhone client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
         initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
@@ -1530,6 +1535,12 @@
 {/snippet}
 
 <PwaControls blocked={hasDraft || suspended.size > 0 || signingIn || Boolean(accountMode) || accountBusy} />
+{#if nativeAlerts}
+  <!-- The native app rings for reminders itself. Only a known sign-out silences it; a session still being confirmed does not. -->
+  <NativeAlerts invoke={nativeAlerts} {connected} signedOut={!session && !signingIn && !signingOut && !resumeRetry}
+    active={session && workspace ? { client: session.client, userId: session.userId, workspaceId: workspace._id, workspacePublicId: workspace.publicId } : undefined}
+    onOpen={publicId => { if (validReminderLinkId(publicId)) navigate(reminderHref(publicId)); }} />
+{/if}
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}

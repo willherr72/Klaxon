@@ -23,7 +23,19 @@ if (nativeOwner?.platform === 'windows') {
   void import('./ui/WindowFrame.svelte').then(({ default: WindowFrame }) => { mount(WindowFrame, { target: document.body }); });
 }
 
-if (pwaDirectory && !location.pathname.endsWith(`/${pwaDirectory}/`) && !location.pathname.endsWith(`/${pwaDirectory}/index.html`)) {
+/**
+ * The Windows app opens a second window, labelled "alert-" and a number, when a reminder comes due. It loads this
+ * same page and shows only the alert: it is not the planner's window, so it has no session and none of the planner's
+ * commands.
+ */
+const windowLabel = (window as Window & { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label: string } } } })
+  .__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
+const alertWindow = import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' && window.top === window
+  && location.origin === 'http://tauri.localhost' && /^alert-\d+$/.test(windowLabel ?? '');
+
+if (alertWindow) {
+  void import('./alerts/AlertWindow.svelte').then(({ default: AlertWindow }) => { mount(AlertWindow, { target }); });
+} else if (pwaDirectory && !location.pathname.endsWith(`/${pwaDirectory}/`) && !location.pathname.endsWith(`/${pwaDirectory}/index.html`)) {
   target.textContent = `Open this planner from its deployment path ending in /${pwaDirectory}/.`;
 } else if (origin) {
   void import('./Development.svelte').then(({ default: Development }) => {

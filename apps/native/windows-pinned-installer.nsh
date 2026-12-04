@@ -91,3 +91,11 @@ FunctionEnd
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro RequirePinnedInstallOwner
 !macroend
+
+; "Start Klaxon when I sign in to Windows" (Settings) is a value under the user's Run key, named after the app.
+; Uninstalling removes it. An update, which runs the previous uninstaller first, keeps the owner's choice.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${BUNDLEID}"
+  ${EndIf}
+!macroend

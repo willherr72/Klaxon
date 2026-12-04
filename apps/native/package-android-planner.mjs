@@ -34,10 +34,33 @@ export function ownerAndroidSettings(version, settings = {}) {
   return { ...android, minSdkVersion: Math.max(26, minimum), versionCode: androidVersionCode(version, settings) };
 }
 
+/**
+ * What reminder alerts need from Android: to notify, to ring at the exact minute, and to be started again after a
+ * restart. Exact alarms come with the app from Android 13 (USE_EXACT_ALARM, for apps whose purpose is reminding);
+ * on Android 12 the owner can withdraw them, and Settings in the app shows that.
+ */
+export const alertPermissions = [
+  '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
+  '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />',
+  '<uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />',
+  '<uses-permission android:name="android.permission.USE_EXACT_ALARM" />',
+];
+/** The actions after which Android has dropped the app's alarm, so it must be armed again. */
+export const alertRearmActions = ['BOOT_COMPLETED', 'MY_PACKAGE_REPLACED', 'TIME_SET'];
+// Not exported: only Android itself and this app's own alarm and notification buttons reach it.
+const alertReceiver = `<receiver android:name="dev.klaxon.v2.alerts.AlertReceiver" android:exported="false">
+            <intent-filter>
+${alertRearmActions.map(action => `                <action android:name="android.intent.action.${action}" />`).join("\n")}
+            </intent-filter>
+        </receiver>`;
+
 export function ownerAndroidManifest(manifest, profile) {
   assert.match(manifest, /android:usesCleartextTraffic="[^"]+"/);
   assert.match(manifest, /<application\b/);
+  assert.equal(manifest.split("</application>").length, 2);
   return plannerIntentFilters(manifest
+    .replace("</application>", `    ${alertReceiver}\n    </application>`)
+    .replace(/<application\b/, alertPermissions.join("\n    ") + "\n    <application")
     .replace(/\s*<!-- AndroidTV support -->/, "")
     .replace(/\s*<uses-feature\b[^>]*android:name="android\.software\.leanback"[^>]*\/>/g, "")
     .replace(/\s*<category\s+android:name="android\.intent\.category\.LEANBACK_LAUNCHER"\s*\/>/g, "")
@@ -86,6 +109,8 @@ async function build(root, profile, target, sdk, java, { sideBySide, skipRelease
     ["apps/native/android-development/PlannerIntents.kt", "dev/klaxon/v2/intents"],
     ["apps/native/android-development/ProtectedCapture.java", "dev/klaxon/v2/capture"],
     ["apps/native/android-owner-session/OwnerSessionPlugin.kt", "dev/klaxon/v2/ownersession"],
+    ...["AlertBook.java", "AlertStore.java", "Alerts.java", "AlertReceiver.java", "OwnerAlertsPlugin.kt"]
+      .map(name => ["apps/native/android-owner-session/alerts/" + name, "dev/klaxon/v2/alerts"]),
     [p0 + "/packaged-session/SessionProviderPlugin.kt", "dev/klaxon/p0native"],
     [p0 + "/android-session/src/main/java/dev/klaxon/p0session/KeystoreSessionStore.java", "dev/klaxon/p0session"],
   ]) {
@@ -105,6 +130,10 @@ android.compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
 }
+dependencies {
+    // The alert book reads and writes JSON with the library Tauri's own Android code already packages, at its version.
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.15.3")
+}
 `;
   await writeFile(scriptPath, candidateScript + (skipReleaseLint ? "\nandroid.lint.checkReleaseBuilds = false\n" : ""));
   // The Rust bridge loads the Kotlin plugin and calls its native methods by name.
@@ -113,12 +142,18 @@ android.compileOptions {
     + "-keep class dev.klaxon.v2.ownercandidate.OwnerNotePlugin { *; }\n"
     + "-keep class dev.klaxon.v2.ownercandidate.OwnerIntentsPlugin { *; }\n"
     + "-keep class dev.klaxon.v2.intents.ShareArgs { *; }\n"
+    + "-keep class dev.klaxon.v2.alerts.OwnerAlertsPlugin { *; }\n"
+    + "-keep class dev.klaxon.v2.alerts.AlertArgs { *; }\n"
     + "-keepclassmembers class * { @app.tauri.annotation.Command <methods>; }\n");
   const manifestPath = join(main, "AndroidManifest.xml");
   const manifest = await readFile(manifestPath, "utf8");
   await writeFile(manifestPath, ownerAndroidManifest(manifest, profile));
   await writeFile(join(main, "res/values/klaxon_task.xml"),
     `<resources><string name="klaxon_task_scheme" translatable="false">${profile.taskScheme}</string></resources>`);
+  // The status bar icon of a reminder's notification.
+  await mkdir(join(main, "res/drawable"), { recursive: true });
+  await copyFile(join(repo, "apps/native/android-owner-session/alerts/res/drawable/ic_klaxon_alert.xml"),
+    join(main, "res/drawable/ic_klaxon_alert.xml"));
 
   tauri("android", "build", "--ci", "--target", target, "--split-per-abi", "--apk",
     "--features", "android-owner-session", "--", "--locked", "--offline");
