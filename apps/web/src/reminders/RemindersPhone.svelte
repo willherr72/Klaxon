@@ -17,7 +17,7 @@
   import ReminderEditor from './ReminderEditor.svelte';
   import { deliveryApi, type DeliveryStatus } from './delivery-contract';
   import { installDeviceId } from './push-device';
-  import { occurrenceStates, recurrenceLabel, remindersApi, type Page, type Recurrence, type Reminder,
+  import { occurrenceStates, recurrenceLabel, remindersApi, type Occurrence, type Page, type Recurrence, type Reminder,
     type ReminderWrite } from './reminder-contract';
   import { createDraft, mergeDraft, readDraft, reminderPatch, zoneClock, type ReminderDraft } from './reminder-draft';
   import '../ui/phone-pages.css';
@@ -37,9 +37,9 @@
     onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
-  type View = 'reminder' | 'edit' | 'new' | 'notifications';
+  type View = 'reminder' | 'edit' | 'new' | 'notifications' | 'snooze';
   type Choice = 'hour' | 'evening' | 'tomorrow';
-  type Read = 'preferences' | 'due' | 'list' | 'detail';
+  type Read = 'preferences' | 'due' | 'list' | 'detail' | 'history';
   /** What a change does to the page once the server has taken it. */
   type Then = 'close' | 'edited' | 'created' | 'quick';
   /** One change and the words for how it went. Sent again, it is the same operation, so it cannot apply twice. */
@@ -50,13 +50,19 @@
   const listPage = 50;
   /** Pages read without being asked while none of them holds an upcoming reminder. */
   const autoPages = 4;
+  /** A page read with its far end named, and where to cut it in two once it has outgrown what the server reads at once. */
+  type LivePage<Row> = Page<Row> & { splitCursor?: string | null; pageStatus?: 'SplitRecommended' | 'SplitRequired' | null };
+  type PageArgs = { workspaceId: string; paginationOpts: { cursor: string | null; endCursor?: string; numItems: number } };
   /**
    * reminders:list with the far end of a page named. A page that is followed by another keeps to its own stretch of
    * the list, however many reminders that stretch comes to hold.
    */
-  const listPages = makeFunctionReference<'query',
-    { workspaceId: string; paginationOpts: { cursor: string | null; endCursor?: string; numItems: number } },
-    Page<Reminder> & { splitCursor?: string | null; pageStatus?: 'SplitRecommended' | 'SplitRequired' | null }>('reminders:list');
+  const listPages = makeFunctionReference<'query', PageArgs, LivePage<Reminder>>('reminders:list');
+  /** Every time a reminder was due, the latest first, read the same way. */
+  const historyPages = makeFunctionReference<'query', PageArgs, LivePage<Occurrence>>('reminders:history');
+  const historyPage = 25;
+  /** A custom snooze counts minutes up to a week; a date and time reaches further. */
+  const maxSnoozeMinutes = 7 * 24 * 60;
   const changedCodes = ['REVISION_CONFLICT', 'REMINDER_UNAVAILABLE', 'OCCURRENCE_UNAVAILABLE', 'INVALID_STATE'];
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   /** The native Android app delivers reminders itself, so Web Push says nothing about this phone there. */
@@ -68,9 +74,6 @@
   let now = $state(Date.now());
   let preferences = $state.raw<{ timezone: string; revision: number }>();
   let dueRead = $state.raw<{ items: Reminder[]; partial: boolean }>();
-  /** Every page of the list read so far stays subscribed, so a snooze or an edit shows wherever the reminder sits. */
-  let cursors = $state<(string | null)[]>([null]);
-  let pages = $state.raw<Record<string, Page<Reminder>>>({});
   let detail = $state.raw<{ id: string; value: Reminder | null }>();
   let delivery = $state.raw<DeliveryStatus>();
   let permission = $state(readPermission());
@@ -83,6 +86,16 @@
   let editError = $state('');
   let confirmingDelete = $state(false);
   let deliveryDirty = $state(false);
+  /** The custom snooze: a number of minutes from now, or a date and time in the planner's time zone. */
+  let snoozeBy = $state<'minutes' | 'time'>('minutes');
+  let snoozeMinutes = $state<number | null>(30);
+  let snoozeAt = $state('');
+  let snoozeError = $state('');
+  /** Cancel returns to the reminder when the form was opened from it. */
+  let snoozeFromReminder = false;
+  let historyOpen = $state(false);
+  let historyHeading = $state<HTMLHeadingElement>();
+  let historyRow = $state<HTMLButtonElement>();
   let toast = $state.raw<{ message: string; tone?: 'error'; attempt?: Attempt; key: number }>();
   /** The change that was sent and has no answer yet. */
   let sent: Attempt | undefined;
@@ -188,23 +201,55 @@
     untrack(() => { for (const [key, start] of wanted) if (!live.has(key)) live.set(key, start()); });
   }
 
-  const listWatches = new Map<string, () => void>();
-  $effect(() => {
-    // Every page but the last ends where the next one starts. A page that only counted its rows would lose its last
-    // reminder when another is added before it, and the next page, which starts after the old boundary, would not
-    // have it either.
-    const wanted = new Map(cursors.map((cursor, index): [string, () => () => void] => {
-      const endCursor = cursors[index + 1] ?? undefined;
-      return [JSON.stringify([workspaceId, cursor, endCursor]), () => watch(listPages,
-        { workspaceId, paginationOpts: { cursor, numItems: listPage, ...(endCursor !== undefined && { endCursor }) } }, 'list', value => {
-          pages = { ...untrack(() => pages), [cursor ?? '']: value };
-          // A stretch that has outgrown what the server reads at once comes back with a place to cut it in two.
-          const at = cursors.indexOf(cursor);
-          if (value.pageStatus && value.splitCursor && at !== -1 && !cursors.includes(value.splitCursor)) cursors.splice(at + 1, 0, value.splitCursor);
-        }, 'reminders')];
-    }));
-    keep(listWatches, wanted);
-  });
+  /**
+   * A list read a page at a time. Every page read so far stays subscribed, so a snooze or an edit shows wherever its
+   * row sits. `wanted` says whether the list is on screen; it is not read while it is not.
+   */
+  function livePages<Row>(query: FunctionReference<'query', 'public', PageArgs, LivePage<Row>>, where: Read, label: string, numItems: number,
+    wanted: () => boolean = () => true) {
+    let cursors = $state<(string | null)[]>([null]);
+    let pages = $state.raw<Record<string, LivePage<Row>>>({});
+    let round = $state(0);
+    const watches = new Map<string, () => void>();
+    $effect(() => {
+      // Every page but the last ends where the next one starts. A page that only counted its rows would lose its last
+      // row when another is added before it, and the next page, which starts after the old boundary, would not have it
+      // either.
+      const starts = new Map(!wanted() ? [] : cursors.map((cursor, index): [string, () => () => void] => {
+        const endCursor = cursors[index + 1] ?? undefined;
+        return [JSON.stringify([workspaceId, round, cursor, endCursor]), () => watch(query,
+          { workspaceId, paginationOpts: { cursor, numItems, ...(endCursor !== undefined && { endCursor }) } }, where, value => {
+            pages = { ...untrack(() => pages), [cursor ?? '']: value };
+            // A stretch that has outgrown what the server reads at once comes back with a place to cut it in two.
+            const at = cursors.indexOf(cursor);
+            if (value.pageStatus && value.splitCursor && at !== -1 && !cursors.includes(value.splitCursor)) cursors.splice(at + 1, 0, value.splitCursor);
+          }, label)];
+      }));
+      keep(watches, starts);
+    });
+    onDestroy(() => { for (const stop of watches.values()) stop(); });
+    const last = $derived(pages[cursors.at(-1) ?? '']);
+    return {
+      get first() { return pages['']; },
+      /** The page furthest down, once it has arrived. */
+      get last() { return last; },
+      get count() { return cursors.length; },
+      /** There are rows after the pages read so far. */
+      get more() { return last ? !last.isDone : cursors.length > 1; },
+      /** Every row read so far. A row can sit on two pages while the pages catch up with a change. */
+      get rows() { return cursors.flatMap(cursor => pages[cursor ?? '']?.page ?? []); },
+      next() { if (last && !last.isDone) cursors.push(last.continueCursor); },
+      /** Forget what was read and read again from the first page. */
+      restart() {
+        cursors = [null];
+        pages = {};
+        round += 1;
+        delete errors[where];
+      },
+    };
+  }
+  const list = livePages(listPages, 'list', 'reminders', listPage);
+  const history = livePages(historyPages, 'history', 'reminder history', historyPage, () => historyOpen);
   $effect(() => {
     const id = selectedId;
     delete errors.detail;
@@ -227,12 +272,11 @@
 
   const readError = $derived(errors.preferences ?? errors.due ?? errors.list);
   const due = $derived(dueRead?.items ?? []);
-  const first = $derived(pages['']);
-  const last = $derived(pages[cursors.at(-1) ?? '']);
-  const more = $derived(last ? !last.isDone : cursors.length > 1);
-  /** Every reminder read so far, once each: a reminder can sit on two pages while the pages catch up with a change. */
-  const listed = $derived([...new Map(cursors.flatMap(cursor => pages[cursor ?? '']?.page ?? [])
-    .map(reminder => [reminder.publicId, reminder])).values()]);
+  const first = $derived(list.first);
+  const last = $derived(list.last);
+  const more = $derived(list.more);
+  /** Every reminder read so far, once each. */
+  const listed = $derived([...new Map(list.rows.map(reminder => [reminder.publicId, reminder])).values()]);
   /** Open reminders that are not due yet, soonest first. */
   const coming = $derived.by(() => {
     const shown = new Set(due.map(reminder => reminder.publicId));
@@ -241,7 +285,32 @@
   });
   $effect(() => {
     // Finished reminders fill the first pages of an old list; read on until something upcoming shows.
-    if (last && !last.isDone && !coming.length && untrack(() => cursors.length) < autoPages) cursors.push(last.continueCursor);
+    if (last && !last.isDone && !coming.length && untrack(() => list.count) < autoPages) list.next();
+  });
+
+  /**
+   * History: one line for each time a reminder came due, saying what became of it. Every snooze and edit closes the
+   * reminder's occurrence as cancelled and opens another for the same due time, so of those only the one still
+   * standing is shown.
+   */
+  const past = $derived.by(() => {
+    const kept: Record<string, Occurrence> = {};
+    for (const row of history.rows) {
+      const key = `${row.reminderPublicId ?? row.publicId}\n${row.dueAt}`;
+      const other = kept[key];
+      const closed = row.state === 'cancelled';
+      if (!other || (other.state === 'cancelled' && !closed)
+        || ((other.state === 'cancelled') === closed && (row.updatedAt ?? 0) > (other.updatedAt ?? 0))) kept[key] = row;
+    }
+    // Keys keep the order they were first seen in, which is the server's: latest due time first. What never came due
+    // is left out: a reminder that is still to come, which is Coming up, and one moved or deleted before its time.
+    return Object.values(kept).filter(row => row.state === 'cancelled' ? (row.updatedAt ?? row.dueAt) >= row.dueAt
+      : row.state !== 'pending' || row.triggerAt <= asOf);
+  });
+  /** Reminders that are not due yet come first in the history; these pages are read without being asked. */
+  const historySearching = $derived(!past.length && history.more && (!history.last || history.count < autoPages));
+  $effect(() => {
+    if (historyOpen && historySearching && history.last) history.next();
   });
 
   const summary = $derived.by(() => {
@@ -257,7 +326,7 @@
     : [...due, ...coming].find(reminder => reminder.publicId === selectedId));
   const notificationsTitle = $derived(`Notifications on this ${phoneWidth.current ? 'phone' : 'computer'}`);
   const sheetTitle = $derived(view === 'notifications' ? notificationsTitle : view === 'new' ? 'New reminder'
-    : view === 'edit' ? 'Edit reminder' : selected?.title ?? 'Reminder');
+    : view === 'edit' ? 'Edit reminder' : view === 'snooze' ? 'Snooze reminder' : selected?.title ?? 'Reminder');
   const edited = $derived(Boolean(edit && JSON.stringify(edit.values) !== JSON.stringify(edit.baseline)));
   const dirty = $derived(edited || confirmingDelete || deliveryDirty);
 
@@ -267,7 +336,6 @@
   });
   onDestroy(() => {
     alive = false;
-    for (const stop of listWatches.values()) stop();
     onDirtyChange?.(false);
   });
 
@@ -275,9 +343,10 @@
   // and a change that had been sent but not confirmed, ready to send again.
   const restored = recoverDraft('reminders-phone', () => {
     const attempt = sent ?? toast?.attempt;
-    return dirty || attempt ? { view, selectedId, title, edit: $state.snapshot(edit), attempt } : undefined;
+    return dirty || attempt ? { view, selectedId, title, edit: $state.snapshot(edit), attempt, history: historyOpen } : undefined;
   });
   if (restored) {
+    historyOpen = restored.history;
     view = restored.view;
     selectedId = restored.selectedId;
     title = restored.title;
@@ -298,12 +367,23 @@
   const spoken = (instant: number) => `${dayWord(dateOf(instant))}, ${timeOf(instant)}`;
   const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-  /** The time column of Coming up: "Today 5:00", "Thu 8:00" this week, then "Dec 15". */
+  /** The time column of Coming up and History: "Today 5:00", "Thu 8:00" within a week either way, then "Dec 15". */
   function column(instant: number) {
     const date = dateOf(instant);
     if (date === today) return `Today ${bareClock(timeFormat, instant)}`;
-    if (date < addDays(today, 7)) return `${weekday.format(at(date))} ${bareClock(timeFormat, instant)}`;
+    if (date > addDays(today, -7) && date < addDays(today, 7)) return `${weekday.format(at(date))} ${bareClock(timeFormat, instant)}`;
     return (date.slice(0, 4) === today.slice(0, 4) ? monthDay : monthYear).format(at(date));
+  }
+
+  /** What became of a reminder at one of its due times, in the words the page uses for its answers. */
+  function outcome(row: Occurrence): { text: string; tone?: 'warning' } {
+    const failed = row.deliveryState === 'failed' ? ' · notification failed' : '';
+    if (row.state === 'completed') return { text: 'Done' + failed };
+    if (row.state === 'dismissed') return { text: 'Dismissed' + failed };
+    if (row.state === 'cancelled') return { text: 'Cancelled' };
+    if (row.state === 'snoozed') return { text: `Snoozed until ${spoken(row.triggerAt)}` + failed };
+    // A repeating reminder moves on to its next time whether or not this one was answered.
+    return row.rolledOverAt === undefined ? { text: 'Not answered yet' + failed, tone: 'warning' } : { text: 'Not answered' + failed };
   }
 
   /** "hour", "2 hours" or "90 seconds", for a reminder that repeats on a fixed interval. */
@@ -399,16 +479,95 @@
     });
   }
 
-  function snooze(reminder: Reminder, choice: 'hour' | 'tomorrow', then: 'close' | undefined = undefined) {
+  function sendSnooze(reminder: Reminder, snoozeUntil: number, then: 'close' | undefined) {
     if (!reminder.occurrence) return;
-    // An hour counts from now, or from the due time if that is somehow later, so a late reminder is never snoozed into the past.
-    const snoozeUntil = choice === 'hour' ? Math.max(Date.now(), reminder.occurrence.triggerAt) + hourMs : quickTime('tomorrow');
-    if (snoozeUntil === undefined) return;
     void apply({
       write: { kind: 'snooze', args: { ...target(reminder), occurrencePublicId: reminder.occurrence.publicId, snoozeUntil } },
       done: `Snoozed “${reminder.title}” until ${spoken(snoozeUntil)}`, failed: `Could not snooze “${reminder.title}”.`, then,
     });
   }
+
+  /** A snooze counts from now, or from the due time if that is somehow later, so a late reminder is never snoozed into the past. */
+  const snoozeStart = (reminder: Reminder, from = Date.now()) => Math.max(from, reminder.occurrence?.triggerAt ?? 0);
+
+  function snooze(reminder: Reminder, choice: 'hour' | 'tomorrow', then: 'close' | undefined = undefined) {
+    const snoozeUntil = choice === 'hour' ? snoozeStart(reminder) + hourMs : quickTime('tomorrow');
+    if (snoozeUntil !== undefined) sendSnooze(reminder, snoozeUntil, then);
+  }
+
+  /** The instant the custom snooze form stands for, or what is wrong with what was entered. */
+  function customSnooze(reminder: Reminder, from = Date.now()): { until: number } | { error: string } {
+    const start = snoozeStart(reminder, from);
+    if (snoozeBy === 'minutes') {
+      const minutes = snoozeMinutes;
+      if (typeof minutes !== 'number' || !Number.isInteger(minutes) || minutes < 1 || minutes > maxSnoozeMinutes) {
+        return { error: `Enter a whole number of minutes from 1 to ${maxSnoozeMinutes.toLocaleString('en-US')}, which is a week. For longer, choose a date and time.` };
+      }
+      return { until: start + minutes * minuteMs };
+    }
+    if (!snoozeAt) return { error: 'Choose a date and a time.' };
+    // A time the clocks repeat means the first of the two.
+    const until = clock?.candidates(snoozeAt)[0];
+    if (until === undefined) return { error: 'The clocks skip that time on that day. Choose another time.' };
+    if (until <= start) return { error: 'Choose a time that is still to come.' };
+    return { until };
+  }
+  /** Where the form's snooze would end, while what is entered makes sense. */
+  const snoozePreview = $derived.by(() => {
+    if (view !== 'snooze' || !selected?.occurrence) return undefined;
+    const choice = customSnooze(selected, now);
+    return 'until' in choice ? `Until ${spoken(choice.until)}` : undefined;
+  });
+
+  function startSnooze(reminder: Reminder) {
+    snoozeBy = 'minutes';
+    snoozeMinutes = 30;
+    // The time field starts an hour from now, on the quarter hour.
+    snoozeAt = clock?.input(Math.ceil((Date.now() + hourMs) / (15 * minuteMs)) * 15 * minuteMs) ?? '';
+    snoozeError = '';
+    snoozeFromReminder = view === 'reminder';
+    if (!snoozeFromReminder) { open('snooze', reminder.publicId); return; }
+    toast = undefined;
+    view = 'snooze';
+    void focusIn('h2');
+  }
+
+  function stopSnooze() {
+    snoozeError = '';
+    if (!snoozeFromReminder) { closeSheet(); return; }
+    view = 'reminder';
+    void focusIn('h2');
+  }
+
+  function saveSnooze(reminder: Reminder) {
+    if (busy) return;
+    const choice = customSnooze(reminder);
+    if ('error' in choice) {
+      snoozeError = choice.error;
+      void focusIn('.rp-field input');
+      return;
+    }
+    snoozeError = '';
+    sendSnooze(reminder, choice.until, 'close');
+  }
+
+  async function openHistory() {
+    toast = undefined;
+    history.restart();
+    historyOpen = true;
+    await tick();
+    // The heading is at the top of the new view, which is where the page should now be.
+    historyHeading?.focus();
+  }
+
+  async function closeHistory() {
+    historyOpen = false;
+    toast = undefined;
+    await tick();
+    historyRow?.focus();
+  }
+  // The back button returns from History to the page. A sheet or a task drawer over it takes the back button first.
+  backLayer(() => historyOpen && !disabled, closeHistory);
 
   function quickAdd(choice: Choice) {
     const name = title.trim();
@@ -458,13 +617,14 @@
     selectedId = undefined;
     edit = undefined;
     editError = '';
+    snoozeError = '';
     confirmingDelete = false;
     opener = undefined;
     toast = undefined;
     permission = readPermission();
     // A finished reminder takes its card with it; the page heading is the nearest thing left.
     if (back?.isConnected) back.focus();
-    else heading?.focus({ preventScroll: true });
+    else (heading ?? historyHeading)?.focus({ preventScroll: true });
     if (linked) {
       // The app refuses to change the route while it believes this page holds unsaved work.
       onDirtyChange?.(false);
@@ -566,8 +726,67 @@
       onclick={() => snooze(reminder, 'hour', then)}>In 1 hour</button>
     <button class="kp-sm" disabled={busy} aria-label={`Snooze “${reminder.title}” until tomorrow`}
       onclick={() => snooze(reminder, 'tomorrow', then)}>Tomorrow</button>
+    <button class="kp-sm rp-custom" disabled={busy || !clock} aria-label={`Snooze “${reminder.title}” until a time you choose`}
+      title="Choose a time" onclick={() => startSnooze(reminder)}><Icon name="clock" /><span>Custom…</span></button>
   </div>
 {/snippet}
+
+{#snippet message()}
+  {#if toast && !view}
+    {#key toast.key}
+      <Toast message={toast.message} tone={toast.tone} actionLabel={toast.attempt ? 'Retry' : undefined} actionBusy={busy}
+        onAction={retry} onDismiss={() => { toast = undefined; }} />
+    {/key}
+  {/if}
+{/snippet}
+
+{#if historyOpen}
+<!-- History takes the page's place, the way a page inside Settings takes the list's; the back row returns to the page. -->
+<section class="kp" aria-labelledby="reminders-history-heading">
+  <div class="kp-back">
+    <button class="rp-back" aria-label="Back to Reminders" onclick={closeHistory}><Icon name="left" /><span>Reminders</span></button>
+  </div>
+  <header class="kp-head rp-history-head">
+    <div class="kp-title">
+      <h1 id="reminders-history-heading" tabindex="-1" bind:this={historyHeading}>History</h1>
+      <p>Past reminders, latest first</p>
+    </div>
+  </header>
+
+  {#if errors.history}
+    <p class="kp-error" role="alert">{errors.history}</p>
+    <button class="kp-sm kp-more" disabled={offline} onclick={history.restart}>Try again</button>
+  {:else if !history.first || !clock || historySearching}
+    <p class="kp-empty" role="status">{offline ? 'Offline. History loads when you reconnect.' : 'Loading history…'}</p>
+  {:else}
+    {#if past.length}
+      <ul class="kp-rows" aria-label="Past reminders">
+        {#each past as row (row.publicId)}
+          {@const when = row.state === 'snoozed' ? row.dueAt : row.triggerAt}
+          {@const result = outcome(row)}
+          {@const reminderPublicId = row.reminderPublicId}
+          <li class="kp-row rp-row">
+            <span class="rp-when"><span aria-hidden="true">{column(when)}</span><span class="kp-sr">{spoken(when)}</span></span>
+            {#if reminderPublicId}
+              <button class="kp-row-main" onclick={() => open('reminder', reminderPublicId)}>{row.reminderTitle ?? 'Reminder'}<span
+                class="kp-sub" data-tone={result.tone}>{result.text}</span></button>
+            {:else}
+              <span class="kp-row-main rp-row-plain">{row.reminderTitle ?? 'Reminder'}<span class="kp-sub" data-tone={result.tone}>{result.text}</span></span>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="kp-empty">{history.more ? 'Nothing has come due among the latest reminders.' : 'No reminder has come due yet.'}</p>
+    {/if}
+    {#if history.more}
+      <button class="kp-sm kp-more" disabled={!history.last || offline} onclick={history.next}>{history.last ? 'Show more' : 'Loading…'}</button>
+    {/if}
+  {/if}
+
+  {@render message()}
+</section>
+{:else}
 
 <section class="kp" aria-labelledby="reminders-heading">
   <header class="kp-head">
@@ -624,8 +843,7 @@
         {/each}
       </ul>
       {#if more}
-        <button class="kp-sm kp-more" disabled={!last || offline}
-          onclick={() => { if (last) cursors.push(last.continueCursor); }}>{last ? 'Show more' : 'Loading…'}</button>
+        <button class="kp-sm kp-more" disabled={!last || offline} onclick={list.next}>{last ? 'Show more' : 'Loading…'}</button>
       {/if}
     {:else if !due.length}
       <p class="kp-empty">{listed.length ? 'Nothing due or coming up.' : 'No reminders yet.'}</p>
@@ -638,14 +856,15 @@
       data-tone={notifications === 'On' ? 'success' : undefined}>{notifications}</span>{/if}</span>
     <Icon name="right" />
   </button>
+  <button class="kp-nav rp-notify rp-history" bind:this={historyRow} onclick={openHistory}>
+    <Icon name="clock" size={20} class="rp-bell" />
+    <span class="kp-nav-text">History<span class="kp-sub">Past reminders</span></span>
+    <Icon name="right" />
+  </button>
 
-  {#if toast && !view}
-    {#key toast.key}
-      <Toast message={toast.message} tone={toast.tone} actionLabel={toast.attempt ? 'Retry' : undefined} actionBusy={busy}
-        onAction={retry} onDismiss={() => { toast = undefined; }} />
-    {/key}
-  {/if}
+  {@render message()}
 </section>
+{/if}
 
 <!-- In the Board's shape: grabber, title, close. A tap outside it, Escape or Close dismisses it. -->
 <dialog class="kp-sheet" bind:this={sheet} aria-labelledby="reminders-sheet-title" onclose={sheetClosed} onclick={sheetClick}>
@@ -700,6 +919,41 @@
         {/if}
       {/if}
     </div>
+  {:else if view === 'snooze'}
+    <div class="kp kp-sheet-body">
+      {#if selected === undefined}
+        {#if errors.detail}<p class="kp-error" role="alert">{errors.detail}</p>
+        {:else}<p class="kp-empty" role="status">{offline ? 'Offline. This reminder loads when you reconnect.' : 'Loading reminder…'}</p>{/if}
+      {:else if !selected?.occurrence}
+        <p class="kp-empty">{selected ? 'This reminder no longer needs an answer.' : 'This reminder is no longer available.'}</p>
+      {:else}
+        {@const reminder = selected}
+        {@const line = dueLine(reminder)}
+        <form class="rp-snooze" aria-label="Snooze reminder" novalidate onsubmit={event => { event.preventDefault(); saveSnooze(reminder); }}>
+          <p class="rp-snooze-what">{reminder.title}<span class="kp-sub" data-tone={line.late ? 'warning' : undefined}>{line.text}</span></p>
+          <div class="kp-seg" role="group" aria-label="Snooze by">
+            <button type="button" aria-pressed={snoozeBy === 'minutes'} onclick={() => { snoozeBy = 'minutes'; snoozeError = ''; }}>Minutes</button>
+            <button type="button" aria-pressed={snoozeBy === 'time'} onclick={() => { snoozeBy = 'time'; snoozeError = ''; }}>Date and time</button>
+          </div>
+          {#if snoozeBy === 'minutes'}
+            <label class="rp-field"><span class="rp-label">Minutes from now</span>
+              <input type="number" inputmode="numeric" min="1" max={maxSnoozeMinutes} step="1" bind:value={snoozeMinutes} disabled={busy}
+                aria-invalid={snoozeError ? 'true' : undefined} aria-describedby="reminders-snooze-note" oninput={() => { snoozeError = ''; }} /></label>
+          {:else}
+            <label class="rp-field"><span class="rp-label">Date and time{zone === browserZone ? '' : ` in ${zone}`}</span>
+              <input type="datetime-local" min={clock?.input(Math.floor(now / minuteMs) * minuteMs)} bind:value={snoozeAt} disabled={busy}
+                aria-invalid={snoozeError ? 'true' : undefined} aria-describedby="reminders-snooze-note" oninput={() => { snoozeError = ''; }} /></label>
+          {/if}
+          <!-- One line under the field: where the snooze would end, or what is wrong with what was entered. -->
+          {#if snoozeError}<p class="kp-error" id="reminders-snooze-note" role="alert">{snoozeError}</p>
+          {:else}<p class="kp-note" id="reminders-snooze-note" aria-live="polite">{snoozePreview ?? '\u00a0'}</p>{/if}
+          <div class="rp-actions">
+            <button class="kp-sm kp-sm-primary" disabled={busy}>Snooze</button>
+            <button type="button" class="kp-sm" onclick={stopSnooze}>Cancel</button>
+          </div>
+        </form>
+      {/if}
+    </div>
   {:else if view === 'notifications'}
     <div class="kp-sheet-body">
       <div class="reminders-view rp-panel">
@@ -738,6 +992,20 @@
   .rp-row .kp-row-main::after { content: ''; position: absolute; inset: 0; }
   .rp-notify { min-block-size: 52px; margin-block-start: 8px; padding-block: 0; }
   .rp-notify :global(.rp-bell) { color: var(--planner-text-muted); stroke-width: 2; }
+  .rp-history { margin-block-start: 0; }
+  /* A phone's row of answers has no room for a fourth word, so the custom snooze is a clock there. */
+  .rp-custom { inline-size: 36px; padding: 0; }
+  .rp-custom :global(.k-icon) { inline-size: 18px; block-size: 18px; stroke-width: 2; }
+  .rp-custom span { display: none; }
+  /* On the narrowest phones even the clock would push the answers onto a second line. The reminder's sheet has it. */
+  @media (max-width: 21.99rem) { .rp-card .rp-custom { display: none; } }
+
+  /* History: the same back row and title as a page inside Settings, over the rows of Coming up. */
+  .rp-back { display: inline-flex; align-items: center; gap: 13px; min-block-size: 44px; padding: 0 12px 0 13px; border: 0;
+    border-radius: 8px; background: transparent; color: var(--planner-text-muted); font-size: 13px; font-weight: 400; cursor: pointer; }
+  .rp-back :global(.k-icon) { color: var(--planner-text); stroke-width: 2; }
+  .rp-history-head { margin-block-start: -4px; margin-inline-end: 0; }
+  .rp-row .rp-row-plain { cursor: default; }
 
   .rp-sheet-title { overflow-wrap: anywhere; }
   .rp-sheet-title.rp-sheet-title:focus { outline: none; }
@@ -751,6 +1019,13 @@
   .rp-description { margin: 0; color: var(--planner-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
   .rp-confirm { display: flex; flex-direction: column; gap: 12px; }
   .rp-confirm p { margin: 0; }
+  .rp-snooze { display: flex; flex-direction: column; gap: 12px; }
+  .rp-snooze p { margin: 0; }
+  .rp-snooze-what { overflow-wrap: anywhere; }
+  .rp-field { display: flex; flex-direction: column; gap: 6px; }
+  .rp-label { color: var(--planner-text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+  .rp-field input { box-sizing: border-box; inline-size: 100%; block-size: 44px; min-block-size: 44px; padding: 0 12px;
+    border: 1px solid var(--planner-border); border-radius: 8px; background: transparent; }
   .rp-danger:enabled { color: var(--planner-error); }
   /* The editor and the delivery settings bring their own bordered panel; inside a sheet the sheet is the panel. */
   .rp-panel :global(:is(.reminder-editor, .reminder-delivery)) { overflow: visible; border: 0; border-radius: 0; background: transparent; }
@@ -782,6 +1057,13 @@
     .rp-row :global(.kp-sub) { flex: none; }
     .rp-notify { min-block-size: 44px; margin-block-start: 8px; }
     .rp-notify :global(.rp-bell) { inline-size: 18px; block-size: 18px; }
+    .rp-history { margin-block-start: 0; }
+    /* A pointer's row has room for the word. */
+    .rp-custom { inline-size: auto; padding: 0 10px; }
+    .rp-custom :global(.k-icon) { display: none; }
+    .rp-custom span { display: inline; }
+    .rp-back { min-block-size: 28px; gap: 6px; padding: 0 8px 0 4px; border-radius: 6px; }
+    .rp-field input { block-size: 36px; min-block-size: 36px; }
 
     .rp-message { padding-inline: 20px; }
     .rp-facts { grid-template-columns: 84px minmax(0, 1fr); margin: 0 0 4px; }

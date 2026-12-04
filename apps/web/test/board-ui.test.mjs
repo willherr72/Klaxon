@@ -44,8 +44,11 @@ before(async () => {
               reference: { provider: 'github', label: 'Klaxon #24', url: 'https://github.com/fixture/Klaxon/pull/24' } }),
             task('t-done', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
           ] : localDate === day(1) ? [task('t-tomorrow', 'Ship the release', { repeats: true })] : [];
-          return { localDate, tasks: tasks.map(row => ({ plannedDate: localDate, ...row })), partial: false };
+          // A change the board made shows on its card, as it would once the server's answer arrives.
+          return { localDate, tasks: tasks.map(row => ({ plannedDate: localDate, ...row, ...changed[row.publicId] })), partial: false };
         });
+        let changed = {};
+        const completions = {};
         const pullRequest = (n, label, pullRequest) => ({ publicId: 'pr-' + n, label, canonicalUrl: 'https://github.com/fixture/Klaxon/pull/' + n,
           reference: 'fixture/Klaxon#' + n, repository: 'fixture/Klaxon', number: n, task: { publicId: 'pr-task-' + n, title: label, status: 'ready' },
           verification: 'verified', pullRequest: { sourceUpdatedAt: Date.now(), ...pullRequest } });
@@ -76,38 +79,62 @@ before(async () => {
         let mutations = $state([]);
         let opened = $state('');
         let signedOut = $state(false);
+        let online = $state(scenario !== 'offline');
+        let subscriptions = [];
+        const deliver = entry => {
+          if (!subscriptions.includes(entry)) return;
+          const value = responses[entry.name]?.(entry.args);
+          if (value instanceof Error) entry.fail(value);
+          else if (value !== undefined) entry.receive(value);
+        };
         const client = {
           connectionState: () => ({ connectionCount: 1 }),
           onUpdate(query, args, receive, fail) {
-            const name = getFunctionName(query);
-            queueMicrotask(() => {
-              const value = responses[name]?.(args);
-              if (value === undefined) return;
-              if (value instanceof Error) fail(value);
-              else receive(value);
-            });
-            const stop = () => {};
+            const entry = { name: getFunctionName(query), args, receive, fail };
+            subscriptions.push(entry);
+            queueMicrotask(() => deliver(entry));
+            const stop = () => { subscriptions = subscriptions.filter(other => other !== entry); };
             stop.getCurrentValue = () => undefined;
             return stop;
           },
           async mutation(fn, args) {
             const name = getFunctionName(fn);
+            if (name === 'activity:undo') {
+              const { eventId, expectedRevision, operationId } = args;
+              mutations = [...mutations, { name, undo: { eventId, expectedRevision, operationId } }];
+              const undone = mutations.filter(entry => entry.name === name).length;
+              if (scenario === 'undo-conflict') throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: 9 });
+              if (scenario === 'undo-unavailable') throw new ConvexError({ code: 'UNDO_UNAVAILABLE' });
+              // The answer to the first undo is lost on the way back.
+              if (scenario === 'undo-lost' && undone === 1) throw new Error('Connection lost before the mutation was confirmed');
+              changed = { ...changed, [completions[eventId].publicId]: completions[eventId].before };
+              subscriptions.slice().forEach(deliver);
+              return { revision: expectedRevision + 1 };
+            }
             mutations = [...mutations, { name, command: args.command }];
             // The untitled busy meeting from 14:00 to 15:00 rejects overlapping blocks, as the server does.
             const busy = { startAt: Date.parse(today + 'T14:00:00Z'), endAt: Date.parse(today + 'T15:00:00Z') };
             if (name === 'calendar:apply' && args.command.startAt < busy.endAt && busy.startAt < args.command.endAt) {
               throw new ConvexError({ code: 'CALENDAR_CONFLICT', conflicts: [{ kind: 'event', publicId: 'e2', ...busy }] });
             }
-            return { revision: 4, activityEventId: 'event', targetPublicId: args.command.publicId };
+            const activityEventId = 'event-' + mutations.length;
+            if (name === 'tasks:apply' && args.command.kind === 'task.update') {
+              const { publicId, patch } = args.command;
+              completions[activityEventId] = { publicId, before: changed[publicId] ?? {} };
+              changed = { ...changed, [publicId]: { ...changed[publicId], ...patch } };
+              subscriptions.slice().forEach(deliver);
+            }
+            return { revision: 4, activityEventId, targetPublicId: args.command.publicId };
           },
         };
       </script>
       <div class="planner-shell" data-planner-theme="dark" style="background: var(--planner-background); padding: 16px; block-size: 100vh; box-sizing: border-box">
-        <BoardView {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1} dotPending={scenario === 'data' ? 2 : undefined}
+        <BoardView {client} workspaceId="w" connectionCount={online ? 1 : undefined} dotPending={scenario === 'data' ? 2 : undefined}
           counts={{ inbox: { count: 1, partial: false }, waiting: { count: 1, partial: false } }}
           onOpenTask={id => opened = id} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
         <!-- Stands in for the shell's bottom bar, which asks the Board for a sheet. -->
         <button onclick={() => { phoneSheet.request = 'backlog'; }}>Bottom bar: Backlog</button>
+        <button onclick={() => { online = !online; }}>Connection: {online ? 'on' : 'off'}</button>
         <output aria-label="Mutations">{JSON.stringify(mutations)}</output>
         <output aria-label="Opened task">{opened}</output>
         <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
@@ -173,7 +200,7 @@ test('completing, reopening and adding tasks send board commands', async t => {
   const page = await open(t);
   const todayColumn = page.getByRole('region', { name: 'Today' });
   await todayColumn.getByRole('button', { name: 'Mark “Review the sync window change” done' }).click();
-  await page.getByText('Completed “Review the sync window change”').waitFor();
+  await page.getByText('Completed “Review the sync window change”').first().waitFor();
   await todayColumn.getByRole('button', { name: 'Mark “Send weekly status” not done' }).click();
   await todayColumn.getByRole('textbox', { name: 'Add a task for today' }).fill('Call the dentist');
   await todayColumn.getByRole('textbox', { name: 'Add a task for today' }).press('Enter');
@@ -187,6 +214,147 @@ test('completing, reopening and adding tasks send board commands', async t => {
   assert.equal(sent[2].command.status, 'ready');
   assert.equal(sent[2].command.plannedDate, new Date().toISOString().slice(0, 10));
   assert.equal(await todayColumn.getByRole('textbox', { name: 'Add a task for today' }).inputValue(), '');
+});
+
+const notification = page => page.getByRole('group', { name: 'Notification' });
+// The toast holds its words twice once its announcement is in place: as shown, and for screen readers.
+const said = (page, text) => notification(page).getByText(text, { exact: true }).first();
+const undoButton = page => notification(page).getByRole('button', { name: 'Undo', exact: true });
+const focused = locator => locator.evaluate(element => globalThis.document.activeElement === element);
+const undone = async page => (await mutations(page)).filter(entry => entry.name === 'activity:undo').map(entry => entry.undo);
+
+test('completing a card offers Undo, which reopens it; only the latest completion keeps its Undo', async t => {
+  const page = await open(t);
+  const todayColumn = page.getByRole('region', { name: 'Today' });
+  const review = todayColumn.locator('[data-task="t-review"]');
+  await todayColumn.getByRole('button', { name: 'Mark “Review the sync window change” done' }).click();
+  // Screen readers also hear that Undo is there.
+  await said(page, 'Completed “Review the sync window change”').waitFor();
+  await page.getByRole('status').filter({ hasText: 'Completed “Review the sync window change”. Undo is available.' }).waitFor({ state: 'attached' });
+  await undoButton(page).waitFor();
+  await review.getByRole('button', { name: 'Mark “Review the sync window change” not done' }).waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/board-undo-desktop.png` });
+
+  // A second completion takes the message's place, and its Undo with it.
+  await todayColumn.getByRole('button', { name: 'Mark “Fix CSV export dropping time zones” done' }).click();
+  await said(page, 'Completed “Fix CSV export dropping time zones”').waitFor();
+  assert.equal(await notification(page).count(), 1);
+  await undoButton(page).click();
+  await said(page, 'Put “Fix CSV export dropping time zones” back').waitFor();
+  assert.equal(await undoButton(page).count(), 0);
+  // The second completion was undone, against the revision it left the task at; the first stays done.
+  const [undo] = await undone(page);
+  assert.deepEqual({ ...undo, operationId: undefined }, { eventId: 'event-2', expectedRevision: 4, operationId: undefined });
+  assert.match(undo.operationId, /^[0-9a-f-]{36}$/);
+  await todayColumn.getByRole('button', { name: 'Mark “Fix CSV export dropping time zones” done' }).waitFor();
+  await review.getByRole('button', { name: 'Mark “Review the sync window change” not done' }).waitFor();
+
+  // Completing a repeating task also adds its next occurrence, which Undo would not take back, so none is offered.
+  await page.getByRole('region', { name: 'Tomorrow' }).getByRole('button', { name: 'Mark “Ship the release” done' }).click();
+  await said(page, 'Completed “Ship the release”. The next occurrence was added.').waitFor();
+  assert.equal(await undoButton(page).count(), 0);
+  // Reopening is undone by checking the card again.
+  await todayColumn.getByRole('button', { name: 'Mark “Send weekly status” not done' }).click();
+  await said(page, 'Reopened “Send weekly status”').waitFor();
+  assert.equal(await undoButton(page).count(), 0);
+  assert.equal((await undone(page)).length, 1);
+});
+
+test('Undo works from the keyboard: Ctrl+Z, or the button, which hands the focus back to the card', async t => {
+  const page = await open(t);
+  const todayColumn = page.getByRole('region', { name: 'Today' });
+  const done = todayColumn.getByRole('button', { name: 'Mark “Review the sync window change” done' });
+  const check = todayColumn.locator('[data-task="t-review"] .board-check');
+  // Tab away and back, so the browser treats the focus as the keyboard's.
+  await done.focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press('Enter');
+  await undoButton(page).waitFor();
+  // The card stays in its column, so the keyboard stays on it.
+  assert.equal(await focused(check), true);
+  await page.keyboard.press('Control+z');
+  await said(page, 'Put “Review the sync window change” back').waitFor();
+  assert.equal(await focused(check), true);
+  assert.equal((await undone(page)).length, 1);
+  // With nothing on offer, the shortcut does nothing.
+  await page.keyboard.press('Control+z');
+
+  // Typing keeps its own Ctrl+Z.
+  await page.keyboard.press('Enter');
+  await undoButton(page).waitFor();
+  const field = todayColumn.getByRole('textbox', { name: 'Add a task for today' });
+  await field.fill('Call the dent');
+  await field.press('Control+z');
+  await undoButton(page).waitFor();
+  assert.equal((await undone(page)).length, 1);
+
+  // From the button: the message is replaced when the answer comes, and the focus returns to the card's check.
+  await undoButton(page).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await focused(undoButton(page)), true);
+  await page.keyboard.press('Enter');
+  await said(page, 'Put “Review the sync window change” back').waitFor();
+  assert.equal(await focused(check), true);
+  assert.equal((await undone(page)).length, 2);
+});
+
+test('an undo that cannot be done says why, offers the task, and can be sent again when its answer was lost', async t => {
+  const conflict = await open(t, { scenario: 'undo-conflict' });
+  const complete = page => page.getByRole('region', { name: 'Today' }).getByRole('button', { name: 'Mark “Review the sync window change” done' });
+  await complete(conflict).click();
+  await undoButton(conflict).click();
+  // The task changed after it was completed: the newer change is kept and the message stays until it is dismissed.
+  await conflict.getByRole('alert').filter({ hasText: '“Review the sync window change” changed after you completed it, so it was not put back.' })
+    .waitFor({ state: 'attached' });
+  assert.equal(await undoButton(conflict).count(), 0);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await conflict.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/board-undo-conflict-desktop.png` });
+  await notification(conflict).getByRole('button', { name: 'Open', exact: true }).click();
+  assert.equal(await conflict.getByRole('status', { name: 'Opened task' }).textContent(), 't-review');
+  assert.equal(await notification(conflict).count(), 0);
+
+  const unavailable = await open(t, { scenario: 'undo-unavailable' });
+  await complete(unavailable).click();
+  await undoButton(unavailable).click();
+  await said(unavailable, 'Completing “Review the sync window change” can no longer be undone here. Open it to reopen it.').waitFor();
+
+  // No answer came back: Undo stays, and sending it again is the same operation.
+  const lost = await open(t, { scenario: 'undo-lost' });
+  await complete(lost).click();
+  await undoButton(lost).click();
+  await said(lost, 'Could not confirm that “Review the sync window change” was put back. Undo to try again.').waitFor();
+  await undoButton(lost).click();
+  await said(lost, 'Put “Review the sync window change” back').waitFor();
+  const [first, second] = await undone(lost);
+  assert.deepEqual(second, first);
+});
+
+test('offline, Undo waits for the connection instead of being lost', async t => {
+  const page = await open(t);
+  const connection = page.getByRole('button', { name: /^Connection:/ });
+  await page.getByRole('region', { name: 'Today' }).getByRole('button', { name: 'Mark “Review the sync window change” done' }).click();
+  await undoButton(page).waitFor();
+  await connection.click();
+  await undoButton(page).click();
+  // Nothing is sent; the message says why and keeps Undo until it is dismissed.
+  await page.getByRole('alert').filter({ hasText: 'You are offline. Undo “Review the sync window change” when you reconnect.' }).waitFor({ state: 'attached' });
+  assert.deepEqual(await undone(page), []);
+  await connection.click();
+  await undoButton(page).click();
+  await said(page, 'Put “Review the sync window change” back').waitFor();
+  assert.equal((await undone(page)).length, 1);
+});
+
+test('on a phone the Undo message sits above the bottom bar with a full-size target', async t => {
+  const page = await open(t, { width: 390, height: 844 });
+  await page.getByRole('region', { name: 'Today' }).getByRole('button', { name: 'Mark “Review the sync window change” done' }).click();
+  await undoButton(page).waitFor();
+  const [toast, undo] = [await notification(page).boundingBox(), await undoButton(page).boundingBox()];
+  assert.ok(undo.height >= 44, `Undo is ${undo.height}px tall`);
+  assert.ok(toast.x >= 16 && toast.x + toast.width <= 390 - 16, `toast at ${JSON.stringify(toast)}`);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/board-undo-phone.png` });
 });
 
 test('the side panel shows the schedule, plans backlog items and lists pull requests and reminders', async t => {

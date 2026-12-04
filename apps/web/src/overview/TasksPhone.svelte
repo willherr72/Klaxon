@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { completionUndo, keyboardFocus, type UndoNotice } from '../activity/task-undo.svelte';
   import { boardMutations, cardClock } from '../board/board-contract';
   import { conflictRevision, errorCode } from '../contracts';
   import { reminderHref } from '../planner-route';
@@ -24,6 +25,8 @@
 
   type Tab = 'upcoming' | 'waiting' | 'nodate';
   type UpcomingItem = Upcoming['items'][number];
+  /** A row of the Waiting list, which is the task as stored: it says whether the task repeats and has its next occurrence. */
+  type WaitingTask = Waiting['page'][number] & { repeat?: 'daily' | 'weekly'; repeatSuccessorPublicId?: string };
   /** One page of a list: what it lists, its rows, and where the page after it starts (null at the end). */
   type Loaded<Row> = { scope: string; rows: Row[]; next: string | null };
   const tabs: readonly Tab[] = ['upcoming', 'waiting', 'nodate'];
@@ -36,9 +39,10 @@
   let weekOffset = $state(0);
   let errors = $state<Partial<Record<Tab, string>>>({});
   let busy = $state<string>();
-  let toast = $state<{ message: string; tone?: 'error'; key: number }>();
+  let toast = $state.raw<UndoNotice & { key: number }>();
   let toastKey = 0;
   let denied = false;
+  let section = $state<HTMLElement>();
 
   const offline = $derived(connectionCount === undefined);
   const locked = $derived(disabled || offline);
@@ -57,9 +61,10 @@
     return () => window.clearInterval(timer);
   });
 
-  function notify(message: string, tone: 'error' | undefined = undefined) {
-    toast = { message, tone, key: ++toastKey };
+  function show(notice: UndoNotice) {
+    toast = { ...notice, key: ++toastKey };
   }
+  const notify = (message: string, tone: 'error' | undefined = undefined) => show({ message, tone });
 
   function refuse(error: unknown) {
     const code = errorCode(error);
@@ -173,7 +178,7 @@
     (cursor, receive, failed) => watch(queries.upcoming, { workspaceId, from, timezone, cursor }, 'upcoming',
       value => receive(value.items, value.nextCursor), 'upcoming work', failed));
   // Waiting and No date load at once so their tabs can show how many there are.
-  const waiting = pagedList<Waiting['page'][number]>(() => workspaceId, task => task.publicId,
+  const waiting = pagedList<WaitingTask>(() => workspaceId, task => task.publicId,
     (cursor, receive, failed) => watch(queries.waiting, { workspaceId, filter: { kind: 'rankedStatus', status: 'waiting' },
       paginationOpts: { cursor, numItems: 25 } }, 'waiting', value => receive(value.page, value.isDone ? null : value.continueCursor),
       'waiting tasks', failed));
@@ -212,17 +217,34 @@
     : from ? `Week of ${monthDay.format(at(from))}` : '');
   const kinds = { planned: 'Planned', deadline: 'Due', follow_up: 'Follow up', reminder: 'Reminder' } as const;
 
-  /** Apply a change to a task that a list names only by ID: read its current revision, then write against it. */
-  async function change(publicId: string, title: string, patch: { status: 'done' } | { plannedDate: string }, done: string, failed: string,
-    revision: number | undefined = undefined) {
+  /** The keyboard goes back to the check of a task that Undo returned to its list. */
+  function focusTask(publicId: string) {
+    const check = section?.querySelector<HTMLElement>(`[data-check="${CSS.escape(publicId)}"]`);
+    check?.focus();
+    return Boolean(check);
+  }
+  const undo = completionUndo({ key: 'tasks-undo', client: () => client, workspaceId: () => workspaceId, offline: () => offline,
+    disabled: () => disabled, offered: () => toast?.undo, notify: show, refuse, focusTask });
+
+  /**
+   * Apply a change to a task. A list that names it only by ID has no revision to write against, so the task is read
+   * first; that read also says whether completing it adds its next occurrence.
+   */
+  async function change(row: { publicId: string; title: string; revision?: number; repeat?: string; repeatSuccessorPublicId?: string },
+    patch: { status: 'done' } | { plannedDate: string }, failed: string) {
     if (locked || busy) return;
+    const { publicId, title } = row;
     busy = publicId;
+    const control = keyboardFocus();
     try {
-      const expectedRevision = revision ?? (await client.query(detailApi.task, { workspaceId, publicId }))?.revision;
-      if (expectedRevision === undefined) { notify(`“${title}” is no longer available.`, 'error'); return; }
-      await client.mutation(boardMutations.apply, { workspaceId, operationId: crypto.randomUUID(),
-        command: { kind: 'task.update', publicId, expectedRevision, patch } });
-      notify(done);
+      const task = row.revision === undefined ? await client.query(detailApi.task, { workspaceId, publicId }) : row;
+      if (task?.revision === undefined) { notify(`“${title}” is no longer available.`, 'error'); return; }
+      const result = await client.mutation(boardMutations.apply, { workspaceId, operationId: crypto.randomUUID(),
+        command: { kind: 'task.update', publicId, expectedRevision: task.revision, patch } });
+      if ('plannedDate' in patch) { notify(`Planned “${title}” for today`); return; }
+      await tick();
+      // A completed task leaves its list and takes the keyboard's place with it; the message is the nearest thing left.
+      show({ ...undo.offer(row, result, Boolean(task.repeat && !task.repeatSuccessorPublicId)), focus: Boolean(control && !control.isConnected) });
     } catch (error) {
       if (refuse(error)) return;
       notify(conflictRevision(error) !== undefined ? 'This task changed on another device. Try again.' : failed, 'error');
@@ -231,8 +253,18 @@
     }
   }
 
-  const complete = (publicId: string, title: string, revision: number | undefined) =>
-    change(publicId, title, { status: 'done' }, `Completed “${title}”`, `Could not complete “${title}”.`, revision);
+  type Row = Parameters<typeof change>[0];
+  const complete = (row: Row) => change(row, { status: 'done' }, `Could not complete “${row.title}”.`);
+  const planToday = (row: Row) => change(row, { plannedDate: today }, `Could not plan “${row.title}”.`);
+
+  function toastAction() {
+    if (toast?.undo) void undo.run(toast.undo);
+    else if (toast?.open) {
+      const publicId = toast.open;
+      toast = undefined;
+      onOpenTask(publicId);
+    }
+  }
 
   function selectTab(event: KeyboardEvent) {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
@@ -243,9 +275,9 @@
   }
 </script>
 
-{#snippet check(publicId: string, title: string, revision: number | undefined)}
-  <button class="kp-check" disabled={locked || busy === publicId} aria-label={`Mark “${title}” done`}
-    onclick={() => complete(publicId, title, revision)}></button>
+{#snippet check(row: Row)}
+  <button class="kp-check" data-check={row.publicId} disabled={locked || busy === row.publicId} aria-label={`Mark “${row.title}” done`}
+    onclick={() => complete(row)}></button>
 {/snippet}
 
 {#snippet showMore(list: { more: boolean; loading: boolean; showMore: () => void })}
@@ -254,7 +286,7 @@
   {/if}
 {/snippet}
 
-<section class="kp tasks" aria-labelledby="tasks-heading">
+<section class="kp tasks" aria-labelledby="tasks-heading" bind:this={section}>
   <header class="kp-head">
     <div class="kp-title">
       <h1 id="tasks-heading" tabindex="-1">Tasks</h1>
@@ -300,7 +332,7 @@
                     <span class="tasks-bell"><Icon name="reminder" /></span>
                     <a class="kp-card-title" href={reminderHref(item.publicId)}>{item.title}</a>
                   {:else}
-                    {@render check(item.publicId, item.title, undefined)}
+                    {@render check({ publicId: item.publicId, title: item.title })}
                     <button class="kp-card-title" onclick={() => onOpenTask(item.publicId)}>{item.title}</button>
                   {/if}
                 </div>
@@ -326,7 +358,7 @@
           {#each waiting.rows as task (task.publicId)}
             <li class="kp-card">
               <div class="kp-card-row">
-                {@render check(task.publicId, task.title, task.revision)}
+                {@render check(task)}
                 <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
               </div>
               <div class="kp-meta">
@@ -353,10 +385,10 @@
           {#each unplanned.rows as task (task.publicId)}
             <li class="kp-card">
               <div class="kp-card-row tasks-row">
-                {@render check(task.publicId, task.title, undefined)}
+                {@render check({ publicId: task.publicId, title: task.title })}
                 <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
                 <button class="kp-sm" disabled={locked || busy === task.publicId || !today} aria-label={`Plan “${task.title}” for today`}
-                  onclick={() => change(task.publicId, task.title, { plannedDate: today }, `Planned “${task.title}” for today`, `Could not plan “${task.title}”.`)}>Today</button>
+                  onclick={() => planToday({ publicId: task.publicId, title: task.title })}>Today</button>
               </div>
               {#if task.status === 'in_progress'}<div class="kp-meta"><span data-tone="progress">In progress</span></div>{/if}
             </li>
@@ -369,7 +401,9 @@
 
   {#if toast}
     {#key toast.key}
-      <Toast message={toast.message} tone={toast.tone} onDismiss={() => { toast = undefined; }} />
+      <Toast message={toast.message} spoken={toast.spoken} tone={toast.tone} focus={toast.focus}
+        actionLabel={toast.undo ? 'Undo' : toast.open ? 'Open' : undefined} actionBusy={undo.sending || disabled}
+        onAction={toastAction} onDismiss={() => { toast = undefined; }} />
     {/key}
   {/if}
 </section>

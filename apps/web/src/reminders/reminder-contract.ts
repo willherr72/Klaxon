@@ -9,6 +9,7 @@ type State = 'pending' | 'snoozed' | 'fired' | 'dismissed' | 'completed';
 export type Occurrence = {
   publicId: string; reminderPublicId?: string; reminderTitle?: string; reminderRevision: number;
   dueAt: number; triggerAt: number; timezone: string; state: State | 'cancelled'; firedAt?: number; rolledOverAt?: number;
+  snoozeUntil?: number; updatedAt?: number;
   deliveryState: 'disabled' | 'scheduled' | 'attempted' | 'accepted_by_provider' | 'failed' | 'cancelled';
 };
 type ReminderValues = {

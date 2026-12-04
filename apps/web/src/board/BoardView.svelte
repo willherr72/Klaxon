@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { completionUndo, keyboardFocus, type UndoNotice } from '../activity/task-undo.svelte';
   import { conflictRevision, errorCode, taskPlanReviewLimitMessage } from '../contracts';
   import { calendarApi, calendarEventLabels, placementConflicts, type Preferences } from '../calendar/calendar-contract';
   import { adoptDeviceTimezone } from '../overview/device-timezone';
@@ -56,10 +57,11 @@
   let dropDate = $state<string>();
   let drafts = $state<Record<string, string>>({});
   let adding = $state<string>();
-  let toast = $state<{ message: string; tone?: 'error'; key: number }>();
+  let toast = $state.raw<UndoNotice & { key: number }>();
   let toastKey = 0;
   let denied = false;
   let adoptedZone = false;
+  let root = $state<HTMLElement>();
 
   const today = $derived(timezone ? localDate(now, timezone) : '');
   const from = $derived(today ? addDays(today, offset) : '');
@@ -96,9 +98,10 @@
     return name === weekday.format(at(date)) ? `${weekday.format(at(date)).slice(0, 3)}, ${shortDate.format(at(date))}` : name.toLowerCase();
   }
 
-  function notify(message: string, tone: 'error' | undefined = undefined) {
-    toast = { message, tone, key: ++toastKey };
+  function show(notice: UndoNotice) {
+    toast = { ...notice, key: ++toastKey };
   }
+  const notify = (message: string, tone: 'error' | undefined = undefined) => show({ message, tone });
 
   onMount(() => {
     const media = window.matchMedia(phoneQuery);
@@ -208,31 +211,58 @@
     writePreference('klaxon.board.panel', next);
   }
 
+  function refuse(error: unknown) {
+    const code = errorCode(error);
+    if (code === 'UNAUTHENTICATED') onUnauthenticated();
+    else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
+    else return false;
+    return true;
+  }
+
+  /** The server's receipt for the change, or nothing when it failed and the reason is on screen. */
   async function apply(command: BoardCommand, failure: string) {
     try {
-      await client.mutation(boardMutations.apply, { workspaceId, operationId: crypto.randomUUID(), command });
-      return true;
+      return await client.mutation(boardMutations.apply, { workspaceId, operationId: crypto.randomUUID(), command });
     } catch (error) {
-      const code = errorCode(error);
-      if (code === 'UNAUTHENTICATED') onUnauthenticated();
-      else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
-      else if (conflictRevision(error) !== undefined) notify('This task changed on another device. Try again.', 'error');
-      else if (code === 'TASK_PLAN_REVIEW_LIMIT') notify(taskPlanReviewLimitMessage, 'error');
+      if (refuse(error)) return undefined;
+      if (conflictRevision(error) !== undefined) notify('This task changed on another device. Try again.', 'error');
+      else if (errorCode(error) === 'TASK_PLAN_REVIEW_LIMIT') notify(taskPlanReviewLimitMessage, 'error');
       else notify(failure, 'error');
-      return false;
+      return undefined;
     }
   }
+
+  /** The keyboard goes back to the check of a card that Undo reopened. */
+  function focusTask(publicId: string) {
+    const check = root?.querySelector<HTMLElement>(`[data-task="${CSS.escape(publicId)}"] .board-check`);
+    check?.focus();
+    return Boolean(check);
+  }
+  const undo = completionUndo({ key: 'board-undo', client: () => client, workspaceId: () => workspaceId, offline: () => offline,
+    disabled: () => disabled, offered: () => toast?.undo, notify: show, refuse, focusTask });
 
   async function toggle(task: BoardTask) {
     if (busy || offline) return;
     busy = task.publicId;
     const status = task.status === 'done' ? 'ready' : 'done';
-    const ok = await apply({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status } },
+    const control = keyboardFocus();
+    const result = await apply({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status } },
       status === 'done' ? `Could not complete “${task.title}”.` : `Could not reopen “${task.title}”.`);
     busy = undefined;
-    if (!ok) return;
-    notify(status === 'done'
-      ? `Completed “${task.title}”${task.repeats ? '. The next occurrence was added.' : ''}` : `Reopened “${task.title}”`);
+    if (!result) return;
+    if (status !== 'done') { notify(`Reopened “${task.title}”`); return; }
+    await tick();
+    // A finished card stays in its column. If it is gone all the same, the message is the nearest thing left.
+    show({ ...undo.offer(task, result, Boolean(task.repeats)), focus: Boolean(control && !control.isConnected) });
+  }
+
+  function toastAction() {
+    if (toast?.undo) void undo.run(toast.undo);
+    else if (toast?.open) {
+      const publicId = toast.open;
+      toast = undefined;
+      onOpenTask(publicId);
+    }
   }
 
   async function plan(task: { publicId: string; revision: number; status: BoardTask['status']; title: string }, date: string) {
@@ -345,7 +375,7 @@
   }
 </script>
 
-<section class="board" aria-label="Board" data-layout={effectiveLayout}>
+<section class="board" aria-label="Board" data-layout={effectiveLayout} bind:this={root}>
   {#if phone}
     {@const stats = columns?.[0] ? summary(columns[0].tasks) : undefined}
     <!-- Phones: the approved mockup's header for the shown day, pinned above the scrolling cards. -->
@@ -455,7 +485,9 @@
 
   {#if toast}
     {#key toast.key}
-      <Toast message={toast.message} tone={toast.tone} onDismiss={() => { toast = undefined; }} />
+      <Toast message={toast.message} spoken={toast.spoken} tone={toast.tone} focus={toast.focus}
+        actionLabel={toast.undo ? 'Undo' : toast.open ? 'Open' : undefined} actionBusy={undo.sending || disabled}
+        onAction={toastAction} onDismiss={() => { toast = undefined; }} />
     {/key}
   {/if}
 </section>
