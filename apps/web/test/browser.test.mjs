@@ -127,7 +127,7 @@ async function buildDevelopment() {
   return output;
 }
 
-async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, touch = false, timezoneId } = {}) {
+async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, touch = false, timezoneId, theme } = {}) {
   const output = await (developmentBuild ??= buildDevelopment());
   const entry = (await serveDist(t, output)) + mount;
   const browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
@@ -135,6 +135,8 @@ async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, 
   const context = await browser.newContext({ serviceWorkers: 'block', viewport, isMobile: touch, hasTouch: touch, timezoneId });
   const transport = await interceptDevelopment(context, t, entry);
   if (native) await context.addInitScript(() => Object.defineProperty(globalThis, '__TAURI_INTERNALS__', { value: {} }));
+  // The theme a person chose on this device, as Settings saves it.
+  if (theme) await context.addInitScript(value => globalThis.localStorage.setItem('klaxon.planner.theme', value), theme);
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -2416,6 +2418,372 @@ test('Tasks completes a task from its list against the revision it reads, and ex
   // The confirmation is announced through a live region that exists before the message arrives.
   await page.getByRole('status').filter({ hasText: `Completed “${once.title}”` }).first().waitFor({ state: 'attached' });
 });
+
+/** The Tasks page on Upcoming with these planned tasks, and what its tests keep reaching for. */
+async function openUpcoming(t, tasks, options = {}) {
+  const { page, transport } = await openDevelopment(t, { hash: '#/upcoming', ...options });
+  await signIn(page);
+  const upcoming = await transport.upcomingRequested.next();
+  const rows = list => list.map(item => ({ kind: 'planned', publicId: item.publicId, title: item.title, date: upcoming.args.from }));
+  upcoming.respond(rows(tasks));
+  const notification = page.getByRole('group', { name: 'Notification' });
+  return {
+    page, transport, notification,
+    /** What Upcoming lists now. */
+    list: list => upcoming.respond(rows(list)),
+    check: item => page.getByRole('button', { name: `Mark “${item.title}” done`, exact: true }),
+    undo: notification.getByRole('button', { name: 'Undo', exact: true }),
+    // The toast holds its words twice once its announcement is in place: as shown, and for screen readers.
+    said: text => notification.getByText(text, { exact: true }).first(),
+    /**
+     * Complete a task the way the server would: the page reads it, writes against its revision, and the task leaves
+     * the list in the same step as the answer. `read` adds to what the task's own read returns.
+     */
+    async complete(item, { keyboard = false, remaining = [], eventId = 'completed-' + item.publicId, read = {} } = {}) {
+      const control = page.getByRole('button', { name: `Mark “${item.title}” done`, exact: true });
+      if (keyboard) {
+        // Tab away and back, so the browser treats the focus as the keyboard's.
+        await control.focus();
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Enter');
+      } else await control.click();
+      (await transport.taskRequested.next()).respond({ ...item, ...read });
+      const write = await transport.writes.next();
+      assert.deepEqual(write.args.command, { kind: 'task.update', publicId: item.publicId, expectedRevision: item.revision, patch: { status: 'done' } });
+      upcoming.respond(rows(remaining));
+      write.succeed([{ ...item, status: 'done', revision: item.revision + 1 }], { activityEventId: eventId });
+      return write;
+    },
+  };
+}
+const focusedOn = locator => locator.evaluate(element => globalThis.document.activeElement === element);
+const snapshot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR
+  ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `${name}.png`) }) : undefined;
+
+test('Tasks offers Undo after completing a task, and Undo puts the task back with the keyboard on it', { timeout: 120_000 }, async t => {
+  const expenses = task('expenses', 'File the expense report', 'ready', 6);
+  const venue = task('venue/1', 'Book the venue', 'ready', 2);
+  const { page, transport, notification, list, check, undo, said, complete } = await openUpcoming(t, [expenses, venue],
+    { viewport: { width: 1440, height: 900 } });
+
+  await complete(expenses, { keyboard: true, remaining: [venue] });
+  await said(`Completed “${expenses.title}”`).waitFor();
+  // Screen readers hear the completion and that it can be undone.
+  await page.getByRole('status').filter({ hasText: `Completed “${expenses.title}”. Undo is available.` }).waitFor({ state: 'attached' });
+  // The row left the list and took the keyboard's place with it, so the keyboard moves to Undo.
+  assert.equal(await check(expenses).count(), 0);
+  await undo.and(page.locator(':focus')).waitFor();
+  await snapshot(page, 'app-tasks-undo-desktop-dark');
+
+  await page.keyboard.press('Enter');
+  const sent = await transport.undoWrites.next();
+  assert.deepEqual({ ...sent.args, operationId: undefined }, { workspaceId: 'personal-workspace', eventId: 'completed-expenses',
+    expectedRevision: expenses.revision + 1, operationId: undefined });
+  assert.match(sent.args.operationId, /^[0-9a-f-]{36}$/);
+  // While the undo is on its way it cannot be sent twice.
+  assert.equal(await undo.isDisabled(), true);
+  list([expenses, venue]);
+  sent.succeed();
+  await said(`Put “${expenses.title}” back`).waitFor();
+  assert.equal(await undo.count(), 0);
+  // The task is in its list again, and the keyboard is back on its check.
+  await check(expenses).and(page.locator(':focus')).waitFor();
+  assert.equal(transport.undoWrites.count, 1);
+
+  // A pointer's click leaves the focus where it was: the message goes away by itself.
+  await complete(venue, { remaining: [expenses] });
+  await said(`Completed “${venue.title}”`).waitFor();
+  assert.equal(await focusedOn(undo), false);
+  // Ctrl+Z is Undo while the message is showing.
+  await page.keyboard.press('Control+z');
+  const second = await transport.undoWrites.next();
+  assert.equal(second.args.eventId, 'completed-venue/1');
+  assert.equal(second.args.expectedRevision, venue.revision + 1);
+  list([expenses, venue]);
+  second.succeed();
+  await said(`Put “${venue.title}” back`).waitFor();
+  await notification.getByRole('button', { name: 'Dismiss notification' }).click();
+  assert.equal(await notification.count(), 0);
+});
+
+test('Tasks keeps Undo for the latest completion only, and offers none when completing added the next occurrence', { timeout: 120_000 }, async t => {
+  const first = task('first', 'Renew the certificate', 'ready', 3);
+  const second = task('second', 'Email the caterer', 'ready', 5);
+  const weekly = task('weekly', 'Weekly review', 'ready', 9);
+  const reopened = task('reopened', 'Water the plants', 'ready', 4);
+  const { page, transport, notification, check, undo, said, complete } = await openUpcoming(t, [first, second, weekly, reopened]);
+
+  // Two completions in a row: the second message takes the first one's place, and its Undo with it.
+  await complete(first, { remaining: [second, weekly, reopened] });
+  await undo.waitFor();
+  await complete(second, { remaining: [weekly, reopened] });
+  await said(`Completed “${second.title}”`).waitFor();
+  assert.equal(await notification.count(), 1);
+  await undo.click();
+  const sent = await transport.undoWrites.next();
+  assert.equal(sent.args.eventId, 'completed-second');
+  assert.equal(sent.args.expectedRevision, second.revision + 1);
+  sent.succeed();
+  await said(`Put “${second.title}” back`).waitFor();
+  assert.equal(transport.undoWrites.count, 1);
+
+  // A repeating task: completing it also creates next week's, which the server does not take back.
+  await complete(weekly, { remaining: [reopened], read: { plannedDate: '2026-12-07', repeat: 'weekly' } });
+  await said(`Completed “${weekly.title}”. The next occurrence was added.`).waitFor();
+  assert.equal(await undo.count(), 0);
+  // One that already has its next occurrence adds nothing by being completed again, so it can be undone.
+  await complete(reopened, { read: { plannedDate: '2026-12-01', repeat: 'daily', repeatSuccessorPublicId: 'next-watering' } });
+  await said(`Completed “${reopened.title}”`).waitFor();
+  await undo.waitFor();
+
+  // Waiting lists the tasks as stored, so it needs no read to know one repeats.
+  await openRoute(page, 'Waiting');
+  await transport.queryAdded.next();
+  const waiting = { ...task('standing', 'Chase the weekly report', 'waiting', 8), waitingPerson: 'Sam', plannedDate: '2026-12-01', repeat: 'weekly' };
+  transport.publish([waiting]);
+  await check(waiting).click();
+  const write = await transport.writes.next();
+  assert.equal(write.args.command.expectedRevision, waiting.revision);
+  write.succeed([]);
+  await said(`Completed “${waiting.title}”. The next occurrence was added.`).waitFor();
+  assert.equal(await undo.count(), 0);
+  assert.equal(transport.taskRequested.count, 4, 'only Upcoming read its tasks first');
+});
+
+test('an Undo that cannot be done says why and offers to open the task', { timeout: 120_000 }, async t => {
+  const report = task('report', 'File the expense report', 'ready', 6);
+  const { page, transport, notification, undo, said, complete } = await openUpcoming(t, [report], { viewport: { width: 1440, height: 900 } });
+
+  // The task changed elsewhere after it was completed: the newer change is kept.
+  await complete(report, { keyboard: true });
+  await undo.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  const conflict = await transport.undoWrites.next();
+  conflict.fail({ code: 'REVISION_CONFLICT', currentRevision: report.revision + 2 });
+  await said(`“${report.title}” changed after you completed it, so it was not put back.`).waitFor();
+  await page.getByRole('alert').filter({ hasText: 'changed after you completed it' }).waitFor({ state: 'attached' });
+  assert.equal(await undo.count(), 0);
+  // The message keeps the keyboard, on the way to the task itself.
+  const open = notification.getByRole('button', { name: 'Open', exact: true });
+  await open.and(page.locator(':focus')).waitFor();
+  await snapshot(page, 'app-tasks-undo-conflict-desktop-dark');
+  await page.keyboard.press('Enter');
+  const detail = await transport.taskRequested.next();
+  assert.equal(detail.args.publicId, report.publicId);
+  detail.respond({ ...report, status: 'done', revision: report.revision + 2 });
+  await page.getByRole('region', { name: 'Task details' }).waitFor();
+  assert.equal(await notification.count(), 0);
+});
+
+test('an Undo with no answer can be sent again as the same operation, and waits for the connection when offline', { timeout: 120_000 }, async t => {
+  const report = task('report', 'File the expense report', 'ready', 6);
+  const { page, transport, undo, said, complete } = await openUpcoming(t, [report]);
+  await complete(report);
+  await undo.click();
+  const lost = await transport.undoWrites.next();
+  // No word from the server either way.
+  lost.fail();
+  await said(`Could not confirm that “${report.title}” was put back. Undo to try again.`).waitFor();
+
+  // Offline: nothing is sent, and the message keeps Undo until the connection is back.
+  await page.context().setOffline(true);
+  await page.getByText('Offline. Task changes are paused.').waitFor();
+  await undo.click();
+  await said(`You are offline. Undo “${report.title}” when you reconnect.`).waitFor();
+  await page.getByRole('alert').filter({ hasText: 'You are offline.' }).waitFor({ state: 'attached' });
+  assert.equal(transport.undoWrites.count, 1);
+  await page.context().setOffline(false);
+  await page.getByText('Offline. Task changes are paused.').waitFor({ state: 'hidden' });
+  await undo.click();
+  const again = await transport.undoWrites.next();
+  assert.deepEqual(again.args, lost.args);
+  again.succeed();
+  await said(`Put “${report.title}” back`).waitFor();
+});
+
+test('an Undo cut off by the end of the session is offered again after signing in', { timeout: 120_000 }, async t => {
+  const report = task('report', 'File the expense report', 'ready', 6);
+  const { page, transport, undo, said, complete } = await openUpcoming(t, [report]);
+  await complete(report);
+  await undo.click();
+  const initial = await transport.undoWrites.next();
+  transport.expire();
+  await page.getByText(/session expired/i).waitFor();
+  await signIn(page);
+  (await transport.upcomingRequested.next()).respond([]);
+  await said(`Your session ended before “${report.title}” was put back. Undo to try again.`).waitFor();
+  await undo.click();
+  const retry = await transport.undoWrites.next();
+  assert.deepEqual(retry.args, initial.args);
+  retry.succeed();
+  await said(`Put “${report.title}” back`).waitFor();
+
+  // A session that ends on the Undo itself hands control to sign-in as well.
+  const second = await openUpcoming(t, [report]);
+  await second.complete(report);
+  await second.undo.click();
+  (await second.transport.undoWrites.next()).fail('UNAUTHENTICATED');
+  await second.page.getByText(/session expired/i).waitFor();
+});
+
+// The three additions as the app shows them, signed in, at a phone's and a computer's size and in both themes.
+for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1440, height: 900 }]]) {
+  for (const theme of ['dark', 'light']) {
+    test(`Undo, the custom snooze and History work in the app on a ${theme} ${size}`, { timeout: 120_000 }, async t => {
+      const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport, theme, timezoneId: 'America/Chicago' });
+      const shot = name => snapshot(page, `app-${name}-${size}-${theme}`);
+      const go = hash => page.evaluate(next => { globalThis.location.hash = next; }, hash);
+      const notification = page.getByRole('group', { name: 'Notification' });
+      const said = text => notification.getByText(text, { exact: true }).first();
+      const undo = notification.getByRole('button', { name: 'Undo', exact: true });
+      const now = Date.now();
+      const minute = 60_000, hour = 60 * minute, day = 24 * hour;
+
+      // Board: today's column, with one card to complete.
+      let reviewed = false;
+      const card = (publicId, title, fields = {}) => ({ ...task(publicId, title, 'ready', 3), priority: 'normal', rank: 0, ...fields });
+      transport.board = args => ({ from: args.from, columns: Array.from({ length: args.days }, (_, offset) => {
+        const localDate = new Date(Date.parse(args.from + 'T00:00:00Z') + offset * day).toISOString().slice(0, 10);
+        return { localDate, partial: false, tasks: localDate !== args.today?.localDate ? [] : [
+          card('csv', 'Fix CSV export dropping time zones', { status: 'in_progress', priority: 'urgent', estimateMinutes: 90 }),
+          card('review', 'Review the sync window change', { estimateMinutes: 45, ...(reviewed && { status: 'done', revision: 4 }) }),
+          card('status', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
+        ].map(item => ({ ...item, plannedDate: localDate })) };
+      }) });
+      // Reminders: two due, four coming up, and what became of earlier ones.
+      const reminder = (publicId, title, dueAt, fields = {}) => {
+        const row = { publicId, title, dueAt, timezone: 'America/Chicago', revision: 3, state: 'pending', priority: 'normal', dormant: false, ...fields };
+        const open = ['pending', 'snoozed', 'fired'].includes(row.state);
+        return { ...row, occurrence: open ? { publicId: 'o-' + publicId, reminderPublicId: publicId, reminderTitle: title, reminderRevision: row.revision,
+          dueAt, triggerAt: row.snoozeUntil ?? dueAt, timezone: row.timezone, state: row.state, deliveryState: 'scheduled', updatedAt: dueAt } : null };
+      };
+      const permit = reminder('permit', 'Renew parking permit', now - 3 * hour, { state: 'fired' });
+      const status = reminder('status', 'Send weekly status to team', now - 2 * minute, { recurrence: { kind: 'weekly', weekdays: [2] } });
+      const reminders = [
+        reminder('taxes', 'Pay quarterly taxes', now - day, { state: 'snoozed', snoozeUntil: now + 13 * day }), permit, status,
+        reminder('dentist', 'Leave for the dentist', now + 30 * minute),
+        reminder('recycling', 'Take out recycling', now + day, { recurrence: { kind: 'weekly', weekdays: [3] } }),
+        reminder('entra', 'Ask IT about the Entra approval', now + 2 * day, { taskPublicId: 'entra-task' }),
+      ];
+      const was = (publicId, title, dueAt, state, fields = {}) => ({ publicId: 'o-' + publicId, reminderPublicId: publicId, reminderTitle: title,
+        reminderRevision: 1, dueAt, triggerAt: dueAt, timezone: 'America/Chicago', state, deliveryState: 'accepted_by_provider', updatedAt: dueAt, ...fields });
+      transport.dueReminders = () => [permit, status].map(item => ({ ...item, overdue: true }));
+      transport.detailPages = { 'reminders:list': reminders };
+      transport.reminder = args => reminders.find(item => item.publicId === args.publicId) ?? null;
+      transport.reminderHistory = () => [...reminders.map(item => item.occurrence),
+        was('taxes-first', 'Pay quarterly taxes', now - day, 'cancelled', { reminderPublicId: 'taxes' }),
+        was('water', 'Water the plants', now - 3 * day, 'dismissed'),
+        was('missed', 'Send weekly status to team', now - 8 * day, 'fired', { rolledOverAt: now - 7 * day, deliveryState: 'failed' }),
+        was('movers', 'Book the movers', now - 12 * day, 'completed'),
+        was('gym', 'Cancel the gym trial', now - 14 * day, 'cancelled'),
+      ].toSorted((a, b) => b.dueAt - a.dueAt);
+
+      await signIn(page);
+      // The Board: a completed card stays in its column, and the message offers Undo.
+      const board = page.getByRole('region', { name: 'Board', exact: true });
+      await board.getByRole('button', { name: 'Mark “Review the sync window change” done', exact: true }).click();
+      const write = await transport.writes.next();
+      assert.deepEqual(write.args.command, { kind: 'task.update', publicId: 'review', expectedRevision: 3, patch: { status: 'done' } });
+      reviewed = true;
+      transport.publishBoard();
+      write.succeed([{ publicId: 'review', revision: 4 }], { activityEventId: 'completed-review' });
+      await said('Completed “Review the sync window change”').waitFor();
+      await board.getByRole('button', { name: 'Mark “Review the sync window change” not done', exact: true }).waitFor();
+      await undo.waitFor();
+      const toast = await notification.boundingBox();
+      assert.ok(toast.x >= 16 && toast.x + toast.width <= viewport.width - 16, `toast at ${JSON.stringify(toast)}`);
+      await shot('board-undo');
+      await undo.click();
+      const boardUndo = await transport.undoWrites.next();
+      assert.deepEqual({ ...boardUndo.args, operationId: undefined }, { workspaceId: 'personal-workspace', eventId: 'completed-review',
+        expectedRevision: 4, operationId: undefined });
+      reviewed = false;
+      transport.publishBoard();
+      boardUndo.succeed();
+      await said('Put “Review the sync window change” back').waitFor();
+      await board.getByRole('button', { name: 'Mark “Review the sync window change” done', exact: true }).waitFor();
+
+      // Tasks: the completed task leaves its list, and Undo brings it back.
+      await go('#/upcoming');
+      const upcoming = await transport.upcomingRequested.next();
+      const planned = task('expenses', 'File the expense report', 'ready', 6);
+      const rows = list => list.map(item => ({ kind: 'planned', publicId: item.publicId, title: item.title, date: upcoming.args.from }));
+      upcoming.respond(rows([planned, task('venue', 'Book the venue', 'ready', 2)]));
+      await page.getByRole('button', { name: 'Mark “File the expense report” done', exact: true }).click();
+      (await transport.taskRequested.next()).respond(planned);
+      const completion = await transport.writes.next();
+      upcoming.respond(rows([task('venue', 'Book the venue', 'ready', 2)]));
+      completion.succeed([{ ...planned, revision: 7 }], { activityEventId: 'completed-expenses' });
+      await said('Completed “File the expense report”').waitFor();
+      await undo.waitFor();
+      await shot('tasks-undo');
+      await undo.click();
+      const taskUndo = await transport.undoWrites.next();
+      taskUndo.fail({ code: 'REVISION_CONFLICT', currentRevision: 9 });
+      await said('“File the expense report” changed after you completed it, so it was not put back.').waitFor();
+      await notification.getByRole('button', { name: 'Open', exact: true }).waitFor();
+      await shot('tasks-undo-failed');
+      await notification.getByRole('button', { name: 'Dismiss notification' }).click();
+
+      // Reminders: the fourth answer on a due reminder, and History under the notifications row.
+      await go('#/reminders');
+      const due = page.getByRole('list', { name: 'Due' }).getByRole('listitem');
+      await due.first().waitFor();
+      assert.equal(await due.first().locator('.kp-sm').count(), 4);
+      const custom = page.getByRole('button', { name: 'Snooze “Renew parking permit” until a time you choose', exact: true });
+      // On a phone it is a clock that leaves the row of answers on one line; on a computer it has room for its word.
+      assert.equal(await custom.locator('span').isVisible(), size === 'desktop');
+      assert.equal(new Set(await due.first().locator('.kp-sm').evaluateAll(items => items.map(item => item.getBoundingClientRect().y))).size, 1);
+      const historyRow = page.getByRole('button', { name: /^History/ });
+      await historyRow.scrollIntoViewIfNeeded();
+      await shot('reminders');
+
+      await custom.click();
+      const sheet = page.getByRole('dialog', { name: 'Snooze reminder', exact: true });
+      const form = sheet.getByRole('form', { name: 'Snooze reminder' });
+      const minutes = form.getByRole('spinbutton', { name: 'Minutes from now' });
+      assert.equal(await minutes.inputValue(), '30');
+      await form.getByText(/^Until today|^Until tomorrow/).waitFor();
+      await shot('reminders-snooze');
+      await form.getByRole('button', { name: 'Date and time', exact: true }).click();
+      await form.getByLabel('Date and time', { exact: true }).fill('2020-01-01T09:00');
+      await form.getByRole('button', { name: 'Snooze', exact: true }).click();
+      await form.getByRole('alert').filter({ hasText: 'Choose a time that is still to come.' }).waitFor();
+      await shot('reminders-snooze-error');
+      assert.equal(transport.writes.count, 2, 'nothing was sent for a time in the past');
+      await form.getByRole('button', { name: 'Minutes', exact: true }).click();
+      await minutes.fill('20');
+      await form.getByRole('button', { name: 'Snooze', exact: true }).click();
+      const snooze = await transport.writes.next();
+      assert.equal(snooze.name, 'reminders:snooze');
+      assert.deepEqual([snooze.args.publicId, snooze.args.expectedRevision, snooze.args.occurrencePublicId], ['permit', 3, 'o-permit']);
+      assert.ok(Math.abs(snooze.args.snoozeUntil - (Date.now() + 20 * minute)) < 15_000, `snoozed until ${snooze.args.snoozeUntil}`);
+      snooze.succeed();
+      await page.getByText(/^Snoozed “Renew parking permit” until /).first().waitFor();
+      assert.equal(await page.getByRole('dialog').count(), 0);
+      // On a phone the message floats over the end of the page until it goes away or is dismissed.
+      await notification.getByRole('button', { name: 'Dismiss notification' }).click();
+
+      await historyRow.click();
+      await page.getByRole('heading', { level: 1, name: 'History', exact: true }).waitFor();
+      const past = page.getByRole('list', { name: 'Past reminders' }).getByRole('listitem');
+      await past.first().waitFor();
+      // What is still to come is left out, and the occurrence a snooze replaced does not get a line of its own.
+      assert.deepEqual(await past.locator('.kp-sub').allTextContents().then(lines => lines.map(line => line.replace(/ until .*/, ' until'))),
+        ['Not answered yet', 'Not answered yet', 'Snoozed until', 'Dismissed', 'Not answered · notification failed', 'Done', 'Cancelled']);
+      await shot('reminders-history');
+      // The device's back button or gesture leaves History before it leaves Reminders.
+      await page.goBack();
+      await page.getByRole('heading', { level: 1, name: 'Reminders', exact: true }).waitFor();
+      assert.equal(new URL(page.url()).hash, '#/reminders');
+      await historyRow.click();
+      await page.getByRole('button', { name: 'Back to Reminders', exact: true }).click();
+      await page.getByRole('heading', { level: 1, name: 'Reminders', exact: true }).waitFor();
+      await historyRow.and(page.locator(':focus')).waitFor();
+    });
+  }
+}
 
 for (const [tab, mainPath, deniedPath] of [
   ['Upcoming', 'agenda:upcomingPage', 'planning:getPreferences'],
