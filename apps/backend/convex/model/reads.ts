@@ -91,7 +91,7 @@ export async function plannedCandidates(db: Reader, workspaceId: WorkspaceId, st
 }
 
 export type TaskFilter =
-  | { kind: "status" | "rankedStatus"; status: Task["status"] }
+  | { kind: "status" | "rankedStatus" | "backlog"; status: Task["status"] }
   | { kind: "planned" | "deadlineDate"; from: string; until: string }
   | { kind: "deadlineInstant"; from: number; until: number }
   | { kind: "project"; projectId: GenericId<"projects"> };
@@ -127,6 +127,11 @@ export function listTasks(db: Reader, workspaceId: WorkspaceId, filter: TaskFilt
     case "rankedStatus":
       return tasks.withIndex("by_workspace_status_rank", q =>
         q.eq("workspaceId", workspaceId).eq("status", filter.status)
+      ).paginate(options);
+    case "backlog":
+      // Ranked like rankedStatus, without the tasks that track a discovered pull request.
+      return tasks.withIndex("by_workspace_status_backlog_rank", q =>
+        q.eq("workspaceId", workspaceId).eq("status", filter.status).eq("tracksPullRequest", undefined)
       ).paginate(options);
     case "planned":
       return tasks.withIndex("by_workspace_planned_date", q =>

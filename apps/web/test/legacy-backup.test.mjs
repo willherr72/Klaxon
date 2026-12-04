@@ -198,7 +198,7 @@ test('a backup and its passphrase become a reviewed rehearsal, and only Create r
     ...legacyImportFixture });
   assert.ok(!JSON.stringify(attempt.args).includes(phrase));
   await page.evaluate(() => globalThis.fixture.complete());
-  await page.getByRole('link', { name: 'Open rehearsal' }).waitFor();
+  await page.getByRole('link', { name: 'Open the imported copy' }).waitFor();
   await page.getByText('clean').waitFor();
   assert.equal(await passphrase(page).inputValue(), '');
 });

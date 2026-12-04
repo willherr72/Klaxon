@@ -10,6 +10,7 @@
   import StartupWorkspace from './StartupWorkspace.svelte';
   import LegacyRehearsal from './LegacyRehearsal.svelte';
   import LegacyImportReview from './LegacyImportReview.svelte';
+  import MoveIntoPlanner from './MoveIntoPlanner.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
   import KeyboardShortcuts from './KeyboardShortcuts.svelte';
@@ -89,6 +90,7 @@
   <WorkspaceExport {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated} {onWorkspaceLink}
     onStateChange={(dirty, uncertain) => { backupDirty = dirty; restoreUncertain = uncertain; }} />
   {#if legacyImport}
+    <MoveIntoPlanner {client} {workspacePublicId} {disabled} {onUnauthenticated} {onWorkspaceLink} />
     <LegacyImportReview {client} {workspaceId} {disabled} {onUnauthenticated} />
   {:else}
     <LegacyRehearsal {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink}

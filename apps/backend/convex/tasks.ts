@@ -13,6 +13,7 @@ import { adjacentStepMove, moveAdjacentStep } from "./model/stepMove";
 const filterValidator = v.union(
   v.object({ kind: v.literal("status"), status: taskStatus }),
   v.object({ kind: v.literal("rankedStatus"), status: taskStatus }),
+  v.object({ kind: v.literal("backlog"), status: taskStatus }),
   v.object({ kind: v.literal("planned"), from: v.string(), until: v.string() }),
   v.object({ kind: v.literal("deadlineDate"), from: v.string(), until: v.string() }),
   v.object({ kind: v.literal("deadlineInstant"), from: v.number(), until: v.number() }),

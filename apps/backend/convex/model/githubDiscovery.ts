@@ -148,7 +148,7 @@ export async function applyDiscovery(ctx: MutationCtx, selected: SelectedDiscove
     const { target } = await applyTaskDomainCommand(ctx.db, workspaceId,
       { kind: "task.create", publicId, title: taskTitle(pr, authored), status: "inbox" });
     if (target.kind !== "task") invalid();
-    await ctx.db.patch(target.id, { source: { kind: "integration", connectionId } });
+    await ctx.db.patch(target.id, { source: { kind: "integration", connectionId }, tracksPullRequest: true });
     const task = (await ctx.db.get("tasks", target.id))!;
     const link = await addReference(ctx.db, task, { publicId: crypto.randomUUID(), url: pr.url, label: referenceLabel(pr) }, now);
     await ctx.db.insert("githubDiscoveredPullRequests", { workspaceId, connectionId, key, disposition: "created", taskId: task._id,

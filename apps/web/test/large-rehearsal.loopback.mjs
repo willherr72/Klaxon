@@ -78,7 +78,7 @@ test('a fresh planner resumes a committed batch and the full workspace matches i
       await resumed.getByRole('button', { name: 'Find unfinished rehearsals' }).click();
       await resumed.getByText(manifestHash, { exact: true }).waitFor();
       await resumed.getByRole('button', { name: 'Resume rehearsal', exact: true }).click();
-      const open = resumed.getByRole('link', { name: 'Open rehearsal' });
+      const open = resumed.getByRole('link', { name: 'Open the imported copy' });
       await open.waitFor({ timeout: 60_000 });
       assert.equal(new URL(await open.getAttribute('href'), entry).searchParams.get('workspace'), job.workspacePublicId);
       const target = await owner.query('workspaces:getOwned', { publicId: job.workspacePublicId });

@@ -59,6 +59,8 @@ async function fixture(tokens: ProviderTokens = live(), accountId = proof.instal
     "../convex/githubRefreshAction.ts": () => import("../convex/githubRefreshAction"),
     "../convex/links.ts": () => import("../convex/links"),
     "../convex/pullRequests.ts": () => import("../convex/pullRequests"),
+    "../convex/tasks.ts": () => import("../convex/tasks"),
+    "../convex/agenda.ts": () => import("../convex/agenda"),
   } });
   const h = await t.run(async ({ db }) => {
     const ownerId = await db.insert("users", {});
@@ -145,6 +147,35 @@ test("authored and review-requested PRs each become one Inbox task with a refere
   expect(view.page.map((row: { reference: string }) => row.reference).sort()).toEqual(["Fixture/Planner#11", "Fixture/Planner#12"]);
   expect(await h.status()).toEqual({ enabled: true, repositories: [{ repository, running: false, lastResult: "success",
     lastResultAt: expect.any(Number), lastCreated: 2 }] });
+});
+
+test("a discovered PR task is listed on Pull requests but kept out of the Backlog and its count", async () => {
+  const h = await fixture();
+  provider.fetch.mockImplementation(async () => page(pr(21), pr(22, { author: someoneElse, reviewers: [me] })));
+  await h.discover();
+  await h.t.run(async ({ db }) => { await applyTaskDomainCommand(db, h.workspaceId,
+    { kind: "task.create", publicId: "mine", title: "Written by hand", status: "inbox" }); });
+  expect((await h.tasks()).filter(task => task.tracksPullRequest).map(task => task.title).sort())
+    .toEqual(["PR 21", "Review: PR 22"]);
+  const pageOpts = { cursor: null, numItems: 10 };
+  const list = (kind: "backlog" | "rankedStatus") => h.owner.query(anyApi.tasks.list,
+    { workspaceId: h.workspaceId, filter: { kind, status: "inbox" }, paginationOpts: pageOpts });
+  expect((await list("backlog")).page.map((task: { title: string }) => task.title)).toEqual(["Written by hand"]);
+  expect((await list("rankedStatus")).page).toHaveLength(3);
+  expect(await h.owner.query(anyApi.agenda.navCounts, { workspaceId: h.workspaceId }))
+    .toEqual({ inbox: { count: 1, partial: false }, waiting: { count: 0, partial: false } });
+  const view = await h.owner.query(anyApi.pullRequests.list, { workspaceId: h.workspaceId, paginationOpts: pageOpts });
+  expect(view.page).toHaveLength(2);
+
+  // Tasks discovered before the marker existed leave the Backlog once the backfill runs; revisions are kept.
+  await h.t.run(async ({ db }) => { for (const task of await db.query("tasks").collect()) await db.patch(task._id, { tracksPullRequest: undefined }); });
+  expect((await list("backlog")).page).toHaveLength(3);
+  const backfill = (cursor: string | null) => h.t.mutation(anyApi.githubDiscovery.backfillTrackedPullRequests,
+    { workspaceId: h.workspaceId, cursor });
+  expect(await backfill(null)).toMatchObject({ updated: 2, isDone: true });
+  expect(await backfill(null)).toMatchObject({ updated: 0, isDone: true });
+  expect((await list("backlog")).page.map((task: { title: string }) => task.title)).toEqual(["Written by hand"]);
+  for (const task of await h.tasks()) expect(task.revision).toBe(1);
 });
 
 test("a personal access token connection decides relevance by the GitHub user verified at connect time", async () => {

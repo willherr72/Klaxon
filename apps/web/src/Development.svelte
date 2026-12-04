@@ -939,7 +939,8 @@
     readError = '';
     stopWatching = watchQuery(active.client, api.listTasks, {
       workspaceId: personal._id,
-      filter: { kind: 'rankedStatus', status: filter },
+      // Inbox and Waiting leave out tasks that track a discovered pull request; Pull requests lists those.
+      filter: { kind: filter === 'inbox' || filter === 'waiting' ? 'backlog' : 'rankedStatus', status: filter },
       paginationOpts: { cursor: cursors[pageIndex], numItems: pageSize },
     }, result => {
       if (generation !== watchGeneration) return;
