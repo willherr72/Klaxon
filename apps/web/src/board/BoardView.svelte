@@ -30,6 +30,10 @@
     estimateMinutes?: number };
   /** A dropped task without an estimate gets a half-hour block. */
   const defaultBlockMinutes = 30;
+  /** A column's narrowest width and the space between columns, as in board.css. */
+  const columnWidth = 280, columnGap = 20;
+  /** One more read covers the days past the first five; the server gives at most seven days at a time. */
+  const laterDays = 7;
   const phoneQuery = '(max-width: 50rem)';
   let timezone = $state('');
   let now = $state(Date.now());
@@ -38,6 +42,10 @@
   let panel = $state<Panel>(readPreference('klaxon.board.panel', boardPanels, 'calendar'));
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
   let board = $state<Board>();
+  /** The days after the first five, read only when the window has room to show them. */
+  let later = $state<Board>();
+  /** The width of the columns area. A wide window shows more days instead of an empty stretch. */
+  let columnsWidth = $state(0);
   /** The first shown day's meetings and time blocks: card times and, on phones, the next-meeting card. */
   let schedule = $state<{ localDate: string; value: Schedule }>();
   let panelView = $state<{ showSheet: (id: Panel) => void }>();
@@ -56,9 +64,17 @@
   const today = $derived(timezone ? localDate(now, timezone) : '');
   const from = $derived(today ? addDays(today, offset) : '');
   const effectiveLayout = $derived<Layout>(phone ? 'day' : layout);
-  const days = $derived(effectiveLayout === 'day' ? 1 : boardDays);
+  /** The room for columns between the area's side padding (14px each side on a computer). */
+  const columnsRoom = $derived(Math.max(0, columnsWidth - 28));
+  /** As many 280px columns as fit, never fewer than the usual five; those scroll sideways in a narrow window. */
+  const fitted = $derived(Math.min(boardDays + laterDays, Math.max(boardDays, Math.floor((columnsRoom + columnGap) / (columnWidth + columnGap)))));
+  const days = $derived(effectiveLayout === 'day' ? 1 : fitted);
+  /** Columns share what is left over once they all fit, so the last one ends at the side panel. */
+  const fittedWidth = $derived(Math.max(columnWidth, Math.floor((columnsRoom - (fitted - 1) * columnGap) / fitted)));
+  const laterFrom = $derived(from && fitted > boardDays && effectiveLayout === 'board' ? addDays(from, boardDays) : '');
   const offline = $derived(connectionCount === undefined);
-  const columns = $derived(board && board.from === from ? board.columns.slice(0, days) : undefined);
+  const columns = $derived(board && board.from === from
+    ? [...board.columns, ...(later && later.from === laterFrom ? later.columns : [])].slice(0, days) : undefined);
   const inboxCount = $derived(counts ? counts.inbox.count + (counts.inbox.partial ? '+' : '') : undefined);
   const weekday = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long' });
   const longDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'long', day: 'numeric' });
@@ -175,6 +191,11 @@
     // Today's column also lists carried-over, due and follow-up work, as the Today page did.
     const args = { workspaceId, from, days: boardDays, ...(timezone && today ? { today: { localDate: today, timezone } } : {}) };
     return watch(boardQueries.board, args, value => { board = value; }, 'the board');
+  });
+  $effect(() => {
+    if (!laterFrom) return;
+    const args = { workspaceId, from: laterFrom, days: laterDays, ...(timezone && today ? { today: { localDate: today, timezone } } : {}) };
+    return watch(boardQueries.board, args, value => { later = value; }, 'the board');
   });
 
   function setLayout(next: Layout) {
@@ -364,7 +385,7 @@
   {#if readError}<p class="board-error" role="alert">{readError}</p>{/if}
 
   <div class="board-body">
-    <div class="board-columns" aria-busy={!columns}>
+    <div class="board-columns" aria-busy={!columns} bind:clientWidth={columnsWidth} style:--board-column={`${fittedWidth}px`}>
       {#if !columns}
         <p class="board-loading" role="status">{offline && !board ? 'Offline. The board loads when you reconnect.' : 'Loading board…'}</p>
       {:else}

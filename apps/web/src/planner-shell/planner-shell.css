@@ -92,6 +92,12 @@ html:has(.planner-shell) {
   scrollbar-color: rgb(128 131 146 / 0.5) transparent;
 }
 
+/* A touchpad scroll that has nowhere to go must not drag the whole window's content off its top or bottom edge. */
+html:has(.planner-shell),
+html:has(.planner-shell) body {
+  overscroll-behavior: none;
+}
+
 .planner-shell[data-planner-theme='light'] {
   color-scheme: light;
 }
@@ -237,7 +243,12 @@ html:has(.planner-shell) {
   outline-offset: 2px;
 }
 
-.planner-shell .planner-main:focus-visible,
+/* The page panel takes focus when the page changes, so the keyboard scrolls it. It is not a control, and a ring
+   around the whole panel reads as a fault. */
+.planner-shell .planner-main:focus-visible {
+  outline: none;
+}
+
 .planner-shell .planner-detail:focus-visible {
   outline-offset: -2px;
 }
@@ -1121,10 +1132,7 @@ html:has(.planner-shell) {
   }
 
   .planner-shell.planner-has-bottom {
-    block-size: auto;
-    min-block-size: 100vh;
-    min-block-size: 100dvh;
-    grid-template-rows: auto;
+    grid-template-rows: minmax(0, 1fr);
   }
 
   .planner-shell.planner-has-bottom .planner-workspace {
@@ -1161,9 +1169,18 @@ html:has(.planner-shell) {
     background: var(--planner-chrome);
   }
 
+  /* The window is the frame: the top bar stays where it is and a long page scrolls inside its panel. */
+  .planner-shell:has(> .planner-workspace) {
+    box-sizing: border-box;
+    block-size: 100dvh;
+    min-block-size: 0;
+    overflow: hidden;
+  }
+
   .planner-shell .planner-workspace {
     display: flex;
-    min-block-size: 100dvh;
+    block-size: 100%;
+    min-block-size: 0;
     flex-direction: column;
   }
 
@@ -1184,6 +1201,9 @@ html:has(.planner-shell) {
 
   .planner-shell .planner-main {
     flex: 1;
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
     margin: 0 8px 8px;
     border-radius: 10px;
     background: var(--planner-background);
@@ -1355,7 +1375,7 @@ html:has(.planner-shell) {
   .planner-shell .planner-detail {
     position: static;
     inline-size: auto;
-    min-block-size: calc(100dvh - var(--planner-header));
+    min-block-size: 100%;
     border-inline-start: 0;
     box-shadow: none;
     animation: none;
