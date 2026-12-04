@@ -162,7 +162,7 @@ On Windows, select a separate installation directory for Planner. The installer 
 
 The Windows Planner window has no title bar. The planner's top bar moves the window, a double click on it maximizes, and minimize, maximize and close are at its right end; before sign-in and in a window narrow enough for the phone layout, a 32px strip at the top does the same. Close hides the window to the tray, as before. The page marks these areas with the CSS `app-region` property, which WebView2 treats as a title bar, so the native side only removes the frame and answers the three buttons (`windows_window`). [A script](smoke/windows-window-frame.py) drives the packaged window with the mouse on a disposable Windows session and checks moving, maximizing, resizing, minimizing and closing; it is not part of any workflow.
 
-The local candidate version is **2.0.9** with Android install code **2000009**. The root package declares `klaxonReleaseChannel: "planner-prerelease"`. The Planner and v1 preflights each check that field before accessing release history. A source revision prepared for the legacy stable publisher must declare `v1-stable`.
+The local candidate version is **2.0.10** with Android install code **2000010**. The root package declares `klaxonReleaseChannel: "planner-prerelease"`. The Planner and v1 preflights each check that field before accessing release history. A source revision prepared for the legacy stable publisher must declare `v1-stable`.
 
 Once the owner accepts the comparison, **Use this workspace at startup** in Planner Settings makes future launches open the verified workspace. Each launch checks access for the signed-in account.
 
