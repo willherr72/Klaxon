@@ -33,7 +33,9 @@ Its tests build synthetic databases with the real v1 migrations, export them wit
 cargo test --manifest-path apps/native/legacy-import/Cargo.toml
 ```
 
-The Python exporter's `--archive` option decrypts with a helper built from the Klaxon 1 desktop crate. The tests replace that helper with a function that returns the same database image, as the exporter's own tests do, and then check that `--source` and `--source-v16` on the database files give the same three files. Both paths write the same manifest: it records the source label, a fingerprint, counts and states, and nothing about whether the source was an archive or a database file. Exports depend on the row order SQLite returns for equal sort keys, so the comparison holds for the SQLite versions in use: 3.46.0 compiled into the app and 3.46.1 in the Python that ran the tests.
+The Python exporter's `--archive` option decrypts with a helper built from the Klaxon 1 desktop crate. The tests replace that helper with a function that returns the same database image, as the exporter's own tests do, and then check that `--source` and `--source-v16` on the database files give the same three files. Both paths write the same manifest: it records the source label, a fingerprint, counts and states, and nothing about whether the source was an archive or a database file. Exports depend on the row order SQLite returns for equal sort keys, so the comparison holds for the SQLite versions that were compared: 3.46.0 compiled into the app, against the exporter on SQLite 3.46.1 (Linux, Python 3.14) and 3.53.4 (Windows, Python 3.15).
+
+On Windows, [a smoke test](../apps/native/smoke/windows-legacy-backup.mjs) starts the built Planner, sends the sealed fixture backups through its three backup commands and compares the returned files with the exporter's. It runs by hand, as its header describes.
 
 ## Run a rehearsal from exported files
 
