@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.9] — 2026-12-04
+
+### Klaxon Planner
+
+- **Windows window without a title bar.** The planner's top bar is now the title bar: drag it to move the window, double-click it to maximize, and use minimize, maximize and close at its right end. The window opens larger (1280 by 800), centred and never bigger than the screen.
+- **No more sliding page.** On a computer the top bar stays in place and a long page scrolls inside its panel. A touchpad scroll with nowhere to go no longer pulls the whole window's content away from its edge.
+- **Board on wide monitors.** The Board shows as many days as fit, up to twelve, and the columns share the width so the last one ends at the side panel. Day columns are now the same width whether or not they have planned time.
+- **Fixed.** The page panel no longer shows a ring around itself after you change page with the keyboard.
+
 ## [2.0.8] — 2026-12-03
 
 ### Klaxon Planner

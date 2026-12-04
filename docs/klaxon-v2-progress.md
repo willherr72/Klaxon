@@ -138,6 +138,13 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 - **Given up on desktop.** The Today overview (focus list, counters, recent activity on one screen) and the reminders' occurrence history tab went with the old pages.
 - **Kept as they were.** Projects and Calendar keep their desktop components, because the phone versions cannot create lanes, or move and resize time blocks.
 
+**Windowless desktop, after 2.0.8.** The owner asked for the Windows app without a title bar, reported that the page could be scrolled when there was nowhere to scroll, and sent an ultrawide screenshot of five Board columns beside an empty stretch.
+
+- **Frame.** The Planner window is created without decorations. `apps/web/src/ui/WindowFrame.svelte` mounts in the Windows build only and adds the window buttons; `window-frame.css` marks the top bar (or a 32px strip where there is none) with `app-region: drag`. wry enables WebView2's support for that property, so moving, double-click maximize, snapping and the system menu are Windows' own. Buttons, links and fields in the bar are marked `no-drag`, as is anything that can cover it. The buttons cannot be clicked while a modal sheet is open; the bar still moves the window then.
+- **Scrolling.** The blank band above the top bar was the touchpad's overscroll on the document. The desktop shell is now exactly the window's height and the page panel is the scroller, with overscroll contained; the document itself has nothing to scroll.
+- **Board width.** The Board measures its columns area, shows `floor(width / 300)` days (five at least, twelve at most) and gives each an equal share. Days past the fifth come from a second `agenda:board` read of seven days, the server's limit for one read.
+- **Checked on Windows.** `apps/native/smoke/windows-window-frame.py` was run against a build of this change on a GitHub Windows runner from a throwaway branch. It cannot sign in, so it exercises the strip of the sign-in screen, which uses the same mechanism as the top bar.
+
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.
