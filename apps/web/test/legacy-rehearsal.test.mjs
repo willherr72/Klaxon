@@ -105,6 +105,9 @@ async function review(page) {
 
 test('only explicit confirmation transfers exact file contents; a recovered retry reuses the original request', async t => {
   const page = await open(t);
+  // A browser has no native side to open a Klaxon 1 backup, so the exported files are its only source.
+  assert.equal(await page.getByLabel('Klaxon 1 backup').count() + await page.getByLabel('Backup passphrase').count(), 0);
+  assert.equal(await button(page, 'Use a Klaxon 1 backup instead').count(), 0);
   await review(page);
   for (const file of files) await page.getByText(file.name, { exact: true }).waitFor();
   await page.getByText('America/Chicago', { exact: true }).waitFor();

@@ -29,6 +29,12 @@ mod packaged_window;
 
 #[cfg(any(
     all(windows, feature = "windows-owner-session"),
+    all(target_os = "android", feature = "android-owner-session")
+))]
+mod legacy_backup;
+
+#[cfg(any(
+    all(windows, feature = "windows-owner-session"),
     all(target_os = "android", feature = "android-owner-session"),
     all(windows, debug_assertions, feature = "p0-local-provider"),
     all(target_os = "android", debug_assertions, feature = "android-development")

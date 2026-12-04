@@ -5,12 +5,16 @@
   import { errorCode } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { fileHash } from './file-hash';
+  import { backupAccept, BackupError, canOpenBackups, maxBackups, openBackups, tooLarge } from './legacy-backup';
   import { maxRehearsalBytes, checkRehearsalSelection, type BatchProgress, type PendingRehearsal } from './legacy-rehearsal-capacity';
   import PendingRehearsals from './PendingRehearsals.svelte';
 
   const keys = ['manifest', 'projection', 'report'] as const;
   type Artifacts = Record<(typeof keys)[number], string>;
-  type Selection = { artifacts: Artifacts; bytes: number; manifestHash: string; batched: boolean };
+  // `backups` names the Klaxon 1 backups a selection was converted from. Without it the three files were chosen directly.
+  type Selection = { artifacts: Artifacts; bytes: number; manifestHash: string; batched: boolean; backups?: string[] };
+  // A backup waiting to be opened. It is never part of the saved draft: the passphrase stays in this component.
+  type Backup = { id: number; file?: File; passphrase: string };
   type Draft = { workspaceId: string; selection?: Selection; timezone: string; reviewed: boolean; operationId?: string; batch?: PendingRehearsal };
   type Upload = Artifacts & { workspaceId: string; operationId: string; timezone: string };
   const rehearse = makeFunctionReference<'mutation', Upload,
@@ -27,6 +31,14 @@
     LEGACY_IMPORT_WORKSPACE: 'Could not find this unfinished rehearsal. Check Your workspaces for the completed import.',
     LEGACY_IMPORT_TIMEZONE: 'Enter a valid IANA timezone and select the files again.',
     WORKSPACE_UNAVAILABLE: 'You need owner access to create a rehearsal here.',
+  };
+  // The same refusals when the import data came from a backup opened in the app, where there are no files to select.
+  const backupErrors: Record<string, string> = {
+    LEGACY_IMPORT_INVALID: 'The service did not accept the import data from the backup. Open the backup again to retry.',
+    LEGACY_IMPORT_CHECKSUM: 'The import data changed on its way to the service. Open the backup again to retry.',
+    LEGACY_IMPORT_VERSION: 'The service does not support the import data from this backup. Update Klaxon Planner and open the backup again.',
+    LEGACY_IMPORT_LIMIT: 'The service found that the backup exceeds a rehearsal limit. ' + tooLarge,
+    LEGACY_IMPORT_TIMEZONE: 'Enter a valid IANA timezone and open the backup again.',
   };
 
   let { client, workspaceId, disabled, onDirtyChange, onUnauthenticated, onWorkspaceLink }: {
@@ -45,6 +57,15 @@
   let error = $state('');
   let notice = $state('');
   let result = $state('');
+  let backupId = 0;
+  const emptyBackup = (): Backup => ({ id: backupId++, passphrase: '' });
+  let backups = $state<Backup[]>([emptyBackup()]);
+  // The apps start from a backup. A browser can only take the three files an exporter wrote.
+  let fromFiles = $state(!canOpenBackups);
+  let opening = $state(false);
+  const backupDraft = $derived(backups.length > 1 || backups.some(backup => backup.file || backup.passphrase));
+  let backupPickers = $state<HTMLInputElement[]>([]);
+  let passphraseInputs = $state<HTMLInputElement[]>([]);
   let picker = $state<HTMLInputElement>();
   let zoneInput = $state<HTMLInputElement>();
   let reviewHeading = $state<HTMLHeadingElement>();
@@ -62,12 +83,14 @@
     reviewed = restored.reviewed;
     operationId = restored.operationId;
     batch = restored.batch;
+    if (restored.selection && !restored.selection.backups) fromFiles = true;
   }
 
   function reset() {
     selection = undefined;
     batch = undefined;
-    reviewed = reading = writing = false;
+    backups = [emptyBackup()];
+    reviewed = reading = opening = writing = false;
     operationId = undefined;
     timezone = defaultTimezone;
     result = notice = error = '';
@@ -85,7 +108,8 @@
       writing = false;
     }
   });
-  $effect(() => onDirtyChange(reading || Boolean(selection || batch) || timezone !== defaultTimezone, Boolean(operationId)));
+  $effect(() => onDirtyChange(reading || opening || backupDraft || Boolean(selection || batch) || timezone !== defaultTimezone,
+    Boolean(operationId)));
   onDestroy(() => { alive = false; });
   function current(request: typeof scope) {
     return alive && request === scope && client === request.client && workspaceId === request.workspaceId;
@@ -133,8 +157,7 @@
     }
   }
 
-  async function review() {
-    if (!selection || disabled || reviewed) return;
+  function checkTimezone() {
     timezone = timezone.trim();
     try {
       if (timezone.length > 100 || !/^[A-Za-z][A-Za-z0-9_+./-]*$/.test(timezone)) throw new RangeError();
@@ -142,27 +165,100 @@
     } catch {
       error = 'Enter a valid IANA timezone such as America/Chicago.';
       zoneInput?.focus();
-      return;
+      return false;
     }
+    return true;
+  }
+
+  async function review() {
+    if (!selection || disabled || reviewed || !checkTimezone()) return;
     error = '';
     reviewed = true;
     await tick();
     reviewHeading?.focus();
   }
 
+  function chooseBackup(backup: Backup, event: Event) {
+    backup.file = (event.currentTarget as HTMLInputElement).files?.[0];
+    result = notice = error = '';
+  }
+
+  async function changeBackups(change: () => void, focus: () => HTMLElement | undefined) {
+    if (opening) return;
+    change();
+    result = notice = error = '';
+    await tick();
+    focus()?.focus();
+  }
+
+  // Open the chosen backups in the app and go straight to the review, where nothing has been sent yet.
+  async function openChosen() {
+    if (disabled || reviewed || opening || writing) return;
+    result = notice = error = '';
+    const numbered = (index: number) => backups.length > 1 ? ' ' + (index + 1) : '';
+    const unchosen = backups.findIndex(backup => !backup.file);
+    if (unchosen >= 0) {
+      error = `Choose the .klaxonbak file for backup${numbered(unchosen)}.`;
+      backupPickers[unchosen]?.focus();
+      return;
+    }
+    const unlocked = backups.findIndex(backup => !backup.passphrase);
+    if (unlocked >= 0) {
+      error = `Enter the passphrase for backup${numbered(unlocked)}.`;
+      passphraseInputs[unlocked]?.focus();
+      return;
+    }
+    if (!checkTimezone()) return;
+    const request = scope;
+    const generation = ++readGeneration;
+    const currentRead = () => current(request) && generation === readGeneration;
+    const chosen = backups.map(backup => ({ file: backup.file!, passphrase: backup.passphrase }));
+    opening = true;
+    try {
+      const artifacts = await openBackups(chosen, currentRead);
+      if (!artifacts || !currentRead()) return;
+      const encoder = new TextEncoder();
+      const manifestBytes = encoder.encode(artifacts.manifest);
+      const bytes = manifestBytes.length + encoder.encode(artifacts.projection).length + encoder.encode(artifacts.report).length;
+      const [check, manifestHash] = await Promise.all([checkRehearsalSelection(artifacts, bytes), fileHash(manifestBytes)]);
+      if (!currentRead()) return;
+      if (check.entries > 2000) {
+        error = `The backup holds ${check.entries.toLocaleString()} rows and review entries. The rehearsal limit is 2,000. ${tooLarge}`;
+      } else if (check.error) {
+        error = 'The app could not prepare the backup for import. Choose the file and try again.';
+      } else {
+        selection = { artifacts, bytes, manifestHash, batched: check.batched === true, backups: chosen.map(({ file }) => file.name) };
+        // The passphrases have done their work.
+        backups = [emptyBackup()];
+        reviewed = true;
+        await tick();
+        reviewHeading?.focus();
+      }
+    } catch (reason) {
+      if (!currentRead()) return;
+      const failure = reason instanceof BackupError ? reason : undefined;
+      error = failure?.message ?? 'The app could not read the backup. Choose the file and try again.';
+      opening = false;
+      await tick();
+      if (failure?.backup !== undefined) (failure.passphrase ? passphraseInputs : backupPickers)[failure.backup]?.focus();
+    } finally {
+      if (currentRead()) opening = false;
+    }
+  }
+
   async function cancel() {
-    if (writing || reading) return;
+    if (writing || reading || opening) return;
     const savedBatch = batch || (selection?.batched && operationId);
     const discardedRetry = Boolean(operationId);
     reset();
     if (savedBatch) notice = 'Use Find unfinished rehearsals to resume a saved batch. Completed rehearsals appear in Your workspaces.';
     else if (discardedRetry) notice = 'Check Your workspaces for the rehearsal before starting another.';
     await tick();
-    picker?.focus();
+    (picker ?? backupPickers[0])?.focus();
   }
 
   function resume(row: PendingRehearsal) {
-    if (disabled || writing || selection || batch) return;
+    if (disabled || writing || opening || selection || batch) return;
     result = notice = '';
     batch = row;
     operationId = row.operationId;
@@ -220,10 +316,12 @@
       else if (batch && !code) {
         error = 'The next batch could not be confirmed. Resume to check the saved checkpoint.';
       } else if (code) {
+        const fromBackup = Boolean(selection?.backups);
         reset();
-        error = errors[code] ?? 'The rehearsal was rejected. Check the export and select the files again.';
+        error = fromBackup ? backupErrors[code] ?? errors[code] ?? 'The service did not accept the import data from the backup. Open the backup again to retry.'
+          : errors[code] ?? 'The rehearsal was rejected. Check the export and select the files again.';
         await tick();
-        if (current(request)) picker?.focus();
+        if (current(request)) (picker ?? backupPickers[0])?.focus();
       } else {
         error = 'The rehearsal could not be confirmed. Retry to check the same rehearsal.';
       }
@@ -237,7 +335,8 @@
   <div class="k-settings-row">
     <div class="k-settings-row-text">
       <h2 class="k-settings-title" id="legacy-rehearsal-title">Legacy import rehearsal</h2>
-      <p class="k-settings-desc">Try a Klaxon 1 export in a separate workspace before you move to it.</p>
+      <p class="k-settings-desc">{canOpenBackups ? 'Try your Klaxon 1 data in a separate workspace before you move to it.'
+        : 'Try a Klaxon 1 export in a separate workspace before you move to it.'}</p>
     </div>
   </div>
   <div class="k-settings-body">
@@ -256,22 +355,62 @@
     {/if}
   {:else if reviewed && selection}
     <h3 tabindex="-1" bind:this={reviewHeading}>Review legacy import</h3>
-    <p>Creating the rehearsal sends the full contents of these files to your connected Klaxon service.</p>
-    <ul>{#each keys as key (key)}<li>{key}.json</li>{/each}</ul>
+    {#if selection.backups}
+      <p>Creating the rehearsal sends the tasks, reminders, thoughts and day notes from {selection.backups.length > 1 ? 'these backups' : 'this backup'} to your connected Klaxon service. The backup file, its passphrase and the device identity inside it stay on this device.</p>
+      <ul>{#each selection.backups as name, index (index)}<li>{name}</li>{/each}</ul>
+    {:else}
+      <p>Creating the rehearsal sends the full contents of these files to your connected Klaxon service.</p>
+      <ul>{#each keys as key (key)}<li>{key}.json</li>{/each}</ul>
+    {/if}
     <dl>
-      <dt>Total size</dt><dd>{selection.bytes.toLocaleString()} bytes</dd>
+      <dt>{selection.backups ? 'Import data' : 'Total size'}</dt><dd>{selection.bytes.toLocaleString()} bytes</dd>
       <dt>Source manifest SHA-256</dt><dd class="digest">{selection.manifestHash}</dd>
       <dt>Destination</dt><dd>A new workspace named “Legacy import rehearsal” owned by you</dd>
       <dt>Reminder timezone</dt><dd>{timezone}</dd>
     </dl>
     <p>Imported reminders stay dormant.</p>
-    {#if selection.batched}<p>This export will be saved in batches. You can resume an unfinished rehearsal from this workspace.</p>{/if}
+    {#if selection.batched}<p>This {selection.backups ? 'import' : 'export'} will be saved in batches. You can resume an unfinished rehearsal from this workspace.</p>{/if}
     <div class="k-settings-actions">
       <button class="k-primary" disabled={disabled || writing} onclick={submit}>
         {writing ? 'Creating rehearsal…' : operationId ? 'Retry rehearsal' : 'Create rehearsal'}
       </button>
       <button disabled={writing} onclick={cancel}>{operationId ? 'Discard rehearsal retry' : 'Cancel rehearsal'}</button>
     </div>
+  {:else if !fromFiles}
+    <p>Choose the backup file that Klaxon 1 saved and enter its passphrase. The app opens the backup on this device and reads its tasks, reminders, thoughts and day notes. Nothing is sent until you create the rehearsal.</p>
+    {#each backups as backup, index (backup.id)}
+      {@const number = backups.length > 1 ? ' ' + (index + 1) : ''}
+      <div class="backup" role="group" aria-label={'Backup' + number}>
+        <label>Klaxon 1 backup{number} <input type="file" accept={backupAccept} bind:this={backupPickers[index]}
+          disabled={disabled || opening} onchange={event => chooseBackup(backup, event)} /></label>
+        <label>Backup passphrase{number} <input type="password" autocomplete="off" autocapitalize="none" spellcheck="false"
+          bind:this={passphraseInputs[index]} bind:value={backup.passphrase} disabled={disabled || opening}
+          onkeydown={event => { if (event.key === 'Enter') void openChosen(); }} /></label>
+        {#if backups.length > 1}
+          <button disabled={opening} onclick={() => changeBackups(() => { backups.splice(index, 1); },
+            () => backupPickers[Math.min(index, backups.length - 1)])}>Remove backup{number}</button>
+        {/if}
+      </div>
+    {/each}
+    {#if backups.length < maxBackups}
+      <p>If you used Klaxon 1 on more than one device, add the backup from each so the import can reconcile them.</p>
+      <button disabled={disabled || opening} onclick={() => changeBackups(() => { backups.push(emptyBackup()); },
+        () => backupPickers[backups.length - 1])}>Add another backup</button>
+    {/if}
+    <label>Rehearsal timezone <input bind:this={zoneInput} bind:value={timezone} disabled={disabled || opening}
+      spellcheck="false" placeholder="America/Chicago" /></label>
+    <p>Each rehearsal takes up to 1 MiB of import data and 2,000 rows and review entries combined.</p>
+    {#if opening}<p role="status">Opening {backups.length > 1 ? 'the backups' : 'the backup'}…</p>{/if}
+    <div class="k-settings-actions">
+      <button class="k-primary" disabled={disabled || opening} onclick={openChosen}>Review rehearsal</button>
+      {#if backupDraft || timezone !== defaultTimezone}
+        <button disabled={opening} onclick={cancel}>Cancel rehearsal</button>
+      {/if}
+    </div>
+    <button disabled={opening} onclick={() => changeBackups(() => { backups = [emptyBackup()]; fromFiles = true; }, () => picker)}>Use exported files instead</button>
+    {#if !backupDraft && !opening && timezone === defaultTimezone}
+      <PendingRehearsals {client} {workspaceId} {disabled} {onUnauthenticated} onResume={resume} />
+    {/if}
   {:else}
     <p>Select manifest.json, projection.json and report.json from one schema-17 export. Each rehearsal supports up to 1 MiB total, 2,000 projected rows and review entries combined, and 8 source labels.</p>
     <label>Legacy export files <input type="file" bind:this={picker} multiple accept=".json,application/json"
@@ -286,6 +425,9 @@
         <button disabled={reading} onclick={cancel}>Cancel rehearsal</button>
       {/if}
     </div>
+    {#if canOpenBackups}
+      <button disabled={reading} onclick={async () => { await cancel(); if (!reading) await changeBackups(() => { fromFiles = false; }, () => backupPickers[0]); }}>Use a Klaxon 1 backup instead</button>
+    {/if}
     {#if !selection && !reading && timezone === defaultTimezone}
       <PendingRehearsals {client} {workspaceId} {disabled} {onUnauthenticated} onResume={resume} />
     {/if}
@@ -301,5 +443,7 @@
   button, input { min-height: var(--planner-target, 44px); }
   input { max-width: 100%; box-sizing: border-box; }
   ul { margin: 0; padding-inline-start: 1.2rem; }
+  .backup { display: grid; gap: 10px; }
+  .backup + .backup { padding-block-start: 10px; border-block-start: 1px solid var(--ks-border); }
   .digest { overflow-wrap: anywhere; }
 </style>

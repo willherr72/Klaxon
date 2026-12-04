@@ -33,7 +33,7 @@ export async function prepareAndroidBuild(root, sourceRoot, sdk, java, androidHo
     if (result.error) throw result.error;
     assert.equal(result.status, 0, "Android packaging command failed");
   }
-  for (const path of ["apps/native/package.json", "apps/native/src-tauri", p0 + "/src-tauri/src"]) {
+  for (const path of ["apps/native/package.json", "apps/native/src-tauri", "apps/native/legacy-import", p0 + "/src-tauri/src"]) {
     await cp(join(sourceRoot, path), join(root, path), {
       recursive: true,
       filter: source => !/[\\/](?:target|gen|\.git)(?:[\\/]|$)/.test(source),

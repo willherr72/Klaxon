@@ -29,6 +29,8 @@ Keep any associated WAL beside its database. Each read sees one committed SQLite
 
 ## Use an encrypted backup as a migration source
 
+Klaxon Planner for Windows and Android opens a `.klaxonbak` in **Settings → Legacy import rehearsal** and produces the same three files without this exporter. [Import a Klaxon 1 backup in the app](../../docs/v2-legacy-import.md#import-a-klaxon-1-backup-in-the-app) The steps below are for a terminal, and for verifying an export against frozen databases.
+
 The exporter also accepts the encrypted `.klaxonbak` that v1 creates in Settings on Android or Windows. Use Python 3.11 or newer with SQLite deserialization and FTS5, the local Cargo toolchain and the locked v1 desktop build dependencies. Keep the archive on the local machine. Use a distinct label for each installation and enter each backup passphrase at its hidden terminal prompt.
 
 ```sh
