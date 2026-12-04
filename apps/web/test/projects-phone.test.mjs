@@ -262,6 +262,14 @@ const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR
   ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
 const control = (page, action, ...args) => page.evaluate(([name, rest]) => globalThis.fixture[name](...rest), [action, args]);
 const sentWrites = page => page.evaluate(() => globalThis.fixture.writes);
+/**
+ * Signs in again. The closed page first steps back out of the history entries its open project and sheet held, a
+ * moment after it goes; a person takes far longer than that to sign in, so the test waits for it too.
+ */
+async function resume(page) {
+  await page.waitForTimeout(100);
+  await control(page, 'resume');
+}
 
 const output = (page, name) => page.getByRole('status', { name }).textContent();
 const mutations = async page => JSON.parse(await output(page, 'Mutations') || '[]');
@@ -858,8 +866,9 @@ test('on a computer a project with lanes can lay them side by side', async t => 
   await page.getByText('Moved “Check backup restore” to Blocked').first().waitFor();
   // "No lane" is drawn only while something is in it.
   assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['This week, 1', 'Later, 1', 'Blocked, 1']);
-  // The choice is remembered for the next project with lanes.
-  await page.reload();
+  // The choice is remembered on this device, and still chosen when the project is opened again.
+  assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('klaxon.projects.layout')), 'board');
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
   await card(page, 'p-maintenance').click();
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
   assert.equal(await layout.getByRole('button', { name: 'Board' }).getAttribute('aria-pressed'), 'true');
@@ -963,7 +972,7 @@ test('what was typed, and a change waiting to be retried, come back after signin
   await control(page, 'fail', 'projects:list', 'UNAUTHENTICATED');
   await page.getByRole('heading', { level: 1 }).waitFor({ state: 'detached' });
   await settled(page, 'Signed out', 'yes');
-  await control(page, 'resume');
+  await resume(page);
   // Back in the same project, with the text and the retry.
   await page.getByRole('heading', { level: 1, name: 'Maintenance' }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).inputValue(), 'Half a thought');
@@ -978,7 +987,7 @@ test('what was typed, and a change waiting to be retried, come back after signin
   await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
   await control(page, 'fail', 'projects:list', 'UNAUTHENTICATED');
   await page.getByRole('heading', { level: 1 }).waitFor({ state: 'detached' });
-  await control(page, 'resume');
+  await resume(page);
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByText('Completed “Rotate the signing key”').first().waitFor();
   const sent = await sentWrites(page);
@@ -991,7 +1000,7 @@ test('what was typed, and a change waiting to be retried, come back after signin
   await sheet.getByRole('textbox', { name: 'New lane' }).fill('Blocked');
   await control(page, 'fail', 'tasks:list', 'UNAUTHENTICATED');
   await sheet.waitFor({ state: 'detached' });
-  await control(page, 'resume');
+  await resume(page);
   await sheet.waitFor();
   assert.equal(await sheet.getByRole('textbox', { name: 'Name', exact: true }).inputValue(), 'Maintenance and repairs');
   assert.equal(await sheet.getByRole('textbox', { name: 'New lane' }).inputValue(), 'Blocked');

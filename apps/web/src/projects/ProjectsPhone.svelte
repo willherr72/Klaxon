@@ -643,7 +643,11 @@
     laneName = '';
     editOther = false;
     confirming = false;
-    void tick().then(() => (asked?.isConnected ? asked : heading)?.focus());
+    void tick().then(() => {
+      // Only when nothing else has taken focus since: the browser has usually handed it back to the opener already.
+      const active = document.activeElement;
+      if (!active || active === document.body || sheet?.contains(active)) (asked?.isConnected ? asked : heading)?.focus();
+    });
   }
 
   /** A tap on the backdrop lands on the dialog element itself, outside its content box. */
