@@ -43,6 +43,8 @@
   import PlannerShell from './planner-shell/PlannerShell.svelte';
   import { pullRequestQueries } from './pull-requests/contract';
   import { remindersApi } from './reminders/reminder-contract';
+  import NativeAlerts from './alerts/NativeAlerts.svelte';
+  import { nativeAlerts } from './alerts/alert-contract';
   import StatusMark from './planner-shell/StatusMark.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
@@ -1530,6 +1532,12 @@
 {/snippet}
 
 <PwaControls blocked={hasDraft || suspended.size > 0 || signingIn || Boolean(accountMode) || accountBusy} />
+{#if nativeAlerts}
+  <!-- The native app rings for reminders itself. Only a known sign-out silences it; a session still being confirmed does not. -->
+  <NativeAlerts invoke={nativeAlerts} {connected} signedOut={!session && !signingIn && !signingOut && !resumeRetry}
+    active={session && workspace ? { client: session.client, userId: session.userId, workspaceId: workspace._id, workspacePublicId: workspace.publicId } : undefined}
+    onOpen={publicId => { if (validReminderLinkId(publicId)) navigate(reminderHref(publicId)); }} />
+{/if}
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}

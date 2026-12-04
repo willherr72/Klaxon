@@ -48,6 +48,8 @@ const ownerCommands = nativeOwner
     'legacy_backup_begin', 'legacy_backup_chunk', 'legacy_backup_convert'] : [];
 if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_capture_ready', 'windows_take_task_link', 'windows_window');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');
+// Reminder alerts: the planner's side of the native schedule (src/alerts).
+if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_alerts');
 
 export function nativeInvoke<T>(command: string, args?: Record<string, unknown>) {
   if (!internals || !(nativeDevelopment || (nativeOwner && ownerCommands.includes(command)))) {

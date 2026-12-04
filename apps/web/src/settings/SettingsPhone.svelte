@@ -15,6 +15,8 @@
   import OwnedWorkspaces from './OwnedWorkspaces.svelte';
   import StartupWorkspace from './StartupWorkspace.svelte';
   import WorkspaceExport from './WorkspaceExport.svelte';
+  import AlertSettings from '../alerts/AlertSettings.svelte';
+  import { nativeAlerts, type AlertState } from '../alerts/alert-contract';
   import { settingsPage, type SettingsPage } from './settings-page.svelte';
   import '../ui/phone-pages.css';
   import './settings.css';
@@ -89,6 +91,8 @@
   let credentials = $state.raw<FunctionReturnType<typeof credentialList>>();
   let policy = $state.raw<FunctionReturnType<typeof autonomy>>();
   let startupPreference = $state.raw<FunctionReturnType<typeof startup>>();
+  /** What this device does with reminder alerts; only the native apps have it. */
+  let alertState = $state.raw<AlertState>();
 
   /** One status read for the list. While it loads, or when it fails, its row shows no status rather than a wrong one. */
   function read<Query extends FunctionReference<'query'>>(query: Query, args: FunctionArgs<Query>,
@@ -140,6 +144,7 @@
     autonomy: policy && { text: policy.policy.planApplication === 'review' ? 'Asks before changing your plan'
       : policy.policy.schedule.length ? 'Applies plans on its own, in set hours' : 'Applies plans on its own' },
     agents: credentialStatus(),
+    alerts: alertState && { text: alertState.enabled ? 'On' : 'Off' },
     workspaces: { text: startupPreference?.isStartup ? `${workspaceName} · opens at startup` : workspaceName },
     activity: { text: 'Recent changes, with undo' },
     backup: { text: 'Export this workspace or restore one' },
@@ -147,6 +152,7 @@
   });
   const groups = $derived<{ label: string; rows: Row[] }[]>([
     { label: 'Connections', rows: (['linear', 'github', 'outlook'] as const).map(key => ({ key, title: providers[key].title })) },
+    ...(nativeAlerts ? [{ label: 'This device', rows: [{ key: 'alerts', title: 'Reminder alerts' }] }] : []),
     { label: 'Dot', rows: [{ key: 'autonomy', title: 'What Dot may do on its own' }, { key: 'agents', title: 'Agent access' }] },
     { label: 'Workspace and data', rows: [
       { key: 'workspaces', title: 'Workspaces' },
@@ -266,6 +272,11 @@
       <IntegrationSettings {client} {workspaceId} {workspacePublicId} {workspaceName} {disabled} {provider} {onUnauthenticated}
         onDirtyChange={dirty => integrationDirty = dirty} />
     </div>
+    {#if nativeAlerts}
+      <div class="k-settings-page" hidden={page !== 'alerts'}>
+        <AlertSettings onState={state => alertState = state} />
+      </div>
+    {/if}
     <div class="k-settings-page" hidden={page !== 'autonomy'}>
       <AutonomyPolicy {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => policyDirty = dirty} />
     </div>
