@@ -1585,7 +1585,7 @@ test('Development signs in and shows bounded, reactive task pages and session st
   await page.getByText('Loading tasks…').waitFor();
   assert.deepEqual((await transport.queryAdded.next()).args, {
     workspaceId: 'personal-workspace',
-    filter: { kind: 'rankedStatus', status: 'inbox' },
+    filter: { kind: 'backlog', status: 'inbox' },
     paginationOpts: { cursor: null, numItems: 25 },
   });
   transport.failRead();
@@ -2466,7 +2466,7 @@ test('Waiting opens from Tasks, shows who a task waits on and keeps its tab arou
   await openRoute(page, 'Waiting');
   assert.equal(new URL(page.url()).hash, '#/today');
   assert.deepEqual((await transport.queryAdded.next()).args, {
-    workspaceId: 'personal-workspace', filter: { kind: 'rankedStatus', status: 'waiting' }, paginationOpts: { cursor: null, numItems: 25 },
+    workspaceId: 'personal-workspace', filter: { kind: 'backlog', status: 'waiting' }, paginationOpts: { cursor: null, numItems: 25 },
   });
   const waiting = {
     ...task('waiting-task', 'Verify the delivery', 'waiting'), waitingPerson: 'Morgan',

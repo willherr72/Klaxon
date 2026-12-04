@@ -136,9 +136,13 @@ export const workTables = {
     completedAt: v.optional(instant),
     archivedAt: v.optional(instant),
     archivedFromStatus: v.optional(unarchivedTaskStatus),
+    // Set on a task GitHub discovery made for a pull request. Such a task is listed on the
+    // Pull requests page and kept out of the Backlog, the Inbox page and their counts.
+    tracksPullRequest: v.optional(v.literal(true)),
   })
     .index("by_workspace_status", ["workspaceId", "status"])
     .index("by_workspace_status_rank", ["workspaceId", "status", "rank", "rankTieBreak"])
+    .index("by_workspace_status_backlog_rank", ["workspaceId", "status", "tracksPullRequest", "rank", "rankTieBreak"])
     .index("by_workspace_status_planned_date", ["workspaceId", "status", "plannedDate"])
     .index("by_workspace_status_planned_rank", ["workspaceId", "status", "plannedDate", "rank", "publicId"])
     .index("by_workspace_status_planned_priority_rank", ["workspaceId", "status", "plannedDate", "priority", "rank", "publicId"])

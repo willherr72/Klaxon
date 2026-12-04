@@ -200,3 +200,25 @@ export const finish = internalMutation({
     return { created };
   },
 });
+
+/**
+ * Marks the tasks discovery created before `tracksPullRequest` existed, so they leave the Backlog.
+ * Run with each workspace ID until it returns isDone. Each call reads up to 100 discovery records
+ * and keeps task revisions unchanged: the marker only selects which list shows the task.
+ */
+export const backfillTrackedPullRequests = internalMutation({
+  args: { workspaceId: v.id("workspaces"), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { workspaceId, cursor }) => {
+    const result = await ctx.db.query("githubDiscoveredPullRequests").withIndex("by_workspace_key", q =>
+      q.eq("workspaceId", workspaceId)).paginate({ numItems: 100, cursor });
+    let updated = 0;
+    for (const seen of result.page) {
+      if (seen.disposition !== "created" || !seen.taskId) continue;
+      const task = await ctx.db.get("tasks", seen.taskId);
+      if (!task || task.workspaceId !== workspaceId || task.tracksPullRequest) continue;
+      await ctx.db.patch(task._id, { tracksPullRequest: true });
+      updated++;
+    }
+    return { updated, cursor: result.continueCursor, isDone: result.isDone };
+  },
+});

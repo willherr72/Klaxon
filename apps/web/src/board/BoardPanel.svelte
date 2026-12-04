@@ -97,9 +97,9 @@
     inbox = undefined;
     waiting = undefined;
     if (panel !== 'backlog') return;
-    const stopInbox = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'rankedStatus', status: 'inbox' },
+    const stopInbox = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'backlog', status: 'inbox' },
       paginationOpts: { cursor: null, numItems: 25 } }, 'backlog', value => { inbox = value.page; inboxMore = !value.isDone; });
-    const stopWaiting = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'rankedStatus', status: 'waiting' },
+    const stopWaiting = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'backlog', status: 'waiting' },
       paginationOpts: { cursor: null, numItems: 10 } }, 'backlog', value => { waiting = value.page; });
     return () => { stopInbox(); stopWaiting(); };
   });

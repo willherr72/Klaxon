@@ -36,7 +36,7 @@ export const boardMutations = {
 export const boardQueries = {
   board: makeFunctionReference<'query', { workspaceId: string; from: string; days: number;
     today?: { localDate: string; timezone: string } }, Board>('agenda:board'),
-  backlog: makeFunctionReference<'query', { workspaceId: string; filter: { kind: 'rankedStatus'; status: 'inbox' | 'waiting' };
+  backlog: makeFunctionReference<'query', { workspaceId: string; filter: { kind: 'backlog'; status: 'inbox' | 'waiting' };
     paginationOpts: { cursor: string | null; numItems: number } }, BacklogPage>('tasks:list'),
 };
 

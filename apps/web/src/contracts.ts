@@ -31,7 +31,7 @@ export type TaskOperation = { workspaceId: string; operationId: string; command:
 
 type PageArgs = {
   workspaceId: string;
-  filter: { kind: 'status' | 'rankedStatus'; status: TaskStatus };
+  filter: { kind: 'status' | 'rankedStatus' | 'backlog'; status: TaskStatus };
   paginationOpts: { cursor: string | null; numItems: number };
 };
 type OperationResult = {

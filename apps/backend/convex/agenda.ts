@@ -317,8 +317,9 @@ export const navCounts = query({
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "read");
     const [inbox, waiting] = await Promise.all((["inbox", "waiting"] as const).map(status =>
-      ctx.db.query("tasks").withIndex("by_workspace_status", q => q.eq("workspaceId", workspaceId).eq("status", status))
-        .take(countLimit + 1)));
+      // Tasks that track a discovered pull request are counted on Pull requests, not here.
+      ctx.db.query("tasks").withIndex("by_workspace_status_backlog_rank", q =>
+        q.eq("workspaceId", workspaceId).eq("status", status).eq("tracksPullRequest", undefined)).take(countLimit + 1)));
     const count = (rows: Task[]) => ({ count: Math.min(rows.length, countLimit), partial: rows.length > countLimit });
     return { inbox: count(inbox), waiting: count(waiting) };
   },
