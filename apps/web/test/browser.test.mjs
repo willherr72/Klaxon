@@ -3421,7 +3421,7 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   assert.match(first.args.operationId, /^[a-f0-9-]{36}$/);
   assert.deepEqual(retry.args, first.args);
   retry.succeed();
-  await page.getByRole('link', { name: 'Open rehearsal' }).waitFor();
+  await page.getByRole('link', { name: 'Open the imported copy' }).waitFor();
   assert.equal(await unloadGuarded(), false);
 });
 

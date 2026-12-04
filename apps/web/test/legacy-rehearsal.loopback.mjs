@@ -155,7 +155,7 @@ test('the owner rehearses two legacy snapshots in Settings and reviews a held id
       await form.getByText(archive.manifestHash, { exact: true }).waitFor();
       assert.equal((await workspaces()).length, 1);
       await create.click();
-      const open = form.getByRole('link', { name: 'Open rehearsal' });
+      const open = form.getByRole('link', { name: 'Open the imported copy' });
       await open.waitFor();
       const destinations = (await workspaces()).filter(row => row._id !== workspaceId);
       assert.equal(destinations.length, 1);
@@ -343,7 +343,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       await form.getByRole('button', { name: 'Review rehearsal' }).click();
       await form.getByText(resolved.manifestHash, { exact: true }).waitFor();
       await form.getByRole('button', { name: 'Create rehearsal' }).click();
-      const open = form.getByRole('link', { name: 'Open rehearsal' });
+      const open = form.getByRole('link', { name: 'Open the imported copy' });
       const resolvedId = new URL(await open.getAttribute('href'), page.url()).searchParams.get('workspace');
       assert.ok(resolvedId && resolvedId !== first.workspacePublicId);
       // Keep Personal open in a second client while the owner chooses between the two rehearsals.

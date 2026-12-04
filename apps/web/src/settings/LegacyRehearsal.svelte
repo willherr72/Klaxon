@@ -433,7 +433,7 @@
     {/if}
   {/if}
   {#if error}<p role="alert">{error}</p>{/if}
-  {#if result}<p role="status">Rehearsal created. <a bind:this={resultLink} href={result} onclick={onWorkspaceLink}>Open rehearsal</a></p>{/if}
+  {#if result}<p role="status">Imported into a separate copy so you can check it. Open it, then choose <strong>Move into my planner</strong> in its Settings to put it in your planner. <a bind:this={resultLink} href={result} onclick={onWorkspaceLink}>Open the imported copy</a></p>{/if}
   {#if notice}<p role="status">{notice}</p>{/if}
   </div>
 </section>

@@ -133,7 +133,7 @@ test('only explicit confirmation transfers exact file contents; a recovered retr
   await button(page, 'Retry rehearsal').click();
   assert.deepEqual(await writes(page), [attempt, attempt]);
   await page.evaluate(() => globalThis.fixture.complete());
-  const link = page.getByRole('link', { name: 'Open rehearsal' });
+  const link = page.getByRole('link', { name: 'Open the imported copy' });
   await link.waitFor();
   assert.equal(await link.getAttribute('href'), '?workspace=copy#/settings');
   await page.getByText('clean idle').waitFor();
@@ -367,7 +367,7 @@ test('a large reviewed selection advances checkpoints in order and retries uncer
   await answer(page, progress(2));
   assert.deepEqual((await writes(page))[6], next(2));
   await answer(page, progress(3));
-  await page.getByRole('link', { name: 'Open rehearsal' }).waitFor();
+  await page.getByRole('link', { name: 'Open the imported copy' }).waitFor();
   await page.getByText('clean idle').waitFor();
 });
 
@@ -429,14 +429,14 @@ test('resuming another run removes the previous completion link', async t => {
   await review(page);
   await button(page, 'Create rehearsal').click();
   await page.evaluate(() => globalThis.fixture.complete());
-  await page.getByRole('link', { name: 'Open rehearsal' }).waitFor();
+  await page.getByRole('link', { name: 'Open the imported copy' }).waitFor();
   await button(page, 'Find unfinished rehearsals').click();
   await page.waitForFunction(() => globalThis.fixture.reads.length === 1);
   const row = { ...progress(1), workspacePublicId: 'another', operationId: 'second', manifestHash: 'c'.repeat(64), timezone: 'UTC' };
   await page.evaluate(row => globalThis.fixture.reads[0].receive({ page: [row], isDone: true, continueCursor: '' }), row);
   await button(page, 'Resume rehearsal').click();
   await page.getByRole('heading', { name: 'Rehearsal progress' }).waitFor();
-  assert.equal(await page.getByRole('link', { name: 'Open rehearsal' }).count(), 0);
+  assert.equal(await page.getByRole('link', { name: 'Open the imported copy' }).count(), 0);
 });
 
 const pending = { ...progress(2), operationId: '920cf82c-173b-4f84-ab22-99ee2b4b0b80',

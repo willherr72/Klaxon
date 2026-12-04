@@ -593,9 +593,9 @@ test('each row says only what is known: other states, nothing set up, failed rea
 
 test('a rehearsal workspace shows its import review in place of the import page', async t => {
   const page = await open(t, 'legacy');
-  assert.deepEqual((await rows(page)).at(-1), ['Import review', 'Counts and held records from this import', '']);
+  assert.deepEqual((await rows(page)).at(-1), ['Import review', 'Move it into your planner, or check what came in', '']);
   await openRow(page, 'import', 'Import review');
-  assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['Legacy import review']);
+  assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['Move into my planner', 'Legacy import review']);
   await page.getByRole('button', { name: 'Review import results' }).click();
   await page.getByRole('table', { name: 'Import counts by table' }).waitFor();
   await page.getByRole('button', { name: 'Show held records' }).click();

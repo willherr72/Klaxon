@@ -11,6 +11,7 @@
   import AutonomyPolicy from './AutonomyPolicy.svelte';
   import IntegrationSettings from './IntegrationSettings.svelte';
   import LegacyImportReview from './LegacyImportReview.svelte';
+  import MoveIntoPlanner from './MoveIntoPlanner.svelte';
   import LegacyRehearsal from './LegacyRehearsal.svelte';
   import OwnedWorkspaces from './OwnedWorkspaces.svelte';
   import StartupWorkspace from './StartupWorkspace.svelte';
@@ -148,7 +149,7 @@
     workspaces: { text: startupPreference?.isStartup ? `${workspaceName} · opens at startup` : workspaceName },
     activity: { text: 'Recent changes, with undo' },
     backup: { text: 'Export this workspace or restore one' },
-    import: { text: legacyImport ? 'Counts and held records from this import' : 'Rehearse and review an import' },
+    import: { text: legacyImport ? 'Move it into your planner, or check what came in' : 'Rehearse and review an import' },
   });
   const groups = $derived<{ label: string; rows: Row[] }[]>([
     { label: 'Connections', rows: (['linear', 'github', 'outlook'] as const).map(key => ({ key, title: providers[key].title })) },
@@ -294,6 +295,7 @@
     </div>
     <div class="k-settings-page" hidden={page !== 'import'}>
       {#if legacyImport}
+        <MoveIntoPlanner {client} {workspacePublicId} {disabled} {onUnauthenticated} {onWorkspaceLink} />
         <LegacyImportReview {client} {workspaceId} {disabled} {onUnauthenticated} />
       {:else}
         <LegacyRehearsal {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink}

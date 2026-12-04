@@ -47,6 +47,11 @@ export const workTables = {
     ownerId: v.id("users"),
     name: v.string(),
     legacyImport: v.optional(v.literal(true)),
+    // Progress of moving this import workspace into the owner's planner (model/legacyMove.ts).
+    legacyMove: v.optional(v.object({
+      destinationId: v.id("workspaces"), phase: v.number(), cursor: v.union(v.string(), v.null()),
+      moved: v.number(), skipped: v.number(), startedAt: instant,
+    })),
   })
     .index("by_owner", ["ownerId"])
     .index("by_public_id", ["publicId"]),

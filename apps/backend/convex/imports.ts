@@ -6,6 +6,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { authorize, requireSessionUser } from "./model/access";
 import { decodeBatchedLegacyArchive, decodeLegacyArchive, legacyError, type LegacyArchive } from "./model/legacyImportFormat";
 import { existingLegacyRun, writeLegacyArchive } from "./model/legacyImportStore";
+import { finishedMove, moveLegacyImportStep } from "./model/legacyMove";
 import { runOperation, type OperationRequest } from "./model/operations";
 import { boundedPage } from "./model/pagination";
 import { beginLegacyRehearsal, continueLegacyRehearsal, discardLegacyRehearsal, progress, progressValidator } from "./model/legacyRehearsal";
@@ -175,5 +176,25 @@ export const listHolds = query({
     if (!workspace.legacyImport) legacyError("LEGACY_IMPORT_WORKSPACE");
     return ctx.db.query("importMappings").withIndex("by_workspace_state", q =>
       q.eq("workspaceId", workspaceId).eq("state", state)).paginate(boundedPage(paginationOpts));
+  },
+});
+
+/**
+ * Moves a finished Klaxon 1 import into the owner's planner, one bounded step per call.
+ * Call with the import workspace's public ID until it returns done. The import workspace is
+ * deleted by the last step; a call after that reports the finished move.
+ */
+export const moveIntoPlanner = mutation({
+  args: { workspacePublicId: v.string() },
+  handler: async (ctx, { workspacePublicId }) => {
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    const source = await ctx.db.query("workspaces").withIndex("by_public_id", q => q.eq("publicId", workspacePublicId)).unique();
+    if (!source) {
+      const finished = await finishedMove(ctx.db, userId, workspacePublicId);
+      if (finished) return finished;
+      legacyError("LEGACY_IMPORT_WORKSPACE");
+    }
+    const { workspace } = await authorize(ctx.db, source._id, userId, "manage");
+    return moveLegacyImportStep(ctx, workspace, userId);
   },
 });
