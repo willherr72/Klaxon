@@ -1133,7 +1133,7 @@ test('Settings schedules a selected GitHub repository and retains the exact unco
   const selected = interval(repo.repository);
   await selected.waitFor();
   assert.equal(await selected.inputValue(), '0');
-  assert.deepEqual(await selected.getByRole('option').allTextContents(), ['Off', 'Every hour', 'Every 6 hours', 'Every 24 hours']);
+  assert.deepEqual(await selected.getByRole('option').allTextContents(), ['Off', 'Every 15 minutes', 'Every hour', 'Every 6 hours', 'Every 24 hours']);
   assert.ok(await interval(other.repository).isDisabled());
   await page.context().setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
@@ -2466,7 +2466,7 @@ test('Waiting opens from Tasks, shows who a task waits on and keeps its tab arou
   await openRoute(page, 'Waiting');
   assert.equal(new URL(page.url()).hash, '#/today');
   assert.deepEqual((await transport.queryAdded.next()).args, {
-    workspaceId: 'personal-workspace', filter: { kind: 'backlog', status: 'waiting' }, paginationOpts: { cursor: null, numItems: 25 },
+    workspaceId: 'personal-workspace', filter: { kind: 'rankedStatus', status: 'waiting' }, paginationOpts: { cursor: null, numItems: 25 },
   });
   const waiting = {
     ...task('waiting-task', 'Verify the delivery', 'waiting'), waitingPerson: 'Morgan',

@@ -22,6 +22,9 @@ async function setup() {
     "../convex/health.ts": () => import("../convex/health"),
     "../convex/githubRefreshAction.ts": () => import("../convex/githubRefreshAction"),
     "../convex/githubRefresh.ts": () => import("../convex/githubRefresh"),
+    "../convex/pullRequests.ts": () => import("../convex/pullRequests"),
+    "../convex/githubDiscoveryAction.ts": () => import("../convex/githubDiscoveryAction"),
+    "../convex/githubDiscovery.ts": () => import("../convex/githubDiscovery"),
   } });
   const h = await t.run(async ({ db }) => {
     const userId = await db.insert("users", {});
@@ -82,29 +85,30 @@ test("GitHub automatic refresh is an owner-only per-repository opt-in with revis
 test("each interval scans one bounded advancing repository page regardless of unrelated history", async () => {
   const h = await setup();
   await h.seed([...Array.from({length: 64}, (_, i) => "https://github.com/team/other/pull/" + (i + 1)),
-    ...Array.from({length: 12}, (_, i) => "https://github.com/TEAM/test/pull/" + (i + 1)), "https://example.org"]);
+    ...Array.from({length: 30}, (_, i) => "https://github.com/TEAM/test/pull/" + (i + 1)), "https://example.org"]);
   await h.set(1, 0);
-  expect(await h.reads()).toHaveLength(8);
+  expect(await h.reads()).toHaveLength(25);
   expect((await h.checkpoint())?.githubCadenceCursor).toBeTruthy();
   const stale = await h.wake();
-  expect(await h.reads()).toHaveLength(12);
+  expect(await h.reads()).toHaveLength(30);
   expect((await h.checkpoint())?.githubCadenceCursor).toBeUndefined();
   await h.t.mutation(anyApi.connections.wakeGithubCadence, stale);
-  expect(await h.reads()).toHaveLength(12);
+  expect(await h.reads()).toHaveLength(30);
   await h.wake();
-  expect(await h.reads()).toHaveLength(20);
+  expect(await h.reads()).toHaveLength(55);
 });
 
 test("a page of removed and archived links advances past them without queuing reads", async () => {
   const h = await setup();
-  const urls = Array.from({length: 9}, (_, i) => "https://github.com/team/test/pull/" + (i + 1));
+  const urls = Array.from({length: 26}, (_, i) => "https://github.com/team/test/pull/" + (i + 1));
   await h.seed(urls);
-  await h.t.run(async ({db}) => {
+  const lastId = await h.t.run(async ({db}) => {
     const archived = await db.insert("tasks", taskRecord(h.workspaceId, "old", {status: "archived"}));
     const links = await db.query("externalLinks").withIndex("by_workspace_github_pr_removed",
       q => q.eq("workspaceId", h.workspaceId)).collect();
-    for (const link of links.slice(0, 4)) await db.patch(link._id, {removedAt: Date.now()});
-    for (const link of links.slice(4, 8)) await db.patch(link._id, {taskId: archived});
+    for (const link of links.slice(0, 12)) await db.patch(link._id, {removedAt: Date.now()});
+    for (const link of links.slice(12, 25)) await db.patch(link._id, {taskId: archived});
+    return links[25]._id;
   });
   await h.set(1, 0);
   expect(await h.reads()).toHaveLength(0);
@@ -112,9 +116,47 @@ test("a page of removed and archived links advances past them without queuing re
   await h.wake();
   const jobs = await h.reads();
   expect(jobs).toHaveLength(1);
-  const last = await h.t.run(({db}) => db.query("externalLinks").withIndex("by_workspace_public_id",
-    q => q.eq("workspaceId", h.workspaceId).eq("publicId", "link-8")).unique());
-  expect(jobs[0].args[0]).toMatchObject({linkId: last!._id});
+  expect(jobs[0].args[0]).toMatchObject({linkId: lastId});
+});
+
+test("a repository can refresh every 15 minutes; Linear and Outlook stay hourly or slower", async () => {
+  const h = await setup();
+  await h.set(0.25, 0);
+  const row = (await h.checkpoint())!;
+  expect((await h.state())[0].cadence).toEqual({revision: 1, intervalHours: 0.25, nextAt: row.createdAt + hour / 4});
+  await expect(h.owner.mutation(anyApi.connections.setLinearCadence, {workspaceId: h.workspaceId, publicId: "source",
+    expectedRevision: 1, operationId: crypto.randomUUID(), teamId: "team", expectedCheckpointRevision: 0,
+    expectedCadenceRevision: 0, intervalHours: 0.25})).rejects.toThrow(/Validator error/);
+});
+
+test("merged pull requests are not read again, by the schedule or by refresh now", async () => {
+  const h = await setup();
+  await h.seed(["https://github.com/team/test/pull/1", "https://github.com/team/test/pull/2"]);
+  await h.t.run(async ({db}) => {
+    const [merged] = await db.query("externalLinks").withIndex("by_workspace_github_pr_removed", q => q.eq("workspaceId", h.workspaceId)).collect();
+    await db.patch(merged._id, {githubPullRequest: {connectionId: h.id, repository, number: 1, state: "merged", sourceUpdatedAt: 1}});
+  });
+  await h.set(1, 0);
+  expect(await h.reads()).toHaveLength(1);
+});
+
+test("refresh now reads every tracked pull request at once, at most once a minute per repository, and only for the owner", async () => {
+  const h = await setup();
+  const refresh = (as = h.owner) => as.mutation(anyApi.pullRequests.refreshNow, {workspaceId: h.workspaceId});
+  await h.seed(Array.from({length: 40}, (_, i) => "https://github.com/team/test/pull/" + (i + 1)));
+  // Nothing is read while automatic refresh is off for every repository.
+  expect(await refresh()).toEqual({queued: 0, repositories: 0, recent: 0, off: 2});
+  expect(await h.reads()).toHaveLength(0);
+  await h.set(24, 0);
+  expect(await h.reads()).toHaveLength(25);
+  // The schedule's own reads are still queued, so refresh now adds the other 15 and keeps the schedule.
+  const nextAt = (await h.checkpoint())!.githubCadence!.nextAt;
+  expect(await refresh()).toEqual({queued: 15, repositories: 1, recent: 0, off: 1});
+  expect(await h.reads()).toHaveLength(40);
+  expect((await h.checkpoint())!.githubCadence!.nextAt).toBe(nextAt);
+  expect((await h.checkpoint())!.githubDiscovery?.operationId).toBeTruthy();
+  expect(await refresh()).toEqual({queued: 0, repositories: 0, recent: 1, off: 1});
+  await expect(refresh(h.reader)).rejects.toThrow();
 });
 
 test("a legacy grant containing duplicate spellings cannot arm multiple schedules for the same repository", async () => {
@@ -161,7 +203,7 @@ test("global pressure and credential rate limits retain the page and queue no pr
 
 test("re-enabling a restored GitHub schedule preserves its saved hold and scan position", async () => {
   const h = await setup();
-  await h.seed(Array.from({ length: 9 }, (_, i) => "https://github.com/team/test/pull/" + (i + 1)));
+  await h.seed(Array.from({ length: 26 }, (_, i) => "https://github.com/team/test/pull/" + (i + 1)));
   await h.set(1, 0);
   vi.stubEnv("KLAXON_DEFER_AUTOMATIC_IMPORTS", "true");
   await h.wake();

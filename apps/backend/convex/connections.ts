@@ -12,7 +12,7 @@ import { checkpointHealth } from "./integrationSync";
 import { preferenceRow } from "./model/calendarStore";
 import { cancelPendingOutlookWindow, listOutlookCalendars, queueOutlookRefresh,
   setCalendarCadence, stopConnectionCadences, wakeCalendarCadence } from "./model/outlookRefresh";
-import { cadenceIntervalHours } from "./model/integrations";
+import { cadenceIntervalHours, hourlyIntervalHours } from "./model/integrations";
 import { automaticImportsDeferred, importCheckpoints } from "./model/integrationCadenceJobs";
 import { configuredOutlookTenant } from "./model/outlookOAuth";
 import { authorizationProviders } from "./model/providerAuthorizationProof";
@@ -117,7 +117,7 @@ export const refreshLinearTeam = mutation({
 });
 
 export const setLinearCadence = mutation({
-  args: { ...linearWrite, expectedCadenceRevision: v.number(), intervalHours: cadenceIntervalHours },
+  args: { ...linearWrite, expectedCadenceRevision: v.number(), intervalHours: hourlyIntervalHours },
   handler: async (ctx, { workspaceId, publicId, operationId, expectedRevision, teamId, expectedCheckpointRevision, expectedCadenceRevision, intervalHours }) => {
     const { workspace, userId, connection } = await ownedLinearTeam(ctx, workspaceId, publicId, teamId);
     return runOperation(ctx.db, { workspace, actor: { kind: "user", userId }, origin: "app", action: "connection.setLinearCadence",
@@ -211,7 +211,7 @@ export const cancelOutlookWindow = mutation({
 });
 
 export const setOutlookCadence = mutation({
-  args: { ...outlookWrite, expectedCadenceRevision: v.number(), intervalHours: cadenceIntervalHours },
+  args: { ...outlookWrite, expectedCadenceRevision: v.number(), intervalHours: hourlyIntervalHours },
   handler: async (ctx, { workspaceId, publicId, operationId, expectedRevision, calendarId, expectedCheckpointRevision, expectedCadenceRevision, intervalHours }) => {
     const { workspace, userId, connection } = await ownedOutlookCalendar(ctx, workspaceId, publicId, calendarId);
     return runOperation(ctx.db, { workspace, actor: { kind: "user", userId }, origin: "app", action: "connection.setOutlookCadence",

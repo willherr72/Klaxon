@@ -2,11 +2,13 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { query } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
 import { boundedPage } from "./model/pagination";
 import { backedGithubSource } from "./model/githubRefresh";
 import { pullRequestSummary } from "./model/githubPullRequest";
+import { refreshGithubRepositoriesNow } from "./model/githubCadence";
+import { ownsWorkspace } from "./githubRefresh";
 
 type Connection = Doc<"integrationConnections">;
 
@@ -58,5 +60,29 @@ export const list = query({
       });
     }
     return { ...result, page };
+  },
+});
+
+/**
+ * Owner-only. Reads every tracked pull request now in each repository with automatic refresh on,
+ * and looks for new ones. Results arrive through `list`. A repository read in the last minute is skipped.
+ * `off` counts selected repositories whose automatic refresh is off; they are not read.
+ */
+export const refreshNow = mutation({
+  args: { workspaceId: v.id("workspaces") },
+  handler: async (ctx, { workspaceId }) => {
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    await authorize(ctx.db, workspaceId, userId, "manage");
+    const total = { queued: 0, repositories: 0, recent: 0, off: 0 };
+    if (!await ownsWorkspace(ctx.db, workspaceId, userId)) return total;
+    const connections = await ctx.db.query("integrationConnections").withIndex("by_workspace_user_provider_state", q =>
+      q.eq("workspaceId", workspaceId).eq("userId", userId).eq("provider", "github").eq("state", "active")).take(8);
+    const now = Date.now();
+    for (const connection of connections) {
+      const result = await refreshGithubRepositoriesNow(ctx, connection, now);
+      total.queued += result.queued; total.repositories += result.repositories;
+      total.recent += result.recent; total.off += result.off;
+    }
+    return total;
   },
 });

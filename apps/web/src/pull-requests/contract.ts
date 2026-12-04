@@ -32,6 +32,10 @@ export const pullRequestQueries = {
   list: makeFunctionReference<'query', PullRequestListArgs, PullRequestPage>('pullRequests:list'),
 };
 
+/** Counts from asking GitHub for every tracked pull request now; `off` repositories have automatic refresh off. */
+export type RefreshNowResult = { queued: number; repositories: number; recent: number; off: number };
+export const refreshNow = makeFunctionReference<'mutation', { workspaceId: string }, RefreshNowResult>('pullRequests:refreshNow');
+
 export type PullRequestGroup = 'attention' | 'open' | 'unverified' | 'finished';
 
 export function pullRequestGroup(row: TrackedPullRequest): PullRequestGroup {

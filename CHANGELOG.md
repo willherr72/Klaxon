@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.12] — 2026-12-04
+
+### Klaxon Planner
+
+- **Pull requests stay current.** Opening Pull requests, or coming back to the app while it is open, asks GitHub for the latest on every tracked pull request and looks for new ones. **Refresh** at the top of the page does the same on demand. A repository is checked at most once a minute, and only while its automatic refresh is on in Settings → GitHub.
+- **Every 15 minutes.** A GitHub repository's automatic refresh can now run every 15 minutes. Each run checks up to 25 tracked pull requests per repository instead of 8, and merged pull requests are no longer checked again.
+
 ## [2.0.11] — 2026-12-04
 
 ### Klaxon Planner
