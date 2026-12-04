@@ -8,7 +8,7 @@ import { extname, join, relative, sep } from 'node:path';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
-import { capture, interceptDevelopment, deployment, task } from './development-transport.mjs';
+import { capture, interceptDevelopment, deployment, task, workingWeek } from './development-transport.mjs';
 
 const mount = '/klaxon/foundation/';
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -127,7 +127,7 @@ async function buildDevelopment() {
   return output;
 }
 
-async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, touch = false, timezoneId } = {}) {
+async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, touch = false, timezoneId, theme, now } = {}) {
   const output = await (developmentBuild ??= buildDevelopment());
   const entry = (await serveDist(t, output)) + mount;
   const browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL });
@@ -135,7 +135,11 @@ async function openDevelopment(t, { native = false, hash = '#/inbox', viewport, 
   const context = await browser.newContext({ serviceWorkers: 'block', viewport, isMobile: touch, hasTouch: touch, timezoneId });
   const transport = await interceptDevelopment(context, t, entry);
   if (native) await context.addInitScript(() => Object.defineProperty(globalThis, '__TAURI_INTERNALS__', { value: {} }));
+  // The theme is chosen in Settings, which saves this value.
+  if (theme) await context.addInitScript(value => globalThis.localStorage.setItem('klaxon.planner.theme', value), theme);
   const page = await context.newPage();
+  // A fixed clock, for pages that draw the present moment.
+  if (now) await page.clock.setFixedTime(new Date(now));
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   t.after(() => assert.deepEqual(errors, [], 'runtime errors'));
@@ -1359,6 +1363,138 @@ test('Projects and Calendar open from planner navigation with the authenticated 
   await page.getByLabel('Calendar date').waitFor();
   assert.match(await page.getByLabel('Calendar date').inputValue(),/^\d{4}-\d\d-\d\d$/);
 });
+
+for (const [width, height] of [[1440, 900], [3440, 1380]]) {
+  for (const theme of ['dark', 'light']) {
+    test(`a computer's Projects and Calendar are the new pages, in the frame of a ${width}px ${theme} window`, { timeout: 120_000 }, async t => {
+      const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width, height }, theme, now: '2026-12-02T10:40:00Z' });
+      transport.answer = workingWeek();
+      await signIn(page);
+      const snap = name => process.env.KLAXON_SCREENSHOT_DIR
+        ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `planner-${name}-${width}-${theme}.png`) }) : undefined;
+      // The window is the frame on every one of these screens: the document has nowhere to scroll, down or across.
+      const still = async name => assert.deepEqual(await page.evaluate(() => [globalThis.document.documentElement.scrollHeight,
+        globalThis.document.documentElement.scrollWidth]), [height, width], name);
+
+      // Projects: the phone page's lists, in a centred column.
+      await page.getByRole('heading', { level: 1, name: 'Projects', exact: true }).waitFor();
+      const card = name => page.locator('.kp-nav', { hasText: name });
+      await card('Klaxon').getByText('9 open · 1 waiting').waitFor();
+      await card('Taxes').getByText('Nothing open').waitFor();
+      assert.equal(await page.locator('.k-pagehead').count(), 0, 'the earlier desktop header is gone');
+      assert.equal((await page.locator('.projects').boundingBox()).width, 760);
+      await still('Projects');
+      await snap('projects');
+      await card('Klaxon').click();
+      await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
+      assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['No lane', 'Now', 'Next', 'Later']);
+      await still('a project');
+      await snap('project-list');
+      await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Board' }).click();
+      assert.ok((await page.locator('.projects').boundingBox()).width > 1300);
+      await still('a project as a board');
+      await snap('project-board');
+      await page.getByRole('button', { name: 'Project options' }).click();
+      await page.getByRole('dialog', { name: 'Project options' }).getByRole('list', { name: 'Lanes' }).waitFor();
+      await snap('project-options');
+      await page.keyboard.press('Escape');
+      await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'List' }).click();
+
+      // Calendar: the week across the window, with what is still to schedule beside it.
+      await page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('link', { name: 'Calendar', exact: true }).click();
+      await page.getByRole('heading', { level: 1, name: 'Calendar', exact: true }).waitFor();
+      const column = name => page.getByRole('region', { name, exact: true });
+      await column('Wednesday, December 2').getByText('Daily standup').waitFor();
+      assert.equal(await page.locator('.cald-day').count(), 7);
+      assert.equal(await page.getByRole('button', { name: 'Week', exact: true }).getAttribute('aria-pressed'), 'true');
+      await column('Wednesday, December 2').getByRole('img', { name: 'Now, 10:40 am' }).waitFor();
+      const tray = page.getByRole('region', { name: 'To schedule', exact: true });
+      await tray.getByRole('list', { name: 'Planned for this day' }).getByRole('button', { name: 'Schedule Flaky Android login test' }).waitFor();
+      // The page fills the panel exactly: the panel itself has nothing to scroll either.
+      assert.equal(await page.locator('.planner-main').evaluate(element => element.scrollHeight - element.clientHeight), 0);
+      const panel = await page.locator('.planner-main').boundingBox();
+      const grid = await page.locator('.cald').boundingBox();
+      assert.ok(panel.y + panel.height - (grid.y + grid.height) < 24, 'the grid reaches the foot of the panel');
+      await still('Calendar');
+      await snap('calendar-week');
+      // An overbooked day and an empty day, each on its own.
+      await page.getByRole('button', { name: 'Day', exact: true }).click();
+      await column('Wednesday, December 2').getByText('Daily standup').waitFor();
+      assert.equal(await page.locator('.cald-day').count(), 1);
+      await still('Calendar, one day');
+      await snap('calendar-day');
+      const strip = page.getByRole('group', { name: 'Days of this week' });
+      await strip.getByRole('button', { name: /^Thursday, December 3/ }).click();
+      await column('Thursday, December 3').getByText('Design review').waitFor();
+      await snap('calendar-day-overbooked');
+      await strip.getByRole('button', { name: /^Friday, December 4/ }).click();
+      await column('Friday, December 4').waitFor();
+      await page.getByText('Nothing scheduled.', { exact: true }).waitFor();
+      assert.equal(await page.locator('.cald-item').count(), 0);
+      await snap('calendar-day-empty');
+      // A block opens its editor beside the grid; nothing is written by looking.
+      await page.getByRole('button', { name: 'Today', exact: true }).click();
+      await page.getByRole('button', { name: 'Week', exact: true }).click();
+      await page.getByRole('button', { name: 'Edit block: Review PR: Refresh Outlook sync window daily' }).click();
+      await page.getByRole('form', { name: 'Edit time block' }).getByRole('link', { name: 'Open task', exact: true }).waitFor();
+      await still('Calendar, editing');
+      await snap('calendar-edit');
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page.getByRole('button', { name: 'Scheduling preferences', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Scheduling preferences' }).getByLabel('Time zone').waitFor();
+      await snap('calendar-preferences');
+      await page.keyboard.press('Escape');
+      assert.equal(transport.writes.count, 0);
+    });
+  }
+}
+
+for (const theme of ['dark', 'light']) {
+  test(`a phone keeps its Projects and Calendar pages, with nothing wider than the ${theme} screen`, { timeout: 120_000 }, async t => {
+    const { page, transport } = await openDevelopment(t, { hash: '#/calendar', viewport: { width: 390, height: 844 }, theme, now: '2026-12-02T10:40:00Z' });
+    transport.answer = workingWeek();
+    await signIn(page);
+    const snap = name => process.env.KLAXON_SCREENSHOT_DIR
+      ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `planner-${name}-390-${theme}.png`) }) : undefined;
+    const fits = async name => assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, name);
+    await page.getByRole('heading', { level: 1, name: 'Calendar', exact: true }).waitFor();
+    const today = page.getByRole('group', { name: 'Schedule for Wednesday, December 2' });
+    await today.getByText('Daily standup').waitFor();
+    // The phone calendar: one day, with the tasks still to schedule above the bottom bar. No desktop controls.
+    assert.equal(await page.locator('.kp-cald').count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'Week', exact: true }).count(), 0);
+    await page.getByRole('region', { name: 'To schedule' }).getByRole('button', { name: /Flaky Android login test/ }).waitFor();
+    await fits('Calendar');
+    await snap('calendar');
+    const strip = page.getByRole('group', { name: 'Days of this week' });
+    await strip.getByRole('button', { name: /^Thursday, December 3/ }).click();
+    await page.getByRole('group', { name: 'Schedule for Thursday, December 3' }).getByText('Design review').waitFor();
+    await fits('an overbooked day');
+    await snap('calendar-overbooked');
+    await strip.getByRole('button', { name: /^Friday, December 4/ }).click();
+    await page.getByText('Nothing scheduled.').waitFor();
+    await snap('calendar-empty');
+
+    await page.evaluate(() => { globalThis.location.hash = '#/projects'; });
+    await page.getByRole('heading', { level: 1, name: 'Projects', exact: true }).waitFor();
+    const card = name => page.locator('.kp-nav', { hasText: name });
+    await card('Klaxon').getByText('9 open · 1 waiting').waitFor();
+    await card('Taxes').getByText('Nothing open').waitFor();
+    await fits('Projects');
+    await snap('projects');
+    await card('Klaxon').click();
+    await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
+    // One layout on a phone: the lanes stacked, each task with the control that moves it.
+    assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
+    await page.getByRole('combobox', { name: 'Move “Fix CSV export dropping time zones” to lane' }).waitFor();
+    await fits('a project');
+    await snap('project');
+    await page.getByRole('button', { name: 'Project options' }).click();
+    await page.getByRole('dialog', { name: 'Project options' }).getByRole('list', { name: 'Lanes' }).waitFor();
+    await snap('project-options');
+    assert.equal(transport.writes.count, 0);
+  });
+}
 
 test('keyboard command search opens the matching task and quick capture from the planner', {timeout:120_000}, async t => {
   const {page,transport} = await openDevelopment(t);
@@ -2642,32 +2778,42 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
 });
 
 test('turning a wide phone keeps the phone page while it holds unsaved work', { timeout: 120_000 }, async t => {
-  const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 844 } });
+  const { page } = await openDevelopment(t, { hash: '#/settings', viewport: { width: 390, height: 844 } });
   await signIn(page);
-  // Projects is one of the pages that has a layout of its own on phones; each layout names its area filter differently.
-  const phoneAreas = page.getByRole('group', { name: 'Area', exact: true });
-  const desktopAreas = page.getByRole('group', { name: 'Project area', exact: true });
-  await openRoute(page, 'Projects');
-  await page.getByRole('heading', { level: 1, name: 'Projects', exact: true }).waitFor();
-  await phoneAreas.waitFor();
-  await page.getByRole('button', { name: 'New project', exact: true }).click();
-  const sheet = page.getByRole('dialog', { name: 'New project' });
-  await sheet.getByRole('textbox', { name: 'Name' }).fill('Garden shed');
+  // Settings is one of the pages with a layout of its own on phones: a list that opens one page at a time.
+  const phoneBack = page.getByRole('button', { name: 'Back to Settings', exact: true });
+  const desktopOnly = page.getByRole('region', { name: 'Keyboard shortcuts', exact: true });
+  await page.getByRole('button', { name: /^What Dot may do on its own/ }).click();
+  await page.getByRole('button', { name: 'Edit planning policy', exact: true }).click();
+  const application = page.getByRole('combobox', { name: 'Plan application' });
+  const other = await application.evaluate(select => [...select.options].find(option => !option.selected).value);
+  await application.selectOption(other);
   // Landscape on a wide phone is wider than the phone layout's limit.
   await page.setViewportSize({ width: 900, height: 420 });
   await page.waitForTimeout(300);
-  assert.equal(await sheet.getByRole('textbox', { name: 'Name' }).inputValue(), 'Garden shed');
-  assert.equal(await desktopAreas.count(), 0);
+  assert.equal(await application.inputValue(), other);
+  assert.equal(await phoneBack.count(), 1);
+  assert.equal(await desktopOnly.count(), 0);
   // Once the draft is gone the desktop page takes over.
-  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
-  await desktopAreas.waitFor();
-  assert.equal(await page.getByRole('dialog', { name: 'New project' }).count(), 0);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await desktopOnly.waitFor();
+  assert.equal(await phoneBack.count(), 0);
   // Without unsaved work the swap is immediate, both ways.
   await page.setViewportSize({ width: 390, height: 844 });
-  await phoneAreas.waitFor();
-  assert.equal(await desktopAreas.count(), 0);
+  await desktopOnly.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 900, height: 420 });
-  await desktopAreas.waitFor();
+  await desktopOnly.waitFor();
+
+  // Projects is one page at every width, so there is nothing to swap: what is typed stays through the turn.
+  await page.evaluate(() => { globalThis.location.hash = '#/projects'; });
+  await page.getByRole('heading', { level: 1, name: 'Projects', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'New project', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'New project' });
+  await sheet.getByRole('textbox', { name: 'Name', exact: true }).fill('Garden shed');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  assert.equal(await sheet.getByRole('textbox', { name: 'Name', exact: true }).inputValue(), 'Garden shed');
+  assert.equal(await page.getByRole('group', { name: 'Area', exact: true }).first().isVisible(), true);
 });
 
 test('task detail retries the original revision and operation after forced reauthentication', { timeout: 120_000 }, async t => {
@@ -2706,15 +2852,16 @@ test('task detail retries the original revision and operation after forced reaut
 for (const view of [
   { route: 'calendar', edit: 'Scheduling preferences', field: 'Buffer (minutes)', value: '27',
     save: 'Save preferences', retry: 'Retry change', mutation: 'planning:updatePreferences' },
-  { route: 'projects', edit: 'New project', field: 'Project name', value: 'Recovered project',
-    save: 'Create project', retry: 'Retry project change', mutation: 'tasks:apply' },
+  { route: 'projects', edit: 'New project', field: 'Name', value: 'Recovered project',
+    save: 'Create', retry: 'Try again', mutation: 'tasks:apply' },
 ]) {
   test(`${view.route} retries the original request after forced reauthentication`, { timeout: 120_000 }, async t => {
     const { page, transport } = await openDevelopment(t, { hash: `#/${view.route}` });
     transport.calendarTray = view.route === 'calendar';
     const field = page.getByLabel(view.field, { exact: true });
     await signIn(page);
-    const personalArea = page.getByRole('group', { name: 'Project area', exact: true }).getByRole('button', { name: 'Personal', exact: true });
+    // The page's own area filter, not the same choice inside the New project dialog.
+    const personalArea = page.locator('.projects > .kp-chips').getByRole('button', { name: 'Personal', exact: true });
     if (view.route === 'projects') await personalArea.click();
     await page.getByRole('button', { name: view.edit, exact: true }).click();
     await field.fill(view.value);
