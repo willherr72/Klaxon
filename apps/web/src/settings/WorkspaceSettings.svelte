@@ -13,6 +13,8 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
   import KeyboardShortcuts from './KeyboardShortcuts.svelte';
+  import AlertSettings from '../alerts/AlertSettings.svelte';
+  import { nativeAlerts } from '../alerts/alert-contract';
   import '../ui/phone-pages.css';
   import './settings.css';
 
@@ -62,6 +64,11 @@
     <AppearanceSettings />
     <KeyboardShortcuts />
   </div>
+
+  {#if nativeAlerts}
+    <div class="k-settings-group" aria-hidden="true">Alerts on this device</div>
+    <AlertSettings />
+  {/if}
 
   <div class="k-settings-group" aria-hidden="true">Workspace</div>
   <div class="k-settings-panel">

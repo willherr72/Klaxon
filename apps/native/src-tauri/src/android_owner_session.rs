@@ -4,6 +4,8 @@ use crate::{
 };
 use tauri::{plugin::PluginHandle, Builder, Manager, State, WebviewWindow, Wry};
 
+#[path = "android_alerts.rs"]
+mod alerts;
 #[path = "android_pending_capture.rs"]
 mod capture;
 #[path = "android_note.rs"]
@@ -224,17 +226,32 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             Ok(())
         })
         .build();
+    let alerts = tauri::plugin::Builder::<Wry>::new("android-owner-alerts")
+        .invoke_handler(|invoke| {
+            invoke.resolver.reject(UNAVAILABLE);
+            true
+        })
+        .setup(|app, api| {
+            app.manage(alerts::OwnerAlerts(api.register_android_plugin(
+                "dev.klaxon.v2.alerts",
+                "OwnerAlertsPlugin",
+            )?));
+            Ok(())
+        })
+        .build();
     builder
         .manage(crate::legacy_backup::StagedBackups::default())
         .plugin(notes)
         .plugin(plugin)
         .plugin(intents)
+        .plugin(alerts)
         .invoke_handler(tauri::generate_handler![
             capture::android_pending_capture_read,
             capture::android_pending_capture_save,
             capture::android_pending_capture_clear,
             android_open_obsidian_note,
             android_save_workspace_document,
+            alerts::android_alerts,
             android_sign_in,
             android_session_owner,
             local_resume,

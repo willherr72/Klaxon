@@ -101,7 +101,9 @@ test('owner manifest routes only its pinned task scheme to main and plain text t
   assert.match(share, /android:name="\.ShareActivity"/);
   assert.match(share, /android.intent.action.SEND/);
   assert.match(share, /android:mimeType="text\/plain"/);
-  assert.doesNotMatch(xml, /klaxon-dev|POST_NOTIFICATIONS|SEND_MULTIPLE|usesCleartextTraffic="true"/);
+  assert.doesNotMatch(xml, /klaxon-dev|SEND_MULTIPLE|usesCleartextTraffic="true"/);
+  // The owner planner notifies for reminders itself, so it asks for that once.
+  assert.equal(xml.split('android.permission.POST_NOTIFICATIONS').length, 2);
   assert.doesNotMatch(ownerAndroidManifest(template, androidOwnerPackage('https://second-fixture.convex.cloud')), /klaxon-v2-first-synthetic/);
 });
 

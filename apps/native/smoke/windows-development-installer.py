@@ -98,6 +98,13 @@ def verify_pinned_maintenance(script, hook):
         r'${If} ${FileExists} "$INSTDIR\uninstall.exe"', "!insertmacro RequirePinnedInstallFolder", "${EndIf}",
     ] or commands(hook, "!macro NSIS_HOOK_PREUNINSTALL", "!macroend") != [require_owner]:
         raise ValueError("Expected version and ownership checks before replacing or removing the application")
+    # Starting with Windows is the app's own Run value. Only a real uninstall removes it, and nothing else of the key.
+    if commands(hook, "!macro NSIS_HOOK_POSTUNINSTALL", "!macroend") != [
+        "${If} $UpdateMode <> 1",
+        r'DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${BUNDLEID}"',
+        "${EndIf}",
+    ] or hook.count(r"CurrentVersion\Run") != 1:
+        raise ValueError("Expected the uninstaller to remove only this app's startup entry, and not on an update")
     version_check = commands(hook, "!macro CheckPinnedInstallVersion", "!macroend")
     if (len(version_check) != 8 or version_check[:5] != [
         '${If} $R0 != ""', 'nsis_tauri_utils::SemverCompare "${VERSION}" $R0',
@@ -110,6 +117,8 @@ def verify_pinned_maintenance(script, hook):
         raise ValueError("Expected the ownership check before copying the installer payload")
     if uninstall.index("!insertmacro NSIS_HOOK_PREUNINSTALL") >= uninstall.index(r'Delete "$INSTDIR\${MAINBINARYNAME}.exe"'):
         raise ValueError("Expected the ownership check before removing the application")
+    if "!insertmacro NSIS_HOOK_POSTUNINSTALL" not in uninstall:
+        raise ValueError("Expected the uninstaller to run the startup entry's removal")
     for operation in (
         r'StrCmp "$R0$R1" "${PRODUCTNAME}${MANUFACTURER}" 0 wix_loop',
         r'ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""',

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkAndroidReleaseFlags, windowsFileVersion } from '../../scripts/release-check.mjs';
 import { checkVersions } from '../../scripts/verify.mjs';
-import { androidOwnerPackage, ownerAndroidSettings } from './package-android-planner.mjs';
+import { alertRearmActions, androidOwnerPackage, ownerAndroidSettings } from './package-android-planner.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -51,6 +51,21 @@ function checkIntentRegistration(application, activityName, action, categories, 
   }), 'Missing ' + action + ' intent filter on ' + activityName);
 }
 
+// The alarm, the notification buttons and Android's own restart broadcasts reach one receiver that no other app can call.
+function checkAlertReceiver(application) {
+  const receivers = application.children.filter(node => node.tag === 'receiver' &&
+    node.attributes.name === 'dev.klaxon.v2.alerts.AlertReceiver');
+  assert.equal(receivers.length, 1, 'Expected one reminder alert receiver');
+  const [receiver] = receivers;
+  assert.equal(receiver.attributes.exported, '(type 0x12)0x0', 'Expected the reminder alert receiver closed to other apps');
+  if (receiver.attributes.enabled !== undefined) assert.equal(receiver.attributes.enabled, '(type 0x12)0xffffffff',
+    'Expected the reminder alert receiver enabled');
+  const actions = receiver.children.filter(node => node.tag === 'intent-filter').flatMap(filter =>
+    filter.children.filter(node => node.tag === 'action').map(node => node.attributes.name));
+  assert.deepEqual(actions.sort(), alertRearmActions.map(action => 'android.intent.action.' + action).sort(),
+    'Expected the reminder alert receiver to be started after a restart, an update and a clock change');
+}
+
 export function checkAndroidIdentity(badging, manifest, profile, version, androidSettings) {
   assert.match(version, /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/);
   const { versionCode, minSdkVersion } = ownerAndroidSettings(version, androidSettings);
@@ -68,13 +83,21 @@ export function checkAndroidIdentity(badging, manifest, profile, version, androi
   assert.equal(/^sdkVersion:'(\d+)'\s*$/m.exec(badging)?.[1], String(minSdkVersion), 'Candidate minimum Android SDK mismatch');
   const root = manifestElements(manifest);
   // All supported devices run at least API 26, so SDK-23 requests apply too.
-  for (const permission of ['android.permission.INTERNET', 'android.permission.ACCESS_NETWORK_STATE']) {
-    const available = root?.children.some(({ tag, attributes }) =>
-      ['uses-permission', 'uses-permission-sdk-23', 'uses-permission-sdk-m'].includes(tag) &&
-      attributes.name === permission && attributes.maxSdkVersion === undefined &&
+  const requests = root?.children.filter(({ tag }) => ['uses-permission', 'uses-permission-sdk-23', 'uses-permission-sdk-m'].includes(tag)) ?? [];
+  // Reminder alerts notify, ring at the exact minute and are armed again after a restart.
+  for (const permission of ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_EXACT_ALARM']) {
+    const available = requests.some(({ attributes }) =>
+      attributes.name === 'android.permission.' + permission && attributes.maxSdkVersion === undefined &&
       attributes.requiredFeature === undefined && attributes.requiredNotFeature === undefined);
-    assert.ok(available, `Planner must request ${permission} on all supported devices`);
+    assert.ok(available, `Planner must request android.permission.${permission} on all supported devices`);
   }
+  // Android 13 and later grant exact alarms with the app. Before that the owner grants them, through Android 12L (API 32).
+  const exact = requests.filter(({ attributes }) => attributes.name === 'android.permission.SCHEDULE_EXACT_ALARM');
+  assert.ok(exact.length === 1 && exact[0].attributes.maxSdkVersion === '(type 0x10)0x20',
+    'Planner must request android.permission.SCHEDULE_EXACT_ALARM through Android 12L only');
+  // A reminder is a notification. Nothing of it is shown over the lock screen by an activity of its own.
+  assert.ok(!requests.some(({ attributes }) => attributes.name === 'android.permission.USE_FULL_SCREEN_INTENT'),
+    'Planner must not request android.permission.USE_FULL_SCREEN_INTENT');
   const application = root.children.find(node => node.tag === 'application');
   assert.equal(application?.attributes.allowBackup, '(type 0x12)0x0', 'Expected Android application backups disabled');
   assert.equal(application.attributes.usesCleartextTraffic, '(type 0x12)0x0', 'Expected Android cleartext traffic disabled');
@@ -85,6 +108,7 @@ export function checkAndroidIdentity(badging, manifest, profile, version, androi
   checkIntentRegistration(application, 'MainActivity', 'VIEW', ['DEFAULT', 'BROWSABLE'],
     { scheme: profile.taskScheme, host: 'task', pathPrefix: '/' });
   checkIntentRegistration(application, 'ShareActivity', 'SEND', ['DEFAULT'], { mimeType: 'text/plain' });
+  checkAlertReceiver(application);
   return { applicationId: fields.name, versionCode, minSdkVersion, abi: 'arm64-v8a' };
 }
 
