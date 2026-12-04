@@ -21,7 +21,7 @@ The backup file, the passphrase and the device identity stored in the backup sta
 | The backup is damaged or incomplete. | Export a new backup in Klaxon 1 and choose that one. |
 | The backup holds more import data, or more rows and review entries, than the rehearsal limit. | The limits are in the table under [Run a rehearsal from exported files](#run-a-rehearsal-from-exported-files). A backup above them cannot be imported yet. Keep the backup and keep using Klaxon 1. |
 
-The app opens backups of up to 256 MiB each. A browser has no native side, so the planner in a browser offers only the exported files. In the apps, **Use exported files instead** switches to them.
+The app opens backups of up to 256 MiB each and 384 MiB together. A browser has no native side, so the planner in a browser offers only the exported files. In the apps, **Use exported files instead** switches to them.
 
 ### How the app produces the files
 

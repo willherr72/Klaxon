@@ -335,7 +335,8 @@
   <div class="k-settings-row">
     <div class="k-settings-row-text">
       <h2 class="k-settings-title" id="legacy-rehearsal-title">Legacy import rehearsal</h2>
-      <p class="k-settings-desc">Try a Klaxon 1 export in a separate workspace before you move to it.</p>
+      <p class="k-settings-desc">{canOpenBackups ? 'Try your Klaxon 1 data in a separate workspace before you move to it.'
+        : 'Try a Klaxon 1 export in a separate workspace before you move to it.'}</p>
     </div>
   </div>
   <div class="k-settings-body">
