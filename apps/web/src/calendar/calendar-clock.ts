@@ -3,7 +3,7 @@ import type { Interval } from './calendar-contract';
 export const minuteMs = 60_000;
 export const hourMs = 60 * minuteMs;
 const dayMs = 24 * hourMs;
-export const hourHeight = 48;
+export const hourHeight = 52;
 
 export function validDate(date: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000-')) return false;
@@ -100,6 +100,11 @@ export function calendarClock(timezone: string) {
 }
 
 export type CalendarClock = ReturnType<typeof calendarClock>;
+
+/** "9:30 am CDT" for "9:30 AM CDT": the planner writes clock times with a small am and pm. */
+export function smallPeriod(text: string) {
+  return text.replace(/\b[AP]M\b/g, period => period.toLowerCase());
+}
 
 export function overlaps(a: Interval, b: Interval) {
   return a.startAt < b.endAt && b.startAt < a.endAt;

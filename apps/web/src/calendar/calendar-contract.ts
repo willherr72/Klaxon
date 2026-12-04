@@ -41,7 +41,7 @@ export function calendarEventLabels({ title, availability }: Pick<Event, 'title'
   return { label: title || status, statusLabel: title && title !== status ? status : undefined };
 }
 export type CalendarRange = Interval & { localDate: string; timezone: string; blocks: Block[]; events: Event[]; outlookMayBeStale?: boolean };
-export type CalendarTask = Task & { estimateMinutes?: number };
+export type CalendarTask = Task & { estimateMinutes?: number; plannedDate?: string };
 export type Conflict = Interval & { kind: 'block' | 'event'; publicId: string; title?: string; locked?: boolean };
 export type PlacementCheck = { conflicts: Conflict[]; outlookMayBeStale?: boolean };
 type Scope = { workspaceId: string };
