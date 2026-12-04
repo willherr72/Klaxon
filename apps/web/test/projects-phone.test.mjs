@@ -30,8 +30,10 @@ before(async () => {
       writeFile(join(scratch, 'Fixture.svelte'), `<script>
         import { getFunctionName } from 'convex/server';
         import { ConvexError } from 'convex/values';
+        import { createDraftRecovery } from '../src/draft-recovery';
         import ProjectsPhone from '../src/projects/ProjectsPhone.svelte';
-        const scenario = new URLSearchParams(location.search).get('scenario') ?? 'data';
+        const params = new URLSearchParams(location.search);
+        const scenario = params.get('scenario') ?? 'data';
         const day = offset => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
         const project = (name, area, fields = {}) => ({ _id: 'p-' + name.split(' ')[0].toLowerCase(), publicId: name.split(' ')[0].toLowerCase(),
           workspaceId: 'w', name, area, rank: 0, revision: 2, ...fields });
@@ -44,6 +46,8 @@ before(async () => {
           project('Taxes', 'Personal'),
           project('Old site', 'Work', { archivedAt: 10 }),
           ...(scenario === 'paged' ? [project('Reading list', undefined)] : []),
+          // An area of the owner's own, and a project with no area at all.
+          ...(scenario === 'areas' ? [project('Bike rebuild', 'Hobby'), project('Reading list', undefined)] : []),
         ];
         let sequence = 0;
         const task = (projectId, title, fields = {}) => ({ _id: 't' + ++sequence, publicId: 't' + sequence, projectId, title, status: 'ready',
@@ -64,8 +68,10 @@ before(async () => {
           task('p-firmware', 'Book the test bench'),
           ...['Renew parking permit', 'Fix the gate latch', 'Order furnace filters', 'Call the roofer'].map(title => task('p-house', title)),
           task('p-taxes', 'File 2025 return', { status: 'done' }),
+          task('p-old', 'Move the DNS records'),
+          task('p-old', 'Export the old posts', { status: 'done' }),
         ];
-        const lanes = [{ _id: 'lane-week', publicId: 'week', name: 'This week', rank: 0, projectId: 'p-maintenance' },
+        let lanes = [{ _id: 'lane-week', publicId: 'week', name: 'This week', rank: 0, projectId: 'p-maintenance' },
           { _id: 'lane-later', publicId: 'later', name: 'Later', rank: 1, projectId: 'p-maintenance' }];
         // The paged scenario serves two rows at a time, as a workspace with more than one page of each would.
         const paged = (rows, cursor) => {
@@ -95,53 +101,144 @@ before(async () => {
           if (value instanceof Error) subscription.fail(value);
           else if (value !== undefined) subscription.receive(value);
         }
+        const publish = name => { for (const subscription of [...subscriptions]) if (!name || subscription.name === name) deliver(subscription); };
         let mutations = $state([]);
         let opened = $state('');
         let dirty = $state(false);
         let signedOut = $state(false);
+        let signedIn = $state(true);
+        let connected = $state(true);
+        let connectionCount = $state(1);
+        let unavailable = $state(0);
+        // What was typed survives signing in again, as it does in the app.
+        const recovery = createDraftRecovery(() => 'projects');
+        let suspended;
+        // The first reply to an operation is kept, so a retry of the same operation is answered without applying it twice.
+        const operations = new Map();
+        const writes = [];
+        /** Each completion's task as it was, by the event that Undo names. */
+        const completions = new Map();
+        let loseNextResponse = false;
+        let holdNextResponse = false;
+        let releaseResponse;
+        // After a reconnect, reads wait to be published one by one, as a slow workspace would answer them.
+        let holdReads = false;
         const client = {
-          connectionState: () => ({ isWebSocketConnected: true, connectionCount: 1 }),
+          connectionState: () => ({ isWebSocketConnected: connected, connectionCount }),
           onUpdate(query, args, receive, fail) {
             const subscription = { name: getFunctionName(query), args, receive, fail };
             subscriptions.add(subscription);
-            queueMicrotask(() => { if (subscriptions.has(subscription)) deliver(subscription); });
+            queueMicrotask(() => { if (subscriptions.has(subscription) && !holdReads) deliver(subscription); });
             return Object.assign(() => subscriptions.delete(subscription), { getCurrentValue: () => undefined });
           },
           async mutation(fn, args) {
             const { command } = args;
-            mutations = [...mutations, { name: getFunctionName(fn), workspaceId: args.workspaceId, command }];
+            const name = getFunctionName(fn);
+            mutations = [...mutations, { name, workspaceId: args.workspaceId, command }];
+            writes.push([name, args]);
+            const previous = operations.get(args.operationId);
+            if (previous) {
+              if (JSON.stringify(previous.args) !== JSON.stringify(args)) throw new Error('Retry changed the request');
+              return previous.result;
+            }
             if (scenario === 'rejected') throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: 9 });
+            if (name === 'activity:undo') {
+              // Puts back the task that the named completion closed.
+              const before = completions.get(args.eventId);
+              if (!before) throw new ConvexError({ code: 'UNDO_UNAVAILABLE' });
+              tasks = tasks.map(row => row.publicId === before.publicId ? { ...before, revision: row.revision + 1 } : row);
+              publish();
+              const result = { revision: 2 };
+              operations.set(args.operationId, { args, result });
+              return result;
+            }
             const revise = (rows, patch) => rows.map(row => {
               if (row.publicId !== command.publicId) return row;
               if (row.revision !== command.expectedRevision) throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: row.revision });
-              return { ...row, ...patch, revision: row.revision + 1 };
+              // A cleared field is absent from the row, as the server stores it.
+              const next = { ...row, ...patch, revision: row.revision + 1 };
+              for (const key of Object.keys(patch)) if (patch[key] === null) delete next[key];
+              return next;
             });
-            if (command.kind === 'project.create') projects = [...projects, { _id: 'p-created', publicId: command.publicId, workspaceId: 'w',
+            if (name === 'organization:createLane') lanes = [...lanes, { _id: 'lane-' + args.name.toLowerCase(), publicId: args.publicId, name: args.name,
+              rank: lanes.length, projectId: args.projectId }];
+            else if (command.kind === 'project.create') projects = [...projects, { _id: 'p-created', publicId: command.publicId, workspaceId: 'w',
               name: command.name, area: command.area, rank: 0, revision: 1 }];
             else if (command.kind === 'project.update') projects = revise(projects, command.patch);
             else if (command.kind === 'project.archive') projects = revise(projects, { archivedAt: 20 });
+            else if (command.kind === 'project.restore') projects = revise(projects, { archivedAt: null });
             else if (command.kind === 'task.create') tasks = [...tasks, task(command.projectId, command.title, { publicId: command.publicId, status: command.status })];
-            else if (command.kind === 'task.update') tasks = revise(tasks, command.patch);
-            else throw new Error('Unexpected command ' + command.kind);
-            for (const subscription of subscriptions) deliver(subscription);
-            return { revision: 1, activityEventId: 'event', targetPublicId: command.publicId };
+            else if (command.kind === 'task.update') {
+              if (command.patch.status === 'done') completions.set('completed-' + command.publicId, tasks.find(row => row.publicId === command.publicId));
+              tasks = revise(tasks, command.patch);
+            } else throw new Error('Unexpected command ' + command.kind);
+            publish();
+            const result = { revision: 1, activityEventId: command?.patch?.status === 'done' ? 'completed-' + command.publicId : 'event',
+              targetPublicId: command?.publicId ?? args.publicId };
+            operations.set(args.operationId, { args, result });
+            if (holdNextResponse) {
+              holdNextResponse = false;
+              await new Promise(resolve => { releaseResponse = resolve; });
+            }
+            if (loseNextResponse) {
+              loseNextResponse = false;
+              throw new Error('Response lost after commit');
+            }
+            return result;
           },
         };
+        globalThis.fixture = { writes,
+          disconnect() { connected = false; },
+          // The socket reopens, and the workspace has yet to answer any read on it.
+          reconnect() { holdReads = true; connectionCount++; connected = true; },
+          publish(name) { holdReads = false; publish(name); },
+          fail(name, code) { [...subscriptions].find(subscription => subscription.name === name).fail(code ? new ConvexError(code) : new Error('Read failed')); },
+          repeatTask(publicId) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, repeat: 'weekly' } : row); publish(); },
+          renameTask(publicId, title) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, title, revision: row.revision + 1 } : row); },
+          loseNextResponse() { loseNextResponse = true; },
+          holdNextResponse() { holdNextResponse = true; },
+          releaseResponse() { releaseResponse(); },
+          resume() { recovery.restore(suspended); signedIn = true; },
+          activeReads: () => [...subscriptions].map(subscription => subscription.name).sort() };
       </script>
-      <!-- The shell's content area: 16px around the page on phones, on the page background. -->
-      <div class="planner-shell" data-planner-theme="dark" style="background: var(--planner-background); min-block-size: 100vh; box-sizing: border-box">
-        <div class="planner-view">
-          <ProjectsPhone {client} workspaceId="w" connectionCount={scenario === 'offline' ? undefined : 1} disabled={scenario === 'read-only'}
-            onOpenTask={id => opened = id} onDirtyChange={value => dirty = value}
-            onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
-        </div>
-        <div style="position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%)">
+      {#snippet content()}
+        {#if signedIn}
+          <ProjectsPhone {client} workspaceId="w" connectionCount={scenario === 'offline' || !connected ? undefined : connectionCount}
+            disabled={scenario === 'read-only'} onOpenTask={id => opened = id} onDirtyChange={value => dirty = value}
+            onUnauthenticated={() => { suspended = recovery.capture(); signedOut = true; signedIn = false; }}
+            onWorkspaceUnavailable={() => unavailable++} />
+        {/if}
+      {/snippet}
+      {#snippet outputs()}
+        <div style="position: absolute; inset-block-start: 0; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%)">
           <output aria-label="Mutations">{JSON.stringify(mutations)}</output>
           <output aria-label="Opened task">{opened}</output>
           <output aria-label="Dirty">{dirty ? 'yes' : 'no'}</output>
           <output aria-label="Signed out">{signedOut ? 'yes' : 'no'}</output>
+          <output aria-label="Unavailable">{unavailable}</output>
         </div>
-      </div>`),
+      {/snippet}
+      {#if params.get('frame') === 'desktop'}
+        <!-- The app's desktop frame: the top bar on the window chrome and the page in the rounded panel. -->
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'}>
+          <div class="planner-workspace">
+            <header class="planner-header">
+              <span class="planner-brand planner-header-brand">Klaxon</span>
+              <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
+                {#each ['Board', 'Tasks', 'Calendar', 'Pull requests', 'Notes'] as name (name)}<a href={'#/' + name.toLowerCase()}>{name}</a>{/each}
+              </div></nav></div>
+            </header>
+            <main class="planner-main"><div class="planner-view"><div class="planner-page">{@render content()}</div></div></main>
+          </div>
+          {@render outputs()}
+        </div>
+      {:else}
+        <!-- The shell's content area: 16px around the page on phones, on the page background. -->
+        <div class="planner-shell" data-planner-theme="dark" style="background: var(--planner-background); min-block-size: 100vh; box-sizing: border-box">
+          <div class="planner-view">{@render content()}</div>
+          {@render outputs()}
+        </div>
+      {/if}`),
     ]);
     const result = await build({
       root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
@@ -158,8 +255,10 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(t, scenario = 'data') {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+const desktop = { width: 1440, height: 900 };
+
+async function open(t, scenario = 'data', viewport = { width: 390, height: 844 }, query = '') {
+  const context = await browser.newContext({ viewport });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -171,8 +270,21 @@ async function open(t, scenario = 'data') {
   });
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date(time));
-  await page.goto(`${origin}${appPath}?scenario=${scenario}`);
+  await page.goto(`${origin}${appPath}?scenario=${scenario}${viewport.width > 800 ? '&frame=desktop' : ''}${query}`);
   return page;
+}
+
+const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR
+  ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
+const control = (page, action, ...args) => page.evaluate(([name, rest]) => globalThis.fixture[name](...rest), [action, args]);
+const sentWrites = page => page.evaluate(() => globalThis.fixture.writes);
+/**
+ * Signs in again. The closed page first steps back out of the history entries its open project and sheet held, a
+ * moment after it goes; a person takes far longer than that to sign in, so the test waits for it too.
+ */
+async function resume(page) {
+  await page.waitForTimeout(100);
+  await control(page, 'resume');
 }
 
 const output = (page, name) => page.getByRole('status', { name }).textContent();
@@ -304,7 +416,7 @@ test('completing a task and adding one send task commands for the open project',
   const page = await open(t);
   await openKlaxon(page);
   await page.getByRole('button', { name: 'Mark “Write MergeLane migration notes” done' }).click();
-  await page.getByText('Completed “Write MergeLane migration notes”').waitFor();
+  await page.getByText('Completed “Write MergeLane migration notes”').first().waitFor();
   assert.equal(await page.getByRole('button', { name: 'Write MergeLane migration notes', exact: true }).count(), 0);
   assert.equal(await page.locator('.kp-title p').textContent(), 'Work · 5 open · 1 waiting');
 
@@ -330,6 +442,42 @@ test('completing a task and adding one send task commands for the open project',
   assert.match(sent[1].command.publicId, /^[0-9a-f-]{36}$/);
   assert.deepEqual({ ...sent[1].command, publicId: '' },
     { kind: 'task.create', publicId: '', title: 'Call the dentist', status: 'ready', projectId: 'p-klaxon' });
+});
+
+test('completing a task offers Undo, which puts it back; completing a repeating task offers none', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  const toast = page.getByRole('group', { name: 'Notification' });
+  const check = page.getByRole('button', { name: 'Mark “Write MergeLane migration notes” done' });
+  await check.focus();
+  await page.keyboard.press('Enter');
+  await toast.getByText('Completed “Write MergeLane migration notes”').first().waitFor();
+  // Screen readers also hear that Undo is there.
+  await page.getByRole('status').filter({ hasText: 'Completed “Write MergeLane migration notes”. Undo is available.' }).waitFor({ state: 'attached' });
+  assert.equal(await page.getByRole('button', { name: 'Write MergeLane migration notes', exact: true }).count(), 0);
+  await shot(page, 'projects-undo.png');
+  await toast.getByRole('button', { name: 'Undo', exact: true }).click();
+  await toast.getByText('Put “Write MergeLane migration notes” back').first().waitFor();
+  // The task is back in its group, and the keyboard is back on its check.
+  await page.getByRole('button', { name: 'Write MergeLane migration notes', exact: true }).waitFor();
+  assert.equal(await focused(check), true);
+  assert.equal(await page.locator('.kp-title p').textContent(), 'Work · 6 open · 1 waiting');
+  const writes = await sentWrites(page);
+  assert.deepEqual(writes.map(([name]) => name), ['tasks:apply', 'activity:undo']);
+  assert.match(writes[1][1].operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...writes[1][1], operationId: '' }, { workspaceId: 'w', eventId: 'completed-t4', expectedRevision: 1, operationId: '' });
+
+  // Ctrl+Z undoes the completion on offer.
+  await page.getByRole('button', { name: 'Mark “Ship Klaxon 2.0.7 release” done' }).click();
+  await toast.getByText('Completed “Ship Klaxon 2.0.7 release”').first().waitFor();
+  await page.keyboard.press('Control+z');
+  await toast.getByText('Put “Ship Klaxon 2.0.7 release” back').first().waitFor();
+
+  // Completing a repeating task also adds its next occurrence, which Undo would not take back, so none is offered.
+  await control(page, 'repeatTask', 't4');
+  await check.click();
+  await toast.getByText('Completed “Write MergeLane migration notes”. The next occurrence was added.').first().waitFor();
+  assert.equal(await toast.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
 });
 
 test('text left in Add task holds the app back only while its project is open', async t => {
@@ -390,7 +538,7 @@ test('New project opens a sheet that creates a project in the chosen area', asyn
   await area.getByRole('button', { name: 'Personal' }).click();
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'projects-phone-new.png') });
   await create.click();
-  await page.getByText('Created “Garden”').waitFor();
+  await page.getByText('Created “Garden”').first().waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   const sent = await mutations(page);
   assert.equal(sent.length, 1);
@@ -415,7 +563,7 @@ test('Project options renames, moves and archives the open project', async t => 
   assert.equal(await save.isDisabled(), true);
   await name.fill('Klaxon 2');
   await save.click();
-  await page.getByText('Renamed to “Klaxon 2”').waitFor();
+  await page.getByText('Renamed to “Klaxon 2”').first().waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal(await focused(options), true);
   await page.getByRole('heading', { level: 1, name: 'Klaxon 2' }).waitFor();
@@ -424,7 +572,7 @@ test('Project options renames, moves and archives the open project', async t => 
   const area = sheet.getByRole('group', { name: 'Area' });
   assert.equal(await area.getByRole('button', { name: 'Work' }).getAttribute('aria-pressed'), 'true');
   await area.getByRole('button', { name: 'Personal' }).click();
-  await page.getByText('Moved “Klaxon 2” to Personal').waitFor();
+  await page.getByText('Moved “Klaxon 2” to Personal').first().waitFor();
   await page.locator('.kp-title p', { hasText: 'Personal · 6 open · 1 waiting' }).waitFor();
 
   // Archiving asks first, and Cancel backs out.
@@ -530,4 +678,429 @@ test('loading, offline, empty, read-only and failed states say what is happening
   await readOnly.getByRole('button', { name: 'Ship Klaxon 2.0.7 release', exact: true }).click();
   assert.equal(await output(readOnly, 'Opened task'), 't3');
   assert.deepEqual(await mutations(readOnly), []);
+});
+
+test('archived projects are listed on request, open read-only and can be restored', async t => {
+  const page = await open(t);
+  await card(page, 'p-klaxon').waitFor();
+  assert.equal(await card(page, 'p-old').count(), 0);
+  const toggle = page.getByRole('button', { name: 'Show archived' });
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+  await toggle.click();
+  // Archived projects have their own group at the end, and are counted only once they are shown.
+  assert.deepEqual((await groups(page, '.kp-nav')).at(-1), ['Archived', ['O Old site Archived · 1 open']]);
+  assert.equal(await page.locator('.kp-title p').textContent(), '5 projects');
+  // The area chips filter them too.
+  await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'Personal' }).click();
+  assert.equal(await card(page, 'p-old').count(), 0);
+  await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All' }).click();
+
+  await card(page, 'p-old').click();
+  await page.getByRole('heading', { level: 1, name: 'Old site' }).waitFor();
+  assert.equal(await page.locator('.kp-title p').textContent(), 'Work · Archived · 1 open');
+  await page.getByText('This project is archived. Restore it to add tasks, add lanes or move its tasks.').waitFor();
+  // Nothing in an archived project is changed from here: no Add task, and its tasks cannot be completed.
+  assert.equal(await page.getByRole('textbox', { name: 'Add a task to Old site' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Mark “Move the DNS records” done' }).isDisabled(), true);
+  await shot(page, 'project-phone-archived.png');
+  // Its options offer Restore in place of Archive, and no lanes.
+  await page.getByRole('button', { name: 'Project options' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  assert.equal(await sheet.getByRole('button', { name: 'Archive project' }).count(), 0);
+  assert.equal(await sheet.getByRole('textbox', { name: 'New lane' }).count(), 0);
+  await sheet.getByRole('button', { name: 'Restore project' }).waitFor();
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Restore project' }).click();
+  await page.getByText('Restored “Old site”').first().waitFor();
+  await page.getByRole('textbox', { name: 'Add a task to Old site' }).waitFor();
+  assert.equal(await page.locator('.kp-title p').textContent(), 'Work · 1 open');
+  assert.deepEqual((await mutations(page)).map(entry => entry.command), [{ kind: 'project.restore', publicId: 'old', expectedRevision: 2 }]);
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  assert.equal(await page.locator('.kp-title p').textContent(), '6 projects');
+  assert.equal(await page.getByRole('button', { name: 'Show archived' }).count(), 0);
+});
+
+test('a project can sit in an area of its own, or in none', async t => {
+  const page = await open(t, 'areas');
+  await card(page, 'p-bike').waitFor();
+  // Outside Work and Personal a project is listed under Other, with its own area before its counts.
+  assert.deepEqual((await groups(page, '.kp-nav')).at(-1), ['Other', ['B Bike rebuild Hobby · Nothing open', 'R Reading list Nothing open']]);
+
+  // A new project takes Work, Personal or an area that is typed.
+  await page.getByRole('button', { name: 'New project' }).click();
+  const create = page.getByRole('dialog', { name: 'New project' });
+  await create.getByRole('textbox', { name: 'Name', exact: true }).fill('Garden');
+  assert.equal(await create.getByRole('textbox', { name: 'Other area' }).count(), 0);
+  await create.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'Other' }).click();
+  await create.getByRole('textbox', { name: 'Other area' }).fill(' Outdoors ');
+  await create.getByRole('button', { name: 'Create' }).click();
+  await page.getByText('Created “Garden”').first().waitFor();
+  assert.deepEqual({ ...(await mutations(page))[0].command, publicId: '' }, { kind: 'project.create', publicId: '', name: 'Garden', area: 'Outdoors' });
+
+  // An existing project moves to a typed area, and back to none.
+  await card(page, 'p-bike').click();
+  await page.getByRole('heading', { level: 1, name: 'Bike rebuild' }).waitFor();
+  assert.equal(await page.locator('.kp-title p').textContent(), 'Hobby · Nothing open');
+  const options = page.getByRole('button', { name: 'Project options' });
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  await options.click();
+  const area = sheet.getByRole('group', { name: 'Area' });
+  assert.equal(await area.getByRole('button', { name: 'Other' }).getAttribute('aria-pressed'), 'true');
+  const other = sheet.getByRole('textbox', { name: 'Other area' });
+  assert.equal(await other.inputValue(), 'Hobby');
+  const saveArea = sheet.getByRole('button', { name: 'Save area' });
+  assert.equal(await saveArea.isDisabled(), true);
+  await other.fill('Workshop');
+  await settled(page, 'Dirty', 'yes');
+  await saveArea.click();
+  await page.getByText('Moved “Bike rebuild” to Workshop').first().waitFor();
+  await page.locator('.kp-title p', { hasText: 'Workshop · Nothing open' }).waitFor();
+  await options.click();
+  await other.fill('');
+  await saveArea.click();
+  await page.getByText('Took “Bike rebuild” out of its area').first().waitFor();
+  await page.locator('.kp-title p', { hasText: /^Nothing open$/ }).waitFor();
+  // Work and Personal stay one tap away.
+  await options.click();
+  await area.getByRole('button', { name: 'Work' }).click();
+  await page.getByText('Moved “Bike rebuild” to Work').first().waitFor();
+  assert.deepEqual((await mutations(page)).slice(1).map(entry => entry.command.patch), [{ area: 'Workshop' }, { area: null }, { area: 'Work' }]);
+});
+
+test('lanes are added from Project options, and a task moves between them from its card', async t => {
+  const page = await open(t);
+  await card(page, 'p-maintenance').click();
+  await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
+  // A phone has one layout; the switch belongs to a computer.
+  assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
+  const options = page.getByRole('button', { name: 'Project options' });
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  await options.click();
+  assert.deepEqual(await sheet.getByRole('list', { name: 'Lanes' }).getByRole('listitem').allTextContents(), ['This week', 'Later']);
+  // The project's ID can be read and copied, not changed.
+  const id = sheet.getByRole('textbox', { name: 'Project ID' });
+  assert.equal(await id.inputValue(), 'maintenance');
+  assert.equal(await id.isEditable(), false);
+  const lane = sheet.getByRole('textbox', { name: 'New lane' });
+  const add = sheet.getByRole('button', { name: 'Add lane' });
+  assert.equal(await add.isDisabled(), true);
+  await lane.fill('  Blocked ');
+  await settled(page, 'Dirty', 'yes');
+  await shot(page, 'project-phone-lanes.png');
+  await add.click();
+  // The sheet stays open with the field empty and focused, for the next lane.
+  await sheet.getByRole('list', { name: 'Lanes' }).getByText('Blocked', { exact: true }).waitFor();
+  assert.equal(await lane.inputValue(), '');
+  await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('placeholder') === 'New lane');
+  await settled(page, 'Dirty', 'no');
+  const [created] = await sentWrites(page);
+  assert.equal(created[0], 'organization:createLane');
+  assert.match(created[1].publicId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...created[1], publicId: '', operationId: '' }, { workspaceId: 'w', operationId: '', projectId: 'p-maintenance', name: 'Blocked', publicId: '' });
+  await sheet.getByRole('button', { name: 'Close', exact: true }).click();
+  // The sheet hands focus back to the button that opened it.
+  await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('aria-label') === 'Project options');
+  // The new lane is drawn while it is empty.
+  assert.deepEqual(await groups(page, '.kp-card-title'), [
+    ['No lane', ['Check backup restore']], ['This week', ['Rotate the signing key']], ['Later', ['Update the runbook']], ['Blocked', []]]);
+  await page.locator('.projects-none').waitFor();
+
+  // Each card names its lane in a control that moves it.
+  const move = page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' });
+  assert.equal(await move.inputValue(), '');
+  assert.deepEqual(await move.locator('option').allTextContents(), ['No lane', 'This week', 'Later', 'Blocked']);
+  assert.ok((await move.boundingBox()).height >= 36, 'a phone gets a touch-sized control');
+  await move.focus();
+  await move.selectOption({ label: 'Blocked' });
+  await page.getByText('Moved “Check backup restore” to Blocked').first().waitFor();
+  assert.deepEqual((await groups(page, '.kp-card-title')).at(-1), ['Blocked', ['Check backup restore']]);
+  // The card was drawn again in its new lane; focus follows its control.
+  await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('aria-label') === 'Move “Check backup restore” to lane');
+  await page.getByRole('combobox', { name: 'Move “Rotate the signing key” to lane' }).selectOption({ label: 'No lane' });
+  await page.getByText('Took “Rotate the signing key” out of its lane').first().waitFor();
+  assert.deepEqual((await mutations(page)).slice(1).map(entry => entry.command), [
+    { kind: 'task.update', publicId: 't11', expectedRevision: 3, patch: { laneId: 'lane-blocked' } },
+    { kind: 'task.update', publicId: 't9', expectedRevision: 3, patch: { laneId: null } }]);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+});
+
+test('finished tasks are shown on request', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  const toggle = page.getByRole('button', { name: 'Show finished tasks' });
+  await toggle.click();
+  assert.deepEqual((await groups(page, '.kp-card-title')).at(-1), ['Finished', ['Send weekly status', 'Retired idea']]);
+  const finished = page.getByRole('list', { name: 'Finished' });
+  assert.deepEqual(await finished.locator('.kp-meta').allTextContents(), ['Done', 'Archived']);
+  // A finished task opens like any other, and has no check to press.
+  assert.equal(await finished.getByRole('button').count(), 2);
+  await finished.getByRole('button', { name: 'Send weekly status' }).click();
+  assert.equal(await output(page, 'Opened task'), 't1');
+  await page.getByRole('button', { name: 'Hide finished tasks' }).click();
+  assert.equal(await finished.count(), 0);
+  assert.deepEqual(await mutations(page), []);
+});
+
+test('on a computer Projects is a centred column with pointer-sized controls and its sheet as a dialog', async t => {
+  const page = await open(t, 'data', desktop);
+  await card(page, 'p-taxes').getByText('Nothing open').waitFor();
+  const column = await page.locator('.projects').boundingBox();
+  assert.equal(column.width, 760);
+  assert.equal(Math.round(column.x), Math.round((await page.locator('.planner-main').boundingBox()).x + ((await page.locator('.planner-main').boundingBox()).width - 760) / 2));
+  assert.deepEqual(await page.getByRole('button', { name: 'New project' }).boundingBox().then(box => [box.width, box.height]), [28, 28]);
+  assert.equal((await card(page, 'p-klaxon').boundingBox()).height, 48);
+  assert.equal((await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All' }).boundingBox()).height, 28);
+  // The window is the frame: the document has nowhere to scroll.
+  assert.deepEqual(await page.evaluate(() => [globalThis.document.documentElement.scrollHeight, globalThis.document.documentElement.scrollWidth]), [900, 1440]);
+  await shot(page, 'projects-desktop.png');
+
+  await page.getByRole('button', { name: 'New project' }).click();
+  const sheet = page.getByRole('dialog', { name: 'New project' });
+  const box = await sheet.boundingBox();
+  // In the middle of the window, not on its bottom edge.
+  assert.equal(box.width, 480);
+  assert.equal(Math.round(box.x), 480);
+  assert.ok(box.y > 100 && box.y + box.height < 800, `dialog at ${JSON.stringify(box)}`);
+  assert.equal((await sheet.getByRole('textbox', { name: 'Name', exact: true }).boundingBox()).height, 32);
+  await shot(page, 'projects-desktop-new.png');
+  await page.keyboard.press('Escape');
+
+  await openKlaxon(page);
+  assert.deepEqual(await page.getByRole('button', { name: 'Back to Projects' }).boundingBox().then(box => [box.width, box.height]), [28, 28]);
+  const check = await page.getByRole('button', { name: 'Mark “Ship Klaxon 2.0.7 release” done' }).boundingBox();
+  assert.deepEqual([check.width, check.height], [18, 18]);
+  assert.equal((await page.locator('.kp-add').boundingBox()).height, 36);
+  assert.equal(await page.locator('.kp-card-title').first().evaluate(element => globalThis.getComputedStyle(element).fontSize), '14px');
+  // Without lanes there is nothing to lay side by side, so no layout switch.
+  assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
+  await shot(page, 'project-desktop.png');
+  await page.getByRole('button', { name: 'Project options' }).click();
+  await page.getByRole('dialog', { name: 'Project options' }).getByRole('textbox', { name: 'Project ID' }).waitFor();
+  await shot(page, 'project-desktop-options.png');
+});
+
+test('on a computer a project with lanes can lay them side by side', async t => {
+  const page = await open(t, 'data', desktop);
+  await card(page, 'p-maintenance').click();
+  await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
+  const layout = page.getByRole('group', { name: 'Layout' });
+  assert.deepEqual(await layout.getByRole('button').evaluateAll(buttons => buttons.map(button => [button.textContent, button.ariaPressed])),
+    [['List', 'true'], ['Board', 'false']]);
+  // List: the lanes are stacked in the centred column, as on a phone.
+  assert.equal((await page.locator('.projects').boundingBox()).width, 760);
+  const tops = () => page.locator('.kp-group').evaluateAll(labels => labels.map(label => Math.round(label.getBoundingClientRect().top)));
+  assert.equal(new Set(await tops()).size, 3);
+  const move = page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' });
+  assert.equal((await move.boundingBox()).height, 24);
+  await shot(page, 'project-desktop-lanes-list.png');
+
+  await layout.getByRole('button', { name: 'Board' }).click();
+  // Board: one column per lane, across the window, each with its count.
+  assert.equal(new Set(await tops()).size, 1);
+  assert.ok((await page.locator('.projects').boundingBox()).width > 1300);
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['No lane, 1', 'This week, 1', 'Later, 1']);
+  const columns = await page.locator('.projects-group').evaluateAll(groups => groups.map(group => Math.round(group.getBoundingClientRect().width)));
+  assert.equal(new Set(columns.slice(0, 3)).size, 1, 'lanes share the width evenly');
+  assert.ok(columns[0] >= 260 && columns[0] <= 340, `a lane is ${columns[0]}px wide`);
+  assert.deepEqual(await page.evaluate(() => [globalThis.document.documentElement.scrollHeight, globalThis.document.documentElement.scrollWidth]), [900, 1440]);
+  await shot(page, 'project-desktop-lanes-board.png');
+  // The last column adds a lane: it opens the options with the lane field ready.
+  await page.getByRole('button', { name: 'New lane' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  await page.waitForFunction(() => globalThis.document.activeElement?.getAttribute('placeholder') === 'New lane');
+  await sheet.getByRole('textbox', { name: 'New lane' }).fill('Blocked');
+  await sheet.getByRole('button', { name: 'Add lane' }).click();
+  await sheet.getByRole('list', { name: 'Lanes' }).getByText('Blocked', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['No lane, 1', 'This week, 1', 'Later, 1', 'Blocked, 0']);
+  await move.selectOption({ label: 'Blocked' });
+  await page.getByText('Moved “Check backup restore” to Blocked').first().waitFor();
+  // "No lane" is drawn only while something is in it.
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['This week, 1', 'Later, 1', 'Blocked, 1']);
+  // The choice is remembered on this device, and still chosen when the project is opened again.
+  assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('klaxon.projects.layout')), 'board');
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await card(page, 'p-maintenance').click();
+  await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
+  assert.equal(await layout.getByRole('button', { name: 'Board' }).getAttribute('aria-pressed'), 'true');
+});
+
+test('after a reconnect nothing is sent until the workspace confirms what is on screen', async t => {
+  const page = await open(t, 'data', desktop);
+  await card(page, 'p-maintenance').click();
+  const move = page.getByRole('combobox', { name: 'Move “Rotate the signing key” to lane' });
+  await move.and(page.locator(':enabled')).waitFor();
+  const options = page.getByRole('button', { name: 'Project options' });
+  const check = page.getByRole('button', { name: 'Mark “Rotate the signing key” done' });
+  const status = page.getByRole('status').filter({ hasText: 'Last confirmed' });
+  assert.equal(await status.count(), 0);
+
+  await control(page, 'disconnect');
+  await status.filter({ hasText: 'Offline.' }).waitFor();
+  const at = await status.locator('time').getAttribute('datetime');
+  assert.ok(Number.isFinite(Date.parse(at)));
+  assert.equal(await move.isDisabled(), true, 'moving a task pauses at once');
+  assert.equal(await check.isDisabled(), true);
+  assert.equal(await options.isDisabled(), true);
+  // What was loaded stays readable, and a task still opens.
+  await page.getByRole('button', { name: 'Rotate the signing key', exact: true }).click();
+  assert.equal(await output(page, 'Opened task'), 't9');
+
+  // The task is renamed elsewhere while this window is offline.
+  await control(page, 'renameTask', 't9', 'Rotate both signing keys');
+  await control(page, 'reconnect');
+  await status.filter({ hasText: 'Checking for updates…' }).waitFor();
+  assert.equal(await status.locator('time').getAttribute('datetime'), at);
+  assert.equal(await options.isDisabled(), true, 'an open socket alone confirms nothing');
+  await control(page, 'publish', 'projects:list');
+  await options.and(page.locator(':enabled')).waitFor();
+  assert.equal(await move.isDisabled(), true, 'a move also waits for the tasks and the lanes');
+  await options.click();
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  assert.equal(await sheet.getByRole('textbox', { name: 'New lane' }).isDisabled(), true);
+  await control(page, 'publish', 'organization:lanes');
+  await sheet.getByRole('textbox', { name: 'New lane' }).and(page.locator(':enabled')).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await move.isDisabled(), true);
+  await control(page, 'publish', 'tasks:list');
+  const renamed = page.getByRole('combobox', { name: 'Move “Rotate both signing keys” to lane' });
+  await renamed.and(page.locator(':enabled')).waitFor();
+  await status.waitFor({ state: 'detached' });
+  await renamed.selectOption({ label: 'Later' });
+  await page.getByText('Moved “Rotate both signing keys” to Later').first().waitFor();
+  const sent = await mutations(page);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].command.expectedRevision, 4, 'the move carries the revision read after reconnecting');
+});
+
+test('a change whose reply is lost is kept, and trying again sends the same operation', async t => {
+  const page = await open(t);
+  await card(page, 'p-maintenance').click();
+  const move = page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' });
+  await move.and(page.locator(':enabled')).waitFor();
+  await control(page, 'loseNextResponse');
+  await move.selectOption({ label: 'Later' });
+  const notice = page.getByRole('alert').filter({ hasText: 'Could not confirm that change. It is safe to try again.' });
+  await notice.waitFor();
+  await settled(page, 'Dirty', 'yes');
+  // Until it is settled nothing else is sent.
+  assert.equal(await page.getByRole('button', { name: 'Mark “Rotate the signing key” done' }).isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Project options' }).isDisabled(), true);
+  await shot(page, 'project-phone-retry.png');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Moved “Check backup restore” to Later').first().waitFor();
+  await notice.waitFor({ state: 'detached' });
+  await settled(page, 'Dirty', 'no');
+  const [first, second] = await sentWrites(page);
+  assert.deepEqual(second, first);
+  assert.deepEqual(first[1].command, { kind: 'task.update', publicId: 't11', expectedRevision: 3, patch: { laneId: 'lane-later' } });
+
+  // A change made in the sheet waits there, and can be let go instead.
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await page.getByRole('button', { name: 'New project' }).click();
+  const sheet = page.getByRole('dialog', { name: 'New project' });
+  await sheet.getByRole('textbox', { name: 'Name', exact: true }).fill('Garden');
+  await control(page, 'loseNextResponse');
+  await sheet.getByRole('button', { name: 'Create' }).click();
+  await sheet.getByRole('alert').filter({ hasText: 'Could not confirm that change.' }).waitFor();
+  assert.equal(await sheet.getByRole('button', { name: 'Create' }).isDisabled(), true);
+  await sheet.getByRole('button', { name: 'Discard' }).click();
+  assert.equal(await sheet.getByRole('alert').count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: 'Create' }).isEnabled(), true);
+  assert.equal((await sentWrites(page)).length, 3);
+});
+
+test('what was typed, and a change waiting to be retried, come back after signing in again', async t => {
+  const page = await open(t);
+  await card(page, 'p-maintenance').click();
+  const move = page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' });
+  await move.and(page.locator(':enabled')).waitFor();
+  await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).fill('Half a thought');
+  await control(page, 'loseNextResponse');
+  await move.selectOption({ label: 'Later' });
+  await page.getByRole('button', { name: 'Try again' }).waitFor();
+  // The session ends: the page goes away with the sign-in screen in its place.
+  await control(page, 'fail', 'projects:list', 'UNAUTHENTICATED');
+  await page.getByRole('heading', { level: 1 }).waitFor({ state: 'detached' });
+  await settled(page, 'Signed out', 'yes');
+  await resume(page);
+  // Back in the same project, with the text and the retry.
+  await page.getByRole('heading', { level: 1, name: 'Maintenance' }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).inputValue(), 'Half a thought');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Moved “Check backup restore” to Later').first().waitFor();
+  const [first, second] = await sentWrites(page);
+  assert.deepEqual(second, first);
+
+  // A change still on its way when the session ends is one to retry as well.
+  await control(page, 'holdNextResponse');
+  await page.getByRole('button', { name: 'Mark “Rotate the signing key” done' }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
+  await control(page, 'fail', 'projects:list', 'UNAUTHENTICATED');
+  await page.getByRole('heading', { level: 1 }).waitFor({ state: 'detached' });
+  await resume(page);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Completed “Rotate the signing key”').first().waitFor();
+  const sent = await sentWrites(page);
+  assert.deepEqual(sent[3], sent[2]);
+
+  // The same holds for a form in the sheet.
+  await page.getByRole('button', { name: 'Project options' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  await sheet.getByRole('textbox', { name: 'Name', exact: true }).fill('Maintenance and repairs');
+  await sheet.getByRole('textbox', { name: 'New lane' }).fill('Blocked');
+  await control(page, 'fail', 'tasks:list', 'UNAUTHENTICATED');
+  await sheet.waitFor({ state: 'detached' });
+  await resume(page);
+  await sheet.waitFor();
+  assert.equal(await sheet.getByRole('textbox', { name: 'Name', exact: true }).inputValue(), 'Maintenance and repairs');
+  assert.equal(await sheet.getByRole('textbox', { name: 'New lane' }).inputValue(), 'Blocked');
+});
+
+for (const [source, code] of [['projects:list', 'WORKSPACE_UNAVAILABLE'], ['tasks:list', 'FORBIDDEN'], ['organization:lanes', 'WORKSPACE_UNAVAILABLE']]) {
+  test(`a refused ${source} withdraws the page and what was typed until projects load again`, async t => {
+    const page = await open(t);
+    await card(page, 'p-maintenance').click();
+    await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
+    await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).fill('Unsaved');
+    await page.getByRole('button', { name: 'Project options' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Project options' });
+    await sheet.getByRole('textbox', { name: 'New lane' }).fill('Blocked');
+    await control(page, 'holdNextResponse');
+    await sheet.getByRole('button', { name: 'Add lane' }).click();
+    await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+    await control(page, 'fail', source, code);
+    await page.getByRole('heading', { level: 1, name: 'Projects' }).waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await page.locator('[data-project]').count(), 0);
+    await page.getByRole('alert').filter({ hasText: 'Could not load projects.' }).waitFor();
+    assert.equal(await output(page, 'Unavailable'), '1');
+    await settled(page, 'Dirty', 'no');
+    assert.equal(await page.getByRole('button', { name: 'New project' }).isDisabled(), true);
+    // A reply to a change sent before the refusal changes nothing on the page.
+    await control(page, 'releaseResponse');
+    assert.equal(await page.locator('.k-toast').count(), 0);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await card(page, 'p-maintenance').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'New project' }).isEnabled(), true);
+    await card(page, 'p-maintenance').click();
+    assert.equal(await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).inputValue(), '');
+    assert.equal((await sentWrites(page)).length, 1);
+  });
+}
+
+test('a read that fails offers another try', async t => {
+  const page = await open(t);
+  await card(page, 'p-maintenance').click();
+  await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
+  await control(page, 'fail', 'organization:lanes');
+  await page.getByRole('alert').filter({ hasText: 'Could not load lanes.' }).waitFor();
+  // Without confirmed lanes a task is not moved.
+  assert.equal(await page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' }).isDisabled(), true);
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' }).and(page.locator(':enabled')).waitFor();
+  assert.equal(await page.getByRole('alert').count(), 0);
+  assert.deepEqual(await control(page, 'activeReads'),
+    ['organization:lanes', 'planning:getPreferences', 'projects:list', ...Array(5).fill('tasks:list')]);
 });

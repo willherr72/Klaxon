@@ -13,6 +13,15 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 - **Sign out is in Settings.** It is at the bottom of the Settings page, under **Account**, with the version. A page holding unsaved work has to be saved or discarded before you can leave it for Settings. A narrow window and the phone app keep **Sign out** in the More sheet as before.
 - **Theme is in Settings only.** Choose Dark, Light or Match system under **Appearance**.
 - **Keyboard shortcuts are listed.** Settings has a **Keyboard shortcuts** section with every shortcut the planner handles. The Windows app also lists Ctrl+Alt+T for quick capture and how to turn it on from the tray icon.
+- **Reminders ring.** The Windows and Android apps now alert you when a reminder comes due.
+  - **Windows:** a small card with one chime for a low-priority reminder, a card that stays with a repeating tone for a normal one, and the whole screen with a siren for a high or urgent one. Answer with Snooze (5 minutes, 15 minutes, 1 hour or your own time), Done, Dismiss or Open. Klaxon must be running, in the tray is enough; **Start Klaxon when I sign in to Windows** in Settings is off until you turn it on.
+  - **Android:** exact alarms that ring with the app closed and after a restart, with **Snooze 10 min** and **Done** on the notification. A reminder made or changed on another device reaches the phone the next time Klaxon is opened there.
+  - **Settings → Alerts on this device** turns alerts on or off and sends a test alert. Windows adds the sound choice; Android lists anything the system is blocking, with a button to fix each.
+- **Import a Klaxon 1 backup in one step.** In the Windows and Android apps, Settings → Legacy import rehearsal takes the `.klaxonbak` file and its passphrase, converts it on the device and shows the usual review before anything is sent. Add the backup from each device you used, up to eight, and they are reconciled together. The exported-files route is still there under **Use exported files instead**.
+- **Undo after completing a task.** Completing a task on Tasks, on a Board card or in a project shows "Completed" with **Undo**; Ctrl+Z does the same while the message shows. Completing a repeating task that adds its next occurrence offers no Undo.
+- **Snooze a reminder for your own time.** A due reminder has a fourth answer (**Custom…**, a clock on phones): a number of minutes, or a date and time.
+- **Reminder history.** **History** on Reminders lists past reminders, latest first, with what became of each.
+- **Projects and Calendar on a computer.** Both pages now use the new design. Projects is the same page as on a phone, in a centred column, and can add lanes, move a task between lanes, lay lanes side by side as a board, show and restore archived projects, and put a project in an area of your own. Calendar fills the window: the week or a single day as an hour grid, with what is still to schedule beside it. Drag a task onto the grid, drag a block to move or resize it, or choose a task and click a time. Phones gain lanes, archived projects and custom areas on Projects; the phone calendar is unchanged.
 
 ## [2.0.9] — 2026-12-04
 

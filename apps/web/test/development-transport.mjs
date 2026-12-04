@@ -47,6 +47,86 @@ export function capture(publicId, body, source = { kind: 'manual' }) {
   };
 }
 
+/**
+ * A planner with a working week in it, in UTC, around Wednesday, December 2, 2026 at 10:40 in the morning: projects
+ * with lanes and tasks, meetings, time blocks, an all-day entry, an overbooked Thursday and an empty Friday.
+ */
+export function workingWeek() {
+  const today = '2026-12-02';
+  const at = (date, clock) => Date.parse(`${date}T${clock}:00Z`);
+  const project = (name, area, fields = {}) => ({ _id: 'p-' + name.split(' ')[0].toLowerCase(), publicId: name.split(' ')[0].toLowerCase(),
+    workspaceId: 'personal-workspace', name, area, rank: 0, revision: 2, ...fields });
+  const projects = [project('Klaxon', 'Work'), project('Maintenance', 'Work'), project('Firmware release', 'Work'),
+    project('House', 'Personal'), project('Taxes', 'Personal'), project('Old site', 'Work', { archivedAt: 10 })];
+  const lanes = { 'p-klaxon': ['Now', 'Next', 'Later'].map((name, rank) => ({ _id: 'lane-' + name.toLowerCase(), publicId: name.toLowerCase(), name, rank })) };
+  let sequence = 0;
+  const row = (projectId, title, fields = {}) => ({ ...task('t' + ++sequence, title, 'ready', 3), projectId, ...fields });
+  const tasks = [
+    row('p-klaxon', 'Fix CSV export dropping time zones', { status: 'in_progress', plannedDate: today, laneId: 'lane-now', estimateMinutes: 90 }),
+    row('p-klaxon', 'Ship Klaxon 2.0.11 release', { plannedDate: '2026-12-03', laneId: 'lane-now', estimateMinutes: 75 }),
+    row('p-klaxon', 'Review PR: Refresh Outlook sync window daily', { plannedDate: today, laneId: 'lane-now', estimateMinutes: 45 }),
+    row('p-klaxon', 'Write MergeLane migration notes', { laneId: 'lane-next', estimateMinutes: 45 }),
+    row('p-klaxon', 'Document the busy-only calendar grant', { plannedDate: '2026-12-09', laneId: 'lane-next' }),
+    row('p-klaxon', 'Retry Linear webhook delivery on 502', { laneId: 'lane-next', estimateMinutes: 60 }),
+    row('p-klaxon', 'IT approval for Klaxon in Microsoft Entra', { status: 'waiting', waitingPerson: 'IT', laneId: 'lane-later' }),
+    row('p-klaxon', 'Weekly digest from Dot every Friday', { status: 'inbox', laneId: 'lane-later' }),
+    row('p-klaxon', 'Reply to beta feedback', { status: 'inbox' }),
+    row('p-klaxon', 'Send weekly status', { status: 'done', laneId: 'lane-now' }),
+    row('p-maintenance', 'Flaky Android login test', { plannedDate: today, estimateMinutes: 60 }),
+    row('p-maintenance', 'Rotate the signing key'), row('p-maintenance', 'Check backup restore', { status: 'in_progress' }),
+    row('p-firmware', 'Draft Q1 test plan for firmware release', { plannedDate: today, estimateMinutes: 60 }), row('p-firmware', 'Book the test bench'),
+    ...['Renew parking permit', 'Fix the gate latch', 'Order furnace filters', 'Call the roofer'].map((title, index) =>
+      row('p-house', title, index === 0 ? { plannedDate: today, estimateMinutes: 15 } : {})),
+    row('p-taxes', 'File 2025 return', { status: 'done' }),
+  ];
+  const block = (id, date, start, end, taskRow, fields = {}) => ({ publicId: id, revision: 2, localDate: date, timezone: 'UTC', locked: false, origin: 'manual',
+    startAt: at(date, start), endAt: at(date, end), taskPublicId: taskRow?.publicId, taskTitle: taskRow?.title, taskStatus: taskRow?.status, ...fields });
+  const event = (id, date, start, end, title, fields = {}) => ({ publicId: id, revision: 1, localDate: date, timezone: 'UTC', provider: 'outlook',
+    allDay: false, availability: 'busy', connectionState: 'active', startAt: at(date, start), endAt: at(date, end), title, ...fields });
+  const find = title => tasks.find(item => item.title.startsWith(title));
+  const blocks = [
+    block('b1', today, '09:30', '11:00', find('Fix CSV')), block('b2', today, '13:00', '13:45', find('Review PR')),
+    block('b3', today, '15:30', '16:30', find('Draft Q1'), { locked: true }),
+    block('b4', '2026-12-01', '10:00', '11:30', find('Check backup')),
+    // Thursday is overbooked: two meetings and two blocks share the morning.
+    block('b5', '2026-12-03', '09:00', '10:15', find('Ship Klaxon')), block('b6', '2026-12-03', '09:30', '10:30', find('Rotate'), { origin: 'agent' }),
+    block('b7', '2026-12-03', '13:00', '14:00', undefined, { title: 'Hold for the release' }),
+  ];
+  const events = [
+    event('e1', today, '09:00', '09:15', 'Daily standup'), event('e2', today, '11:30', '12:00', '1:1 with Sam'), event('e3', today, '14:00', '15:00', undefined),
+    event('e4', '2026-11-30', '10:00', '11:00', 'Sprint planning'), event('e5', '2026-12-01', '09:00', '09:15', 'Daily standup'),
+    event('e6', '2026-12-01', '14:00', '15:00', 'Vendor call', { availability: 'tentative' }),
+    event('e7', '2026-12-03', '09:00', '10:00', 'Release review'), event('e8', '2026-12-03', '09:15', '10:00', 'Design review'),
+    event('e9', '2026-12-03', '12:00', '13:00', 'Lunch and learn', { availability: 'free' }),
+    event('e10', today, '00:00', '00:00', 'Release freeze', { allDay: true, endAt: at('2026-12-03', '00:00'), availability: 'free' }),
+    event('e11', '2026-12-03', '00:00', '00:00', 'Sam out of office', { allDay: true, endAt: at('2026-12-04', '00:00'), availability: 'out_of_office' }),
+  ];
+  const page = rows => ({ page: rows, isDone: true, continueCursor: 'end' });
+  const open = item => item.status !== 'done' && item.status !== 'archived';
+  return (path, args) => {
+    switch (path) {
+      case 'planning:getPreferences': return { publicId: 'prefs', revision: 1, timezone: 'UTC', workHours: [{ weekday: 2, startMinute: 540, endMinute: 1020 }],
+        breaks: [], bufferMinutes: 10, discretionaryMinutes: 60, lockManuallyMovedBlocks: true };
+      case 'projects:list': return page(projects);
+      case 'organization:lanes': return { lanes: lanes[args.projectId] ?? [], partial: false };
+      case 'tasks:list':
+        if (args.filter.kind === 'project') return page(tasks.filter(item => item.projectId === args.filter.projectId));
+        return page(tasks.filter(item => item.status === args.filter.status));
+      case 'calendar:list': {
+        const startAt = at(args.localDate, '00:00');
+        const endAt = startAt + (args.view === 'day' ? 1 : 7) * 86_400_000;
+        const inside = item => item.startAt < endAt && startAt < item.endAt;
+        return { localDate: args.localDate, timezone: 'UTC', startAt, endAt, blocks: blocks.filter(inside), events: events.filter(inside) };
+      }
+      case 'agenda:board': return { from: args.from, columns: Array.from({ length: args.days }, (_, offset) => {
+        const localDate = new Date(at(args.from, '00:00') + offset * 86_400_000).toISOString().slice(0, 10);
+        return { localDate, partial: false, tasks: tasks.filter(item => open(item) && item.plannedDate === localDate)
+          .map(item => ({ ...item, priority: 'normal', rank: 0 })) };
+      }) };
+    }
+  };
+}
+
 function messages() {
   const queue = [];
   let receive;
@@ -253,6 +333,12 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 boardQueries.delete(queryId);
                 assert.ok(queries.delete(queryId) || taskQueries.delete(queryId) || captures.delete(queryId) || agentQueries.delete(queryId) || observedQueries.delete(queryId));
                 updates.push({ type: 'QueryRemoved', queryId });
+              } else if (fixture.answer?.(modification.udfPath, modification.args[0]) !== undefined) {
+                // A test that scripts a whole workspace answers each read from it, whatever its arguments.
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
+                  value: fixture.answer(modification.udfPath, modification.args[0]) });
               } else if (overviewReads?.[modification.udfPath]) {
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);

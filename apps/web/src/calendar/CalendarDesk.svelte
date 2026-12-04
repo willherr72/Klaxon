@@ -3,20 +3,29 @@
   import { recoverDraft } from '../draft-recovery';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
+  import { formatMinutes, readPreference, spokenMinutes, writePreference } from '../board/board-contract';
   import { api, errorCode, pageSize, type TaskStatus } from '../contracts';
+  import { taskHref } from '../planner-route';
+  import Icon from '../ui/Icon.svelte';
+  import Toast from '../ui/Toast.svelte';
+  import { weekOf } from '../ui/WeekStrip.svelte';
   import { watchPages } from '../watch-pages';
   import { watchQuery } from '../watch-query';
-  import { addDays, calendarClock, height, labelDate, minuteMs, overlaps, validDate, weekStart } from './calendar-clock';
+  import { addDays, calendarClock, height, labelDate, minuteMs, overlaps, smallPeriod, validDate, weekStart } from './calendar-clock';
   import { calendarApi, isClosedTaskBlock, isElapsedTaskBlock, placementConflicts, unscheduledReasons, type Block, type BlockCommand, type CalendarMode,
     type CalendarProps, type CalendarRange, type CalendarTask, type PlacementCheck, type DayPlan, type Interval,
     type PlanPreview, type Preferences, type PreferenceValues } from './calendar-contract';
-  import CalendarGrid from './CalendarGrid.svelte';
+  import CalendarDays from './CalendarDays.svelte';
   import ConfirmedPlanTasks from './ConfirmedPlanTasks.svelte';
   import PreferenceEditor from './PreferenceEditor.svelte';
-  import Icon from '../ui/Icon.svelte';
-  import PageHeader from '../ui/PageHeader.svelte';
-  import Panel from '../ui/Panel.svelte';
+  import '../ui/phone-pages.css';
+  import './calendar.css';
 
+  /**
+   * The Calendar on a computer, in the look of the phone calendar: the week strip over an hour grid of one day or the
+   * week, with a column beside it that lists what is still to schedule and turns into the editor of a time block or
+   * the review of a day plan. Placing a block is always checked against meetings and other blocks before it is saved.
+   */
   let { client, workspaceId, disabled = false, connected = true, connectionCount,
     onOpenTask, onDirtyChange, onUnauthenticated, onWorkspaceUnavailable }: CalendarProps = $props();
 
@@ -42,9 +51,13 @@
   type Drag = { kind: 'task'; task: CalendarTask } | { kind: 'move' | 'resize'; block: Block };
   const dragMime = 'application/x-klaxon-calendar';
   const maxSelected = 40;
+  const slot = 15 * minuteMs;
+  const viewKey = 'klaxon.calendar.view';
 
   let alive = true;
-  let mode = $state<CalendarMode>('day');
+  let mode = $state<CalendarMode>(readPreference(viewKey, ['day', 'week'] as const, 'week'));
+  /** The week holds more records than one read returns, so only the chosen day is read and shown. */
+  let narrowed = $state(false);
   let selectedDate = $state('');
   let todayAt = $state(Date.now());
   let preferences = $state.raw<Preferences>();
@@ -65,16 +78,19 @@
   let draft = $state<BlockDraft>();
   let draftOpener: HTMLElement | undefined;
   let focusAfterClose = $state<HTMLElement>();
-  let taskTray: HTMLElement;
+  let side: HTMLElement;
   let editorRegion = $state<HTMLDivElement>();
+  let preferenceDialog = $state<HTMLDialogElement>();
   let preferenceTrigger: HTMLButtonElement;
-  let previewTrigger: HTMLButtonElement;
+  let previewTrigger = $state<HTMLButtonElement>();
   const reviewHeadingId = 'calendar-review-heading';
   let proposed = $state.raw<{ command: BlockCommand; interval: Interval }>();
   let placementCheck = $state.raw<PlacementCheck & { interval?: Interval }>();
   let review = $state.raw<ReviewContext & { plan: PlanPreview }>();
   let previewExpired = $state(false);
-  let drag: Drag | undefined;
+  let drag = $state.raw<Drag>();
+  /** Where a dragged task or block would land, while the pointer is over a day. */
+  let hover = $state.raw<Interval>();
   let checking = $state(false);
   let placementRequest = 0;
   let pending = $state.raw<Attempt>();
@@ -88,9 +104,16 @@
 
   const clock = $derived(preferences && calendarClock(preferences.timezone));
   const date = $derived(selectedDate || clock?.date(todayAt) || '');
-  const rangeDate = $derived(mode === 'week' ? weekStart(date) : date);
-  const rangeKey = $derived(JSON.stringify([preferences?.timezone, rangeDate, mode]));
+  const today = $derived(clock?.date(todayAt) ?? '');
+  const shown = $derived<CalendarMode>(narrowed ? 'day' : mode);
+  /** One read covers the week: the strip's dots and every shown day. */
+  const rangeDate = $derived(narrowed ? date : weekStart(date));
+  const rangeKey = $derived(JSON.stringify([preferences?.timezone, rangeDate, narrowed]));
   const range = $derived(calendarRead?.key === rangeKey ? calendarRead.value : undefined);
+  const dates = $derived(!date ? [] : shown === 'day' ? [date] : weekOf(date));
+  const marked = $derived(new Set([...(range?.blocks ?? []), ...(range?.events ?? [])].map(item => item.localDate)));
+  const monthFormat = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'long', year: 'numeric' });
+  const clockFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
   function confirmed(count: number | undefined) {
     return connected && count !== undefined && (connectionCount === undefined || count === connectionCount);
   }
@@ -107,17 +130,20 @@
   const tasks = $derived([...loadedTasks.values(), ...outsidePage.flatMap(id => selectedChecks.get(id)?.task ?? [])]);
   const trayReady = $derived(!trayBusy && !reads.tasks && [...pageConnections.values()].every(confirmed));
   const canScheduleTask = $derived(trayReady && !unconfirmed.length);
+  /** The chosen day, from its local midnight to the next: 23 or 25 hours when the clocks change. */
+  const daySpan = $derived.by(() => {
+    const startAt = clock?.midnight(date);
+    const endAt = clock?.midnight(addDays(date, 1));
+    return startAt !== undefined && endAt !== undefined && startAt < endAt ? { startAt, endAt } : undefined;
+  });
   const taskGroups = $derived.by(() => {
-    const startAt = mode === 'day' ? range?.startAt : clock?.midnight(date);
-    const endAt = mode === 'day' ? range?.endAt : clock?.midnight(addDays(date, 1));
-    if (!range || startAt === undefined || endAt === undefined || startAt >= endAt) {
-      return [{ label: 'Active tasks', rows: tasks }];
-    }
-    const day = { startAt, endAt };
-    const scheduled = new Set(range.blocks.filter(block => overlaps(block, day)).map(block => block.taskPublicId));
+    if (!range || !daySpan) return [{ label: 'Open tasks', rows: tasks }];
+    const scheduled = new Set(range.blocks.filter(block => overlaps(block, daySpan)).map(block => block.taskPublicId));
+    const free = tasks.filter(task => !scheduled.has(task.publicId));
     return [
-      { label: 'Without a block on this day', rows: tasks.filter(task => !scheduled.has(task.publicId)) },
-      { label: 'With a block on this day', rows: tasks.filter(task => scheduled.has(task.publicId)) },
+      { label: 'Planned for this day', rows: free.filter(task => task.plannedDate === date) },
+      { label: 'Other open tasks', rows: free.filter(task => task.plannedDate !== date) },
+      { label: 'Has a time on this day', rows: tasks.filter(task => scheduled.has(task.publicId)) },
     ];
   });
   const dirty = $derived(Boolean(draft || preferencesBase || review || pending || retry || selectedIds.length));
@@ -144,8 +170,18 @@
   const canContinue = $derived(Boolean(elapsed && liveBlock && !isClosedTaskBlock(liveBlock)));
   const canPlace = $derived(draft?.nextPublicId ? canContinue : !elapsed && (!draft?.task ||
     (canScheduleTask && tasks.some(task => task.publicId === draft?.task?.publicId))));
-  const periodLabel = $derived(!date ? '' : mode === 'week' ? 'Week of ' + labelDate(rangeDate) : labelDate(date));
+  const draftLocked = $derived(Boolean(draft?.block?.locked && !draft.nextPublicId));
+  /** The open editor can take a time from a click on the grid. */
+  const choosing = $derived(Boolean(draft && canPlace && !draftLocked && !locked && !blockNeedsReload && preferences?.timezone === draft.timezone));
+  /** Drawn on the grid: where a dragged item would land, or where the open editor would put its block. */
+  const outline = $derived.by(() => {
+    if (hover) return hover;
+    if (!draft || !canPlace || draftStart === undefined || draftEnd === undefined || draftEnd <= draftStart) return undefined;
+    if (draft.block && !draft.nextPublicId && draftStart === draft.block.startAt && draftEnd === draft.block.endAt) return undefined;
+    return { startAt: draftStart, endAt: draftEnd };
+  });
   const formTitle = $derived(draft?.nextPublicId ? 'Schedule again' : draft?.block ? 'Edit time block' : 'New time block');
+  const draftTaskId = $derived(draft?.task?.publicId ?? draft?.block?.taskPublicId);
 
   $effect(() => {
     const ends = [...(range?.blocks ?? []), ...(draft?.block ? [draft.block] : [])]
@@ -191,6 +227,12 @@
     }
   });
 
+  // Another week is read whole again, whatever the last one held.
+  $effect(() => {
+    void weekStart(date);
+    narrowed = false;
+  });
+
   $effect(() => {
     if (!clock || selectedDate || disabled || !connected || dirty || checking) return;
     const updateDay = () => { todayAt = Date.now(); };
@@ -214,7 +256,7 @@
       return;
     }
     reads[source] = code === 'CALENDAR_RANGE_LIMIT'
-      ? 'There are too many records to show this period. Try a smaller range.'
+      ? 'There are too many records to show this day.'
       : 'Could not load ' + { preferences: 'scheduling preferences', calendar: 'the calendar', plan: 'the day plan', tasks: 'tasks' }[source] + '.';
     if (code === 'UNAUTHENTICATED') onUnauthenticated();
   }
@@ -235,11 +277,12 @@
   $effect(() => {
     void readRetry;
     const timezone = preferences?.timezone;
-    if (!timezone || !rangeDate || !addDays(rangeDate, mode === 'week' ? 7 : 1)) return;
+    const view = narrowed ? 'day' : 'week';
+    if (!timezone || !rangeDate || !addDays(rangeDate, 7)) return;
     const key = rangeKey;
     let current = true;
     reads.calendar = '';
-    const stop = watchQuery(client, calendarApi.list, { workspaceId, timezone, localDate: rangeDate, view: mode }, next => {
+    const stop = watchQuery(client, calendarApi.list, { workspaceId, timezone, localDate: rangeDate, view }, next => {
       const socket = client.connectionState();
       if (!current || !socket.isWebSocketConnected) return;
       reads.calendar = '';
@@ -247,7 +290,9 @@
     }, reason => {
       if (!current) return;
       calendarRead = undefined;
-      readError('calendar', reason);
+      // A week with too many records is read a day at a time instead.
+      if (view === 'week' && errorCode(reason) === 'CALENDAR_RANGE_LIMIT') narrowed = true;
+      else readError('calendar', reason);
     });
     return () => { current = false; stop(); };
   });
@@ -383,14 +428,17 @@
     message = '';
     error = '';
     drag = undefined;
+    hover = undefined;
   }
 
   function changeMode(next: CalendarMode) {
     if (periodDisabled || mode === next) return;
     mode = next;
+    writePreference(viewKey, next);
     message = '';
     error = '';
     drag = undefined;
+    hover = undefined;
   }
 
   async function execute(attempt: Attempt) {
@@ -529,6 +577,7 @@
     confirmingRemove = false;
     staleEditor = false;
     drag = undefined;
+    hover = undefined;
   }
 
   async function focusEditor() {
@@ -537,23 +586,26 @@
   }
 
   function openBlock(opener: EventTarget | null | undefined, options: { block?: Block; task?: CalendarTask; interval?: Interval } = {}) {
-    if (!clock || !preferences || navigationDisabled) return;
+    if (!clock || !preferences || navigationDisabled) return false;
     const { block, task, interval } = options;
-    if (task && (!canScheduleTask || !tasks.some(row => row.publicId === task.publicId))) return;
-    const startAt = interval?.startAt ?? block?.startAt ?? clock.resolve(`${date}T09:00`, true);
+    if (task && (!canScheduleTask || !tasks.some(row => row.publicId === task.publicId))) return false;
+    // A new block is offered the next quarter hour today, or nine in the morning on another day.
+    const next = (Math.floor(Date.now() / slot) + 1) * slot;
+    const startAt = interval?.startAt ?? block?.startAt
+      ?? (date === today && daySpan && next < daySpan.endAt ? next : clock.resolve(`${date}T09:00`, true));
     const endAt = interval?.endAt ?? block?.endAt ?? (startAt === undefined ? undefined : startAt + defaultLength(task));
-    if (startAt === undefined || endAt === undefined) return;
+    if (startAt === undefined || endAt === undefined) return false;
     resetFeedback();
     now = Date.now();
     draftOpener = opener instanceof HTMLElement ? opener : undefined;
     draft = { block, task, publicId: block?.publicId ?? crypto.randomUUID(), timezone: preferences.timezone,
       title: block?.title ?? '', start: clock.input(startAt), end: clock.input(endAt), originalStart: startAt, originalEnd: endAt };
     void focusEditor();
+    return true;
   }
 
   function scheduleAgain() {
     if (!canContinue || locked || blockNeedsReload || !draft?.block || !clock) return;
-    const slot = 15 * minuteMs;
     const start = (Math.floor(Date.now() / slot) + 1) * slot;
     draft.nextPublicId = crypto.randomUUID();
     draft.start = clock.input(start);
@@ -571,10 +623,14 @@
 
   function restoreFocus(opener: HTMLElement) {
     if (!alive || (document.activeElement !== document.body && !editorRegion?.contains(document.activeElement))) return;
-    if (opener.isConnected) opener.focus();
-    else if (opener.dataset.scheduleTask) {
-      taskTray?.querySelector<HTMLButtonElement>(`[data-schedule-task="${CSS.escape(opener.dataset.scheduleTask)}"]`)?.focus();
-    }
+    // The list of tasks is drawn again when the editor closes, so the button that opened it is found by its task.
+    void tick().then(() => {
+      if (!alive || (document.activeElement !== document.body && !editorRegion?.contains(document.activeElement))) return;
+      if (opener.isConnected) opener.focus();
+      else if (opener.dataset.scheduleTask) {
+        side?.querySelector<HTMLButtonElement>(`[data-schedule-task="${CSS.escape(opener.dataset.scheduleTask)}"]`)?.focus();
+      }
+    });
   }
 
   function closeBlock() {
@@ -589,7 +645,6 @@
     if (!preferences || !preferencesCurrent || periodDisabled) return;
     resetFeedback();
     preferencesBase = preferences;
-    void focusEditor();
   }
 
   function closePreferences() {
@@ -597,6 +652,13 @@
     resetFeedback();
     focusAfterClose = preferenceTrigger;
   }
+
+  // The preferences open as a dialog over the calendar, as sheets do on a computer.
+  $effect(() => {
+    if (!preferenceDialog) return;
+    if (preferencesBase && !preferenceDialog.open) preferenceDialog.showModal();
+    else if (!preferencesBase && preferenceDialog.open) preferenceDialog.close();
+  });
 
   function invalidatePlacement() {
     proposed = undefined;
@@ -614,8 +676,8 @@
     return (task?.estimateMinutes && task.estimateMinutes > 0 ? Math.min(task.estimateMinutes, 7 * 1440) : 30) * minuteMs;
   }
 
-  async function checkPlacement(event: SubmitEvent) {
-    event.preventDefault();
+  /** Checks the editor's times against meetings and other blocks. Only a clear check offers Save placement. */
+  async function reviewPlacement() {
     const current = draft;
     if (!current || !clock || locked || blockNeedsReload || !canPlace || (current.block?.locked && !current.nextPublicId)) return;
     if (preferences?.timezone !== current.timezone) {
@@ -752,7 +814,6 @@
     }
     resetFeedback();
     preferencesBase = preferences;
-    void focusEditor();
   }
 
   function selectTask(task: CalendarTask, included: boolean) {
@@ -802,24 +863,60 @@
     event.dataTransfer.effectAllowed = item.kind === 'task' ? 'copy' : 'move';
   }
 
+  function endDrag() {
+    drag = undefined;
+    hover = undefined;
+  }
+
+  /** The instant under the pointer in a day, to the nearest quarter hour. */
+  function instantAt(event: MouseEvent, day: Interval) {
+    if (!(event.currentTarget instanceof HTMLElement)) return undefined;
+    const top = event.currentTarget.getBoundingClientRect().top;
+    const slots = Math.round((event.clientY - top) / height(slot));
+    return Math.min(day.endAt, day.startAt + Math.max(0, slots) * slot);
+  }
+
+  /** Where the dragged item would go if it were dropped at an instant of a day; nothing where it cannot go. */
+  function landing(item: Drag, at: number, day: Interval): Interval | undefined {
+    if (item.kind === 'task') return at < day.endAt ? { startAt: at, endAt: at + defaultLength(item.task) } : undefined;
+    if (item.kind === 'move') return at < day.endAt ? { startAt: at, endAt: at + item.block.endAt - item.block.startAt } : undefined;
+    return at > item.block.startAt ? { startAt: item.block.startAt, endAt: at } : undefined;
+  }
+
+  function hoverDay(event: DragEvent | undefined, day: Interval) {
+    const at = event && drag ? instantAt(event, day) : undefined;
+    const next = at === undefined || !drag ? undefined : landing(drag, at, day);
+    if (next?.startAt !== hover?.startAt || next?.endAt !== hover?.endAt) hover = next;
+  }
+
+  /** A drop opens the editor on the dropped time and checks it; saving stays a step of its own. */
   function drop(event: DragEvent, day: Interval) {
-    if (!drag || navigationDisabled || !event.dataTransfer?.types.includes(dragMime) || !(event.currentTarget instanceof HTMLElement)) return;
+    if (!drag || navigationDisabled || !event.dataTransfer?.types.includes(dragMime)) return;
     event.preventDefault();
     const item = drag;
     drag = undefined;
+    hover = undefined;
     if (item.kind !== 'task' && isElapsedTaskBlock(item.block, Date.now())) return;
-    const top = event.currentTarget.getBoundingClientRect().top;
-    const slot = 15 * minuteMs;
-    const slots = Math.round((event.clientY - top) / height(slot));
-    const at = Math.min(day.endAt, day.startAt + Math.max(0, slots) * slot);
-    if (item.kind === 'task') {
-      if (at >= day.endAt) return;
-      openBlock(undefined, { task: item.task, interval: { startAt: at, endAt: at + defaultLength(item.task) } });
-    } else if (item.kind === 'move' && at < day.endAt) {
-      openBlock(undefined, { block: item.block, interval: { startAt: at, endAt: at + item.block.endAt - item.block.startAt } });
-    } else if (item.kind === 'resize' && at > item.block.startAt) {
-      openBlock(undefined, { block: item.block, interval: { startAt: item.block.startAt, endAt: at } });
+    const at = instantAt(event, day);
+    const interval = at === undefined ? undefined : landing(item, at, day);
+    if (!interval) return;
+    if (openBlock(undefined, item.kind === 'task' ? { task: item.task, interval } : { block: item.block, interval })) void reviewPlacement();
+  }
+
+  /** A click on a day gives the open editor that start, keeping its length, and checks it. */
+  function chooseTime(event: MouseEvent, day: Interval) {
+    if (!draft || !clock || !choosing) return;
+    const at = instantAt(event, day);
+    if (at === undefined || at >= day.endAt) return;
+    const length = draftStart !== undefined && draftEnd !== undefined && draftEnd > draftStart ? draftEnd - draftStart : defaultLength(draft.task);
+    draft.start = clock.input(at);
+    draft.startOccurrence = at;
+    if (!draft.nextPublicId) {
+      draft.end = clock.input(at + length);
+      draft.endOccurrence = at + length;
     }
+    invalidatePlacement();
+    void reviewPlacement();
   }
 
   function dismissRetry() {
@@ -832,100 +929,114 @@
   }
 
   function taskName(publicId: string) { return review?.taskNames.get(publicId) ?? publicId; }
+
+  /** A span of time in words, with the date when it helps: "Sunday, March 8, 12:00 pm CDT–1:00 pm CDT". */
+  const between = (zoned: ReturnType<typeof calendarClock>, item: Interval, dated = false) => smallPeriod(zoned.intervalLabel(item, dated));
 </script>
 
-<div class="calendar-view">
-  <PageHeader eyebrow="Workspace" title="Calendar">
-    {#snippet meta()}
-      {#if periodLabel}<span>{periodLabel}</span>{/if}{#if preferences}<span>{periodLabel ? ' · ' : ''}{preferences.timezone}</span>{/if}
-    {/snippet}
-    {#snippet actions()}
-      <div class="calendar-datecontrols" role="group" aria-label="Calendar period">
-        <button type="button" class="calendar-iconbtn" aria-label="Previous period" disabled={!date || periodDisabled}
-          onclick={() => changeDate(addDays(date, mode === 'week' ? -7 : -1))}><Icon name="left" /></button>
-        <button type="button" class="calendar-ghost" disabled={!clock || periodDisabled} onclick={() => clock && changeDate(clock.date(Date.now()), true)}>Today</button>
-        <button type="button" class="calendar-iconbtn" aria-label="Next period" disabled={!date || periodDisabled}
-          onclick={() => changeDate(addDays(date, mode === 'week' ? 7 : 1))}><Icon name="right" /></button>
-        {#if date}
-          <input class="calendar-date-input" type="date" aria-label="Calendar date" value={date} min="0001-01-01" max="9999-12-24"
-            disabled={periodDisabled} onchange={event => {
-              changeDate(event.currentTarget.value);
-              event.currentTarget.value = date;
-            }} />
-        {/if}
-      </div>
-      <div class="calendar-segmented" role="group" aria-label="Calendar view">
-        <button type="button" aria-pressed={mode === 'day'} disabled={periodDisabled} onclick={() => changeMode('day')}>Day</button>
-        <button type="button" aria-pressed={mode === 'week'} disabled={periodDisabled} onclick={() => changeMode('week')}>Week</button>
-      </div>
-    {/snippet}
-  </PageHeader>
-
-  {#if message}<p role="status" class="calendar-notice" data-tone="success"><Icon name="checkcircle" /><span>{message}</span></p>{/if}
-  {#if error}<p role="alert" class="calendar-notice" data-tone="error"><Icon name="alert" /><span>{error}</span></p>{/if}
+{#snippet notices()}
+  {#if error}<p role="alert" class="kp-error cal-notice">{error}</p>{/if}
   {#if Object.values(reads).some(Boolean) || selectedReadFailed}
-    <div class="calendar-notice" data-tone="error" role="alert">
-      <Icon name="alert" />
-      <div class="calendar-notice-body">
-        {#each Object.values(reads).filter(Boolean) as issue (issue)}<p>{issue}</p>{/each}
-        {#if selectedReadFailed}<p>Could not check the selected tasks.</p>{/if}
-        <div class="calendar-actions">
-          <button type="button" disabled={Boolean(pending)} onclick={reloadReads}>Reload calendar data</button>
-        </div>
+    <div class="cal-notice" role="alert">
+      <div class="cal-notice-text">
+        {#each Object.values(reads).filter(Boolean) as issue (issue)}<p class="kp-error">{issue}</p>{/each}
+        {#if selectedReadFailed}<p class="kp-error">Could not check the selected tasks.</p>{/if}
       </div>
+      <button type="button" class="kp-sm" disabled={Boolean(pending)} onclick={reloadReads}>Reload calendar data</button>
     </div>
   {/if}
   {#if retry}
-    <div class="calendar-notice" data-tone="warning">
-      <Icon name="undo" />
-      <div class="calendar-notice-body">
-        <div class="calendar-actions">
-          <button type="button" class="calendar-primary" disabled={!attemptReady(retry)} onclick={() => retry && perform(retry)}>Retry change</button>
-          <button type="button" onclick={() => dismissingRetry = !dismissingRetry}>Dismiss retry</button>
-        </div>
-        {#if dismissingRetry}
-          <p>The change may already have been saved.</p>
-          <div class="calendar-actions">
-            <button type="button" onclick={dismissRetry}>Stop retrying</button>
-          </div>
-        {/if}
-      </div>
+    <div class="cal-notice">
+      <button type="button" class="kp-sm kp-sm-primary" disabled={!attemptReady(retry)} onclick={() => retry && perform(retry)}>Retry change</button>
+      <button type="button" class="kp-sm" onclick={() => dismissingRetry = !dismissingRetry}>Dismiss retry</button>
+      {#if dismissingRetry}
+        <p class="cal-notice-text">The change may already have been saved.</p>
+        <button type="button" class="kp-sm" onclick={dismissRetry}>Stop retrying</button>
+      {/if}
     </div>
   {/if}
+{/snippet}
 
-  {#if draft || preferencesBase}
-    <div class="calendar-editor-region" role="region" aria-label="Calendar editor" tabindex="-1" bind:this={editorRegion}>
+<section class="kp kp-cald" data-view={shown} aria-labelledby="calendar-heading">
+  <header class="kp-head">
+    <div class="kp-title">
+      <h1 id="calendar-heading" tabindex="-1">Calendar</h1>
+      <p>{date ? monthFormat.format(new Date(date + 'T12:00:00Z')) : ' '}{#if preferences}<span class="cal-zone">{' · ' + preferences.timezone}</span>{/if}</p>
+    </div>
+    <div class="cal-controls" role="group" aria-label="Calendar period">
+      <button type="button" class="kp-sm" disabled={!clock || periodDisabled} onclick={() => clock && changeDate(clock.date(Date.now()), true)}>Today</button>
+      <button type="button" class="kp-iconbtn" aria-label={shown === 'week' ? 'Previous week' : 'Previous day'} disabled={!date || periodDisabled}
+        onclick={() => changeDate(addDays(date, shown === 'week' ? -7 : -1))}><Icon name="left" /></button>
+      <button type="button" class="kp-iconbtn" aria-label={shown === 'week' ? 'Next week' : 'Next day'} disabled={!date || periodDisabled}
+        onclick={() => changeDate(addDays(date, shown === 'week' ? 7 : 1))}><Icon name="right" /></button>
+      {#if date}
+        <input class="cal-date" type="date" aria-label="Calendar date" value={date} min="0001-01-01" max="9999-12-24"
+          disabled={periodDisabled} onchange={event => {
+            changeDate(event.currentTarget.value);
+            event.currentTarget.value = date;
+          }} />
+      {/if}
+    </div>
+    <div class="kp-seg cal-view" role="group" aria-label="Calendar view">
+      <button type="button" aria-pressed={shown === 'day'} disabled={periodDisabled} onclick={() => changeMode('day')}>Day</button>
+      <button type="button" aria-pressed={shown === 'week'} disabled={periodDisabled || narrowed} onclick={() => changeMode('week')}>Week</button>
+    </div>
+    <button type="button" class="kp-iconbtn" aria-label="Scheduling preferences" title="Scheduling preferences" aria-haspopup="dialog"
+      disabled={!preferencesCurrent || periodDisabled} bind:this={preferenceTrigger} onclick={openPreferences}><Icon name="settings" /></button>
+    <button type="button" class="kp-sm kp-sm-primary cal-new" disabled={!range || navigationDisabled}
+      onclick={event => openBlock(event.currentTarget)}><Icon name="plus" />New time block</button>
+  </header>
+
+  {#if range && calendarRead && !rangeCurrent && !reads.calendar && !reads.preferences}
+    <p class="kp-note cal-status" role="status">{connected ? 'Checking for updates…' : 'Offline.'} Calendar last confirmed
+      <time datetime={calendarRead.at.toISOString()}>{clockFormat.format(calendarRead.at)}</time>.</p>
+  {/if}
+  {#if narrowed}<p class="kp-note cal-status" role="status">This week holds too many records to show at once, so the calendar shows one day at a time.</p>{/if}
+  {#if range?.outlookMayBeStale}<p class="kp-note cal-status" role="status" data-tone="warning">Outlook availability may be out of date. Check sync details in Settings.</p>{/if}
+  {#if !preferencesBase}{@render notices()}{/if}
+
+  <div class="cal-body">
+    <div class="cal-main">
+      {#if range && clock}
+        <CalendarDays {range} {dates} {clock} {now} selectedDate={date} {today} {marked} disabled={navigationDisabled} {choosing}
+          chosen={draft?.block?.publicId} {outline} onSelectDate={changeDate} {onOpenTask}
+          onEdit={(block, opener) => { if (!navigationDisabled) openBlock(opener, { block }); }}
+          onDrag={(event, block, kind) => startDrag(event, { kind, block })} onEndDrag={endDrag} onHover={hoverDay} onDrop={drop} onChoose={chooseTime} />
+      {:else if !reads.preferences && !reads.calendar}
+        <p class="kp-empty" role="status">{connected ? 'Loading calendar…' : 'Offline. The calendar loads when you reconnect.'}</p>
+      {/if}
+    </div>
+
+    <aside class="cal-side" bind:this={side}>
       {#if draft}
-        <form class="calendar-panel calendar-editor" aria-label={formTitle} onsubmit={checkPlacement}>
-          <header class="calendar-panelhead">
-            <div class="calendar-panelhead-text">
+        <div class="cal-editor" role="region" aria-label="Calendar editor" tabindex="-1" bind:this={editorRegion}>
+          <form class="cal-form" aria-label={formTitle} onsubmit={event => { event.preventDefault(); void reviewPlacement(); }}>
+            <div class="cal-sidehead">
               <h2>{formTitle}</h2>
-              {#if draft.task || draft.block?.taskTitle}<p class="calendar-subtitle">{draft.task?.title ?? draft.block?.taskTitle}</p>{/if}
+              {#if draft.task || draft.block?.taskTitle}<p>{draft.task?.title ?? draft.block?.taskTitle}</p>{/if}
             </div>
-          </header>
-          <div class="calendar-panel-body">
             {#if elapsed && draft.block && clock}
-              <p>Previous time block · {clock.intervalLabel(draft.block, true)}</p>
+              <p class="cal-line">Previous time block · {between(clock, draft.block, true)}</p>
               {#if draft.nextPublicId}
-                <p class="calendar-muted">The new block keeps the same duration. The previous block stays on the calendar.</p>
-                {#if liveBlock && isClosedTaskBlock(liveBlock)}<p role="status">This task is closed.</p>{/if}
+                <p class="kp-note">The new block keeps the same duration. The previous block stays on the calendar.</p>
+                {#if liveBlock && isClosedTaskBlock(liveBlock)}<p class="kp-note" role="status">This task is closed.</p>{/if}
               {/if}
             {/if}
-            {#if draft.block?.locked && !draft.nextPublicId}
-              <p class="calendar-inline-note"><Icon name="lock" /><span>{elapsed ? 'This block is locked.' : 'This block is locked. Unlock it to edit the title or time.'}</span></p>
+            {#if draftLocked}
+              <p class="cal-line cal-flag"><Icon name="lock" /><span>{elapsed ? 'This block is locked.' : 'This block is locked. Unlock it to edit the title or time.'}</span></p>
             {/if}
-            {#if preferences?.timezone !== draft.timezone}<p role="alert" class="calendar-inline-note" data-tone="error">The time zone changed. Cancel the draft and open the editor again.</p>{/if}
-            <fieldset class="calendar-fields" disabled={locked || blockNeedsReload || Boolean(draft.block?.locked && !draft.nextPublicId)}>
+            {#if preferences?.timezone !== draft.timezone}<p role="alert" class="kp-error">The time zone changed. Cancel the draft and open the editor again.</p>{/if}
+            <fieldset class="cal-fields" disabled={locked || blockNeedsReload || draftLocked}>
               {#if !draft.nextPublicId}
-                <label class="calendar-field-wide">Block title <input type="text" maxlength="300" bind:value={draft.title} oninput={invalidatePlacement} /></label>
+                <label class="cal-field cal-wide"><span>Block title</span><input type="text" maxlength="300" bind:value={draft.title} oninput={invalidatePlacement} /></label>
               {/if}
               {#if canPlace}
-                <label>Start <input type="datetime-local" step="any" required bind:value={draft.start} oninput={() => {
+                <label class="cal-field"><span>Start</span><input type="datetime-local" step="any" required bind:value={draft.start} oninput={() => {
                   if (draft) draft.startOccurrence = undefined;
                   invalidatePlacement();
                 }} /></label>
                 {#if !draft.nextPublicId}
-                  <label>End <input type="datetime-local" step="any" required bind:value={draft.end} oninput={() => {
+                  <label class="cal-field"><span>End</span><input type="datetime-local" step="any" required bind:value={draft.end} oninput={() => {
                     if (draft) draft.endOccurrence = undefined;
                     invalidatePlacement();
                   }} /></label>
@@ -933,14 +1044,14 @@
                 {#each [{ name: 'Start occurrence', key: 'startOccurrence', choices: startCandidates, selected: draftStart },
                   { name: 'End occurrence', key: 'endOccurrence', choices: endCandidates, selected: draftEnd }] as item (item.key)}
                   {#if clock && item.choices.length > 1}
-                    <label>{item.name}
+                    <label class="cal-field"><span>{item.name}</span>
                       <select value={item.selected} onchange={event => {
                         if (draft && item.key === 'startOccurrence') draft.startOccurrence = Number(event.currentTarget.value);
                         if (draft && item.key === 'endOccurrence') draft.endOccurrence = Number(event.currentTarget.value);
                         invalidatePlacement();
                       }}>
                         {#each item.choices as instant, index (instant)}
-                          <option value={instant}>{index === 0 ? 'First' : 'Second'} · {clock.label(instant)}</option>
+                          <option value={instant}>{index === 0 ? 'First' : 'Second'} · {smallPeriod(clock.label(instant))}</option>
                         {/each}
                       </select>
                     </label>
@@ -948,211 +1059,281 @@
                 {/each}
               {/if}
             </fieldset>
-            <p class="calendar-muted calendar-caption">Times in {draft.timezone}.</p>
+            <p class="kp-note">Times in {draft.timezone}.{choosing ? ' Click a time on the calendar to use it.' : ''}</p>
             {#if canPlace && placementMayBeStale}
-              <p role="status" class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>Outlook availability may be out of date for this placement.</span></p>
+              <p role="status" class="cal-line" data-tone="warning">Outlook availability may be out of date for this placement.</p>
             {/if}
             {#if canPlace && placementCheck?.conflicts.length}
-              <div role="status" class="calendar-conflicts">
-                <p class="calendar-inline-note" data-tone="error"><Icon name="alert" /><span>Choose a time outside these reservations.</span></p>
-                <ul>
+              <div role="status" class="cal-conflicts">
+                <p class="kp-error">Choose a time outside these reservations.</p>
+                <ul class="cal-plan">
                   {#each placementCheck.conflicts as conflict (`${conflict.kind}:${conflict.publicId}`)}
                     <li data-kind={conflict.kind === 'event' ? 'event' : 'block'}><strong>{conflict.title ?? (conflict.kind === 'event' ? 'Busy event'
                       : range?.blocks.find(block => block.publicId === conflict.publicId)?.taskTitle ?? 'Time block')}</strong>
-                      {#if clock}<span> · {clock.intervalLabel(conflict, true)}</span>{/if}
+                      {#if clock}<span> · {between(clock, conflict, true)}</span>{/if}
                       {#if conflict.locked}<span> · Locked</span>{/if}
                     </li>
                   {/each}
                 </ul>
               </div>
             {/if}
+            {#if checking}<p role="status" class="kp-note">Checking that time…</p>{/if}
             {#if canPlace && proposed && clock}
-              <p role="status" class="calendar-available">{placementMayBeStale ? 'No known conflicts' : 'Available'} · {clock.intervalLabel(proposed.interval, true)}</p>
+              <p role="status" class="cal-available">{placementMayBeStale ? 'No known conflicts' : 'Available'} · {between(clock, proposed.interval, true)}</p>
             {/if}
             {#if confirmingRemove}
-              <p role="status">Remove this time block from the calendar?</p>
-              <div class="calendar-actions">
-                <button type="button" class="calendar-danger" disabled={locked || blockNeedsReload} onclick={() => blockAction('block.remove')}>Confirm removal</button>
-                <button type="button" disabled={locked} onclick={() => confirmingRemove = false}>Keep block</button>
+              <p role="status" class="cal-line">Remove this time block from the calendar?</p>
+              <div class="cal-actions">
+                <button type="button" class="kp-sm cal-danger" disabled={locked || blockNeedsReload} onclick={() => blockAction('block.remove')}>Confirm removal</button>
+                <button type="button" class="kp-sm" disabled={locked} onclick={() => confirmingRemove = false}>Keep block</button>
               </div>
             {:else}
-              <div class="calendar-actions">
+              <div class="cal-actions">
                 {#if blockNeedsReload}
-                  <button type="button" class="calendar-primary" disabled={locked} onclick={reloadBlock}>Reload block</button>
-                {:else if draft.block?.locked && !draft.nextPublicId}
-                  <button type="button" disabled={locked} onclick={() => blockAction('block.unlock')}>Unlock block</button>
+                  <button type="button" class="kp-sm kp-sm-primary" disabled={locked} onclick={reloadBlock}>Reload block</button>
+                {:else if draftLocked}
+                  <button type="button" class="kp-sm" disabled={locked} onclick={() => blockAction('block.unlock')}>Unlock block</button>
                 {:else}
                   {#if canPlace && proposed}
-                    <button type="button" class="calendar-primary" disabled={locked || preferences?.timezone !== draft.timezone}
+                    <button type="button" class="kp-sm kp-sm-primary" disabled={locked || preferences?.timezone !== draft.timezone}
                       onclick={() => proposed && saveBlock(proposed.command)}>Save placement</button>
                   {/if}
                   {#if canPlace}
-                    <button type="submit" class:calendar-primary={!proposed} disabled={locked || preferences?.timezone !== draft.timezone}>Review placement</button>
+                    <button type="submit" class="kp-sm" class:kp-sm-primary={!proposed} disabled={locked || preferences?.timezone !== draft.timezone}>Review placement</button>
                   {/if}
                   {#if draft.block && !draft.nextPublicId}
-                    <button type="button" disabled={locked || draft.title.trim() === (draft.block.title ?? '')} onclick={() => blockAction('block.update')}>Save title</button>
-                    <button type="button" disabled={locked} onclick={() => blockAction('block.lock')}>Lock block</button>
-                    <button type="button" disabled={locked} onclick={() => confirmingRemove = true}>Remove block</button>
+                    <button type="button" class="kp-sm" disabled={locked || draft.title.trim() === (draft.block.title ?? '')} onclick={() => blockAction('block.update')}>Save title</button>
+                    <button type="button" class="kp-sm" disabled={locked} onclick={() => blockAction('block.lock')}>Lock block</button>
+                    <button type="button" class="kp-sm" disabled={locked} onclick={() => confirmingRemove = true}>Remove block</button>
                   {/if}
                 {/if}
                 {#if canContinue && !draft.nextPublicId && !blockNeedsReload}
-                  <button type="button" class="calendar-primary" disabled={locked || draft.title.trim() !== (draft.block?.title ?? '')}
+                  <button type="button" class="kp-sm kp-sm-primary" disabled={locked || draft.title.trim() !== (draft.block?.title ?? '')}
                     onclick={scheduleAgain}>Schedule again</button>
                 {/if}
-                <button type="button" disabled={Boolean(pending || retry || checking)} onclick={closeBlock}>Cancel</button>
+                {#if draftTaskId}
+                  {@const id = draftTaskId}
+                  <a class="kp-sm" href={taskHref(id)} onclick={event => onOpenTask(event, id)}>Open task</a>
+                {/if}
+                <button type="button" class="kp-sm" disabled={Boolean(pending || retry || checking)} onclick={closeBlock}>Cancel</button>
               </div>
             {/if}
+          </form>
+        </div>
+      {:else if review}
+        {@const plan = review.plan}
+        {@const planClock = calendarClock(plan.timezone)}
+        <section class="cal-review" aria-labelledby={reviewHeadingId}>
+          <div class="cal-sidehead">
+            <h2 id={reviewHeadingId} tabindex="-1">Review day plan</h2>
+            <p>{labelDate(plan.localDate)} · {plan.timezone}</p>
           </div>
-        </form>
-      {:else if preferencesBase}
+          {#if plan.outlookMayBeStale}<p class="cal-line" data-tone="warning">Outlook availability may be out of date for this plan.</p>{/if}
+          {#if plan.placements.length}
+            <h3 class="kp-group">Proposed blocks</h3>
+            <ul class="cal-plan">
+              {#each plan.placements as placement, index (index)}
+                {@const name = taskName(placement.taskPublicId)}
+                {@const destination = between(planClock, placement)}
+                {#if placement.action === 'add'}
+                  <li data-action="add">Add · {name} · {destination}</li>
+                {:else if placement.previousStartAt !== undefined && placement.previousEndAt !== undefined}
+                  {@const source = between(planClock, { startAt: placement.previousStartAt, endAt: placement.previousEndAt })}
+                  <li data-action="move">Move {name} from {source} to {destination}</li>
+                {:else}
+                  <li data-action="move">Move {name} to {destination} (original time unavailable)</li>
+                {/if}
+              {/each}
+            </ul>
+          {:else}<p class="kp-note">No time block changes proposed.</p>{/if}
+          {#if plan.confirmedTaskPublicIds?.length}
+            <ConfirmedPlanTasks tasks={plan.confirmedTaskPublicIds.map(taskPublicId => ({ taskPublicId, taskTitle: taskName(taskPublicId) }))} />
+          {/if}
+          {#if plan.unscheduled.length}
+            <h3 class="kp-group">Unscheduled</h3>
+            <ul class="cal-plan">
+              {#each plan.unscheduled as item (item.taskPublicId)}
+                <li data-action="unscheduled">{taskName(item.taskPublicId)} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
+              {/each}
+            </ul>
+          {/if}
+          {#if changedTasks.length}
+            <p role="status" class="cal-line" data-tone="warning">{changedTasks.map(task => task.title).join(', ')} changed since this preview.
+              {#if pending?.kind !== 'apply' && retry?.kind !== 'apply'}Discard it and generate a new preview.{/if}</p>
+          {:else if planStale || previewExpired}
+            <p role="status" class="cal-line" data-tone="warning">{planStale ? 'The day plan or preferences changed.' : 'This preview expired.'} Discard it and generate a new preview.</p>
+          {/if}
+          <div class="cal-actions">
+            <button type="button" class="kp-sm kp-sm-primary" disabled={locked || !planCurrent || !canScheduleTask || planStale || changedTasks.length > 0 || previewExpired} onclick={applyPlan}>Apply plan</button>
+            <button type="button" class="kp-sm" disabled={Boolean(pending || retry)} onclick={closePreview}>Discard preview</button>
+          </div>
+        </section>
+      {:else}
+        <section class="cal-tray" aria-label="To schedule">
+          <div class="cal-sidehead">
+            <h2>To schedule</h2>
+            {#if date}<p>{labelDate(date)}</p>{/if}
+          </div>
+          <p class="kp-note">Choose a task to give it a time, or drag it onto the calendar. Tick tasks to have a day plan place them for you.</p>
+          {#if dayPlan?.needsReplan}<p role="status" class="cal-line" data-tone="warning">This day plan needs review.</p>{/if}
+          {#if trayBusy && !tasks.length}<p role="status" class="kp-note">Loading tasks…</p>
+          {:else if !tasks.length && !reads.tasks && !selectedIds.length}<p class="kp-note">No open tasks to schedule.</p>{/if}
+          {#if unconfirmed.length && !selectedReadFailed && trayReady}<p role="status" class="kp-note">Checking selected tasks…</p>{/if}
+          {#if unconfirmed.length}
+            <ul class="cal-tasks" aria-label="Selections awaiting confirmation">
+              {#each selections.filter(task => unconfirmed.includes(task.publicId)) as task (task.publicId)}
+                <li class="cal-task"><span class="cal-task-name">{task.title}</span>
+                  <button type="button" class="kp-sm" aria-label={'Remove ' + task.title + ' from plan'}
+                    disabled={navigationDisabled} onclick={() => removeSelection(task.publicId)}>Remove</button></li>
+              {/each}
+            </ul>
+          {/if}
+          <div class="cal-groups">
+            {#each taskGroups as group (group.label)}
+              {#if group.rows.length}
+                <h3 class="kp-group">{group.label}</h3>
+                <ul class="cal-tasks" aria-label={group.label}>
+                  {#each group.rows as task (task.publicId)}
+                    {@const ready = !navigationDisabled && canScheduleTask && Boolean(range)}
+                    <li class="cal-task" class:cal-task-ready={ready} draggable={ready}
+                      ondragstart={event => startDrag(event, { kind: 'task', task })} ondragend={endDrag}>
+                      <input type="checkbox" aria-label={'Include ' + task.title + ' in plan'} checked={selectedIds.includes(task.publicId)}
+                        disabled={navigationDisabled || (selectedIds.length >= maxSelected && !selectedIds.includes(task.publicId))}
+                        onchange={event => selectTask(task, event.currentTarget.checked)} />
+                      <button type="button" class="cal-task-name" data-schedule-task={task.publicId} aria-label={'Schedule ' + task.title}
+                        disabled={!ready} onclick={event => openBlock(event.currentTarget, { task })}>{task.title}</button>
+                      {#if task.estimateMinutes}<span class="cal-dur"><span aria-hidden="true">{formatMinutes(task.estimateMinutes)}</span><span
+                        class="kp-sr">{spokenMinutes(task.estimateMinutes)}</span></span>{/if}
+                    </li>
+                  {/each}
+                </ul>
+              {/if}
+            {/each}
+          </div>
+          {#if tray.some(page => page.cursor !== null)}
+            <button type="button" class="kp-sm cal-more" disabled={trayBusy || navigationDisabled || Boolean(reads.tasks)} onclick={loadMoreTasks}>Load more tasks</button>
+          {/if}
+          <p class="kp-note">Meetings are read-only. A striped block is a private meeting.</p>
+          <!-- The day plan's button stays in reach under a long list. -->
+          <div class="cal-trayfoot">
+            {#if selectedIds.length}<p class="kp-note">{selectedIds.length} of {maxSelected} tasks selected</p>{/if}
+            <button type="button" class="kp-sm kp-sm-primary" bind:this={previewTrigger} disabled={!canPreview}
+              onclick={previewPlan}><Icon name="spark" />Preview day plan</button>
+          </div>
+        </section>
+      {/if}
+    </aside>
+  </div>
+
+  <!-- Scheduling preferences open over the calendar. The dialog stays while a save is in doubt. -->
+  <dialog class="kp-sheet cal-preferences" bind:this={preferenceDialog} aria-label="Scheduling preferences"
+    oncancel={event => { if (pending || retry) event.preventDefault(); }} onclose={() => { if (preferencesBase) closePreferences(); }}>
+    {#if preferencesBase}
+      <div class="kp-sheet-head">
+        <h2>Scheduling preferences</h2>
+        <button type="button" class="kp-iconbtn" aria-label="Close" disabled={Boolean(pending || retry)} onclick={closePreferences}><Icon name="close" /></button>
+      </div>
+      <div class="kp-sheet-body">
+        {@render notices()}
         {#key preferencesBase.revision}
           <PreferenceEditor base={preferencesBase} disabled={busy || !preferencesCurrent || preferencesNeedReload} cancelDisabled={Boolean(pending || retry)}
             onSubmit={savePreferences} onCancel={closePreferences} />
         {/key}
         {#if preferencesNeedReload}
-          <div class="calendar-actions calendar-reload-latest">
-            <button type="button" class="calendar-primary" disabled={busy || !preferencesCurrent} onclick={reloadPreferences}>Load latest preferences</button>
-          </div>
+          <button type="button" class="kp-sm kp-sm-primary cal-reload" disabled={busy || !preferencesCurrent} onclick={reloadPreferences}>Load latest preferences</button>
         {/if}
-      {/if}
-    </div>
-  {/if}
+      </div>
+    {/if}
+  </dialog>
 
-  {#if review}
-    {@const plan = review.plan}
-    {@const planClock = calendarClock(plan.timezone)}
-    <Panel title="Review day plan" headingId={reviewHeadingId} subtitle={labelDate(plan.localDate) + ' · ' + plan.timezone} class="calendar-review">
-      <div class="calendar-panel-body">
-        {#if plan.outlookMayBeStale}<p class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>Outlook availability may be out of date for this plan.</span></p>{/if}
-        {#if plan.placements.length}
-          <h3 class="calendar-grouphead">Proposed blocks</h3>
-          <ul class="calendar-plan-list">
-            {#each plan.placements as placement, index (index)}
-              {@const name = taskName(placement.taskPublicId)}
-              {@const destination = planClock.intervalLabel(placement)}
-              {#if placement.action === 'add'}
-                <li data-action="add">Add · {name} · {destination}</li>
-              {:else if placement.previousStartAt !== undefined && placement.previousEndAt !== undefined}
-                {@const source = planClock.intervalLabel({ startAt: placement.previousStartAt, endAt: placement.previousEndAt })}
-                <li data-action="move">Move {name} from {source} to {destination}</li>
-              {:else}
-                <li data-action="move">Move {name} to {destination} (original time unavailable)</li>
-              {/if}
-            {/each}
-          </ul>
-        {:else}<p class="calendar-muted">No time block changes proposed.</p>{/if}
-        {#if plan.confirmedTaskPublicIds?.length}
-          <ConfirmedPlanTasks tasks={plan.confirmedTaskPublicIds.map(taskPublicId => ({ taskPublicId, taskTitle: taskName(taskPublicId) }))} />
-        {/if}
-        {#if plan.unscheduled.length}
-          <h3 class="calendar-grouphead">Unscheduled</h3>
-          <ul class="calendar-plan-list">
-            {#each plan.unscheduled as item (item.taskPublicId)}
-              <li data-action="unscheduled">{taskName(item.taskPublicId)} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
-            {/each}
-          </ul>
-        {/if}
-        {#if changedTasks.length}
-          <p role="status" class="calendar-inline-note" data-tone="warning">{changedTasks.map(task => task.title).join(', ')} changed since this preview.
-            {#if pending?.kind !== 'apply' && retry?.kind !== 'apply'}Discard it and generate a new preview.{/if}</p>
-        {:else if planStale || previewExpired}
-          <p role="status" class="calendar-inline-note" data-tone="warning">{planStale ? 'The day plan or preferences changed.' : 'This preview expired.'} Discard it and generate a new preview.</p>
-        {/if}
-        <div class="calendar-actions">
-          <button type="button" class="calendar-primary" disabled={locked || !planCurrent || !canScheduleTask || planStale || changedTasks.length > 0 || previewExpired} onclick={applyPlan}>Apply plan</button>
-          <button type="button" disabled={Boolean(pending || retry)} onclick={closePreview}>Discard preview</button>
-        </div>
-      </div>
-    </Panel>
+  {#if message}
+    {#key message}
+      <Toast {message} onDismiss={() => { message = ''; }} />
+    {/key}
   {/if}
+</section>
 
-  <div class="calendar-layout">
-    <section class="calendar-panel calendar-main" aria-labelledby="calendar-schedule-heading">
-      <header class="calendar-panelhead">
-        <div class="calendar-panelhead-text">
-          <h2 id="calendar-schedule-heading">Schedule</h2>
-          {#if range && calendarRead}
-            <p class="calendar-subtitle" role="status">Calendar last confirmed
-              <time datetime={calendarRead.at.toISOString()}>{calendarRead.at.toLocaleString()}</time>.
-              {#if !connected}Offline.{:else if !rangeCurrent && !reads.calendar && !reads.preferences}Checking for updates…{/if}
-            </p>
-          {:else}
-            <p class="calendar-subtitle">{mode === 'week' ? 'Weekly' : 'Daily'} time blocks and events</p>
-          {/if}
-        </div>
-        <div class="calendar-panel-actions">
-          <button type="button" class="calendar-ghost" disabled={!preferencesCurrent || periodDisabled} bind:this={preferenceTrigger} onclick={openPreferences}><Icon name="settings" />Scheduling preferences</button>
-          <button type="button" class="calendar-primary" disabled={!range || navigationDisabled}
-            onclick={event => openBlock(event.currentTarget)}><Icon name="plus" />New time block</button>
-        </div>
-      </header>
-      <div class="calendar-schedule">
-        {#if range && clock}
-          {#if range.outlookMayBeStale}<p role="status" class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>Outlook availability may be out of date. Check sync details in Settings.</span></p>{/if}
-          {#if !range.blocks.length && !range.events.length}<p class="calendar-muted calendar-caption">No blocks or events.</p>{/if}
-          <CalendarGrid {range} {mode} {clock} {now} selectedDate={date} disabled={navigationDisabled} onSelectDate={changeDate} {onOpenTask}
-            onEdit={(block, event) => openBlock(event.currentTarget, { block })} onDrag={(event, block, kind) => startDrag(event, { kind, block })}
-            onDrop={drop} onEndDrag={() => drag = undefined} />
-          <div class="calendar-legend" aria-hidden="true">
-            <span><i data-kind="focus"></i>Focus</span><span><i data-kind="reserved"></i>Reserved</span><span><i data-kind="event"></i>Outlook / fixed</span>
-          </div>
-        {:else if !reads.preferences && !reads.calendar}<p role="status" class="calendar-muted calendar-empty">Loading calendar…</p>{/if}
-      </div>
-    </section>
-    <aside class="calendar-panel calendar-tray" aria-label="Tasks to schedule" bind:this={taskTray}>
-      <header class="calendar-panelhead">
-        <div class="calendar-panelhead-text">
-          <h2>Tasks to schedule</h2>
-          {#if date}<p class="calendar-subtitle">Plan for {labelDate(date)}</p>{/if}
-        </div>
-      </header>
-      {#if dayPlan?.needsReplan || (trayBusy && !tasks.length) || (!tasks.length && !reads.tasks && !selectedIds.length) || (unconfirmed.length && !selectedReadFailed && trayReady)}
-        <div class="calendar-tray-status">
-          {#if dayPlan?.needsReplan}<p role="status" class="calendar-inline-note" data-tone="warning"><Icon name="alert" /><span>This day plan needs review.</span></p>{/if}
-          {#if trayBusy && !tasks.length}<p role="status" class="calendar-muted">Loading tasks…</p>
-          {:else if !tasks.length && !reads.tasks && !selectedIds.length}<p class="calendar-muted">No active tasks to schedule.</p>{/if}
-          {#if unconfirmed.length && !selectedReadFailed && trayReady}<p role="status" class="calendar-muted">Checking selected tasks…</p>{/if}
-        </div>
-      {/if}
-      {#if unconfirmed.length}
-        <ul class="calendar-task-list" aria-label="Selections awaiting confirmation">
-          {#each selections.filter(task => unconfirmed.includes(task.publicId)) as task (task.publicId)}
-            <li><span class="calendar-task-title">{task.title}</span> <button type="button" class="calendar-ghost" aria-label={'Remove ' + task.title + ' from plan'}
-              disabled={navigationDisabled} onclick={() => removeSelection(task.publicId)}>Remove</button></li>
-          {/each}
-        </ul>
-      {/if}
-      <div class="calendar-task-groups">
-        {#each taskGroups as group (group.label)}
-          {#if group.rows.length}
-            <h3 class="calendar-grouphead">{group.label}</h3>
-            <ul class="calendar-task-list" aria-label={group.label}>
-              {#each group.rows as task (task.publicId)}
-                <li>
-                  <label class="calendar-check">
-                    <input type="checkbox" aria-label={'Include ' + task.title + ' in plan'} checked={selectedIds.includes(task.publicId)}
-                      disabled={navigationDisabled || (selectedIds.length >= maxSelected && !selectedIds.includes(task.publicId))}
-                      onchange={event => selectTask(task, event.currentTarget.checked)} />
-                    <span role="none" class="calendar-task-title" draggable={!navigationDisabled && canScheduleTask && Boolean(range)} class:calendar-draggable={!navigationDisabled && canScheduleTask && Boolean(range)}
-                      ondragstart={event => startDrag(event, { kind: 'task', task })} ondragend={() => drag = undefined}>{task.title}</span>
-                  </label>
-                  {#if task.estimateMinutes}<small class="calendar-chip">{task.estimateMinutes} min</small>{/if}
-                  <button type="button" class="calendar-ghost" data-schedule-task={task.publicId} aria-label={'Schedule ' + task.title} disabled={navigationDisabled || !canScheduleTask || !range}
-                    onclick={event => openBlock(event.currentTarget, { task })}>Schedule</button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        {/each}
-      </div>
-      <footer class="calendar-tray-footer">
-        {#if tray.some(page => page.cursor !== null)}
-          <button type="button" class="calendar-ghost calendar-wide" disabled={trayBusy || navigationDisabled || Boolean(reads.tasks)} onclick={loadMoreTasks}>Load more tasks</button>
-        {/if}
-        {#if selectedIds.length}<p class="calendar-muted calendar-caption">{selectedIds.length} of {maxSelected} tasks selected</p>{/if}
-        <button type="button" class="calendar-primary calendar-wide" bind:this={previewTrigger} disabled={!canPreview}
-          onclick={previewPlan}><Icon name="spark" />Preview day plan</button>
-      </footer>
-    </aside>
-  </div>
-</div>
+<style>
+  /* The page fills the window's panel: the grid and the side column scroll, the page does not. */
+  .kp-cald { box-sizing: border-box; min-block-size: 420px; }
+  .kp-cald .kp-head { flex-wrap: wrap; gap: 8px; }
+  .cal-zone { white-space: nowrap; }
+  .cal-controls { display: flex; align-items: center; gap: 4px; }
+  .cal-date { box-sizing: border-box; block-size: 28px; min-block-size: 28px; padding: 0 8px; border: 1px solid var(--planner-border); border-radius: 6px;
+    background: transparent; color: var(--planner-text); font-size: 13px; color-scheme: inherit; }
+  .cal-view { flex: none; }
+  .cal-new { gap: 6px; }
+  .cal-new :global(.k-icon) { inline-size: 14px; block-size: 14px; stroke-width: 2; }
+  .cal-status { margin: 0; }
+  .cal-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+  .cal-notice-text { flex: 1 1 12rem; margin: 0; color: var(--planner-text-secondary); font-size: 13px; }
+  .cal-notice-text p { margin: 0; }
+
+  .cal-body { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) 340px; gap: 0 20px; min-block-size: 0; }
+  .cal-main { position: relative; display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; }
+  .cal-main > :global(.cald) { flex: 1; }
+
+  /* The side column: what is still to schedule, or the editor of the block that was chosen. */
+  .cal-side { display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; padding-inline-start: 20px;
+    border-inline-start: 1px solid var(--kp-faint); overflow-y: auto; overscroll-behavior: contain; }
+  .cal-tray, .cal-review, .cal-form { display: flex; flex-direction: column; gap: 8px; min-inline-size: 0; }
+  .cal-editor:focus { outline: none; }
+  .cal-sidehead h2, .cal-review h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: 0; overflow-wrap: anywhere; }
+  .cal-sidehead h2:focus { outline: none; }
+  .cal-sidehead p { margin: 0; color: var(--planner-text-muted); font-size: 13px; overflow-wrap: anywhere; }
+  .cal-line { margin: 0; color: var(--planner-text-secondary); font-size: 13px; }
+  .cal-flag { display: flex; align-items: flex-start; gap: 6px; }
+  .cal-flag :global(.k-icon) { inline-size: 14px; block-size: 14px; margin-block-start: 3px; }
+  .kp-cald .kp-note, .kp-cald .kp-error { margin: 0; }
+  .cal-available { margin: 0; color: var(--planner-success); font-size: 13px; font-weight: 500; }
+
+  .cal-groups { display: flex; flex-direction: column; gap: 6px; }
+  .cal-groups .kp-group { margin-block-start: 6px; }
+  .cal-tasks { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .cal-task { display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-block-size: 36px; padding: 6px 12px; border-radius: 8px;
+    background: var(--kp-card); box-shadow: var(--kp-shadow); }
+  .cal-task-ready { cursor: grab; }
+  .cal-task input { flex: none; inline-size: 15px; block-size: 15px; margin: 0; accent-color: var(--planner-accent); }
+  .kp-cald .cal-task-name { flex: 1; min-inline-size: 0; min-block-size: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--planner-text);
+    font-size: 14px; line-height: 20px; font-weight: 400; text-align: start; overflow-wrap: anywhere; }
+  .kp-cald button.cal-task-name:enabled { cursor: pointer; }
+  .kp-cald button.cal-task-name:disabled { background: transparent; color: var(--planner-text-secondary); }
+  .cal-dur { flex: none; padding: 0 6px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 11px;
+    font-weight: 600; line-height: 18px; font-variant-numeric: tabular-nums; }
+  .cal-tray { flex: 1; }
+  .cal-more { align-self: flex-start; }
+  .cal-trayfoot { position: sticky; inset-block-end: 0; z-index: 1; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+    margin-block-start: auto; padding-block: 12px 4px; background: var(--planner-background); }
+  .cal-trayfoot .kp-sm { gap: 6px; }
+  .cal-trayfoot :global(.k-icon) { inline-size: 14px; block-size: 14px; }
+
+  .cal-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+  .cal-field { display: flex; flex-direction: column; gap: 4px; min-inline-size: 0; }
+  .cal-field > span { color: var(--planner-text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+  .kp-cald .cal-field :is(input, select) { box-sizing: border-box; inline-size: 100%; block-size: 32px; min-block-size: 32px; padding: 0 10px;
+    border: 1px solid var(--planner-border); border-radius: 6px; background: transparent; font-size: 13px; color-scheme: inherit; }
+  .cal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .kp-cald .cal-danger:enabled { border-color: var(--planner-error); color: var(--planner-error); }
+  .cal-conflicts { display: flex; flex-direction: column; gap: 6px; }
+  .cal-reload { align-self: flex-start; }
+
+  .kp-cald .cal-preferences { inline-size: min(640px, calc(100vw - 48px)); }
+
+  @media (hover: hover) {
+    .cal-task:has(.cal-task-name:enabled:hover) { background: var(--kp-card-hover, var(--planner-surface-raised)); }
+  }
+
+  /* A day on its own is kept to a readable width in the middle of a wide window; a week takes all of it. */
+  @media (min-width: 50.01rem) {
+    .kp-cald.kp-cald { max-inline-size: none; block-size: 100%; padding-block-start: 0; }
+    .kp-cald.kp-cald[data-view='day'] { max-inline-size: 1180px; }
+  }
+
+  /* A window as narrow as a phone, kept on this page by unsaved work: the columns stack and the page scrolls. */
+  @media (max-width: 50rem) {
+    .cal-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .cal-main > :global(.cald) { flex: none; block-size: 60vh; }
+    .cal-side { padding-inline-start: 0; border-inline-start: 0; overflow: visible; }
+    .cal-zone { display: none; }
+  }
+</style>

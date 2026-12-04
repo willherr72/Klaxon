@@ -23,7 +23,6 @@
   import { taskOrigin, type TaskOrigin } from './ui/task-origin';
   import NewTaskDialog, { type CreatedTask, type NewTaskState } from './inbox/NewTaskDialog.svelte';
   import CommandPalette from './organization/CommandPalette.svelte';
-  import ProjectsView from './projects/ProjectsView.svelte';
   import CalendarView from './calendar/CalendarView.svelte';
   import ActivityView from './activity/ActivityView.svelte';
   import PullRequestsView from './pull-requests/PullRequestsView.svelte';
@@ -202,7 +201,7 @@
 
   const connected = $derived(networkAvailable && connection?.isWebSocketConnected === true);
   let navCounts = $state.raw<NavCounts>();
-  /** Phones get their own pages for Calendar, Tasks, Projects, Notes and Reminders, from the approved phone artboards. */
+  /** A phone gets its own Calendar page and bottom bar. Tasks, Projects, Notes and Reminders are one page each at every width. */
   const phoneQuery = '(max-width: 50rem)';
   /** The release version, set at build time; fixture builds have none. */
   const appVersion = import.meta.env.KLAXON_VERSION as string | undefined;
@@ -1430,18 +1429,11 @@
 {/snippet}
 
 {#snippet projectsPage(active: Session, personal: Workspace)}
-  {#if phone}
-    {#key [active, personal._id]}
-      <ProjectsPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-        disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty}
-        onUnauthenticated={active.expire} onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
-    {/key}
-  {:else}
-  <ProjectsView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
-    disabled={!connected || accountBusy || Boolean(detailId)}
-    onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-    onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
-  {/if}
+  {#key [active, personal._id]}
+    <ProjectsPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+      disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty}
+      onUnauthenticated={active.expire} onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
+  {/key}
 {/snippet}
 
 {#snippet calendarPage(active: Session, personal: Workspace)}

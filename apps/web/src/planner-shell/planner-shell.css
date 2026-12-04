@@ -1165,15 +1165,15 @@ html:has(.planner-shell) body {
 
   /*
    * Pages that are a document, not a board, sit in one centred column so none hugs the left edge of a wide window.
-   * Calendar and Inbox are working surfaces and take a wider column.
+   * The Inbox is a working surface and takes a wider column. Pages built on .kp size themselves.
    */
-  .planner-shell .planner-view :is(.projects, .activity, .capture-page, .k-settings) {
+  .planner-shell .planner-view :is(.activity, .capture-page, .k-settings) {
     inline-size: 100%;
     max-inline-size: 760px;
     margin-inline: auto;
   }
 
-  .planner-shell .planner-view :is(.calendar-view, .inbox) {
+  .planner-shell .planner-view .inbox {
     inline-size: 100%;
     max-inline-size: 1180px;
     margin-inline: auto;

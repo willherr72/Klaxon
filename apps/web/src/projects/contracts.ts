@@ -1,18 +1,5 @@
-import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import type { Task } from '../contracts';
-
-export interface ProjectsProps {
-  client: ConvexClient;
-  workspaceId: string;
-  disabled?: boolean;
-  connected?: boolean;
-  connectionCount?: number;
-  onOpenTask: (publicId: string) => void;
-  onUnauthenticated?: () => void;
-  onWorkspaceUnavailable?: () => void;
-  onDirtyChange?: (dirty: boolean) => void;
-}
 
 export type Project = { _id: string; publicId: string; name: string; area?: string; revision: number; archivedAt?: number };
 export type ProjectArea = 'work' | 'personal';
