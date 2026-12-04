@@ -19,6 +19,15 @@ const manifest = [
   '      A: android:name(0x01010003)="android.permission.INTERNET"',
   '    E: uses-permission (line=3)',
   '      A: android:name(0x01010003)="android.permission.ACCESS_NETWORK_STATE"',
+  '    E: uses-permission (line=3)',
+  '      A: android:name(0x01010003)="android.permission.POST_NOTIFICATIONS"',
+  '    E: uses-permission (line=3)',
+  '      A: android:name(0x01010003)="android.permission.RECEIVE_BOOT_COMPLETED"',
+  '    E: uses-permission (line=3)',
+  '      A: android:name(0x01010003)="android.permission.SCHEDULE_EXACT_ALARM"',
+  '      A: android:maxSdkVersion(0x01010271)=(type 0x10)0x20',
+  '    E: uses-permission (line=3)',
+  '      A: android:name(0x01010003)="android.permission.USE_EXACT_ALARM"',
   '    E: application (line=4)',
   '      A: android:allowBackup(0x01010280)=(type 0x12)0x0',
   '      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0x0',
@@ -51,9 +60,50 @@ const manifest = [
   '            A: android:name(0x01010003)="android.intent.category.DEFAULT"',
   '          E: data (line=19)',
   '            A: android:mimeType(0x01010026)="text/plain"',
+  '      E: receiver (line=21)',
+  '        A: android:name(0x01010003)="dev.klaxon.v2.alerts.AlertReceiver"',
+  '        A: android:exported(0x01010010)=(type 0x12)0x0',
+  '        E: intent-filter (line=22)',
+  '          E: action (line=23)',
+  '            A: android:name(0x01010003)="android.intent.action.BOOT_COMPLETED"',
+  '          E: action (line=24)',
+  '            A: android:name(0x01010003)="android.intent.action.MY_PACKAGE_REPLACED"',
+  '          E: action (line=25)',
+  '            A: android:name(0x01010003)="android.intent.action.TIME_SET"',
 ].join('\n');
 
-for (const permission of ['INTERNET', 'ACCESS_NETWORK_STATE']) {
+test('reminder alerts need exact alarms through Android 12L only, and never a full-screen intent', () => {
+  const limit = '\n      A: android:maxSdkVersion(0x01010271)=(type 0x10)0x20';
+  const exact = '    E: uses-permission (line=3)\n      A: android:name(0x01010003)="android.permission.SCHEDULE_EXACT_ALARM"' + limit;
+  assert.ok(manifest.includes(exact));
+  for (const changed of [manifest.replace(exact + '\n', ''), manifest.replace(limit, ''),
+    manifest.replace(limit, limit.replace('0x20', '0x21')), manifest.replace(exact, exact + '\n' + exact)]) {
+    assert.throws(() => checkAndroidIdentity(badging, changed, profile, '0.1.0'), /SCHEDULE_EXACT_ALARM through Android 12L only/);
+  }
+  assert.throws(() => checkAndroidIdentity(badging, manifest.replace('    E: application (line=4)',
+    '    E: uses-permission (line=3)\n      A: android:name(0x01010003)="android.permission.USE_FULL_SCREEN_INTENT"\n    E: application (line=4)'),
+    profile, '0.1.0'), /USE_FULL_SCREEN_INTENT/);
+});
+
+test('one alert receiver, closed to other apps, is started after a restart, an update and a clock change', () => {
+  const receiver = manifest.slice(manifest.indexOf('      E: receiver (line=21)'));
+  for (const [changed, message] of [
+    [manifest.replace(receiver, ''), /one reminder alert receiver/],
+    [manifest + '\n' + receiver, /one reminder alert receiver/],
+    [manifest.replace('dev.klaxon.v2.alerts.AlertReceiver', 'dev.klaxon.v2.alerts.Other'), /one reminder alert receiver/],
+    [manifest.replace(receiver, receiver.replace('(type 0x12)0x0', '(type 0x12)0xffffffff')), /closed to other apps/],
+    [manifest.replace(receiver, receiver.replace('        A: android:exported(0x01010010)=(type 0x12)0x0\n', '')), /closed to other apps/],
+    [manifest.replace(receiver, receiver.replace('=(type 0x12)0x0\n', '=(type 0x12)0x0\n        A: android:enabled(0x0101000e)=(type 0x12)0x0\n')),
+      /receiver enabled/],
+    [manifest.replace('android.intent.action.BOOT_COMPLETED', 'android.intent.action.LOCKED_BOOT_COMPLETED'), /after a restart/],
+    [manifest.replace('          E: action (line=25)\n            A: android:name(0x01010003)="android.intent.action.TIME_SET"', ''), /after a restart/],
+    [manifest + '\n          E: action (line=26)\n            A: android:name(0x01010003)="android.intent.action.USER_PRESENT"', /after a restart/],
+  ]) {
+    assert.throws(() => checkAndroidIdentity(badging, changed, profile, '0.1.0'), message);
+  }
+});
+
+for (const permission of ['INTERNET', 'ACCESS_NETWORK_STATE', 'POST_NOTIFICATIONS', 'RECEIVE_BOOT_COMPLETED', 'USE_EXACT_ALARM']) {
   test(`the packaged planner requests ${permission} throughout its supported Android range`, () => {
     const declaration = '    E: uses-permission (line=3)\n' +
       `      A: android:name(0x01010003)="android.permission.${permission}"`;

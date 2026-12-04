@@ -9,6 +9,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.Plugin
+import dev.klaxon.v2.alerts.Alerts
 import dev.klaxon.v2.documents.WorkspaceDocuments
 import dev.klaxon.v2.intents.PlannerIntents
 import dev.klaxon.v2.intents.ShareArgs
@@ -27,17 +28,27 @@ class MainActivity : TauriActivity() {
     override fun onWebViewCreate(webView: WebView) {
         super.onWebViewCreate(webView)
         plannerView = WeakReference(webView)
+        Alerts.attach(webView)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        // A tap on a reminder's notification: the planner, once signed in, shows that reminder.
+        if (savedInstanceState == null) Alerts.opened(this, intent)
         inbox.onCreate(intent, savedInstanceState)
         super.onCreate(savedInstanceState)
     }
 
     override fun onNewIntent(intent: Intent) {
+        Alerts.opened(this, intent)
         inbox.receive(intent, cold = false)
         super.onNewIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // What Android allows may have changed in its settings, and something may have come due meanwhile.
+        Alerts.resumed(this)
     }
 }
 

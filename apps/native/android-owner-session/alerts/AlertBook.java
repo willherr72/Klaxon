@@ -1,0 +1,326 @@
+package dev.klaxon.v2.alerts;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * What rings on this phone and when, apart from any alarm or notification.
+ *
+ * The planner hands over the open reminders of the signed-in workspace whenever they change. This book keeps them on
+ * the phone, so they ring with the app closed and after a restart. It remembers what has already rung, which
+ * notifications are up, and the answers given on a notification until the planner has passed them to the server.
+ * Until then an answer is applied here as well: a snoozed reminder rings again at its new time and an answered one
+ * stays quiet, with or without a connection.
+ *
+ * The same rules as the Windows app's book, apps/native/src-tauri/src/alert_plan.rs.
+ */
+final class AlertBook {
+    static final int MAX_ITEMS = 200;
+    static final int MAX_ACTIONS = 200;
+    private static final int MAX_ID = 128;
+    private static final int MAX_TITLE = 2048;
+    private static final int MAX_DESCRIPTION = 4096;
+    private static final long MAX_INSTANT = 8_640_000_000_000_000L;
+    private static final Set<String> PRIORITIES = Set.of("none", "low", "normal", "high", "urgent");
+    private static final Set<String> KINDS = Set.of("snooze", "done", "dismiss", "open");
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    enum Level {
+        QUIET, NORMAL, URGENT;
+
+        static Level of(String priority) {
+            return switch (priority) {
+                case "high", "urgent" -> URGENT;
+                case "normal" -> NORMAL;
+                default -> QUIET;
+            };
+        }
+    }
+
+    record Item(String id, String reminder, long revision, String title, String description, String priority, long at,
+                boolean repeats) {
+        Item at(long time) {
+            return new Item(id, reminder, revision, title, description, priority, time, repeats);
+        }
+    }
+
+    /** An answer given on a notification. The planner sends it to the server under key, so one answer applies once. */
+    record Action(String key, String scope, String reminder, String occurrence, long revision, long at, boolean repeats,
+                  String kind, Long until) {}
+
+    /** One reminder and one ring time. A reminder rings once for each time it comes due on this phone. */
+    record Rung(String reminder, long at) {}
+
+    /** A notification that was posted and not answered: what its buttons act on, also in a later process. */
+    record Shown(String scope, Item item) {}
+
+    /** The account and workspace the plan belongs to. Null: signed out, or nothing handed over yet. */
+    String scope;
+    String workspace;
+    List<Item> items = new ArrayList<>();
+    final List<Rung> rung = new ArrayList<>();
+    final List<Action> actions = new ArrayList<>();
+    final List<Shown> shown = new ArrayList<>();
+    boolean enabled = true;
+    /** The notification permission has been asked for once; Android decides whether it may be asked again. */
+    boolean asked;
+
+    // ---- The planner's plan ----
+
+    /**
+     * Takes the planner's current plan, or {"scope":null} once the owner is known to be signed out. Returns the
+     * notifications that are up for reminders which no longer ring (answered or moved elsewhere), to be taken down.
+     * Answers still waiting stay, each under its own scope, for the planner to apply or drop when it next signs in.
+     */
+    List<Shown> sync(String payload) {
+        JsonNode plan;
+        try {
+            plan = JSON.readTree(payload);
+        } catch (Exception error) {
+            throw new IllegalArgumentException("plan");
+        }
+        if (plan == null || !plan.isObject()) throw new IllegalArgumentException("plan");
+        String nextScope = null;
+        String nextWorkspace = null;
+        List<Item> next = new ArrayList<>();
+        if (plan.size() == 1 && plan.path("scope").isNull()) {
+            // Signed out.
+        } else {
+            requireFields(plan, Set.of("scope", "workspace", "items"));
+            nextScope = id(plan.get("scope"));
+            nextWorkspace = id(plan.get("workspace"));
+            JsonNode list = plan.get("items");
+            if (list == null || !list.isArray() || list.size() > MAX_ITEMS) throw new IllegalArgumentException("items");
+            for (JsonNode node : list) next.add(item(node));
+        }
+        boolean sameScope = nextScope != null && nextScope.equals(scope);
+        scope = nextScope;
+        workspace = nextWorkspace;
+        items = next;
+        if (!sameScope) rung.clear();
+        List<Item> live = ringing();
+        // A reminder that was answered or moved no longer needs its ring remembered.
+        rung.removeIf(entry -> live.stream().noneMatch(item -> item.reminder().equals(entry.reminder()) && item.at() == entry.at()));
+        List<Shown> gone = new ArrayList<>();
+        shown.removeIf(entry -> {
+            boolean rings = entry.scope().equals(scope) && live.stream().anyMatch(item ->
+                item.reminder().equals(entry.item().reminder()) && item.at() == entry.item().at());
+            if (!rings) gone.add(entry);
+            return !rings;
+        });
+        return gone;
+    }
+
+    private static void requireFields(JsonNode node, Set<String> allowed) {
+        if (!node.isObject()) throw new IllegalArgumentException("object");
+        node.fieldNames().forEachRemaining(name -> {
+            if (!allowed.contains(name)) throw new IllegalArgumentException("field");
+        });
+    }
+
+    private static String id(JsonNode node) {
+        if (node == null || !node.isTextual()) throw new IllegalArgumentException("id");
+        String value = node.textValue();
+        if (value.isEmpty() || value.length() > MAX_ID || value.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("id");
+        }
+        return value;
+    }
+
+    private static long whole(JsonNode node) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) throw new IllegalArgumentException("number");
+        return node.longValue();
+    }
+
+    private static long instant(JsonNode node) {
+        long value = whole(node);
+        if (Math.abs(value) > MAX_INSTANT) throw new IllegalArgumentException("instant");
+        return value;
+    }
+
+    private static boolean flag(JsonNode node) {
+        if (node == null || !node.isBoolean()) throw new IllegalArgumentException("flag");
+        return node.booleanValue();
+    }
+
+    private static Item item(JsonNode node) {
+        requireFields(node, Set.of("id", "reminder", "revision", "title", "description", "priority", "at", "repeats"));
+        JsonNode title = node.get("title");
+        JsonNode description = node.get("description");
+        JsonNode priority = node.get("priority");
+        long revision = whole(node.get("revision"));
+        if (title == null || !title.isTextual() || title.textValue().isEmpty() || title.textValue().length() > MAX_TITLE
+                || (description != null && (!description.isTextual() || description.textValue().length() > MAX_DESCRIPTION))
+                || priority == null || !priority.isTextual() || !PRIORITIES.contains(priority.textValue()) || revision < 1) {
+            throw new IllegalArgumentException("item");
+        }
+        return new Item(id(node.get("id")), id(node.get("reminder")), revision, title.textValue(),
+            description == null ? null : description.textValue(), priority.textValue(), instant(node.get("at")),
+            flag(node.get("repeats")));
+    }
+
+    // ---- What rings ----
+
+    /** The plan as this phone rings it: the server's reminders with the answers it has not yet received applied. */
+    List<Item> ringing() {
+        List<Item> live = new ArrayList<>(items);
+        if (scope == null) return live;
+        for (Action action : actions) {
+            if (!action.scope().equals(scope)) continue;
+            // An answer belongs to the ring it was given on. Once the server has moved the reminder, it no longer applies.
+            int index = -1;
+            for (int i = 0; i < live.size(); i++) {
+                if (live.get(i).reminder().equals(action.reminder()) && live.get(i).at() == action.at()) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0) continue;
+            if (action.kind().equals("snooze") && action.until() != null) live.set(index, live.get(index).at(action.until()));
+            else if (action.kind().equals("done") || action.kind().equals("dismiss")) live.remove(index);
+        }
+        return live;
+    }
+
+    private boolean hasRung(Item item) {
+        return rung.stream().anyMatch(entry -> entry.reminder().equals(item.reminder()) && entry.at() == item.at());
+    }
+
+    /**
+     * Everything that should ring now and has not: due reminders, earliest first. Each is recorded as rung, so it
+     * rings once however often the phone restarts, and as shown, so its notification can be answered.
+     */
+    List<Item> takeDue(long now) {
+        List<Item> due = new ArrayList<>();
+        if (!enabled) return due;
+        for (Item item : ringing()) {
+            if (item.at() <= now && !hasRung(item)) due.add(item);
+        }
+        due.sort(Comparator.<Item>comparingLong(Item::at).thenComparing(Item::reminder));
+        for (Item item : due) {
+            rung.add(new Rung(item.reminder(), item.at()));
+            // A reminder has one notification: a later ring replaces the earlier one.
+            shown.removeIf(entry -> entry.scope().equals(scope) && entry.item().reminder().equals(item.reminder()));
+            shown.add(new Shown(scope, item));
+        }
+        return due;
+    }
+
+    /** When the next reminder rings, or -1 when none is still to come. */
+    long nextAt(long now) {
+        long next = -1;
+        if (!enabled) return next;
+        for (Item item : ringing()) {
+            if (item.at() > now && !hasRung(item) && (next < 0 || item.at() < next)) next = item.at();
+        }
+        return next;
+    }
+
+    // ---- Answers ----
+
+    /**
+     * Records the answer given on a notification, for the planner to send: snooze (with its new time), done, dismiss
+     * or open. Null when that notification is no longer one of this book's, so nothing is recorded.
+     */
+    Action answer(String shownScope, String reminder, long at, String kind, Long until, String key) {
+        if (!KINDS.contains(kind) || (kind.equals("snooze") == (until == null))) throw new IllegalArgumentException("answer");
+        Shown match = null;
+        for (Shown entry : shown) {
+            if (entry.scope().equals(shownScope) && entry.item().reminder().equals(reminder) && entry.item().at() == at) match = entry;
+        }
+        if (match == null) return null;
+        shown.remove(match);
+        if (actions.size() >= MAX_ACTIONS) actions.remove(0);
+        Item item = match.item();
+        Action action = new Action(key, match.scope(), item.reminder(), item.id(), item.revision(), item.at(), item.repeats(), kind, until);
+        actions.add(action);
+        return action;
+    }
+
+    /** The planner has finished with these answers: sent, or found no longer to apply. */
+    void settle(List<String> keys) {
+        actions.removeIf(action -> keys.contains(action.key()));
+    }
+
+    // ---- The saved form ----
+
+    private static ObjectNode write(Item item) {
+        ObjectNode node = JSON.createObjectNode();
+        node.put("id", item.id()).put("reminder", item.reminder()).put("revision", item.revision()).put("title", item.title());
+        if (item.description() != null) node.put("description", item.description());
+        node.put("priority", item.priority()).put("at", item.at()).put("repeats", item.repeats());
+        return node;
+    }
+
+    static ObjectNode write(Action action) {
+        ObjectNode node = JSON.createObjectNode();
+        node.put("key", action.key()).put("scope", action.scope()).put("reminder", action.reminder())
+            .put("occurrence", action.occurrence()).put("revision", action.revision()).put("at", action.at())
+            .put("repeats", action.repeats()).put("kind", action.kind());
+        if (action.until() != null) node.put("until", action.until());
+        return node;
+    }
+
+    /** The answers waiting for the planner, as it reads them. */
+    String actionsJson() {
+        ObjectNode reply = JSON.createObjectNode();
+        ArrayNode list = reply.putArray("actions");
+        for (Action action : actions) list.add(write(action));
+        return reply.toString();
+    }
+
+    String json() {
+        ObjectNode root = JSON.createObjectNode();
+        if (scope == null) root.putNull("plan");
+        else {
+            ObjectNode plan = root.putObject("plan");
+            plan.put("scope", scope).put("workspace", workspace);
+            ArrayNode list = plan.putArray("items");
+            for (Item item : items) list.add(write(item));
+        }
+        ArrayNode rang = root.putArray("rung");
+        for (Rung entry : rung) rang.addObject().put("reminder", entry.reminder()).put("at", entry.at());
+        ArrayNode answers = root.putArray("actions");
+        for (Action action : actions) answers.add(write(action));
+        ArrayNode up = root.putArray("shown");
+        for (Shown entry : shown) up.addObject().put("scope", entry.scope()).set("item", write(entry.item()));
+        root.putObject("settings").put("enabled", enabled);
+        root.put("asked", asked);
+        return root.toString();
+    }
+
+    /** Reads a saved book. A file that cannot be read is an empty book: the planner hands the plan over again. */
+    static AlertBook parse(String saved) {
+        AlertBook book = new AlertBook();
+        try {
+            JsonNode root = JSON.readTree(saved);
+            JsonNode plan = root.path("plan");
+            if (plan.isObject()) {
+                book.scope = id(plan.get("scope"));
+                book.workspace = id(plan.get("workspace"));
+                for (JsonNode node : plan.path("items")) book.items.add(item(node));
+            }
+            for (JsonNode node : root.path("rung")) book.rung.add(new Rung(id(node.get("reminder")), instant(node.get("at"))));
+            for (JsonNode node : root.path("actions")) {
+                JsonNode until = node.get("until");
+                String kind = node.path("kind").asText();
+                if (!KINDS.contains(kind)) throw new IllegalArgumentException("kind");
+                book.actions.add(new Action(id(node.get("key")), id(node.get("scope")), id(node.get("reminder")), id(node.get("occurrence")),
+                    whole(node.get("revision")), instant(node.get("at")), flag(node.get("repeats")), kind,
+                    until == null ? null : Long.valueOf(instant(until))));
+            }
+            for (JsonNode node : root.path("shown")) book.shown.add(new Shown(id(node.get("scope")), item(node.get("item"))));
+            book.enabled = root.path("settings").path("enabled").asBoolean(true);
+            book.asked = root.path("asked").asBoolean(false);
+            return book;
+        } catch (Exception error) {
+            return new AlertBook();
+        }
+    }
+}

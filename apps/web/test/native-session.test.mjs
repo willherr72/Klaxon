@@ -35,6 +35,9 @@ after(() => browser?.close());
 /** The native side of reminder alerts with nothing waiting, which is all these tests need of it. */
 const alertsReply = args => args.action === 'take' ? { actions: [] }
   : args.action === 'state' ? { enabled: true, sound: 'default', autostart: false } : null;
+/** The same on the phone, with everything allowed. */
+const androidAlertsReply = args => args.action === 'state' ? { enabled: true, notifications: 'granted', categoryOff: false, exactAlarms: true,
+  batteryUnrestricted: true, backgroundRestricted: false } : alertsReply(args);
 
 async function serveBundle(context, url, bundle) {
   await context.route(url + '**', route => {
@@ -99,6 +102,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 'android_save_workspace_document': return slot.saveDocument(args);
       case 'windows_capture_ready': return false;
       case 'windows_alerts': return alertsReply(args);
+      case 'android_alerts': return androidAlertsReply(args);
       default:
         unexpected.push(command);
         throw new Error('Unexpected native command');
@@ -306,9 +310,9 @@ async function checkOwnerBridge(t, ownerPlatform) {
         case 'local_revoke':
           saved = false;
           return 'revoked';
-        case 'windows_alerts':
+        case ownerPlatform + '_alerts':
           if (args.action === 'sync') alertPlans.push(JSON.parse(args.payload));
-          return alertsReply(args);
+          return ownerPlatform === 'android' ? androidAlertsReply(args) : alertsReply(args);
         default: throw new Error('Unexpected native command');
       }
     });
@@ -337,10 +341,10 @@ async function checkOwnerBridge(t, ownerPlatform) {
   const password = page.getByLabel('Password');
   await password.waitFor();
   await t.waitFor(() => assert.ok(commands.includes('local_resume')), { timeout: 5000 });
-  assert.deepEqual(commands.filter(cmd => !cmd.startsWith('take_android_') && cmd !== 'windows_alerts'),
+  assert.deepEqual(commands.filter(cmd => !cmd.startsWith('take_android_') && !cmd.endsWith('_alerts')),
     ownerPlatform === 'windows' ? ['windows_capture_ready', 'windows_take_task_link', 'local_resume'] : ['local_resume']);
-  // With no saved session the Windows app tells its native side that no reminder may ring.
-  if (ownerPlatform === 'windows') await t.waitFor(() => assert.deepEqual(alertPlans, [{ scope: null }]));
+  // With no saved session the app tells its native side that no reminder may ring.
+  await t.waitFor(() => assert.deepEqual(alertPlans, [{ scope: null }]));
   assert.equal(await page.getByText(/Development account/).count(), 0);
   await page.getByLabel('Username').fill('test-owner');
   await password.fill('inert-password');
@@ -437,15 +441,14 @@ async function checkOwnerBridge(t, ownerPlatform) {
   const expected = [ownerPlatform + '_session_owner', ownerPlatform + '_sign_in', 'local_access', 'local_resume', 'local_revoke'];
   for (const operation of ['read', 'save', 'clear']) expected.push(ownerPlatform + '_pending_capture_' + operation);
   expected.push(ownerPlatform + '_open_obsidian_note');
-  if (ownerPlatform === 'windows') expected.push('windows_capture_ready', 'windows_take_task_link', 'windows_alerts');
+  expected.push(ownerPlatform + '_alerts');
+  if (ownerPlatform === 'windows') expected.push('windows_capture_ready', 'windows_take_task_link');
   else expected.push('take_android_share', 'take_android_task_link');
   assert.deepEqual([...new Set(commands)].sort(), expected.sort());
-  if (ownerPlatform === 'windows') {
-    // Signed in, the native side had the workspace's reminders; signing out took them away again.
-    assert.ok(alertPlans.some(plan => plan.scope === 'test-user/personal-workspace' && plan.workspace === 'personal-public'));
-    await t.waitFor(() => assert.deepEqual(alertPlans.at(-1), { scope: null }));
-    assert.ok(alertPlans.length >= 3);
-  }
+  // Signed in, the native side had the workspace's reminders; signing out took them away again.
+  assert.ok(alertPlans.some(plan => plan.scope === 'test-user/personal-workspace' && plan.workspace === 'personal-public'));
+  await t.waitFor(() => assert.deepEqual(alertPlans.at(-1), { scope: null }));
+  assert.ok(alertPlans.length >= 3);
   assert.equal(commands.filter(command => command === ownerPlatform + '_sign_in').length, 1);
   await page.context().close();
 

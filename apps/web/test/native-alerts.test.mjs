@@ -57,9 +57,11 @@ before(async () => {
         import '../src/ui/phone-pages.css';
         import '../src/settings/settings.css';
         import AlertSettings from '../src/alerts/AlertSettings.svelte';
+        import AlertsBlocked from '../src/alerts/AlertsBlocked.svelte';
         import NativeAlerts from '../src/alerts/NativeAlerts.svelte';
         const params = new URLSearchParams(location.search);
         const view = params.get('view');
+        const platform = params.get('platform') ?? 'windows';
         const at = text => Date.parse(text);
         const row = (publicId, title, dueAt, fields = {}) =>
           ({ publicId, title, dueAt: at(dueAt), timezone: 'America/Chicago', revision: 3, state: 'pending', priority: 'normal', dormant: false, ...fields });
@@ -79,7 +81,8 @@ before(async () => {
           state: item.state, deliveryState: 'disabled' } : null });
         const fixture = globalThis.fixture = { queries: [], writes: [], reads: [], opened: [], outcomes: [], dueFailure: undefined,
           native: { calls: [], plans: [], actions: [], settled: [], failSync: 0, failTake: false,
-            state: { enabled: true, sound: 'default', autostart: false }, sets: [], tests: [], failSet: false, failState: false },
+            state: params.get('state') ? JSON.parse(params.get('state')) : { enabled: true, sound: 'default', autostart: false },
+            sets: [], tests: [], fixes: [], failSet: false, failState: false, failFix: false },
           change(publicId, fields) {
             store = store.map(item => item.publicId === publicId ? { ...item, ...fields, revision: item.revision + 1 } : item);
             subscriptions.slice().forEach(deliver);
@@ -153,6 +156,10 @@ before(async () => {
             case 'test':
               native.tests.push(JSON.parse(request.payload));
               return null;
+            case 'fix':
+              native.fixes.push(JSON.parse(request.payload));
+              if (native.failFix) throw new Error('unavailable');
+              return null;
             default: throw new Error('Unexpected alert request ' + request.action);
           }
         };
@@ -162,11 +169,16 @@ before(async () => {
       {#if view === 'settings'}
         <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="padding: 16px">
           <div class="kp k-settings-phone k-settings-all"><div class="k-settings">
-            <AlertSettings {invoke} platform="windows" onState={state => { fixture.reported = state; }} />
+            <AlertSettings {invoke} {platform} onState={state => { fixture.reported = state; }} />
           </div></div>
         </div>
+      {:else if view === 'blocked'}
+        <div class="planner-shell" data-planner-theme={params.get('theme') ?? 'dark'} style="padding: 16px">
+          <AlertsBlocked {invoke} />
+          <p>Reminders</p>
+        </div>
       {:else}
-        <NativeAlerts {invoke} active={session.active ? signedIn : undefined} signedOut={session.signedOut} connected={session.connected}
+        <NativeAlerts {invoke} {platform} active={session.active ? signedIn : undefined} signedOut={session.signedOut} connected={session.connected}
           onOpen={id => fixture.opened.push(id)} />
       {/if}`),
     ]);
@@ -500,6 +512,137 @@ test('a change the device refuses is said and the control goes back; settings th
   // The last state read stays on screen, so the switch is still there to use.
   await unread.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-native-alerts')));
   await unread.getByRole('alert').waitFor({ state: 'hidden' });
+});
+
+// ---- Android: what the phone allows ----
+
+const allowed = { enabled: true, notifications: 'granted', categoryOff: false, exactAlarms: true, batteryUnrestricted: true, backgroundRestricted: false };
+const androidQuery = (view, state, more = '') => `view=${view}&platform=android&state=${encodeURIComponent(JSON.stringify(state))}${more}`;
+const fixes = page => page.evaluate(() => globalThis.fixture.native.fixes);
+const changeDevice = (page, change) => page.evaluate(next => {
+  Object.assign(globalThis.fixture.native.state, next);
+  globalThis.dispatchEvent(new globalThis.Event('klaxon-native-alerts'));
+}, change);
+
+test('on Android, Settings says what the phone allows and offers the way to allow what it blocks', async t => {
+  const phone = { width: 390, height: 844 };
+  const page = await open(t, androidQuery('settings', allowed), { viewport: phone });
+  await page.getByRole('switch', { name: 'Alert on this device' }).waitFor();
+  // The phone's own headings: no Windows sound list and no start with Windows.
+  assert.deepEqual(await settings(page).getByRole('heading', { level: 2 }).allTextContents(), ['Reminder alerts', 'What Android allows', 'Sounds', 'Test alert']);
+  await page.getByText('Android lets Klaxon notify you at the exact time.').waitFor();
+  assert.equal(await page.locator('.alert-issues li').count(), 0);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  await shot(page, 'alert-settings-android-allowed.png');
+
+  // Everything Android can hold back, worst first. Battery saving is advice, not a block.
+  await changeDevice(page, { notifications: 'denied', exactAlarms: false, batteryUnrestricted: false });
+  const issues = page.locator('.alert-issues li');
+  await t.waitFor(async () => assert.equal(await issues.count(), 3));
+  assert.deepEqual(await issues.evaluateAll(rows => rows.map(row => [row.dataset.blocking, row.querySelector('button').textContent])), [
+    ['true', 'Open notification settings'], ['true', 'Allow exact alarms'], ['false', 'Open app settings']]);
+  assert.match(await issues.nth(0).textContent(), /Notifications are turned off for Klaxon in Android\. No reminder can arrive\./);
+  assert.match(await issues.nth(1).textContent(), /Exact alarms are not allowed for Klaxon\. Android may deliver a reminder some minutes late\./);
+  assert.match(await issues.nth(2).textContent(), /Android may delay a reminder to save battery\./);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  await shot(page, 'alert-settings-android-blocked.png');
+  await issues.nth(0).getByRole('button').click();
+  await issues.nth(1).getByRole('button').click();
+  await issues.nth(2).getByRole('button').click();
+  await page.getByRole('button', { name: 'Notification settings', exact: true }).click();
+  await t.waitFor(async () => assert.deepEqual(await fixes(page), ['notifications', 'exactAlarms', 'battery', 'notifications']));
+
+  // Back from Android's settings with everything allowed: the page reads the phone again when it is in front.
+  await page.evaluate(next => {
+    Object.assign(globalThis.fixture.native.state, next);
+    globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange'));
+  }, allowed);
+  await page.getByText('Android lets Klaxon notify you at the exact time.').waitFor();
+
+  // Never asked, a category turned off, and the app restricted in the background each have their own line.
+  await changeDevice(page, { notifications: 'unasked' });
+  await page.getByRole('button', { name: 'Allow notifications', exact: true }).waitFor();
+  await changeDevice(page, { notifications: 'granted', categoryOff: true });
+  await page.getByText(/A reminder category is turned off/).waitFor();
+  await changeDevice(page, { categoryOff: false, backgroundRestricted: true, batteryUnrestricted: false });
+  await page.getByText(/Android restricts Klaxon in the background/).waitFor();
+  // Restricted already says what battery saving would: one line, one button.
+  assert.equal(await issues.count(), 1);
+
+  // A test alert goes through the phone's own notification.
+  await changeDevice(page, allowed);
+  await page.getByRole('combobox', { name: 'Test alert priority' }).selectOption('urgent');
+  await page.getByRole('button', { name: 'Test alert', exact: true }).click();
+  await t.waitFor(async () => assert.deepEqual(await fixture(page, () => globalThis.fixture.native.tests), ['urgent']));
+
+  // Off: nothing is said to be blocked, since nothing is meant to ring.
+  await changeDevice(page, { notifications: 'denied' });
+  await t.waitFor(async () => assert.equal(await issues.count(), 1));
+  await page.getByRole('switch', { name: 'Alert on this device' }).uncheck();
+  await page.getByText('Alerts are off on this phone.').waitFor();
+  assert.equal(await issues.count(), 0);
+
+  // Settings that cannot be opened say where else to look.
+  const stuck = await open(t, androidQuery('settings', { ...allowed, exactAlarms: false }), { viewport: phone });
+  await stuck.getByRole('button', { name: 'Allow exact alarms', exact: true }).waitFor();
+  await stuck.evaluate(() => { globalThis.fixture.native.failFix = true; });
+  await stuck.getByRole('button', { name: 'Allow exact alarms', exact: true }).click();
+  await stuck.getByRole('alert').filter({ hasText: 'Android’s settings could not be opened.' }).waitFor();
+});
+
+test('where reminders are, Android’s blocks are said with their fix, and nothing shows while all is allowed', async t => {
+  const phone = { width: 390, height: 600 };
+  const page = await open(t, androidQuery('blocked', allowed), { viewport: phone });
+  await page.getByText('Reminders', { exact: true }).waitFor();
+  const notice = page.getByRole('region', { name: 'Reminder alerts are blocked' });
+  assert.equal(await notice.count(), 0);
+  // Battery saving alone is advice for Settings, not a notice here.
+  await changeDevice(page, { batteryUnrestricted: false });
+  await page.waitForTimeout(100);
+  assert.equal(await notice.count(), 0);
+
+  await changeDevice(page, { notifications: 'unasked', exactAlarms: false });
+  await notice.waitFor();
+  assert.deepEqual(await notice.getByRole('button').allTextContents(), ['Allow notifications', 'Allow exact alarms']);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  await shot(page, 'alerts-blocked-android.png');
+  await notice.getByRole('button', { name: 'Allow notifications', exact: true }).click();
+  await t.waitFor(async () => assert.deepEqual(await fixes(page), ['notifications']));
+  // Allowed in Android's own question: the line goes when the app is in front again.
+  await page.evaluate(() => {
+    Object.assign(globalThis.fixture.native.state, { notifications: 'granted' });
+    globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange'));
+  });
+  await t.waitFor(async () => assert.deepEqual(await notice.getByRole('button').allTextContents(), ['Allow exact alarms']));
+  // Alerts turned off on purpose are not a block.
+  await changeDevice(page, { enabled: false });
+  await notice.waitFor({ state: 'hidden' });
+
+  // Windows has nothing to block: no notice, whatever its settings.
+  const windows = await open(t, 'view=blocked', { viewport: phone });
+  await windows.getByText('Reminders', { exact: true }).waitFor();
+  assert.equal(await windows.getByRole('region', { name: 'Reminder alerts are blocked' }).count(), 0);
+});
+
+test('Android is asked once to allow notifications, when there is first a reminder to ring for', async t => {
+  const unasked = { ...allowed, notifications: 'unasked' };
+  const page = await open(t, androidQuery('scheduler', unasked));
+  await t.waitFor(async () => assert.deepEqual(await fixes(page), ['notifications']));
+  assert.equal((await plans(page)).length, 1);
+  // Not again in this session, whatever the owner answered.
+  await page.evaluate(() => globalThis.fixture.change('r-status', { title: 'Send status' }));
+  await t.waitFor(async () => assert.equal((await plans(page)).length, 2));
+  await page.waitForTimeout(100);
+  assert.deepEqual(await fixes(page), ['notifications']);
+
+  // Already answered, alerts turned off, or Windows: nothing is asked.
+  for (const query of [androidQuery('scheduler', allowed), androidQuery('scheduler', { ...allowed, notifications: 'denied' }),
+    androidQuery('scheduler', { ...unasked, enabled: false }), 'view=scheduler']) {
+    const other = await open(t, query);
+    await t.waitFor(async () => assert.equal((await plans(other)).length, 1));
+    await other.waitForTimeout(100);
+    assert.deepEqual(await fixes(other), [], query);
+  }
 });
 
 // ---- The Windows alert window ----

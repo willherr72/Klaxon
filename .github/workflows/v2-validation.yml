@@ -165,7 +165,9 @@ jobs:
       - run: npm --prefix apps/native run build:${{ matrix.platform }}
       - name: Verify the Android reminder schedule decoder and cancellation rules
         if: matrix.platform == 'android'
-        run: python3 -B apps/native/smoke/reminder_schedule_host.py
+        run: |
+          python3 -B apps/native/smoke/reminder_schedule_host.py
+          python3 -B apps/native/smoke/alert_book_host.py
       - if: matrix.platform == 'windows'
         run: node apps/native/smoke/check.mjs windows apps/native/src-tauri/target/debug/klaxon-v2.exe
       - name: Enable Android emulator acceleration

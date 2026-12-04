@@ -51,18 +51,55 @@ export type AlertState = {
   sound?: AlertSound;
   /** Windows: Klaxon starts, hidden, when the owner signs in to Windows. */
   autostart?: boolean;
-  /** Android: what the system currently allows. */
+  /** Android: what the system currently allows. Unasked: Android has not yet shown its own question. */
   notifications?: 'granted' | 'denied' | 'unasked';
+  /** One of the three notification categories (low, normal, high priority) is turned off in Android's settings. */
+  categoryOff?: boolean;
   exactAlarms?: boolean;
   batteryUnrestricted?: boolean;
+  /** The owner or the phone has restricted the app in the background, which stops its alarms. */
+  backgroundRestricted?: boolean;
 };
+/** What Android can be asked to allow, or shown the settings for. */
+export type AlertFix = 'notifications' | 'exactAlarms' | 'battery';
+/** Something Android does that keeps a reminder from arriving, or may make it late, with the way to change it. */
+export type AlertIssue = { key: string; text: string; action: string; fix: AlertFix; blocking: boolean };
+
+/** What stands between this phone and a reminder arriving on time, worst first. Empty on Windows and when all is allowed. */
+export function alertIssues(state: AlertState | undefined): AlertIssue[] {
+  if (!state?.enabled || state.notifications === undefined) return [];
+  const issues: AlertIssue[] = [];
+  if (state.notifications === 'unasked') {
+    issues.push({ key: 'unasked', text: 'Android has not been asked to let Klaxon notify you. Until it is allowed, no reminder can arrive.',
+      action: 'Allow notifications', fix: 'notifications', blocking: true });
+  } else if (state.notifications === 'denied') {
+    issues.push({ key: 'denied', text: 'Notifications are turned off for Klaxon in Android. No reminder can arrive.',
+      action: 'Open notification settings', fix: 'notifications', blocking: true });
+  } else if (state.categoryOff) {
+    issues.push({ key: 'category', text: 'A reminder category is turned off in Android’s notification settings. Reminders of that priority do not arrive.',
+      action: 'Open notification settings', fix: 'notifications', blocking: true });
+  }
+  if (state.backgroundRestricted) {
+    issues.push({ key: 'restricted', text: 'Android restricts Klaxon in the background. Reminders do not arrive while Klaxon is closed.',
+      action: 'Open app settings', fix: 'battery', blocking: true });
+  }
+  if (state.exactAlarms === false) {
+    issues.push({ key: 'exact', text: 'Exact alarms are not allowed for Klaxon. Android may deliver a reminder some minutes late.',
+      action: 'Allow exact alarms', fix: 'exactAlarms', blocking: true });
+  }
+  if (state.batteryUnrestricted === false && !state.backgroundRestricted) {
+    issues.push({ key: 'battery', text: 'Android may delay a reminder to save battery. If reminders arrive late, set Klaxon’s battery use to Unrestricted.',
+      action: 'Open app settings', fix: 'battery', blocking: false });
+  }
+  return issues;
+}
 export type AlertRequest = { action: 'sync'; payload: string } | { action: 'take' | 'state' } |
   { action: 'settle' | 'set' | 'test' | 'fix'; payload: string };
 /** The one native command the planner's alerts use. Every answer is the device's current state or its waiting answers. */
 export type AlertsInvoke = <T>(request: AlertRequest) => Promise<T>;
 
 /** The platform whose native side rings, when this build has one. */
-export const alertPlatform = nativeOwner?.platform === 'windows' ? nativeOwner.platform : undefined;
+export const alertPlatform = nativeOwner?.platform;
 export const nativeAlerts: AlertsInvoke | undefined = alertPlatform
   ? request => nativeInvoke(`${alertPlatform}_alerts`, request) : undefined;
 /** The native side raises this on the window when an alert was answered or the device's state changed. */
