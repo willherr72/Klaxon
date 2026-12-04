@@ -20,6 +20,8 @@ jni = { version = "=0.21.1", optional = true }
 [target.'cfg(any(windows, target_os = "android"))'.dependencies]
 regex = { version = "=1.12.3", optional = true }
 base64 = { version = "=0.22.1", optional = true }
+# Reads Klaxon 1 backups for Settings → Legacy import rehearsal. Its SQLite and Argon2 are compiled in.
+klaxon-legacy-import = { path = "../legacy-import", optional = true }
 reqwest = { version = "=0.13.3", optional = true, default-features = false, features = ["json"] }
 serde = { version = "=1.0.228", optional = true, features = ["derive"] }
 serde_json = { version = "=1.0.149", optional = true }
@@ -44,8 +46,8 @@ serde_json = "=1.0.149"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("p0-session", "p0-windows-sign-out-http", "p0-hosted-provider"))'] }
 
 [features]
-android-owner-session = ["custom-protocol", "dep:jni", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
-windows-owner-session = ["custom-protocol", "dep:base64", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tauri-plugin-single-instance", "dep:windows-sys", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
+android-owner-session = ["custom-protocol", "dep:base64", "dep:jni", "dep:klaxon-legacy-import", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
+windows-owner-session = ["custom-protocol", "dep:base64", "dep:klaxon-legacy-import", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tauri-plugin-single-instance", "dep:windows-sys", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
 p0-local-provider = ["dep:base64", "dep:form_urlencoded", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tauri-plugin-single-instance", "dep:windows-sys"]
 p0-hosted-provider = ["p0-local-provider", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
 android-development = ["dep:jni", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json"]

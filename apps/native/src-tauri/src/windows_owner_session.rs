@@ -200,6 +200,7 @@ async fn local_revoke(window: WebviewWindow) -> Result<&'static str, &'static st
 pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
     builder
         .manage(Mutex::new(Provider::default()))
+        .manage(crate::legacy_backup::StagedBackups::default())
         .invoke_handler(tauri::generate_handler![
             crate::windows_quick_capture::windows_capture_ready,
             crate::windows_owner_activation::windows_take_task_link,
@@ -212,7 +213,10 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             windows_session_owner,
             local_resume,
             local_access,
-            local_revoke
+            local_revoke,
+            crate::legacy_backup::legacy_backup_begin,
+            crate::legacy_backup::legacy_backup_chunk,
+            crate::legacy_backup::legacy_backup_convert
         ])
         .setup(|app| open_owner_window(app, IDENTIFIER, "windows", ORIGIN))
 }
