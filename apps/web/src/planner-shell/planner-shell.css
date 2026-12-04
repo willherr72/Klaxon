@@ -854,22 +854,12 @@ html:has(.planner-shell) body {
   flex: 1 1 100%;
 }
 
-/* Sidebar cards: workspace identity and assistant status. */
-.planner-shell .planner-workspace-card,
+/* The assistant's status card in the More menu, and the workspace's name on the phone More sheet. */
 .planner-shell .k-assistant-card {
   box-sizing: border-box;
   border: 1px solid var(--planner-border);
   border-radius: 8px;
   background: var(--planner-surface);
-}
-
-.planner-shell .planner-workspace-card {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 0 2px 18px;
-  padding: 9px;
-  font-size: 12.5px;
 }
 
 .planner-shell .workspace-avatar {
@@ -1085,52 +1075,6 @@ html:has(.planner-shell) body {
     color: var(--planner-accent);
   }
 
-  .planner-shell .planner-header-workspace {
-    max-inline-size: 220px;
-    margin: 0;
-    padding: 3px 10px 3px 4px;
-    border-color: transparent;
-    background: transparent;
-    font-size: 12px;
-    line-height: 1.25;
-  }
-
-  .planner-shell .planner-header-workspace .workspace-name > * {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .planner-shell .planner-header-account {
-    position: relative;
-    display: flex;
-    align-items: center;
-  }
-
-  .planner-shell .planner-header-account > button {
-    min-block-size: 32px;
-    padding: 4px 10px;
-    border-color: transparent;
-    background: transparent;
-    color: var(--planner-text-muted);
-    font-size: 12.5px;
-    white-space: nowrap;
-  }
-
-  .planner-shell .planner-header-account .account-confirm {
-    position: absolute;
-    z-index: 12;
-    inset-block-start: calc(100% + 8px);
-    inset-inline-end: 0;
-    box-sizing: border-box;
-    inline-size: 300px;
-    padding: 12px;
-    border: 1px solid var(--planner-border);
-    border-radius: 10px;
-    background: var(--planner-surface);
-    box-shadow: var(--planner-shadow);
-  }
-
   .planner-shell.planner-has-bottom {
     grid-template-rows: minmax(0, 1fr);
   }
@@ -1321,39 +1265,10 @@ html:has(.planner-shell) body {
     font-weight: 500;
   }
 
-  /* While everything is in sync the dot says so; the words appear when it is not. */
+  /* The top bar holds search, New task and Settings. Sync is named only when something is wrong: offline or still
+     connecting. */
   .planner-shell .planner-header .planner-sync[data-tone='online'] {
-    gap: 0;
-    font-size: 0;
-  }
-
-  /* The workspace shows as its round avatar; its name stays available to assistive technology. */
-  .planner-shell .planner-header-workspace {
-    padding: 0;
-  }
-
-  .planner-shell .planner-header-workspace .workspace-avatar {
-    inline-size: 28px;
-    block-size: 28px;
-    border-radius: 50%;
-    font-size: 12px;
-    font-weight: 600;
-  }
-
-  .planner-shell .planner-header-workspace .workspace-name {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  .planner-shell .planner-header-account > button {
-    min-block-size: 28px;
-    block-size: 28px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 500;
+    display: none;
   }
 
   /* The task drawer sits inside the frame, below the top bar. */
@@ -1390,17 +1305,9 @@ html:has(.planner-shell) body {
 }
 
 @media (max-width: 68.75rem) and (min-width: 50.01rem) {
-  /* Narrow desktops keep the workspace avatar and let the top bar wrap rather than overflow. */
+  /* Narrow desktops let the top bar wrap rather than overflow. */
   .planner-shell .planner-header {
     flex-wrap: wrap;
-  }
-
-  .planner-shell .planner-header-workspace .workspace-name {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 
   .planner-shell {

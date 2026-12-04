@@ -145,6 +145,13 @@ Each card has **Open**, which goes to the PR on GitHub, and a chip that opens it
 - **Board width.** The Board measures its columns area, shows `floor(width / 300)` days (five at least, twelve at most) and gives each an equal share. Days past the fifth come from a second `agenda:board` read of seven days, the server's limit for one read.
 - **Checked on Windows.** `apps/native/smoke/windows-window-frame.py` was run against a build of this change on a GitHub Windows runner from a throwaway branch. It cannot sign in, so it exercises the strip of the sign-in screen, which uses the same mechanism as the top bar.
 
+**Shorter top bar, after 2.0.9.** The owner asked for the right of the desktop top bar to hold search, New task and the Settings icon only, said the workspace initial ("P") has no purpose because there is one workspace, and could not find the keyboard shortcuts.
+
+- **Removed from the bar.** The theme button, the workspace avatar and Sign out. The sync dot is hidden while synced and names the state when offline or connecting. A signed-in shell with no workspace open still shows Sign out in the bar, because it has no Settings page.
+- **Sign out.** Desktop Settings ends with an Account section holding the version and the same sign-out control and confirmation as before. Navigation away from a page with unsaved work is refused, so on a wide window such a page must be saved or discarded before Settings can be reached; the confirmations for a save in doubt are still reachable from Settings' own writes and from the More sheet of a narrow window or a phone.
+- **Shortcuts.** `apps/web/src/settings/KeyboardShortcuts.svelte` is a hand-kept list of the handlers that exist: Ctrl+K, Ctrl+Enter in an open task and in Capture, Enter in a task title, Escape, and in the Windows app the opt-in Ctrl+Alt+T. It adds no shortcuts. Compared with Klaxon 1 the planner has no key for a new task, none for moving between pages, and no way to change a key.
+- **Not changed.** The phone More sheet still shows the workspace name and Sign out at its foot.
+
 **Local Android test builds.** `apps/native/package-android-local.mjs` builds the Planner candidate for a deployment on Linux, macOS or Windows and signs it with the machine's Android debug key. It installs beside the released app under its own application ID, so a change can be tried on a phone without cutting a release. The release packages still come only from the Planner prerelease workflow.
 
 **Calendar hour labels.** Hour labels read "9 AM" instead of "9:00 AM". Zones with a half-hour offset keep their minutes. On a fall-back day both copies of the repeated hour still show their zone.

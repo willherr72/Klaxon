@@ -1543,8 +1543,9 @@
         onWorkspaceLink={guardWorkspaceLink}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
       {:else}
+      <!-- The desktop top bar holds search, New task and Settings only, so Sign out is on this page. -->
       <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
-        legacyImport={personal.legacyImport === true}
+        legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
         disabled={!connected || accountBusy || Boolean(detailId)}
         onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
         onStartupWritePending={pending => startupWritePending = pending}

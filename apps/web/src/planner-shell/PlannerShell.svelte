@@ -2,7 +2,7 @@
   import { onMount, tick, type Snippet } from 'svelte';
   import Icon from '../ui/Icon.svelte';
   import KlaxonMark from '../ui/KlaxonMark.svelte';
-  import { setTheme, theme } from '../ui/theme.svelte';
+  import { theme } from '../ui/theme.svelte';
   import type { IconName } from '../ui/icons';
   import { phoneSheet, type PhoneSheet } from './phone-sheet.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
@@ -25,11 +25,12 @@
     actions?: Snippet;
     /** The primary top-bar action, such as New task. Hidden on phones, where the Board's Add task row replaces it. */
     primaryAction?: Snippet;
-    /** Account controls. Desktop shows them in the sidebar footer; phones show them in the More sheet. */
+    /** Sign out. Phones show it in the More sheet. Desktop has it in Settings, and in the top bar only while no
+     *  workspace is open, when there is no Settings page to reach. */
     account?: Snippet;
-    /** Workspace identity in the sidebar card. */
+    /** Workspace identity at the foot of the phone More sheet. */
     workspace?: Snippet;
-    /** Assistant (Dot) status card in the sidebar footer. */
+    /** Assistant (Dot) status card in the desktop More menu. */
     assistant?: Snippet;
     detail?: Snippet;
     detailLabel?: string;
@@ -44,6 +45,8 @@
 
   // Desktop follows the approved mockup's top bar: Board, Tasks, Calendar, Pull requests and Notes.
   // Everything else lives in the More menu; the Inbox also opens from the Board's Backlog panel.
+  // The owner asked for three controls on the right and no more: search, New task and Settings. The theme and
+  // Sign out are in Settings.
   const topRoutes = ['board', 'today', 'calendar', 'pullRequests', 'dayNotes'] as const;
   // Today, Upcoming and Waiting are one Tasks page with its own tabs; menus list it once, through Today.
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
@@ -290,21 +293,13 @@
             <span class="planner-dot" aria-hidden="true"></span>{sync.label}</output>
         {/if}
         {@render actions?.()}
-        <button class="planner-iconbtn" aria-label={effectiveDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          title={effectiveDark ? 'Switch to light theme' : 'Switch to dark theme'}
-          onclick={() => setTheme(effectiveDark ? 'light' : 'dark')}><Icon name={effectiveDark ? 'sun' : 'moon'} /></button>
         {#if primaryAction}<div class="planner-primary-action">{@render primaryAction()}</div>{/if}
         {#if destinations.length === 0}
           {@render account?.()}
-        {:else if !phone}
-          <!-- Desktop keeps the workspace and account in reach; phones show them in the More sheet. -->
-          {#if settings}
-            <a class="planner-iconbtn planner-settings-link" href={settings.href} aria-label="Settings" title="Settings"
-              aria-current={active === 'settings' ? 'page' : undefined}
-              onclick={(event) => navigate(event, settings)}><Icon name="settings" /></a>
-          {/if}
-          {#if workspace}<div class="planner-workspace-card planner-header-workspace">{@render workspace()}</div>{/if}
-          <div class="planner-header-account">{@render account?.()}</div>
+        {:else if !phone && settings}
+          <a class="planner-iconbtn planner-settings-link" href={settings.href} aria-label="Settings" title="Settings"
+            aria-current={active === 'settings' ? 'page' : undefined}
+            onclick={(event) => navigate(event, settings)}><Icon name="settings" /></a>
         {/if}
       </div>
     </header>

@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.10] — 2026-12-04
+
+### Klaxon Planner
+
+- **A shorter top bar.** On a computer the right of the top bar now holds three things: search, **New task** and Settings. The light/dark button, the workspace initial and **Sign out** are gone from it, and the sync dot shows only when the planner is offline or still connecting.
+- **Sign out is in Settings.** It is at the bottom of the Settings page, under **Account**, with the version. A page holding unsaved work has to be saved or discarded before you can leave it for Settings. A narrow window and the phone app keep **Sign out** in the More sheet as before.
+- **Theme is in Settings only.** Choose Dark, Light or Match system under **Appearance**.
+- **Keyboard shortcuts are listed.** Settings has a **Keyboard shortcuts** section with every shortcut the planner handles. The Windows app also lists Ctrl+Alt+T for quick capture and how to turn it on from the tray icon.
+
 ## [2.0.9] — 2026-12-04
 
 ### Klaxon Planner
