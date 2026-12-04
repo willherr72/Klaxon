@@ -3,36 +3,65 @@
   import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
-  import { boardMutations } from '../board/board-contract';
-  import { errorCode, titleLimit } from '../contracts';
+  import { boardMutations, readPreference, writePreference } from '../board/board-contract';
+  import { errorCode, taskStatuses, titleLimit } from '../contracts';
+  import { recoverDraft } from '../draft-recovery';
   import { addDays, localDate, queries } from '../overview/queries';
   import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
-  import { projectsApi, type Command, type LanePage, type Page, type Project, type ProjectArea, type ProjectTask } from './contracts';
+  import { projectsApi, type LanePage, type Page, type Project, type ProjectArea, type ProjectTask } from './contracts';
   import '../ui/phone-pages.css';
 
-  /** The phone Projects page, from the approved artboard: projects by area, and one project's open tasks. */
+  /**
+   * The Projects page at every width, from the approved artboard: projects by area, and one project's open tasks.
+   * A phone shows it edge to edge; a computer shows it in a centred column with its sheet as a dialog.
+   */
   let { client, workspaceId, connectionCount, disabled = false, onOpenTask, onDirtyChange, onUnauthenticated, onWorkspaceUnavailable }: {
-    client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
+    client: ConvexClient; workspaceId: string;
+    /** The live connection's number, or nothing while offline. Reads confirmed on an earlier connection are not acted on. */
+    connectionCount?: number; disabled?: boolean;
     onOpenTask: (publicId: string) => void;
-    /** True while a form holds text that is not saved yet. */
+    /** True while a form holds text that is not saved yet, or a change waits to be retried. */
     onDirtyChange?: (dirty: boolean) => void;
     onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
   type Filter = 'all' | ProjectArea;
-  /** A task as tasks:list returns it; the shared type names only the fields the desktop page reads. */
+  /** Where a new project goes: one of the two named areas, or an area of the owner's own (or none). */
+  type AreaChoice = ProjectArea | 'other';
+  /** A task as tasks:list returns it; the shared type names only the fields every page reads. */
   type Row = ProjectTask & { plannedDate?: string; waitingPerson?: string };
+  type Layout = 'list' | 'board';
   /** The largest page the server returns. */
   const pageRows = 50;
   /** tasks:apply for a new task in a project; the Board's command type has no project field. */
   const createTask = makeFunctionReference<'mutation', { workspaceId: string; operationId: string;
     command: { kind: 'task.create'; publicId: string; title: string; status: 'ready'; projectId: string } }>('tasks:apply');
+  /**
+   * One change, with everything it sends decided before the first try. A reply that never arrives leaves the change
+   * unconfirmed; trying again sends the same operation, which the workspace applies once.
+   */
+  type Write =
+    | { fn: 'change'; args: FunctionArgs<typeof projectsApi.change> }
+    | { fn: 'lane'; args: FunctionArgs<typeof projectsApi.createLane> }
+    | { fn: 'complete'; args: FunctionArgs<typeof boardMutations.apply> }
+    | { fn: 'add'; args: FunctionArgs<typeof createTask> };
+  type Attempt = {
+    write: Write;
+    /** What is being changed, for the control that waits on it. */
+    what: string;
+    /** Said when it is saved, and when the workspace refuses it. */
+    done?: string; failed: string;
+    /** What follows a saved change: which form to clear, whether to leave the sheet or the project. */
+    then?: { close?: true; leave?: true; showArea?: Filter; clearTask?: { projectId: string; title: string }; clearLane?: true;
+      focusMove?: string };
+  };
   const filters = [['all', 'All'], ['work', 'Work'], ['personal', 'Personal']] as const;
   const areas = [['work', 'Work'], ['personal', 'Personal']] as const;
   const statusGroups = [['in_progress', 'In progress'], ['ready', 'Ready'], ['waiting', 'Waiting'], ['inbox', 'Inbox']] as const;
+  const desktopQuery = '(min-width: 50.01rem)';
 
   let filter = $state<Filter>('all');
   /** One cursor per loaded page of projects; Show more adds the next. */
@@ -40,6 +69,8 @@
   const projectPages = new SvelteMap<number, Page<Project>>();
   /** Pages of tasks by `projectId/page`. Every listed project has page 0, for its counts and its cards. */
   const taskPages = new SvelteMap<string, Page<Row>>();
+  /** When each read was last confirmed, and on which connection. */
+  const stamps = new SvelteMap<string, { at: number; connection: number }>();
   /** The open project's `_id`, and the cursors of the task pages loaded for it after the first. */
   let openId = $state<string>();
   let taskCursors = $state<string[]>([]);
@@ -50,56 +81,119 @@
   let drafts = $state<Record<string, string>>({});
   let sheetMode = $state<'create' | 'options'>();
   let newName = $state('');
-  let newArea = $state<ProjectArea>('work');
+  let newArea = $state<AreaChoice>('work');
+  let newAreaName = $state('');
   let editName = $state('');
+  /** The options sheet's own area field is showing, for an area that is neither Work nor Personal. */
+  let editOther = $state(false);
+  let editAreaName = $state('');
+  let laneName = $state('');
   let confirming = $state(false);
   let sheetError = $state('');
   let errors = $state<Record<string, string>>({});
   let busy = $state<string>();
+  /** A change whose reply never arrived. Nothing else is sent until it is retried or let go. */
+  let unconfirmed = $state.raw<Attempt>();
+  /** The change being sent. If the session ends before its reply, it comes back after signing in as one to retry. */
+  let inFlight = $state.raw<Attempt>();
+  let showArchived = $state(false);
+  let showFinished = $state(false);
+  let layout = $state<Layout>(readPreference('klaxon.projects.layout', ['list', 'board'] as const, 'list'));
+  let wide = $state(typeof window !== 'undefined' && window.matchMedia(desktopQuery).matches);
   let toast = $state<{ message: string; tone?: 'error'; key: number }>();
   let toastKey = 0;
-  let denied = false;
+  /** The workspace refused a read. Everything it had shown is withdrawn until a fresh read succeeds. */
+  let denied = $state(false);
+  /** Raised to read everything again. */
+  let round = $state(0);
+  /** Raised when access is refused, so a reply from before the refusal changes nothing. */
+  let access = 0;
+  let alive = true;
   let root = $state<HTMLElement>();
   let heading = $state<HTMLHeadingElement>();
   let sheet = $state<HTMLDialogElement>();
   let nameInput = $state<HTMLInputElement>();
+  let laneInput = $state<HTMLInputElement>();
   let archiveButton = $state<HTMLButtonElement>();
   let confirmButton = $state<HTMLButtonElement>();
   let opener: HTMLElement | undefined;
 
   const offline = $derived(connectionCount === undefined);
-  const locked = $derived(disabled || offline);
   const today = $derived(timezone ? localDate(now, timezone) : '');
   const monthDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  const clockTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 
   onMount(() => {
     const timer = window.setInterval(() => { now = Date.now(); }, 60_000);
-    return () => window.clearInterval(timer);
+    const media = window.matchMedia(desktopQuery);
+    const resized = () => { wide = media.matches; };
+    media.addEventListener('change', resized);
+    return () => {
+      window.clearInterval(timer);
+      media.removeEventListener('change', resized);
+    };
   });
 
   function notify(message: string, tone: 'error' | undefined = undefined) {
     toast = { message, tone, key: ++toastKey };
   }
 
+  /** A read is current when the workspace confirmed it on the connection that is open now. */
+  function current(name: string) {
+    return connectionCount !== undefined && stamps.get(name)?.connection === connectionCount && !errors[name];
+  }
+
+  /** Withdraws the page when the workspace refuses it: what was shown, what was typed and what waited to be retried. */
+  function deny() {
+    access++;
+    denied = true;
+    projectPages.clear();
+    taskPages.clear();
+    stamps.clear();
+    lanes = undefined;
+    openId = undefined;
+    taskCursors = [];
+    projectCursors = [null];
+    drafts = {};
+    unconfirmed = undefined;
+    inFlight = undefined;
+    busy = undefined;
+    errors = { projects: 'Could not load projects.' };
+    if (sheet?.open) sheet.close();
+    onWorkspaceUnavailable();
+  }
+
   function refuse(error: unknown) {
     const code = errorCode(error);
     if (code === 'UNAUTHENTICATED') onUnauthenticated();
-    else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable();
+    else if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') deny();
     else return false;
     return true;
   }
 
+  /** Reads everything again after a failed read, or after the workspace refused the page. */
+  function reload() {
+    denied = false;
+    errors = {};
+    round++;
+  }
+
   function watch<Query extends FunctionReference<'query'>>(query: Query, args: FunctionArgs<Query>, where: string | undefined,
-    receive: (value: FunctionReturnType<Query>) => void, label = '') {
+    receive: (value: FunctionReturnType<Query>) => void, label = '', stamp: string | undefined = undefined) {
     let active = true;
+    const granted = access;
+    const live = () => active && alive && granted === access;
     const stop = watchQuery(client, query, args, value => {
-      if (!active || denied) return;
+      if (!live()) return;
+      const socket = client.connectionState();
+      // A reopened socket can replay what it held before it has asked the workspace again.
+      if (!socket.isWebSocketConnected) return;
       if (where) delete errors[where];
+      if (stamp) stamps.set(stamp, { at: Date.now(), connection: socket.connectionCount });
       receive(value);
     }, error => {
-      if (!active || denied) return;
-      if (refuse(error)) denied = true;
-      else if (where) errors[where] = `Could not load ${label}.`;
+      if (!live() || refuse(error)) return;
+      if (where) errors[where] = `Could not load ${label}.`;
     });
     return () => { active = false; stop(); };
   }
@@ -117,26 +211,31 @@
   const projectWatches = new Map<string, () => void>();
   const taskWatches = new Map<string, () => void>();
   onDestroy(() => {
+    alive = false;
     for (const stop of [...projectWatches.values(), ...taskWatches.values()]) stop();
     onDirtyChange?.(false);
   });
 
   // A planner without a time zone still lists tasks; their dates then show as "Dec 9" only.
-  $effect(() => watch(queries.preferences, { workspaceId }, undefined, value => { timezone = value.timezone; }));
+  $effect(() => {
+    void round;
+    if (denied) return;
+    return watch(queries.preferences, { workspaceId }, undefined, value => { timezone = value.timezone; });
+  });
 
   $effect(() => {
-    keep(projectWatches, new Map(projectCursors.map((cursor, index) => [`${workspaceId}/${index}/${cursor}`, () =>
+    const again = round;
+    keep(projectWatches, new Map(denied ? [] : projectCursors.map((cursor, index) => [`${workspaceId}/${again}/${index}/${cursor}`, () =>
       watch(projectsApi.projects, { workspaceId, paginationOpts: { cursor, numItems: pageRows } }, 'projects',
-        value => { projectPages.set(index, value); }, 'projects')])));
+        value => { projectPages.set(index, value); }, 'projects', index === 0 ? 'projects' : undefined)])));
   });
 
   const loaded = $derived(projectPages.has(0));
-  /** Every loaded project that is not archived, in the server's order. */
-  const projects = $derived.by(() => {
-    const rows = projectCursors.flatMap((_, index) => projectPages.get(index)?.page ?? []);
-    // Pages are read at different moments, so a project that moved between them can appear twice.
-    return [...new Map(rows.map(project => [project._id, project])).values()].filter(project => project.archivedAt === undefined);
-  });
+  /** Every loaded project, in the server's order. Pages are read at different moments, so one that moved can appear twice. */
+  const everyProject = $derived([...new Map(projectCursors.flatMap((_, index) => projectPages.get(index)?.page ?? [])
+    .map(project => [project._id, project])).values()]);
+  const projects = $derived(everyProject.filter(project => project.archivedAt === undefined));
+  const archivedProjects = $derived(everyProject.filter(project => project.archivedAt !== undefined));
   const lastProjectPage = $derived(projectPages.get(projectCursors.length - 1));
   const loadingProjects = $derived(loaded && !lastProjectPage);
   const moreProjects = $derived(loadingProjects || (lastProjectPage !== undefined && !lastProjectPage.isDone));
@@ -149,34 +248,55 @@
   }
 
   /** Work, then Personal, then projects in neither area under Other. */
-  const groups = $derived(([['work', 'Work'], ['personal', 'Personal'], ['all', 'Other']] as const)
-    .filter(([area]) => filter === 'all' || filter === area)
-    .map(([area, label]) => ({ label, items: projects.filter(project => areaOf(project) === area) }))
-    .filter(group => group.items.length));
-  const selected = $derived(projects.find(project => project._id === openId));
+  function byArea(list: Project[]) {
+    return ([['work', 'Work'], ['personal', 'Personal'], ['all', 'Other']] as const)
+      .filter(([area]) => filter === 'all' || filter === area)
+      .map(([area, label]) => ({ label, items: list.filter(project => areaOf(project) === area) }))
+      .filter(group => group.items.length);
+  }
+  const groups = $derived(byArea(projects));
+  const archivedShown = $derived(archivedProjects.filter(project => filter === 'all' || areaOf(project) === filter));
+  /** The open project. An archived one stays open, to be read and restored. */
+  const selected = $derived(everyProject.find(project => project._id === openId));
   const selectedId = $derived(selected?._id);
+  const archived = $derived(selected?.archivedAt !== undefined);
 
   $effect(() => {
+    const again = round;
     const page = (projectId: string, index: number, cursor: string | null): [string, () => () => void] => {
       const slot = `${projectId}/${index}`;
-      return [`${workspaceId}/${slot}/${cursor}`, () => {
+      const name = `tasks/${projectId}`;
+      return [`${workspaceId}/${again}/${slot}/${cursor}`, () => {
         const stop = watch(projectsApi.tasks, { workspaceId, filter: { kind: 'project', projectId }, paginationOpts: { cursor, numItems: pageRows } },
-          `tasks/${projectId}`, value => { taskPages.set(slot, value); }, 'this project’s tasks');
-        return () => { stop(); taskPages.delete(slot); };
+          name, value => { taskPages.set(slot, value); }, 'this project’s tasks', index === 0 ? name : undefined);
+        return () => {
+          stop();
+          taskPages.delete(slot);
+          if (index === 0) stamps.delete(name);
+        };
       }];
     };
     const projectId = selectedId;
-    keep(taskWatches, new Map([...projects.map(project => page(project._id, 0, null)),
+    // Archived projects are counted only when they are shown, or open.
+    const listed = [...projects, ...(showArchived ? archivedProjects : [])];
+    const counted = [...new Set([...listed.map(project => project._id), ...(projectId ? [projectId] : [])])];
+    keep(taskWatches, new Map(denied ? [] : [...counted.map(id => page(id, 0, null)),
       ...(projectId ? taskCursors.map((cursor, index) => page(projectId, index + 1, cursor)) : [])]));
   });
 
   $effect(() => {
+    void round;
     const projectId = selectedId;
-    if (!projectId) return;
-    return watch(projectsApi.lanes, { workspaceId, projectId }, 'lanes', value => { lanes = { projectId, value }; }, 'lanes');
+    if (!projectId || denied) return;
+    const stop = watch(projectsApi.lanes, { workspaceId, projectId }, 'lanes', value => { lanes = { projectId, value }; }, 'lanes', 'lanes');
+    return () => {
+      stop();
+      stamps.delete('lanes');
+      delete errors.lanes;
+    };
   });
 
-  // A project archived on another device closes, along with its options.
+  // A project that is gone from the list closes, along with its options.
   $effect(() => {
     if (!openId || !loaded || selected) return;
     openId = undefined;
@@ -196,9 +316,10 @@
       last = page;
       page = taskPages.get(`${projectId}/${++pages}`);
     }
-    const open = [...new Map(rows.map(task => [task.publicId, task])).values()]
-      .filter(task => task.status !== 'done' && task.status !== 'archived');
-    return { open, waiting: open.filter(task => task.status === 'waiting').length, pages, more: !last.isDone, next: last.continueCursor };
+    const every = [...new Map(rows.map(task => [task.publicId, task])).values()];
+    const open = every.filter(task => task.status !== 'done' && task.status !== 'archived');
+    return { open, finished: every.filter(task => task.status === 'done' || task.status === 'archived'),
+      waiting: open.filter(task => task.status === 'waiting').length, pages, more: !last.isDone, next: last.continueCursor };
   }
 
   /** "6 open · 1 waiting". Empty until the tasks have loaded; a lower bound when the project has more tasks than are loaded. */
@@ -216,23 +337,33 @@
     return area === 'work' ? 'Work' : area === 'personal' ? 'Personal' : project.area?.trim() ?? '';
   }
 
+  /** Under a project's name on the list: its own area when it has one outside Work and Personal, then its counts. */
+  function listLine(project: Project) {
+    return [areaOf(project) === 'all' ? areaLabel(project) : '', project.archivedAt === undefined ? '' : 'Archived', countLine(project._id)]
+      .filter(Boolean).join(' · ');
+  }
+
   const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '?';
   const openTasks = $derived(selectedId ? tasksOf(selectedId) : undefined);
   const openLanes = $derived(lanes && lanes.projectId === selectedId ? lanes.value.lanes : undefined);
+  const lanesPartial = $derived(Boolean(lanes && lanes.projectId === selectedId && lanes.value.partial));
   /** Cards wait for the lanes, so they do not regroup a moment after they appear. */
   const tasksReady = $derived(openTasks !== undefined && (openLanes !== undefined || Boolean(errors.lanes)));
   const loadingTasks = $derived(openTasks !== undefined && openTasks.pages <= taskCursors.length);
   const taskGroups = $derived.by(() => {
     const rows = openTasks?.open ?? [];
     const known = openLanes ?? [];
-    const sections = known.length ? [
+    // A lane is drawn while it is empty, so a new one has somewhere to be seen.
+    const sections: { key: string; label: string; items: Row[]; lane?: true }[] = known.length ? [
       { key: 'none', label: 'No lane', items: rows.filter(task => !task.laneId) },
-      ...known.map(lane => ({ key: lane._id, label: lane.name, items: rows.filter(task => task.laneId === lane._id) })),
+      ...known.map(lane => ({ key: lane._id, label: lane.name, items: rows.filter(task => task.laneId === lane._id), lane: true as const })),
       // Only the first lanes of a large board are listed; the rest of its tasks stay reachable here.
       { key: 'other', label: 'Other lanes', items: rows.filter(task => task.laneId && !known.some(lane => lane._id === task.laneId)) },
     ] : statusGroups.map(([status, label]) => ({ key: status, label, items: rows.filter(task => task.status === status) }));
-    return sections.filter(section => section.items.length);
+    return sections.filter(section => section.items.length || section.lane);
   });
+  /** A computer can lay a project's lanes side by side. */
+  const board = $derived(wide && layout === 'board' && Boolean(openLanes?.length));
 
   function dayLabel(date: string) {
     if (today && date === today) return 'Today';
@@ -240,11 +371,52 @@
     return monthDay.format(new Date(date + 'T12:00:00Z'));
   }
 
+  const fresh = $derived(current('projects'));
+  /** Nothing is sent while the page is read-only, offline, or waiting for the workspace to confirm what it shows. */
+  const blocked = $derived(disabled || offline || denied || !fresh);
+  const locked = $derived(blocked || Boolean(unconfirmed));
+  const tasksFresh = $derived(Boolean(selectedId) && current(`tasks/${selectedId}`));
+  const lanesFresh = $derived(current('lanes'));
+  /** The oldest confirmation among the reads on screen that this connection has not confirmed yet. */
+  const staleAt = $derived.by(() => {
+    if (!loaded) return undefined;
+    const names = ['projects', ...(selectedId ? [`tasks/${selectedId}`, 'lanes'] : [])];
+    const stale = names.filter(name => !errors[name] && stamps.has(name) && !current(name)).map(name => stamps.get(name)!.at);
+    return stale.length ? Math.min(...stale) : undefined;
+  });
+
   // Only what is on screen counts. Text left in another project's Add task field is kept for when that project is
   // opened again, but it is not shown on the list, so it must not hold back leaving the page.
   const dirty = $derived(Boolean(selectedId && drafts[selectedId]?.trim())
+    || Boolean(unconfirmed || inFlight)
     || (sheetMode === 'create' && Boolean(newName.trim()))
-    || (sheetMode === 'options' && selected !== undefined && editName.trim() !== selected.name));
+    || (sheetMode === 'options' && (Boolean(laneName.trim()) || (selected !== undefined && (editName.trim() !== selected.name
+      || (editOther && editAreaName.trim() !== (areaOf(selected) === 'all' ? selected.area?.trim() ?? '' : '')))))));
+
+  // What is typed, and a change that waits to be retried, come back after signing in again.
+  const restored = recoverDraft(untrack(() => JSON.stringify(['projects', workspaceId])), () => dirty ? {
+    filter, openId, taskCursors: $state.snapshot(taskCursors), projectCursors: $state.snapshot(projectCursors), drafts: $state.snapshot(drafts),
+    sheetMode, newName, newArea, newAreaName, editName, editOther, editAreaName, laneName, unconfirmed: unconfirmed ?? inFlight, showArchived, showFinished,
+  } : undefined);
+  if (restored) {
+    filter = restored.filter;
+    openId = restored.openId;
+    taskCursors = restored.taskCursors;
+    projectCursors = restored.projectCursors;
+    drafts = restored.drafts;
+    sheetMode = restored.sheetMode;
+    newName = restored.newName;
+    newArea = restored.newArea;
+    newAreaName = restored.newAreaName;
+    editName = restored.editName;
+    editOther = restored.editOther;
+    editAreaName = restored.editAreaName;
+    laneName = restored.laneName;
+    unconfirmed = restored.unconfirmed;
+    showArchived = restored.showArchived;
+    showFinished = restored.showFinished;
+  }
+
   $effect(() => {
     const value = dirty;
     untrack(() => onDirtyChange?.(value));
@@ -253,6 +425,7 @@
   function openProject(project: Project) {
     openId = project._id;
     taskCursors = [];
+    showFinished = false;
     void tick().then(() => heading?.focus());
   }
 
@@ -272,91 +445,170 @@
     });
   }
 
-  /** Run one write at a time. A failure shows in the open sheet, or as a toast when none is open. */
-  async function send(what: string, run: () => Promise<unknown>, failed: string) {
-    if (locked || busy) return false;
-    busy = what;
-    sheetError = '';
-    try {
-      await run();
-      return true;
-    } catch (error) {
-      if (refuse(error)) return false;
-      const code = errorCode(error);
-      const message = code === 'REVISION_CONFLICT' || code === 'NOT_FOUND' || code === 'INVALID_STATE'
-        ? 'This changed on another device. Try again.' : failed;
-      if (sheetMode) sheetError = message;
-      else notify(message, 'error');
-      return false;
-    } finally {
-      busy = undefined;
+  /** Whether the workspace has confirmed, on this connection, everything a change depends on. */
+  function ready(write: Write) {
+    const socket = client.connectionState();
+    const confirmed = (name: string) => current(name) && stamps.get(name)?.connection === socket.connectionCount;
+    if (!socket.isWebSocketConnected || !confirmed('projects')) return false;
+    if (write.fn === 'lane') return confirmed('lanes');
+    if (write.fn === 'change' && write.args.command.kind === 'task.update') return confirmed(`tasks/${selectedId}`) && confirmed('lanes');
+    return true;
+  }
+
+  function run(write: Write) {
+    switch (write.fn) {
+      case 'change': return client.mutation(projectsApi.change, write.args);
+      case 'lane': return client.mutation(projectsApi.createLane, write.args);
+      case 'complete': return client.mutation(boardMutations.apply, write.args);
+      case 'add': return client.mutation(createTask, write.args);
     }
   }
 
-  const change = (command: Command) => client.mutation(projectsApi.change, { workspaceId, operationId: crypto.randomUUID(), command });
+  /**
+   * Sends one change at a time. A refusal shows in the open sheet, or as a toast when none is open. A reply that never
+   * comes keeps the change, to be sent again exactly as it was.
+   */
+  async function perform(attempt: Attempt) {
+    if (blocked || busy || (unconfirmed && unconfirmed !== attempt) || attempt.write.args.workspaceId !== workspaceId || !ready(attempt.write)) return;
+    const granted = access;
+    const live = () => alive && granted === access;
+    busy = attempt.what;
+    inFlight = attempt;
+    sheetError = '';
+    unconfirmed = undefined;
+    try {
+      await run(attempt.write);
+    } catch (error) {
+      if (!live()) return;
+      busy = undefined;
+      inFlight = undefined;
+      const code = errorCode(error);
+      // No reply, or a session that ended first: the change is kept, to be sent again exactly as it was.
+      if (!code || code === 'UNAUTHENTICATED') unconfirmed = attempt;
+      if (refuse(error) || !code) return;
+      const message = code === 'REVISION_CONFLICT' || code === 'NOT_FOUND' || code === 'INVALID_STATE'
+        ? 'This changed on another device. Try again.' : attempt.failed;
+      if (sheetMode) sheetError = message;
+      else notify(message, 'error');
+      return;
+    }
+    if (!live()) return;
+    busy = undefined;
+    inFlight = undefined;
+    const { then } = attempt;
+    if (then?.clearTask && (drafts[then.clearTask.projectId] ?? '').trim() === then.clearTask.title) drafts[then.clearTask.projectId] = '';
+    if (then?.clearLane) {
+      laneName = '';
+      void tick().then(() => laneInput?.focus());
+    }
+    // Show a project even when the list was filtered to another area.
+    if (then?.showArea && filter !== 'all' && filter !== then.showArea) filter = 'all';
+    if (then?.leave) {
+      openId = undefined;
+      taskCursors = [];
+    }
+    if (then?.close) sheet?.close();
+    if (then?.focusMove) void restoreMoveFocus(then.focusMove);
+    if (attempt.done) notify(attempt.done);
+  }
 
-  async function complete(task: Row) {
-    const done = await send(task.publicId, () => client.mutation(boardMutations.apply, { workspaceId, operationId: crypto.randomUUID(),
-      command: { kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status: 'done' } } }),
-      `Could not complete “${task.title}”.`);
-    if (done) notify(`Completed “${task.title}”`);
+  const operation = () => ({ workspaceId, operationId: crypto.randomUUID() });
+
+  function complete(task: Row) {
+    void perform({ what: task.publicId, done: `Completed “${task.title}”`, failed: `Could not complete “${task.title}”.`,
+      write: { fn: 'complete', args: { ...operation(),
+        command: { kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status: 'done' } } } } });
   }
 
   /** Adds a ready task to the open project. The field keeps focus, for adding several in a row. */
-  async function addTask() {
+  function addTask() {
     const projectId = selectedId;
     const title = projectId ? (drafts[projectId] ?? '').trim() : '';
-    if (!projectId || !title) return;
-    const added = await send('add', () => client.mutation(createTask, { workspaceId, operationId: crypto.randomUUID(),
-      command: { kind: 'task.create', publicId: crypto.randomUUID(), title, status: 'ready', projectId } }), 'Could not add the task.');
-    if (added && (drafts[projectId] ?? '').trim() === title) drafts[projectId] = '';
+    if (!projectId || !title || archived) return;
+    void perform({ what: 'add', failed: 'Could not add the task.', then: { clearTask: { projectId, title } },
+      write: { fn: 'add', args: { ...operation(), command: { kind: 'task.create', publicId: crypto.randomUUID(), title, status: 'ready', projectId } } } });
   }
 
-  async function createProject() {
+  /** Puts a task in another lane, or in none. The list draws it there once the workspace confirms. */
+  function moveTask(event: Event & { currentTarget: HTMLSelectElement }, task: Row) {
+    const laneId = event.currentTarget.value;
+    const previous = task.laneId ?? '';
+    event.currentTarget.value = previous;
+    if (laneId === previous || archived) return;
+    const lane = openLanes?.find(item => item._id === laneId);
+    void perform({ what: task.publicId, done: lane ? `Moved “${task.title}” to ${lane.name}` : `Took “${task.title}” out of its lane`,
+      failed: `Could not move “${task.title}”.`, then: { focusMove: task.publicId },
+      write: { fn: 'change', args: { ...operation(),
+        command: { kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { laneId: laneId || null } } } } });
+  }
+
+  /** A moved card is drawn again in its new lane; focus follows it there. */
+  async function restoreMoveFocus(publicId: string) {
+    await tick();
+    if (!alive || document.activeElement !== document.body) return;
+    (root?.querySelector<HTMLElement>(`select[data-move-task="${CSS.escape(publicId)}"]:enabled`) ?? heading)?.focus();
+  }
+
+  function createProject() {
     const name = newName.trim();
     if (!name) return;
-    const area = newArea;
-    const created = await send('project', () => change({ kind: 'project.create', publicId: crypto.randomUUID(), name,
-      area: area === 'work' ? 'Work' : 'Personal' }), 'Could not create the project.');
-    if (!created) return;
-    // Show the new project even when the list was filtered to the other area.
-    if (filter !== 'all' && filter !== area) filter = 'all';
-    sheet?.close();
-    notify(`Created “${name}”`);
+    const area = newArea === 'work' ? 'Work' : newArea === 'personal' ? 'Personal' : newAreaName.trim();
+    void perform({ what: 'project', done: `Created “${name}”`, failed: 'Could not create the project.',
+      then: { close: true, showArea: newArea === 'other' ? 'all' : newArea },
+      write: { fn: 'change', args: { ...operation(), command: { kind: 'project.create', publicId: crypto.randomUUID(), name, ...(area ? { area } : {}) } } } });
   }
 
-  async function rename() {
+  function rename() {
     const project = selected;
     const name = editName.trim();
     if (!project || !name || name === project.name) return;
-    const saved = await send('project', () => change({ kind: 'project.update', publicId: project.publicId,
-      expectedRevision: project.revision, patch: { name } }), 'Could not rename the project.');
-    if (!saved) return;
-    sheet?.close();
-    notify(`Renamed to “${name}”`);
+    void perform({ what: 'project', done: `Renamed to “${name}”`, failed: 'Could not rename the project.', then: { close: true },
+      write: { fn: 'change', args: { ...operation(),
+        command: { kind: 'project.update', publicId: project.publicId, expectedRevision: project.revision, patch: { name } } } } });
   }
 
-  async function moveTo(area: ProjectArea) {
+  function moveTo(area: ProjectArea) {
     const project = selected;
     if (!project || areaOf(project) === area) return;
     const label = area === 'work' ? 'Work' : 'Personal';
-    const saved = await send('project', () => change({ kind: 'project.update', publicId: project.publicId,
-      expectedRevision: project.revision, patch: { area: label } }), 'Could not change the area.');
-    if (!saved) return;
-    sheet?.close();
-    notify(`Moved “${project.name}” to ${label}`);
+    void perform({ what: 'project', done: `Moved “${project.name}” to ${label}`, failed: 'Could not change the area.', then: { close: true },
+      write: { fn: 'change', args: { ...operation(),
+        command: { kind: 'project.update', publicId: project.publicId, expectedRevision: project.revision, patch: { area: label } } } } });
   }
 
-  async function archive() {
+  /** Saves an area of the owner's own, or none. Work and Personal typed here count as those areas. */
+  function saveArea() {
+    const project = selected;
+    const area = editAreaName.trim();
+    if (!project || area === (project.area?.trim() ?? '')) return;
+    void perform({ what: 'project', done: area ? `Moved “${project.name}” to ${area}` : `Took “${project.name}” out of its area`,
+      failed: 'Could not change the area.', then: { close: true },
+      write: { fn: 'change', args: { ...operation(),
+        command: { kind: 'project.update', publicId: project.publicId, expectedRevision: project.revision, patch: { area: area || null } } } } });
+  }
+
+  function addLane() {
+    const project = selected;
+    const name = laneName.trim();
+    if (!project || !name || archived) return;
+    void perform({ what: 'lane', failed: 'Could not add the lane.', then: { clearLane: true },
+      write: { fn: 'lane', args: { ...operation(), projectId: project._id, name, publicId: crypto.randomUUID() } } });
+  }
+
+  function archive() {
     const project = selected;
     if (!project) return;
-    const archived = await send('project', () => change({ kind: 'project.archive', publicId: project.publicId,
-      expectedRevision: project.revision }), 'Could not archive the project.');
-    if (!archived) return;
-    openId = undefined;
-    taskCursors = [];
-    sheet?.close();
-    notify(`Archived “${project.name}”`);
+    void perform({ what: 'project', done: `Archived “${project.name}”`, failed: 'Could not archive the project.', then: { close: true, leave: true },
+      write: { fn: 'change', args: { ...operation(),
+        command: { kind: 'project.archive', publicId: project.publicId, expectedRevision: project.revision } } } });
+  }
+
+  function restore() {
+    const project = selected;
+    if (!project) return;
+    void perform({ what: 'project', done: `Restored “${project.name}”`, failed: 'Could not restore the project.', then: { close: true },
+      write: { fn: 'change', args: { ...operation(),
+        command: { kind: 'project.restore', publicId: project.publicId, expectedRevision: project.revision } } } });
   }
 
   $effect(() => {
@@ -366,15 +618,19 @@
   });
 
   /** Opens the sheet. Focus returns to the control that asked when it closes. */
-  function showSheet(mode: 'create' | 'options') {
+  function showSheet(mode: 'create' | 'options', focus: 'name' | 'lane' | undefined = mode === 'create' ? 'name' : undefined) {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     newName = '';
     newArea = filter === 'personal' ? 'personal' : 'work';
+    newAreaName = '';
     editName = selected?.name ?? '';
+    editOther = selected !== undefined && areaOf(selected) === 'all';
+    editAreaName = selected && areaOf(selected) === 'all' ? selected.area?.trim() ?? '' : '';
+    laneName = '';
     confirming = false;
     sheetError = '';
     sheetMode = mode;
-    if (mode === 'create') void tick().then(() => nameInput?.focus());
+    if (focus) void tick().then(() => (focus === 'lane' ? laneInput : nameInput)?.focus());
   }
 
   /** Closing discards what was typed. If the opener is gone, as after archiving, focus goes to the page title. */
@@ -384,6 +640,8 @@
     sheetMode = undefined;
     newName = '';
     editName = '';
+    laneName = '';
+    editOther = false;
     confirming = false;
     void tick().then(() => (asked?.isConnected ? asked : heading)?.focus());
   }
@@ -399,15 +657,93 @@
     confirming = ask;
     void tick().then(() => (ask ? confirmButton : archiveButton)?.focus());
   }
+
+  function chooseLayout(next: Layout) {
+    layout = next;
+    writePreference('klaxon.projects.layout', next);
+  }
 </script>
 
-<section class="kp projects" aria-labelledby="projects-heading" bind:this={root}>
+{#snippet retryNotice()}
+  {#if unconfirmed && !busy}
+    {@const attempt = unconfirmed}
+    <div class="projects-retry">
+      <p role="alert">Could not confirm that change. It is safe to try again.</p>
+      <div class="projects-actions">
+        <button class="kp-sm kp-sm-primary" disabled={blocked} onclick={() => perform(attempt)}>Try again</button>
+        <button class="kp-sm" onclick={() => { unconfirmed = undefined; }}>Discard</button>
+      </div>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet readFailure(name: string)}
+  {#if errors[name]}
+    <div class="projects-failure">
+      <p class="kp-error" role="alert">{errors[name]}</p>
+      <button class="kp-sm" disabled={offline} onclick={reload}>Try again</button>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet taskCard(task: Row, finished: boolean)}
+  <li class="kp-card" class:projects-done={finished}>
+    <div class="kp-card-row">
+      {#if finished}
+        <span class="kp-check kp-check-on" aria-hidden="true"><Icon name="check" /></span>
+      {:else}
+        <button class="kp-check" disabled={locked || archived || busy === task.publicId} aria-label={`Mark “${task.title}” done`}
+          onclick={() => complete(task)}></button>
+      {/if}
+      <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+      {#if !finished && openLanes?.length && !archived}
+        <!-- In a list the control names the lane. On a board the column does, and the control is the arrow that moves the card. -->
+        <span class="projects-mover" title="Move to another lane">
+          <select class="kp-sm projects-move" data-move-task={task.publicId} aria-label={`Move “${task.title}” to lane`} value={task.laneId ?? ''}
+            disabled={locked || !tasksFresh || !lanesFresh || Boolean(busy)} onchange={event => moveTask(event, task)}>
+            <option value="">No lane</option>
+            {#if task.laneId && !openLanes.some(lane => lane._id === task.laneId)}<option value={task.laneId} disabled>Another lane</option>{/if}
+            {#each openLanes as lane (lane._id)}<option value={lane._id}>{lane.name}</option>{/each}
+          </select>
+          <Icon name="down" />
+        </span>
+      {/if}
+    </div>
+    {#if finished}
+      <div class="kp-meta"><span>{taskStatuses[task.status]}</span></div>
+    {:else if task.plannedDate || task.status === 'in_progress' || task.status === 'waiting'}
+      <div class="kp-meta">
+        {#if task.plannedDate}<span>{dayLabel(task.plannedDate)}</span>{/if}
+        {#if task.status === 'in_progress'}<span data-tone="progress">In progress</span>{/if}
+        {#if task.status === 'waiting'}<span data-tone="warning">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>{/if}
+      </div>
+    {/if}
+  </li>
+{/snippet}
+
+{#snippet projectRow(project: Project)}
+  <li>
+    <button class="kp-nav" class:projects-archived={project.archivedAt !== undefined} data-project={project._id} onclick={() => openProject(project)}>
+      <span class="kp-mark" aria-hidden="true">{initial(project.name)}</span>
+      <span class="kp-nav-text">{project.name} <span class="kp-sub">{listLine(project) || ' '}</span></span>
+      <Icon name="right" />
+    </button>
+  </li>
+{/snippet}
+
+<section class="kp projects" class:projects-board={board} aria-labelledby="projects-heading" bind:this={root}>
   {#if selected}
     {@const project = selected}
-    {@const summary = [areaLabel(project), countLine(project._id)].filter(Boolean).join(' · ')}
+    {@const summary = [areaLabel(project), archived ? 'Archived' : '', countLine(project._id)].filter(Boolean).join(' · ')}
     <div class="kp-back projects-top">
       <button class="kp-iconbtn" aria-label="Back to Projects" onclick={back}><Icon name="left" /></button>
       <span class="projects-crumb" aria-hidden="true">Projects</span>
+      {#if wide && openLanes?.length}
+        <div class="kp-seg projects-layout" role="group" aria-label="Layout">
+          <button aria-pressed={layout === 'list'} onclick={() => chooseLayout('list')}>List</button>
+          <button aria-pressed={layout === 'board'} onclick={() => chooseLayout('board')}>Board</button>
+        </div>
+      {/if}
       <button class="kp-iconbtn projects-more" aria-label="Project options" aria-haspopup="dialog" disabled={locked}
         onclick={() => showSheet('options')}><Icon name="more" /></button>
     </div>
@@ -418,43 +754,70 @@
       </div>
     </header>
 
-    <form class="kp-add" onsubmit={event => { event.preventDefault(); void addTask(); }}>
-      <Icon name="plus" />
-      <input aria-label={`Add a task to ${project.name}`} placeholder="Add task" maxlength={titleLimit} autocomplete="off" enterkeyhint="done"
-        bind:value={drafts[project._id]} disabled={locked} />
-    </form>
+    {#if staleAt !== undefined}
+      <p class="kp-note" role="status">{offline ? 'Offline.' : 'Checking for updates…'} Last confirmed
+        <time datetime={new Date(staleAt).toISOString()}>{clockTime.format(staleAt)}</time>.</p>
+    {/if}
+    {#if !sheetMode}{@render retryNotice()}{/if}
 
-    {#if errors[`tasks/${project._id}`]}<p class="kp-error" role="alert">{errors[`tasks/${project._id}`]}</p>{/if}
-    {#if errors.lanes}<p class="kp-error" role="alert">{errors.lanes}</p>{/if}
+    {#if archived}
+      <div class="projects-notice">
+        <p>This project is archived. Restore it to add tasks, add lanes or move its tasks.</p>
+        <button class="kp-sm" disabled={locked || Boolean(busy)} onclick={restore}>Restore project</button>
+      </div>
+    {:else}
+      <form class="kp-add" onsubmit={event => { event.preventDefault(); addTask(); }}>
+        <Icon name="plus" />
+        <input aria-label={`Add a task to ${project.name}`} placeholder="Add task" maxlength={titleLimit} autocomplete="off" enterkeyhint="done"
+          bind:value={drafts[project._id]} disabled={locked} />
+      </form>
+    {/if}
+
+    {@render readFailure(`tasks/${project._id}`)}
+    {@render readFailure('lanes')}
     {#if !tasksReady || !openTasks}
       {#if !errors[`tasks/${project._id}`]}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading tasks…'}</p>{/if}
     {:else}
+      {#if lanesPartial && openLanes}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
       {#if !taskGroups.length}<p class="kp-empty">No open tasks in this project.</p>{/if}
-      {#each taskGroups as group (group.key)}
-        <h2 class="kp-group">{group.label}</h2>
-        <ul class="kp-list" aria-label={group.label}>
-          {#each group.items as task (task.publicId)}
-            <li class="kp-card">
-              <div class="kp-card-row">
-                <button class="kp-check" disabled={locked || busy === task.publicId} aria-label={`Mark “${task.title}” done`}
-                  onclick={() => complete(task)}></button>
-                <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
-              </div>
-              {#if task.plannedDate || task.status === 'in_progress' || task.status === 'waiting'}
-                <div class="kp-meta">
-                  {#if task.plannedDate}<span>{dayLabel(task.plannedDate)}</span>{/if}
-                  {#if task.status === 'in_progress'}<span data-tone="progress">In progress</span>{/if}
-                  {#if task.status === 'waiting'}<span data-tone="warning">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>{/if}
-                </div>
-              {/if}
-            </li>
-          {/each}
+      <div class="projects-groups">
+        {#each taskGroups as group (group.key)}
+          <div class="projects-group">
+            <h2 class="kp-group">{group.label}{#if board}<span class="projects-count"><span class="kp-sr">,</span> {group.items.length}</span>{/if}</h2>
+            {#if group.items.length}
+              <ul class="kp-list" aria-label={group.label}>
+                {#each group.items as task (task.publicId)}{@render taskCard(task, false)}{/each}
+              </ul>
+            {:else}
+              <p class="projects-none">No open tasks</p>
+            {/if}
+          </div>
+        {/each}
+        {#if board && !archived}
+          <div class="projects-group">
+            <button class="kp-sm projects-newlane" aria-haspopup="dialog" disabled={locked} onclick={() => showSheet('options', 'lane')}>
+              <Icon name="plus" />New lane</button>
+          </div>
+        {/if}
+      </div>
+      {#if showFinished && openTasks.finished.length}
+        <h2 class="kp-group">Finished</h2>
+        <ul class="kp-list" aria-label="Finished">
+          {#each openTasks.finished as task (task.publicId)}{@render taskCard(task, true)}{/each}
         </ul>
-      {/each}
-      {#if openTasks.more}
-        <!-- A long project lists its finished tasks too, so open ones can sit past the first page. -->
-        <button class="kp-sm kp-more" disabled={offline || loadingTasks} onclick={() => { taskCursors.push(openTasks.next); }}>
-          {loadingTasks ? 'Loading…' : 'Show more'}</button>
+      {/if}
+      {#if openTasks.more || openTasks.finished.length}
+        <div class="projects-foot">
+          {#if openTasks.more}
+            <!-- A long project lists its finished tasks too, so open ones can sit past the first page. -->
+            <button class="kp-sm kp-more" disabled={offline || loadingTasks} onclick={() => { taskCursors.push(openTasks.next); }}>
+              {loadingTasks ? 'Loading…' : 'Show more'}</button>
+          {/if}
+          {#if openTasks.finished.length}
+            <button class="kp-sm kp-more" aria-pressed={showFinished} onclick={() => { showFinished = !showFinished; }}>
+              {showFinished ? 'Hide finished tasks' : 'Show finished tasks'}</button>
+          {/if}
+        </div>
       {/if}
     {/if}
   {:else}
@@ -472,7 +835,12 @@
       {/each}
     </div>
 
-    {#if errors.projects}<p class="kp-error" role="alert">{errors.projects}</p>{/if}
+    {#if staleAt !== undefined}
+      <p class="kp-note" role="status">{offline ? 'Offline.' : 'Checking for updates…'} Last confirmed
+        <time datetime={new Date(staleAt).toISOString()}>{clockTime.format(staleAt)}</time>.</p>
+    {/if}
+    {#if !sheetMode}{@render retryNotice()}{/if}
+    {@render readFailure('projects')}
     {#if !loaded}
       {#if !errors.projects}<p class="kp-empty" role="status">{offline ? 'Offline. Projects load when you reconnect.' : 'Loading projects…'}</p>{/if}
     {:else}
@@ -484,20 +852,26 @@
       {#each groups as group (group.label)}
         <h2 class="kp-group">{group.label}</h2>
         <ul class="kp-list" aria-label={group.label}>
-          {#each group.items as project (project._id)}
-            <li>
-              <button class="kp-nav" data-project={project._id} onclick={() => openProject(project)}>
-                <span class="kp-mark" aria-hidden="true">{initial(project.name)}</span>
-                <span class="kp-nav-text">{project.name} <span class="kp-sub">{countLine(project._id) || ' '}</span></span>
-                <Icon name="right" />
-              </button>
-            </li>
-          {/each}
+          {#each group.items as project (project._id)}{@render projectRow(project)}{/each}
         </ul>
       {/each}
-      {#if moreProjects}
-        <button class="kp-sm kp-more" disabled={offline || loadingProjects}
-          onclick={() => { if (lastProjectPage) projectCursors.push(lastProjectPage.continueCursor); }}>{loadingProjects ? 'Loading…' : 'Show more'}</button>
+      {#if showArchived && archivedShown.length}
+        <h2 class="kp-group">Archived</h2>
+        <ul class="kp-list" aria-label="Archived">
+          {#each archivedShown as project (project._id)}{@render projectRow(project)}{/each}
+        </ul>
+      {/if}
+      {#if moreProjects || archivedShown.length}
+        <div class="projects-foot">
+          {#if moreProjects}
+            <button class="kp-sm kp-more" disabled={offline || loadingProjects}
+              onclick={() => { if (lastProjectPage) projectCursors.push(lastProjectPage.continueCursor); }}>{loadingProjects ? 'Loading…' : 'Show more'}</button>
+          {/if}
+          {#if archivedShown.length}
+            <button class="kp-sm kp-more" aria-pressed={showArchived} onclick={() => { showArchived = !showArchived; }}>
+              {showArchived ? 'Hide archived' : 'Show archived'}</button>
+          {/if}
+        </div>
       {/if}
     {/if}
   {/if}
@@ -510,9 +884,13 @@
       <button class="kp-iconbtn" aria-label="Close" onclick={() => sheet?.close()}><Icon name="close" /></button>
     </div>
     <div class="kp-sheet-body">
-      {#if sheetError}<p class="kp-error" role="alert">{sheetError}</p>{/if}
+      {#if sheetError}
+        <p class="kp-error" role="alert">{sheetError}</p>
+        {#if sheetMode === 'options' && selected}<p class="kp-note">It is now “{selected.name}”{areaLabel(selected) ? ` in ${areaLabel(selected)}` : ''}.</p>{/if}
+      {/if}
+      {#if sheetMode}{@render retryNotice()}{/if}
       {#if sheetMode === 'create'}
-        <form class="projects-form" onsubmit={event => { event.preventDefault(); void createProject(); }}>
+        <form class="projects-form" onsubmit={event => { event.preventDefault(); createProject(); }}>
           <label class="projects-field"><span class="projects-label">Name</span>
             <input bind:this={nameInput} bind:value={newName} maxlength={titleLimit} required autocomplete="off" disabled={locked} /></label>
           <div class="projects-field">
@@ -521,27 +899,66 @@
               {#each areas as [value, label] (value)}
                 <button type="button" class="kp-chip" aria-pressed={newArea === value} onclick={() => { newArea = value; }}>{label}</button>
               {/each}
+              <button type="button" class="kp-chip" aria-pressed={newArea === 'other'} onclick={() => { newArea = 'other'; }}>Other</button>
             </div>
+            {#if newArea === 'other'}
+              <label class="projects-field"><span class="kp-sr">Other area</span>
+                <input bind:value={newAreaName} maxlength={titleLimit} autocomplete="off" placeholder="Area, or leave empty for none" disabled={locked} /></label>
+            {/if}
           </div>
           <button class="kp-sm kp-sm-primary projects-submit" disabled={locked || Boolean(busy) || !newName.trim()}>Create</button>
         </form>
       {:else if sheetMode === 'options' && selected}
         {@const project = selected}
-        <form class="projects-rename" onsubmit={event => { event.preventDefault(); void rename(); }}>
+        {@const ownArea = areaOf(project) === 'all' ? project.area?.trim() ?? '' : ''}
+        <form class="projects-rename" onsubmit={event => { event.preventDefault(); rename(); }}>
           <label class="projects-field"><span class="projects-label">Name</span>
-            <input bind:value={editName} maxlength={titleLimit} required autocomplete="off" disabled={locked} /></label>
+            <input bind:this={nameInput} bind:value={editName} maxlength={titleLimit} required autocomplete="off" disabled={locked} /></label>
           <button class="kp-sm kp-sm-primary" disabled={locked || Boolean(busy) || !editName.trim() || editName.trim() === project.name}>Save</button>
         </form>
         <div class="projects-field">
           <span class="projects-label" id="projects-edit-area">Area</span>
           <div class="kp-chips" role="group" aria-labelledby="projects-edit-area">
             {#each areas as [value, label] (value)}
-              <button class="kp-chip" aria-pressed={areaOf(project) === value} disabled={locked || Boolean(busy)}
-                onclick={() => moveTo(value)}>{label}</button>
+              <button class="kp-chip" aria-pressed={!editOther && areaOf(project) === value} disabled={locked || Boolean(busy)}
+                onclick={() => { if (areaOf(project) === value) editOther = false; else moveTo(value); }}>{label}</button>
             {/each}
+            <button class="kp-chip" aria-pressed={editOther} disabled={locked || Boolean(busy)} onclick={() => { editOther = true; }}>Other</button>
           </div>
+          {#if editOther}
+            <form class="projects-rename" onsubmit={event => { event.preventDefault(); saveArea(); }}>
+              <label class="projects-field"><span class="kp-sr">Other area</span>
+                <input bind:value={editAreaName} maxlength={titleLimit} autocomplete="off" placeholder="Area, or leave empty for none" disabled={locked} /></label>
+              <button class="kp-sm" disabled={locked || Boolean(busy) || (editAreaName.trim() === ownArea && areaOf(project) === 'all')}>Save area</button>
+            </form>
+          {/if}
         </div>
-        {#if confirming}
+        {#if !archived}
+          <div class="projects-field">
+            <span class="projects-label" id="projects-lanes-label">Lanes</span>
+            {#if openLanes?.length}
+              <ul class="projects-lanes" aria-labelledby="projects-lanes-label">
+                {#each openLanes as lane (lane._id)}<li>{lane.name}</li>{/each}
+              </ul>
+              {#if lanesPartial}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
+            {:else if errors.lanes}
+              <p class="kp-error">{errors.lanes}</p>
+            {:else}
+              <p class="kp-note">None yet. A lane is a column for this project’s tasks, such as “This week” or “Later”.</p>
+            {/if}
+            <form class="projects-rename" onsubmit={event => { event.preventDefault(); addLane(); }}>
+              <label class="projects-field"><span class="kp-sr">New lane</span>
+                <input bind:this={laneInput} bind:value={laneName} maxlength={titleLimit} autocomplete="off" placeholder="New lane"
+                  disabled={locked || !lanesFresh} /></label>
+              <button class="kp-sm" disabled={locked || !lanesFresh || Boolean(busy) || !laneName.trim()}>Add lane</button>
+            </form>
+          </div>
+        {/if}
+        <label class="projects-field"><span class="projects-label">Project ID</span>
+          <input class="projects-id" value={project.publicId} readonly /></label>
+        {#if archived}
+          <button class="kp-sm projects-archive" disabled={locked || Boolean(busy)} onclick={restore}>Restore project</button>
+        {:else if confirming}
           <div class="projects-confirm">
             <p id="projects-archive-note">Archive “{project.name}”? It leaves this list. Its tasks are kept.</p>
             <div class="projects-actions">
@@ -585,6 +1002,24 @@
   .projects .kp-add input { padding-block-end: 2px; }
   .projects .kp-add input:disabled { border: 0; background: transparent; }
   .kp-nav-text { overflow-wrap: anywhere; }
+  .projects-archived .kp-mark { background: var(--planner-hover); color: var(--planner-text-muted); }
+
+  /* A project's groups are plain siblings in the page's column, except when a computer lays its lanes side by side. */
+  .projects-groups, .projects-group { display: contents; }
+  .projects-none { margin: 0; color: var(--planner-text-muted); font-size: 13px; }
+  .projects-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+  .projects-notice, .projects-retry, .projects-failure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .projects-notice, .projects-retry { padding: 10px 12px; border-radius: 10px; background: var(--kp-card); box-shadow: var(--kp-shadow); }
+  .projects-notice p, .projects-retry p { flex: 1 1 14rem; margin: 0; color: var(--planner-text-secondary); font-size: 13px; }
+  .projects-retry p { color: var(--planner-error); }
+  .projects-failure .kp-error { flex: 0 1 auto; }
+  /* The lane a task is in, as a control: drawn like the small buttons, at the end of the card's first line. */
+  .projects-mover { display: contents; }
+  .projects-mover :global(.k-icon) { display: none; }
+  .projects .projects-move { max-inline-size: 9.5rem; padding-inline: 8px 4px; color: var(--planner-text-secondary); text-overflow: ellipsis; }
+  .projects .kp-card-row:has(.projects-move) { align-items: center; }
+  .projects-done .kp-card-title { color: var(--planner-text-muted); text-decoration: line-through; }
+  .projects-done .kp-check { cursor: default; }
 
   .projects-form, .projects-confirm { display: flex; flex-direction: column; gap: 12px; }
   .projects-rename { display: flex; align-items: flex-end; gap: 8px; }
@@ -594,10 +1029,47 @@
   .projects-label { color: var(--planner-text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
   .projects-field input { box-sizing: border-box; inline-size: 100%; block-size: 44px; min-block-size: 44px; padding: 0 12px;
     border: 1px solid var(--planner-border); border-radius: 8px; background: transparent; }
+  .projects-field .projects-id { color: var(--planner-text-secondary); font-family: ui-monospace, monospace; font-size: 12px; }
+  .projects-lanes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .projects-lanes li { padding: 2px 8px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 12px; }
+  .projects-field .kp-note, .projects-field .kp-error { margin: 0; }
   .projects-submit, .projects-archive { align-self: flex-start; }
   .projects-confirm p { margin: 0; }
   .projects-actions { display: flex; gap: 8px; }
   /* The shell draws disabled buttons at full strength, which would leave an unusable Save looking ready. */
   .projects .kp-sm-primary:disabled { opacity: 0.55; }
   .projects .projects-danger { border-color: var(--planner-error); color: var(--planner-error); }
+
+  /* On a computer: pointer sizes, and a project's lanes as columns when Board is chosen. */
+  @media (min-width: 50.01rem) {
+    .projects-top { gap: 4px; margin: 0 0 0 -6px; }
+    .projects-name { margin-block-start: 0; }
+    .projects .kp-card-title { font-size: 14px; line-height: 20px; }
+    .projects .projects-more :global(.k-icon) { inline-size: 18px; block-size: 18px; }
+    .projects-layout { flex: none; margin-inline-end: 4px; }
+    .projects .projects-move { block-size: 24px; min-block-size: 24px; margin-block: -2px; font-size: 12px; }
+    .projects-notice, .projects-retry { border-radius: 8px; }
+    .projects-field input { block-size: 32px; min-block-size: 32px; padding: 0 10px; border-radius: 6px; font-size: 13px; }
+    .projects-rename .kp-sm { margin-block-end: 2px; }
+
+    /* Lanes side by side fill the window instead of the centred column; the title and Add task keep the column's width. */
+    .projects.projects.projects-board { max-inline-size: none; }
+    .projects-board > :is(.kp-add, .projects-notice, .projects-retry) { max-inline-size: 760px; }
+    .projects-board .projects-groups { display: flex; align-items: flex-start; gap: 20px; margin: 0 -4px; padding: 2px 4px 8px; overflow-x: auto; }
+    .projects-board .projects-group { display: flex; flex: 1 0 260px; flex-direction: column; gap: 6px; min-inline-size: 0; max-inline-size: 340px; }
+    .projects-board .projects-group:has(.projects-newlane) { flex: none; }
+    .projects-board .projects-mover { position: relative; z-index: 1; display: inline-flex; flex: none; align-items: center; justify-content: center;
+      inline-size: 24px; block-size: 24px; margin-block: -2px; border-radius: 6px; color: var(--planner-text-muted); }
+    .projects-board .projects-mover :global(.k-icon) { display: block; inline-size: 14px; block-size: 14px; stroke-width: 2; }
+    .projects-board .projects-mover:has(select:enabled):hover { background: var(--planner-hover); color: var(--planner-text); }
+    .projects-board .projects-mover:has(select:focus-visible) { outline: 2px solid var(--planner-focus); outline-offset: 1px; }
+    .projects.projects-board .kp-card-row:has(.projects-move) { align-items: flex-start; }
+    .projects-board .projects-move.projects-move.projects-move, .projects-board .projects-move.projects-move.projects-move:disabled { position: absolute; inset: 0; inline-size: 100%; max-inline-size: none; block-size: 100%; margin: 0; padding: 0;
+      opacity: 0; }
+    .projects-board .projects-group .kp-group { display: flex; align-items: baseline; gap: 8px; }
+    .projects-count { color: var(--planner-text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+    .projects-board .projects-none { padding: 14px 12px; border: 1px dashed var(--planner-border); border-radius: 8px; text-align: center; }
+    .projects-newlane { gap: 6px; align-self: flex-start; margin-block-start: 30px; border-style: dashed; color: var(--planner-text-secondary); }
+    .projects-newlane :global(.k-icon) { inline-size: 14px; block-size: 14px; stroke-width: 2; }
+  }
 </style>
