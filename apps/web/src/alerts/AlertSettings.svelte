@@ -4,8 +4,8 @@
    * phone keeps its own. The native side holds them, since it is the one that rings.
    */
   import { onMount } from 'svelte';
-  import { alertLevels, alertPlatform, alertSounds, alertsEvent, nativeAlerts, type AlertLevel, type AlertSound, type AlertState,
-    type AlertsInvoke } from './alert-contract';
+  import { alertIssues, alertLevels, alertPlatform, alertSounds, alertsEvent, nativeAlerts, type AlertFix, type AlertLevel, type AlertSound,
+    type AlertState, type AlertsInvoke } from './alert-contract';
 
   let { invoke = nativeAlerts, platform = alertPlatform, onState }: {
     invoke?: AlertsInvoke;
@@ -21,6 +21,7 @@
   let message = $state('');
   let level = $state<AlertLevel>('normal');
   let alive = true;
+  const issues = $derived(alertIssues(device));
 
   function receive(next: AlertState) {
     device = next;
@@ -67,6 +68,17 @@
     if (alive && device?.sound) list.value = device.sound;
   }
 
+  /** Asks Android, or opens the Android settings screen where the owner can allow it. The page reads the result on return. */
+  async function fix(what: AlertFix) {
+    if (!invoke || busy) return;
+    message = '';
+    try {
+      await invoke({ action: 'fix', payload: JSON.stringify(what) });
+    } catch {
+      if (alive) message = 'Android’s settings could not be opened. Open them from the phone’s Settings app.';
+    }
+  }
+
   async function test() {
     if (!invoke || busy) return;
     busy = true;
@@ -82,11 +94,15 @@
 
   onMount(() => {
     const changed = () => { void read(); };
+    // Coming back from Android's settings: what it allows may have changed there.
+    const visible = () => { if (document.visibilityState === 'visible') void read(); };
     window.addEventListener(alertsEvent, changed);
+    document.addEventListener('visibilitychange', visible);
     void read();
     return () => {
       alive = false;
       window.removeEventListener(alertsEvent, changed);
+      document.removeEventListener('visibilitychange', visible);
     };
   });
 </script>
@@ -103,7 +119,10 @@
               leaves by itself, normal a card that stays, and high or urgent fills the screen. Klaxon rings while it is running,
               including from the tray.
             {:else}
-              When a reminder comes due, Klaxon notifies you on this device.
+              When a reminder comes due, this phone notifies you, also when Klaxon is closed and after a restart. Low priority arrives
+              silently, normal with the notification sound, and high or urgent appears over what you are doing with the alarm sound.
+              <strong>Snooze 10 min</strong> and <strong>Done</strong> on the notification work without opening Klaxon. The phone
+              learns of reminders when Klaxon is open: one made on another device rings here after Klaxon has next been opened.
             {/if}
           </p>
         </div>
@@ -125,6 +144,45 @@
         </div>
       {/if}
     </section>
+
+    {#if device?.notifications !== undefined}
+      <section class="k-settings-section" aria-labelledby="alerts-android-heading">
+        <div class="k-settings-row">
+          <div class="k-settings-row-text">
+            <h2 class="k-settings-title" id="alerts-android-heading">What Android allows</h2>
+            {#if !device.enabled}
+              <p class="k-settings-desc">Alerts are off on this phone.</p>
+            {:else if !issues.length}
+              <p class="k-settings-desc" data-tone="success">Android lets Klaxon notify you at the exact time.</p>
+            {/if}
+          </div>
+        </div>
+        {#if issues.length}
+          <ul class="k-settings-body alert-issues" aria-labelledby="alerts-android-heading">
+            {#each issues as issue (issue.key)}
+              <li data-blocking={issue.blocking}>
+                <span>{issue.text}</span>
+                <button class={issue.blocking ? 'k-primary' : undefined} disabled={busy} onclick={() => fix(issue.fix)}>{issue.action}</button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+
+      <section class="k-settings-section" aria-labelledby="alerts-sounds-heading">
+        <div class="k-settings-row">
+          <div class="k-settings-row-text">
+            <h2 class="k-settings-title" id="alerts-sounds-heading">Sounds</h2>
+            <p class="k-settings-desc" id="alerts-sounds-desc">Android keeps a sound, vibration and lock screen choice for each kind of reminder:
+              low priority, normal, and high priority. On a locked screen Android shows a reminder’s text only if you let notifications show
+              their content there.</p>
+          </div>
+          <div class="k-settings-row-control">
+            <button disabled={busy} aria-describedby="alerts-sounds-desc" onclick={() => fix('notifications')}>Notification settings</button>
+          </div>
+        </div>
+      </section>
+    {/if}
 
     {#if device?.sound !== undefined}
       <section class="k-settings-section" aria-labelledby="alerts-sound-heading">
@@ -187,5 +245,12 @@
   .alert-switch input { inline-size: 18px; block-size: 18px; margin: 0; accent-color: var(--planner-accent); cursor: pointer; }
   .alert-switch input:disabled { cursor: default; }
   .alert-settings-note { padding: 0 16px 14px; }
+  .alert-settings [data-tone='success'] { color: var(--planner-success); }
+  .alert-issues { margin: 0; padding: 0 16px 14px; list-style: none; }
+  .alert-issues li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px;
+    border: 1px solid var(--planner-border); border-inline-start: 3px solid var(--planner-text-muted); border-radius: var(--planner-radius, 7px);
+    background: var(--planner-surface-sunken); color: var(--planner-text-secondary); font-size: 13px; line-height: 1.45; }
+  .alert-issues li[data-blocking='true'] { border-inline-start-color: var(--planner-warning); color: var(--planner-text); }
+  .alert-issues span { flex: 1 1 16rem; min-inline-size: 0; }
   select { min-inline-size: 9rem; }
 </style>

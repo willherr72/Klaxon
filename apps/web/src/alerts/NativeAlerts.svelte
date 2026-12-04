@@ -8,10 +8,12 @@
   import { errorCode } from '../contracts';
   import { remindersApi } from '../reminders/reminder-contract';
   import { watchQuery } from '../watch-query';
-  import { alertsEvent, planItems, scheduleAsOf, scheduleLimit, scopeOf, type AlertAction, type AlertPlan, type AlertsInvoke } from './alert-contract';
+  import { alertPlatform, alertsEvent, planItems, scheduleAsOf, scheduleLimit, scopeOf, type AlertAction, type AlertPlan, type AlertState,
+    type AlertsInvoke } from './alert-contract';
 
-  let { invoke, active, signedOut, connected, onOpen }: {
+  let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen }: {
     invoke: AlertsInvoke;
+    platform?: 'windows' | 'android';
     /** The signed-in workspace on screen. Undefined while starting, while a session is being renewed, and signed out. */
     active?: { client: ConvexClient; userId: string; workspaceId: string; workspacePublicId: string };
     /** The owner is known to be signed out, which is different from not yet knowing: only this silences the device. */
@@ -32,6 +34,7 @@
   let sending = Promise.resolve();
   let draining = false;
   let again = false;
+  let asked = false;
   let retry: number | undefined;
   let alive = true;
 
@@ -58,7 +61,9 @@
     const stop = watchQuery(current.client, remindersApi.due,
       { workspaceId: current.workspaceId, asOf: scheduleAsOf, limit: scheduleLimit }, value => {
         if (!live) return;
-        send({ scope: key, workspace: current.workspacePublicId, items: planItems(value.items) });
+        const items = planItems(value.items);
+        send({ scope: key, workspace: current.workspacePublicId, items });
+        if (items.length) void askToNotify();
         void drain();
       }, error => {
         if (!live) return;
@@ -90,6 +95,22 @@
       document.removeEventListener('visibilitychange', visible);
     };
   });
+
+  /**
+   * Android asks its own question before an app may notify. Klaxon raises it once, the first time there is a reminder
+   * to ring for and the app is in front; after that Settings shows what is blocked and how to allow it.
+   */
+  async function askToNotify() {
+    if (platform !== 'android' || asked || document.visibilityState !== 'visible') return;
+    asked = true;
+    try {
+      await sending;
+      const device = await invoke<AlertState>({ action: 'state' });
+      if (device.enabled && device.notifications === 'unasked') await invoke({ action: 'fix', payload: JSON.stringify('notifications') });
+    } catch {
+      // Settings shows what the phone allows.
+    }
+  }
 
   /** Applies the answers the native side is holding, oldest first, and tells it which ones are finished with. */
   async function drain() {
