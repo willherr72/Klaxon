@@ -105,7 +105,7 @@ async function open(t, { platform = 'windows', viewport = { width: 900, height: 
       case 'legacy_backup_chunk': {
         assert.match(args.chunk, /^[A-Za-z0-9+/]+={0,2}$/);
         const piece = Buffer.from(args.chunk, 'base64');
-        assert.ok(piece.length > 0 && piece.length <= 1024 * 1024, 'a piece holds at most 1 MiB');
+        assert.ok(piece.length > 0 && piece.length <= 768 * 1024, 'a piece holds at most 768 KiB');
         native.staged[args.index].pieces.push(piece);
         return {};
       }
@@ -153,8 +153,8 @@ const phrase = 'correct horse battery staple';
 
 test('a backup and its passphrase become a reviewed rehearsal, and only Create rehearsal sends anything', async t => {
   const { page, native } = await open(t);
-  // Two and a half pieces, so the last one is partial.
-  const archive = randomBytes(2 * 1024 * 1024 + 4321);
+  // Two whole pieces and a partial one.
+  const archive = randomBytes(2 * 768 * 1024 + 4321);
   assert.equal(await backupPicker(page).getAttribute('accept'), '.klaxonbak');
   assert.equal(await passphrase(page).getAttribute('type'), 'password');
   assert.equal(await page.getByLabel('Legacy export files').count(), 0);

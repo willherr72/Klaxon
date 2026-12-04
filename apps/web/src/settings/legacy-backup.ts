@@ -10,8 +10,9 @@ export const maxBackups = 8;
 export const backupAccept = nativeOwner?.platform === 'windows' ? '.klaxonbak' : undefined;
 const maxBackupBytes = 256 * 1024 * 1024;
 const minBackupBytes = 64;
-// Each piece travels as base64 text in one command, which Android delivers as JSON.
-const pieceBytes = 1024 * 1024;
+// Each piece travels as base64 text in one command, which Android delivers as JSON. 768 KiB is about 1 MiB of text,
+// below the size of the workspace export the Android app already sends in one command.
+const pieceBytes = 768 * 1024;
 
 export type LegacyArtifacts = { manifest: string; projection: string; report: string };
 export type ChosenBackup = { file: File; passphrase: string };

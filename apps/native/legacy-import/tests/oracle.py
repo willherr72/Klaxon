@@ -603,6 +603,9 @@ def main(arguments):
         fx.case("pair-alpha-beta", {"beta": "beta", "alpha": "alpha"})
         fx.case("pair-phone16-desktop17", {"phone": "v16-wal", "desktop": "fields"})
         fx.case("pair-same-database", {"backup-1": "awkward", "backup-2": "awkward"})
+        # The labels the Planner apps give backups, in the order they were chosen.
+        fx.case("app-two-backups", {"backup-1": "v16-wal", "backup-2": "fields"})
+        fx.case("app-three-backups", {"backup-1": "alpha", "backup-2": "beta", "backup-3": "invalid"})
         fx.case("pair-invalid-and-valid", {"alpha": "invalid", "beta": "seed"})
         fx.case("pair-deletes", {"a": "deletes-a", "b": "deletes-b"})
         fx.case("pair-deletes-reversed", {"b": "deletes-a", "a": "deletes-b"})

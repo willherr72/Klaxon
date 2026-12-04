@@ -18,7 +18,7 @@ const UNAVAILABLE: &str = "unavailable";
 const MAX_BACKUPS: usize = 8;
 const MAX_BACKUP_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_STAGED_BYTES: u64 = 384 * 1024 * 1024;
-/// Base64 text of one piece. The planner sends pieces of at most 1 MiB of file data.
+/// Base64 text of one piece. The planner sends pieces of 768 KiB of file data, about 1 MiB of text.
 const MAX_CHUNK_TEXT: usize = 2 * 1024 * 1024;
 /// The importer's limit on the three files together. A larger result is reported, not returned.
 const MAX_IMPORT_BYTES: usize = 1024 * 1024;

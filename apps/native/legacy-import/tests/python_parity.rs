@@ -225,11 +225,46 @@ fn compare(directory: &Path, case: &Case) -> (usize, std::time::Duration) {
     (bytes, elapsed)
 }
 
+/// Keep the sealed backups of the cases labelled as the Planner apps label them, with their passphrases and
+/// the exporter's files, so a smoke test can put the same backups through a built app. Nothing here is
+/// committed: `KLAXON_SEALED_DIR` names a scratch directory.
+fn keep_sealed(directory: &Path, case: &Case, kept: &Path) {
+    let app_labels = case
+        .sources
+        .iter()
+        .enumerate()
+        .all(|(index, source)| source.label == format!("backup-{}", index + 1));
+    if !app_labels {
+        return;
+    }
+    let target = kept.join(&case.name);
+    fs::create_dir_all(&target).unwrap();
+    for (index, source) in case.sources.iter().enumerate() {
+        fs::write(
+            target.join(format!("{}.klaxonbak", index + 1)),
+            sealed(directory, source),
+        )
+        .unwrap();
+        fs::write(
+            target.join(format!("{}.passphrase", index + 1)),
+            passphrase(&source.label),
+        )
+        .unwrap();
+    }
+    for file in ["manifest.json", "projection.json", "report.json"] {
+        fs::copy(directory.join(&case.name).join(file), target.join(file)).unwrap();
+    }
+}
+
 #[test]
 fn matches_the_python_exporter_byte_for_byte() {
     let (directory, cases) = oracle();
+    let kept = std::env::var_os("KLAXON_SEALED_DIR").map(PathBuf::from);
     let mut compared = 0;
     for case in cases.iter().filter(|case| case.refused.is_none()) {
+        if let Some(kept) = &kept {
+            keep_sealed(directory, case, kept);
+        }
         let (bytes, elapsed) = compare(directory, case);
         println!(
             "{}: {} sources, {bytes} bytes of import files, converted in {elapsed:.2?}",
