@@ -4,7 +4,8 @@
   import { watchPages } from '../watch-pages';
   import Icon from '../ui/Icon.svelte';
   import Panel from '../ui/Panel.svelte';
-  import { pullRequestLane, pullRequestLanes, pullRequestQueries, type PullRequestLane, type TrackedPullRequest } from './contract';
+  import { untrack } from 'svelte';
+  import { pullRequestLane, pullRequestLanes, pullRequestQueries, refreshNow, type PullRequestLane, type TrackedPullRequest } from './contract';
 
   let { client, workspaceId, connectionCount, disabled = false, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
     client: ConvexClient; workspaceId: string; connectionCount: number | undefined; disabled?: boolean;
@@ -15,6 +16,39 @@
   type Snapshot = { rows: TrackedPullRequest[]; cursor: string | null; generation: number; at: Date };
 
   const pageSize = 50;
+
+  // Opening the page, coming back to the app and the Refresh button each ask GitHub for every tracked
+  // pull request now. The backend reads a repository at most once a minute, so repeats are cheap.
+  let refreshing = $state(false);
+  let refreshNote = $state('');
+  async function refresh(manual: boolean) {
+    if (refreshing || connectionCount === undefined || (manual && disabled)) return;
+    refreshing = true;
+    if (manual) refreshNote = '';
+    try {
+      const result = await client.mutation(refreshNow, { workspaceId });
+      if (!manual) return;
+      refreshNote = result.repositories || result.recent
+        ? 'Asked GitHub for updates. Changes appear here as they arrive.'
+        : result.off ? 'Turn on automatic refresh for a repository in Settings → GitHub to check it from here.'
+        : 'No connected GitHub repositories to check.';
+    } catch (reason) {
+      if (errorCode(reason) === 'UNAUTHENTICATED') onUnauthenticated();
+      else if (manual) refreshNote = 'Could not ask GitHub for updates. Try again in a moment.';
+    } finally {
+      refreshing = false;
+    }
+  }
+  $effect(() => {
+    const online = connectionCount !== undefined;
+    void workspaceId;
+    if (online) untrack(() => void refresh(false));
+  });
+  $effect(() => {
+    const onVisible = () => { if (document.visibilityState === 'visible') void refresh(false); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  });
   const lists: { key: 'unverified' | 'finished'; title: string; subtitle: string }[] = [
     { key: 'unverified', title: 'No live status', subtitle: 'Connect GitHub with access to these repositories in Settings to see their status' },
     { key: 'finished', title: 'Recently merged or closed', subtitle: 'Linked tasks stay open until you complete them' },
@@ -156,6 +190,8 @@
         {/each}
       </div>
     {/if}
+    <button class="sm" disabled={disabled || refreshing || connectionCount === undefined}
+      onclick={() => refresh(true)}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
     {#if snapshot?.rows.length}
       <button class="sm" aria-expanded={showRules} aria-controls="pr-lane-rules" onclick={() => { showRules = !showRules; }}>Lane rules</button>
     {/if}
@@ -168,6 +204,7 @@
     </div>
   {/if}
 
+  {#if refreshNote}<p class="caption" role="status">{refreshNote}</p>{/if}
   {#if snapshot && !current}
     <p class="caption" role="status">Last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
       {#if connectionCount === undefined}Offline.{:else if !loadError}Checking for updates…{/if}</p>

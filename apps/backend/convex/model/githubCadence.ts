@@ -10,7 +10,11 @@ import { queueGithubDiscovery, stopGithubDiscovery } from "./githubDiscovery";
 
 const prefix = "github:auto:";
 const hour = 3_600_000;
-const pageSize = 8;
+const pageSize = 25;
+/** Tracked pull requests read per repository when the owner asks to refresh now. */
+const refreshNowLimit = 50;
+/** A repeated refresh-now inside this window reads nothing new. */
+export const refreshNowSpacingMs = 60_000;
 type Connection = Doc<"integrationConnections">;
 type Checkpoint = Doc<"syncCheckpoints">;
 
@@ -70,6 +74,8 @@ async function advancePage(ctx: MutationCtx, connection: Connection, repository:
   const page = await ctx.db.query("externalLinks").withIndex("by_workspace_github_pr_removed", q => q.eq("workspaceId", connection.workspaceId)
     .gte("githubPrKey", slug + "#").lt("githubPrKey", slug + "$")).paginate({ cursor: cursor ?? null, numItems: pageSize, maximumRowsRead: pageSize + 1 });
   for (const link of page.page) {
+    // A merged pull request cannot change again; reading it would only spend quota.
+    if (link.githubPullRequest?.state === "merged") continue;
     await queueAutomaticGithubRefresh(ctx, link, connection, repository, checkpointId, cadenceRevision);
   }
   await ctx.db.patch(checkpointId, { githubCadenceCursor: page.isDone ? undefined : page.continueCursor });
@@ -131,4 +137,30 @@ export async function wakeRepositoryCadence(ctx: MutationCtx, checkpointId: Id<"
 export async function stopGithubCadences(ctx: MutationCtx, connection: Connection) {
   const rows = await Promise.all(connection.scopeIds.slice(0, 64).map(repository => checkpointFor(ctx.db, connection, repository)));
   for (const row of rows) if (row?.githubCadence?.intervalHours) await stop(ctx, row);
+}
+
+/**
+ * Owner-requested: read every tracked open pull request in each repository with automatic refresh on,
+ * and look for new ones, without moving the schedule. A repository read in the last minute is skipped.
+ */
+export async function refreshGithubRepositoriesNow(ctx: MutationCtx, connection: Connection, now: number) {
+  let queued = 0, repositories = 0, recent = 0, off = 0;
+  for (const repository of await selectedGithubRepositories(ctx.db, connection)) {
+    const row = await checkpointFor(ctx.db, connection, repository);
+    const cadence = row && await publicCadence(ctx.db, connection, row);
+    if (!row || !cadence?.intervalHours || cadence.stopReason || !row.githubCadence) { off++; continue; }
+    if (row.githubRefreshNowAt !== undefined && now - row.githubRefreshNowAt < refreshNowSpacingMs) { recent++; continue; }
+    await ctx.db.patch(row._id, { githubRefreshNowAt: now });
+    repositories++;
+    const slug = repository.toLowerCase();
+    const links = await ctx.db.query("externalLinks").withIndex("by_workspace_removed_github_pr", q =>
+      q.eq("workspaceId", connection.workspaceId).eq("removedAt", undefined).gte("githubPrKey", slug + "#").lt("githubPrKey", slug + "$"))
+      .take(refreshNowLimit);
+    for (const link of links) {
+      if (link.githubPullRequest?.state === "merged") continue;
+      if (await queueAutomaticGithubRefresh(ctx, link, connection, repository, row._id, row.githubCadence.revision)) queued++;
+    }
+    await queueGithubDiscovery(ctx, connection, repository, row._id, row.githubCadence.revision);
+  }
+  return { queued, repositories, recent, off };
 }

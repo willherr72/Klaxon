@@ -50,7 +50,13 @@ before(async () => {
         let attempts = 0;
         let opened = $state('');
         let signedOut = $state(false);
+        globalThis.refreshCalls = [];
         const client = {
+          mutation(_ref, args) {
+            globalThis.refreshCalls.push(args);
+            return Promise.resolve(scenario === 'refresh-off' ? { queued: 0, repositories: 0, recent: 0, off: 2 }
+              : { queued: 3, repositories: 1, recent: 0, off: 0 });
+          },
           onUpdate(_query, args, receive, fail) {
             attempts++;
             queueMicrotask(() => {
@@ -205,4 +211,24 @@ test('empty, failed, offline and signed-out reads each explain themselves', asyn
 
   const signedOut = await open(t, { scenario: 'signed-out' });
   await signedOut.getByRole('status', { name: 'Signed out' }).filter({ hasText: 'yes' }).waitFor();
+});
+
+test('opening the page asks GitHub for updates, and Refresh asks again or says how to turn refresh on', async t => {
+  const page = await open(t);
+  const calls = () => page.evaluate(() => globalThis.refreshCalls);
+  await page.waitForFunction(() => globalThis.refreshCalls.length === 1);
+  assert.deepEqual(await calls(), [{ workspaceId: 'w' }]);
+  // Opening asks quietly; only the button reports back.
+  assert.equal(await page.getByText('Asked GitHub for updates').count(), 0);
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.getByRole('status').filter({ hasText: 'Asked GitHub for updates. Changes appear here as they arrive.' }).waitFor();
+  assert.equal((await calls()).length, 2);
+
+  const off = await open(t, { scenario: 'refresh-off' });
+  await off.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await off.getByRole('status').filter({ hasText: 'Turn on automatic refresh for a repository in Settings → GitHub' }).waitFor();
+
+  const offline = await open(t, { scenario: 'offline' });
+  assert.equal(await offline.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(), true);
+  assert.deepEqual(await offline.evaluate(() => globalThis.refreshCalls), []);
 });

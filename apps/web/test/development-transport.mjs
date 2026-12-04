@@ -581,6 +581,10 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
                   succeed({ targetPublicId: args.publicId, revision }); transition();
                 } });
+            } else if (message.udfPath === 'pullRequests:refreshNow') {
+              // Opening Pull requests asks GitHub for updates; the fixture has no GitHub repositories.
+              assert.deepEqual(args, { workspaceId: personal._id });
+              succeed({ queued: 0, repositories: 0, recent: 0, off: 0 });
             } else if (['agentCredentials:issue', 'agentCredentials:revoke', 'agentCredentials:bindOAuth'].includes(message.udfPath)) {
               assert.equal(args.workspaceId, personal._id);
               agentWrites.push({

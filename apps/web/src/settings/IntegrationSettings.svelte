@@ -24,7 +24,7 @@
     lastSuccessAt: number|null; lastErrorAt: number|null; hasError: boolean; retryExhausted?: boolean };
   type CalendarWindow = { startAt: number; endAt: number };
   const intervals = [
-    { hours: 0, label: 'Off' }, { hours: 1, label: 'Every hour' },
+    { hours: 0, label: 'Off' }, { hours: 0.25, label: 'Every 15 minutes' }, { hours: 1, label: 'Every hour' },
     { hours: 6, label: 'Every 6 hours' }, { hours: 24, label: 'Every 24 hours' },
   ] as const;
   type IntervalHours = typeof intervals[number]['hours'];
@@ -345,7 +345,7 @@
       value={String(resource.cadence?.intervalHours ?? 0)}
       disabled={rowBlocked(row) || !!confirmation || (!canSchedule(resource) && !resource.cadence?.intervalHours)}
       onchange={e => setCadence(row, resource, e.currentTarget)}>
-      {#each intervals as interval (interval.hours)}
+      {#each intervals.filter(interval => interval.hours !== 0.25 || 'repository' in resource) as interval (interval.hours)}
         <option value={String(interval.hours)} disabled={interval.hours !== 0 && !canSchedule(resource)}>{interval.label}</option>
       {/each}
     </select>

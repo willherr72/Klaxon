@@ -16,7 +16,9 @@ export const githubReview = v.union(v.literal("required"), v.literal("approved")
 /** MergeLane lane facts from a direct read. See `GithubPrLaneSignals`. */
 export const githubLane = v.object({draft: v.boolean(), queued: v.boolean(), approved: v.boolean(), feedback: v.boolean()});
 export const outlookWindow = v.object({ startAt: instant, endAt: instant });
-export const cadenceIntervalHours = v.union(v.literal(0), v.literal(1), v.literal(6), v.literal(24));
+export const cadenceIntervalHours = v.union(v.literal(0), v.literal(0.25), v.literal(1), v.literal(6), v.literal(24));
+/** Linear and Outlook keep hourly or slower refresh; only a GitHub repository offers every 15 minutes. */
+export const hourlyIntervalHours = v.union(v.literal(0), v.literal(1), v.literal(6), v.literal(24));
 const cadence = v.object({
   revision: v.number(), intervalHours: cadenceIntervalHours, ownerId: v.id("users"), connectionRevision: v.number(),
   nextAt: v.optional(instant), wakeJobId: v.optional(v.id("_scheduled_functions")),
@@ -220,6 +222,8 @@ export const integrationTables = {
     linearCadence: v.optional(cadence),
     githubCadence: v.optional(cadence),
     githubCadenceCursor: v.optional(v.string()),
+    // When the owner last asked for every tracked pull request in this repository to be read now.
+    githubRefreshNowAt: v.optional(instant),
     githubDiscovery: v.optional(githubDiscovery),
     linearScan: v.optional(v.object({
       connectionRevision: v.number(), inProgress: v.boolean(), lastCompleteAt: v.optional(instant),
