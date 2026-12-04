@@ -2,8 +2,11 @@
   import { onDestroy, onMount } from 'svelte';
   import Icon from './Icon.svelte';
 
-  let { message, tone, actionLabel, actionBusy = false, onAction, onDismiss, timeout = 8000, focus = false, announce = true }: {
-    message: string; tone?: 'error'; actionLabel?: string; actionBusy?: boolean;
+  let { message, spoken, tone, actionLabel, actionBusy = false, onAction, onDismiss, timeout = 8000, focus = false, announce = true }: {
+    message: string;
+    /** What a screen reader hears, when that should say more than the message shows: that Undo is on offer, say. */
+    spoken?: string;
+    tone?: 'error'; actionLabel?: string; actionBusy?: boolean;
     onAction?: () => void; onDismiss: () => void; timeout?: number;
     /** Move focus into the toast, e.g. when the control that triggered it no longer exists. */
     focus?: boolean;
@@ -14,10 +17,10 @@
   // Live regions created together with their text are often not announced; fill this one after it is in the page.
   let live = $state('');
   onMount(() => {
-    const frame = requestAnimationFrame(() => { live = message; });
+    const frame = requestAnimationFrame(() => { live = spoken ?? message; });
     return () => cancelAnimationFrame(frame);
   });
-  $effect(() => { if (live) live = message; });
+  $effect(() => { if (live) live = spoken ?? message; });
 
   let timer: number | undefined;
   let hovering = false;
@@ -66,7 +69,10 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    /* As wide as its words, up to the window: centred from the middle, it would otherwise stop at half the window's width. */
+    inline-size: max-content;
     max-inline-size: min(560px, calc(100vw - 32px));
+    box-sizing: border-box;
     padding: 8px 8px 8px 16px;
     border: 1px solid var(--planner-border);
     border-radius: 8px;

@@ -2,13 +2,14 @@
   import { nativeOwner } from '../native-development';
 
   // Every shortcut the planner handles, so there is one place to find them. Keep this list in step with the handlers:
-  // CommandPalette (Ctrl+K), TaskDetailPanel and Captures (Ctrl+Enter), PlannerShell (Escape) and, in the Windows
-  // app, windows_capture_shortcut.rs (Ctrl+Alt+T).
+  // CommandPalette (Ctrl+K), TaskDetailPanel and Captures (Ctrl+Enter), task-undo (Ctrl+Z), PlannerShell (Escape) and,
+  // in the Windows app, windows_capture_shortcut.rs (Ctrl+Alt+T).
   type Shortcut = { keys: string[]; does: string; where?: string };
   const shortcuts: Shortcut[] = [
     { keys: ['Ctrl', 'K'], does: 'Search and commands', where: 'Find a task or a note, go to a page, or start a new task or a quick capture.' },
     { keys: ['Ctrl', 'Enter'], does: 'Complete the open task', where: 'While a task is open and you are not typing in one of its fields.' },
     { keys: ['Ctrl', 'Enter'], does: 'Save a capture', where: 'While typing in the Capture box.' },
+    { keys: ['Ctrl', 'Z'], does: 'Undo completing a task', where: 'While the “Completed” message with Undo is showing on Tasks or the Board, and you are not typing.' },
     { keys: ['Enter'], does: 'Save a task’s title', where: 'While typing the title of an open task.' },
     { keys: ['Esc'], does: 'Close the open task, dialog or menu' },
     ...(nativeOwner?.platform === 'windows' ? [{ keys: ['Ctrl', 'Alt', 'T'], does: 'Quick capture from any app',

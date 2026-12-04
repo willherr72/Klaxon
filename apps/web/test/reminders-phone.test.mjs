@@ -53,9 +53,30 @@ before(async () => {
         const trigger = item => item.snoozeUntil ?? item.dueAt;
         // As the server does: an open reminder carries its current occurrence.
         const visible = item => ({ ...item, dormant: false, occurrence: open(item) ? { publicId: 'o-' + item.publicId + '-' + item.revision,
-          reminderPublicId: item.publicId, reminderRevision: item.revision, dueAt: item.dueAt, triggerAt: trigger(item), timezone: item.timezone,
-          state: item.state, deliveryState: 'scheduled' } : null });
+          reminderPublicId: item.publicId, reminderTitle: item.title, reminderRevision: item.revision, dueAt: item.dueAt, triggerAt: trigger(item),
+          timezone: item.timezone, state: item.state, deliveryState: 'scheduled', updatedAt: item.dueAt + item.revision } : null });
         const listed = () => store.toSorted((a, b) => a.dueAt - b.dueAt).map(visible);
+        // Times a reminder was due that are closed: answered, missed, or replaced by a snooze. The reminder behind the
+        // last one has been deleted.
+        const was = (publicId, reminderPublicId, reminderTitle, dueAt, state, fields = {}) => ({ publicId, reminderPublicId, reminderTitle,
+          reminderRevision: 1, dueAt: at(dueAt), triggerAt: at(dueAt), timezone: 'America/Chicago', state, deliveryState: 'accepted_by_provider',
+          updatedAt: at(dueAt), ...fields });
+        let closed = scenario === 'empty' ? [] : [
+          was('o-taxes-first', 'r-taxes', 'Pay quarterly taxes', '2026-12-01T15:00:00Z', 'cancelled'),
+          was('o-water', 'r-water', 'Water the plants', '2026-11-30T15:00:00Z', 'dismissed'),
+          was('o-status-missed', 'r-status', 'Send weekly status to team', '2026-11-25T22:25:00Z', 'fired',
+            { rolledOverAt: at('2026-11-26T22:25:00Z'), deliveryState: 'failed' }),
+          was('o-movers', 'r-old', 'Book the movers', '2026-11-20T15:00:00Z', 'completed'),
+          was('o-gym', 'r-gym', 'Cancel the gym trial', '2026-11-18T15:00:00Z', 'cancelled'),
+          // Never came due, so never history: the dentist reminder was first set for noon and moved the day before,
+          // and renaming the recycling reminder replaced its occurrence for the same time.
+          was('o-dentist-noon', 'r-dentist', 'Leave for the dentist', '2026-12-02T18:00:00Z', 'cancelled', { updatedAt: at('2026-12-01T20:00:00Z') }),
+          was('o-recycling-renamed', 'r-recycling', 'Recycling', '2026-12-03T14:00:00Z', 'cancelled', { updatedAt: at('2026-12-01T20:00:00Z') }),
+        ];
+        // As the server orders them: the latest due time first.
+        const occurrences = () => [...store.filter(open).map(item => visible(item).occurrence), ...closed]
+          .toSorted((a, b) => b.dueAt - a.dueAt || a.publicId.localeCompare(b.publicId));
+        const place = row => String(1e15 - row.dueAt) + ' ' + row.publicId;
         const responses = {
           'planning:getPreferences': () => ({ timezone: 'America/Chicago', revision: 2, publicId: 'prefs' }),
           'reminders:due': args => scenario === 'error' ? new ConvexError({ code: 'INTERNAL' })
@@ -74,6 +95,16 @@ before(async () => {
             return { page: rest.slice(0, 1), isDone: rest.length <= 1, continueCursor: String(rest[0]?.dueAt ?? cursor) };
           },
           'reminders:get': args => { const found = store.find(item => item.publicId === args.publicId); return found ? visible(found) : null; },
+          // Paged three to a page in the paged scenario, with cursors that are places in the order, as for the list.
+          'reminders:history': args => {
+            fixture.historyReads++;
+            if (scenario === 'history-error' && fixture.historyReads === 1) return new ConvexError({ code: 'INTERNAL' });
+            if (scenario !== 'history-paged') return { page: occurrences(), isDone: true, continueCursor: 'end' };
+            const { cursor, endCursor } = args.paginationOpts;
+            const rest = occurrences().filter(row => cursor === null || place(row) > cursor);
+            if (endCursor !== undefined) return { page: rest.filter(row => place(row) <= endCursor), isDone: false, continueCursor: endCursor };
+            return { page: rest.slice(0, 3), isDone: rest.length <= 3, continueCursor: rest.length ? place(rest[Math.min(rest.length, 3) - 1]) : cursor };
+          },
           'delivery:status': () => ({ available: true, enabled: true, grantRevision: 1,
             device: scenario === 'unset' ? null : { publicId: 'sub-1', revision: 1, permission: 'granted', active: true } }),
           'delivery:history': () => ({ page: [], isDone: true, continueCursor: 'end' }),
@@ -92,7 +123,9 @@ before(async () => {
         const change = (publicId, fields) => {
           store = store.map(item => item.publicId === publicId ? { ...item, ...fields, revision: item.revision + 1 } : item);
         };
-        const fixture = globalThis.fixture = { writes: [], opened: [], closedLinked: 0, signedOut: 0, dirty: false, listed: [] };
+        const fixture = globalThis.fixture = { writes: [], opened: [], closedLinked: 0, signedOut: 0, dirty: false, listed: [], historyReads: 0 };
+        // An answer closes the occurrence it was given to; a snooze closes it as cancelled and opens another.
+        const close = (item, state) => { closed = [...closed, { ...visible(item).occurrence, state, updatedAt: Date.now() }]; };
         const client = {
           connectionState: () => ({ isWebSocketConnected: true, connectionCount: 1 }),
           onUpdate(query, args, receive, fail) {
@@ -113,10 +146,13 @@ before(async () => {
                 { revision: 1, recurrence: args.reminder.recurrence })];
             }
             else if (name === 'reminders:remove') store = store.filter(item => item !== current);
-            else if (name === 'reminders:complete') change(args.publicId, { state: 'completed' });
+            else if (name === 'reminders:complete') { close(current, 'completed'); change(args.publicId, { state: 'completed' }); }
             // Dismissing a repeating reminder moves it to its next time.
-            else if (name === 'reminders:dismiss') change(args.publicId, current.recurrence ? { dueAt: current.dueAt + 7 * day, state: 'pending' } : { state: 'dismissed' });
-            else if (name === 'reminders:snooze') change(args.publicId, { state: 'snoozed', snoozeUntil: args.snoozeUntil });
+            else if (name === 'reminders:dismiss') {
+              close(current, 'dismissed');
+              change(args.publicId, current.recurrence ? { dueAt: current.dueAt + 7 * day, state: 'pending' } : { state: 'dismissed' });
+            }
+            else if (name === 'reminders:snooze') { close(current, 'cancelled'); change(args.publicId, { state: 'snoozed', snoozeUntil: args.snoozeUntil }); }
             else if (name === 'reminders:update') change(args.publicId, args.patch);
             subscriptions.slice().forEach(deliver);
             return { workspacePublicId: 'personal', targetPublicId: args.publicId ?? 'r-new-' + fixture.writes.length, revision: 1, activityEventId: 'event' };
@@ -203,7 +239,7 @@ test('the page follows the mockup: counts, due cards with their answers, then wh
   assert.deepEqual(await due(page).locator('.kp-card-title').allTextContents(), ['Renew parking permit', 'Send weekly status to team']);
   assert.deepEqual(await due(page).locator('.rp-line').allTextContents(), ['Overdue · today, 9:00 am', 'Now · repeats weekly']);
   assert.deepEqual(await due(page).locator('.rp-line').evaluateAll(lines => lines.map(line => line.dataset.tone)), ['warning', undefined]);
-  assert.deepEqual(await due(page).first().getByRole('button').allTextContents(), ['Renew parking permit', 'Done', 'In 1 hour', 'Tomorrow']);
+  assert.deepEqual(await due(page).first().getByRole('button').allTextContents(), ['Renew parking permit', 'Done', 'In 1 hour', 'Tomorrow', 'Custom…']);
   await button(page, 'Snooze “Send weekly status to team” until tomorrow').waitFor();
 
   // Coming up: soonest first, the time column as drawn and in words for a screen reader.
@@ -221,7 +257,20 @@ test('the page follows the mockup: counts, due cards with their answers, then wh
   assert.equal(await height(page.locator('.kp-add')), 44);
   assert.equal(await height(due(page).first()), 106);
   assert.equal(await height(coming(page).first()), 65);
-  assert.equal(await height(page.locator('.kp-nav')), 52);
+  assert.deepEqual(await page.locator('.kp-nav').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height)), [52, 52]);
+  // The custom snooze is a 36px clock at the end of the row of answers: the three before it stay where they were.
+  const answers = await due(page).first().locator('.kp-sm').evaluateAll(items => items.map(item => {
+    const box = item.getBoundingClientRect();
+    return [box.x, box.y, box.width];
+  }));
+  assert.deepEqual(answers.map(([, y]) => y), Array(4).fill(answers[0][1]));
+  assert.equal(answers[0][0], 28);
+  assert.equal(answers[3][2], 36);
+  assert.ok(answers[3][0] + 36 <= 390 - 28, `the clock ends at ${answers[3][0] + 36}`);
+  // History is one more row under the notifications row, which keeps its place at the end of the lists.
+  const [notifications, history] = await page.locator('.kp-nav').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().y));
+  assert.equal(history - notifications, 60);
+  assert.match(await page.locator('.kp-nav').last().textContent(), /^\s*History\s*Past reminders\s*$/);
   const done = button(page, 'Mark “Renew parking permit” done');
   const box = await done.boundingBox();
   assert.equal(box.height, 36);
@@ -388,7 +437,7 @@ test('a reminder opens in a sheet and closes back to its row', async t => {
   await button(page, 'Send weekly status to team').click();
   const dueSheet = page.getByRole('dialog', { name: 'Send weekly status to team' });
   assert.deepEqual(await dueSheet.locator('dd').allTextContents(), ['Now · repeats weekly', 'Weekly on Wednesday']);
-  assert.deepEqual(await dueSheet.locator('.kp-sheet-body').getByRole('button').allTextContents(), ['Done', 'In 1 hour', 'Tomorrow', 'Edit', 'Delete']);
+  assert.deepEqual(await dueSheet.locator('.kp-sheet-body').getByRole('button').allTextContents(), ['Done', 'In 1 hour', 'Tomorrow', 'Custom…', 'Edit', 'Delete']);
   await button(dueSheet, 'Snooze “Send weekly status to team” for 1 hour').click();
   await page.getByText('Snoozed “Send weekly status to team” until today, 5:30 pm').first().waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
@@ -519,6 +568,256 @@ test('loading, offline, empty and failed reads say what is happening', async t =
 
   const signedOut = await open(t, { scenario: 'signed-out' });
   await signedOut.waitForFunction(() => globalThis.fixture.signedOut === 1);
+});
+
+const snoozeSheet = page => page.getByRole('dialog', { name: 'Snooze reminder' });
+const custom = (scope, title) => button(scope, `Snooze “${title}” until a time you choose`);
+
+test('a custom snooze counts minutes from now, says where it ends, and checks what was typed', async t => {
+  const page = await open(t);
+  const now = Date.parse(wednesday);
+  await custom(page, 'Renew parking permit').click();
+  const sheet = snoozeSheet(page);
+  const form = sheet.getByRole('form', { name: 'Snooze reminder' });
+  // The form names the reminder it is about, and starts on half an hour.
+  assert.match(await form.locator('.rp-snooze-what').textContent(), /^Renew parking permitOverdue · today, 9:00 am$/);
+  assert.deepEqual(await form.getByRole('group', { name: 'Snooze by' }).getByRole('button').evaluateAll(items =>
+    items.map(item => [item.textContent, item.getAttribute('aria-pressed')])), [['Minutes', 'true'], ['Date and time', 'false']]);
+  const minutes = form.getByRole('spinbutton', { name: 'Minutes from now' });
+  assert.equal(await minutes.inputValue(), '30');
+  await form.getByText('Until today, 5:00 pm').waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'reminders-phone-snooze.png') });
+
+  // Nothing is sent for a number that is not a whole count of minutes within a week.
+  for (const wrong of ['', '0', '-5', '1.5', '10081']) {
+    await minutes.fill(wrong);
+    await button(form, 'Snooze').click();
+    await form.getByRole('alert').filter({ hasText: 'Enter a whole number of minutes from 1 to 10,080, which is a week.' }).waitFor();
+    assert.equal(await focused(minutes), true);
+    assert.equal(await minutes.getAttribute('aria-invalid'), 'true');
+  }
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'reminders-phone-snooze-error.png') });
+  assert.deepEqual(await writes(page), []);
+  // Typing again clears the complaint and shows where the snooze would end.
+  await minutes.fill('45');
+  assert.equal(await form.getByRole('alert').count(), 0);
+  await form.getByText('Until today, 5:15 pm').waitFor();
+  await minutes.press('Enter');
+  await page.getByText('Snoozed “Renew parking permit” until today, 5:15 pm').first().waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  const [sent] = await writes(page);
+  assert.equal(sent.name, 'reminders:snooze');
+  assert.deepEqual({ ...sent.args, operationId: undefined }, { workspaceId: 'w', operationId: undefined, publicId: 'r-permit',
+    expectedRevision: 3, occurrencePublicId: 'o-r-permit-3', snoozeUntil: now + 45 * 60_000 });
+  assert.match(await coming(page).filter({ hasText: 'Renew parking permit' }).textContent(), /^Today 5:15.*Snoozed from 9:00 am$/);
+
+  // Cancel, Escape and a tap outside all leave the reminder as it was.
+  await custom(page, 'Send weekly status to team').click();
+  await button(snoozeSheet(page), 'Cancel').click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal(await focused(custom(page, 'Send weekly status to team')), true);
+  await custom(page, 'Send weekly status to team').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal((await writes(page)).length, 1);
+});
+
+test('a custom snooze takes a date and time in the planner’s time zone', async t => {
+  const page = await open(t);
+  await custom(page, 'Renew parking permit').click();
+  const form = snoozeSheet(page).getByRole('form', { name: 'Snooze reminder' });
+  await button(form, 'Date and time').click();
+  // The browser is in Berlin; the field says whose clock it follows and starts an hour from now, on the quarter hour.
+  const field = form.getByLabel('Date and time in America/Chicago');
+  assert.equal(await field.inputValue(), '2026-12-02T17:30');
+  assert.equal(await field.getAttribute('min'), '2026-12-02T16:30');
+  await form.getByText('Until today, 5:30 pm').waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'reminders-phone-snooze-time.png') });
+
+  for (const [value, complaint] of [
+    ['', 'Choose a date and a time.'],
+    // Half past four is now; a snooze has to end later than that.
+    ['2026-12-02T16:30', 'Choose a time that is still to come.'],
+    ['2026-11-30T09:00', 'Choose a time that is still to come.'],
+    // Chicago's clocks go from 2:00 to 3:00 on 14 March 2027.
+    ['2027-03-14T02:30', 'The clocks skip that time on that day. Choose another time.'],
+  ]) {
+    await field.fill(value);
+    await button(form, 'Snooze').click();
+    await form.getByRole('alert').filter({ hasText: complaint }).waitFor();
+  }
+  assert.deepEqual(await writes(page), []);
+
+  await field.fill('2026-12-04T08:15');
+  await form.getByText('Until Fri, 8:15 am').waitFor();
+  await button(form, 'Snooze').click();
+  await page.getByText('Snoozed “Renew parking permit” until Fri, 8:15 am').first().waitFor();
+  const [sent] = await writes(page);
+  assert.equal(sent.name, 'reminders:snooze');
+  assert.equal(sent.args.snoozeUntil, Date.parse('2026-12-04T14:15:00Z'));
+  // The hour the clocks repeat means the first of the two: 1:30 am on 7 November 2027 is still daylight time.
+  await custom(page, 'Send weekly status to team').click();
+  await button(form, 'Date and time').click();
+  await field.fill('2027-11-07T01:30');
+  await button(form, 'Snooze').click();
+  await page.getByText('Snoozed “Send weekly status to team” until Nov 7, 2027, 1:30 am').first().waitFor();
+  assert.equal((await writes(page)).at(-1).args.snoozeUntil, Date.parse('2027-11-07T06:30:00Z'));
+});
+
+test('a custom snooze opens from the reminder’s sheet too, and a change made elsewhere is explained in it', async t => {
+  const page = await open(t, { scenario: 'conflict' });
+  await button(page, 'Renew parking permit').click();
+  const reminder = page.getByRole('dialog', { name: 'Renew parking permit' });
+  await custom(reminder, 'Renew parking permit').click();
+  const sheet = snoozeSheet(page);
+  const form = sheet.getByRole('form', { name: 'Snooze reminder' });
+  // Cancel goes back to the reminder it came from.
+  await button(form, 'Cancel').click();
+  await button(reminder, 'Edit').waitFor();
+  await custom(reminder, 'Renew parking permit').click();
+  await button(form, 'Snooze').click();
+  // The server refuses the first write: the form stays, says why, and can be sent again.
+  await sheet.getByRole('alert').filter({ hasText: 'This reminder changed on another device. Try again.' }).waitFor();
+  assert.equal(await form.getByRole('spinbutton', { name: 'Minutes from now' }).inputValue(), '30');
+  await button(form, 'Snooze').click();
+  await page.getByText('Snoozed “Renew parking permit” until today, 5:00 pm').first().waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual((await writes(page)).map(entry => entry.name), ['reminders:snooze', 'reminders:snooze']);
+
+  // A 320px phone has no room for a fourth answer on the card, which keeps its height; the sheet still offers it.
+  const narrow = await open(t);
+  await narrow.setViewportSize({ width: 320, height: 700 });
+  await due(narrow).first().waitFor();
+  assert.equal((await due(narrow).first().boundingBox()).height, 106);
+  assert.equal(await custom(due(narrow).first(), 'Renew parking permit').isVisible(), false);
+  await button(narrow, 'Renew parking permit').click();
+  await custom(narrow.getByRole('dialog', { name: 'Renew parking permit' }), 'Renew parking permit').click();
+  await snoozeSheet(narrow).getByRole('spinbutton', { name: 'Minutes from now' }).waitFor();
+  // At 360px, a common phone width, the clock still fits the one line.
+  const common = await open(t);
+  await common.setViewportSize({ width: 360, height: 780 });
+  await due(common).first().waitFor();
+  assert.equal((await due(common).first().boundingBox()).height, 106);
+  assert.equal(await custom(due(common).first(), 'Renew parking permit').isVisible(), true);
+
+  // Offline, the choice is switched off with the other answers.
+  const offline = await open(t, { scenario: 'offline' });
+  await due(offline).first().waitFor();
+  assert.equal(await custom(offline, 'Renew parking permit').isDisabled(), true);
+});
+
+const historyRows = page => page.getByRole('list', { name: 'Past reminders' }).getByRole('listitem');
+const openHistory = async page => {
+  await page.getByRole('button', { name: /^History/ }).click();
+  await page.getByRole('heading', { level: 1, name: 'History', exact: true }).waitFor();
+};
+
+test('History lists each time a reminder was due and what became of it, latest first', async t => {
+  const page = await open(t);
+  await due(page).first().waitFor();
+  await openHistory(page);
+  // History takes the page's place: one heading, with the way back above it.
+  assert.equal(await focused(page.getByRole('heading', { level: 1 })), true);
+  assert.deepEqual(await page.getByRole('heading').allTextContents(), ['History']);
+  assert.equal(await page.locator('.kp-title p').textContent(), 'Past reminders, latest first');
+  await historyRows(page).first().waitFor();
+  // What is not due yet is left to Coming up, with what was moved or renamed before its time. A snoozed reminder is
+  // one line, not the occurrence its snooze replaced too.
+  assert.deepEqual(await historyRows(page).locator('.kp-row-main').evaluateAll(rows => rows.map(row => row.firstChild.textContent)), [
+    'Send weekly status to team', 'Renew parking permit', 'Pay quarterly taxes', 'Water the plants', 'Send weekly status to team',
+    'Book the movers', 'Cancel the gym trial']);
+  assert.deepEqual(await historyRows(page).locator('.kp-sub').allTextContents(), [
+    'Not answered yet', 'Not answered yet', 'Snoozed until Dec 15, 9:00 am', 'Dismissed', 'Not answered · notification failed', 'Done', 'Cancelled']);
+  assert.deepEqual(await historyRows(page).locator('.kp-sub').evaluateAll(lines => lines.map(line => line.dataset.tone)),
+    ['warning', 'warning', undefined, undefined, undefined, undefined, undefined]);
+  // The same time column as Coming up: the day and time within a week, then the date; in words for a screen reader.
+  assert.deepEqual(await historyRows(page).locator('.rp-when [aria-hidden]').allTextContents(),
+    ['Today 4:25', 'Today 9:00', 'Tue 9:00', 'Mon 9:00', 'Nov 25', 'Nov 20', 'Nov 18']);
+  assert.deepEqual(await historyRows(page).locator('.rp-when .kp-sr').allTextContents(), ['today, 4:25 pm', 'today, 9:00 am',
+    'yesterday, 9:00 am', 'Mon, 9:00 am', 'Nov 25, 4:25 pm', 'Nov 20, 9:00 am', 'Nov 18, 9:00 am']);
+  assert.equal((await historyRows(page).first().boundingBox()).height, 65);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'reminders-phone-history.png') });
+
+  // A line opens its reminder. Answering it there changes the line, and the sheet closes back to it.
+  const permit = page.getByRole('button', { name: /^Renew parking permit/ });
+  await permit.click();
+  const sheet = page.getByRole('dialog', { name: 'Renew parking permit' });
+  await button(sheet, 'Mark “Renew parking permit” done').click();
+  await page.getByText('Completed “Renew parking permit”').first().waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.match(await historyRows(page).nth(1).textContent(), /Renew parking permitDone$/);
+  assert.equal(await focused(permit), true);
+  // A reminder that was deleted since still has its line; opening it says so.
+  await page.getByRole('button', { name: /^Cancel the gym trial/ }).click();
+  await page.getByRole('dialog', { name: 'Reminder' }).getByText('This reminder is no longer available.').waitFor();
+  await page.keyboard.press('Escape');
+
+  // Back returns to the page as it was left, with the keyboard on the row that opened History.
+  await button(page, 'Back to Reminders').click();
+  await page.getByRole('heading', { level: 1, name: 'Reminders', exact: true }).waitFor();
+  assert.equal(await page.locator('.kp-title p').textContent(), '1 due · 4 coming up');
+  assert.equal(await focused(page.getByRole('button', { name: /^History/ })), true);
+});
+
+test('History reads past what is still to come, then a page at a time', async t => {
+  const page = await open(t, { scenario: 'history-paged' });
+  await due(page).first().waitFor();
+  await openHistory(page);
+  // The first page of three holds nothing that has come due, so the next is read without being asked.
+  await historyRows(page).first().waitFor();
+  assert.deepEqual(await historyRows(page).locator('.kp-row-main').evaluateAll(rows => rows.map(row => row.firstChild.textContent)),
+    ['Send weekly status to team']);
+  const more = button(page, 'Show more');
+  await more.click();
+  await page.getByText('Pay quarterly taxes').waitFor();
+  await more.click();
+  await page.getByText('Book the movers').waitFor();
+  // The occurrence a snooze replaced arrived two pages back and stays out of the list.
+  assert.deepEqual(await historyRows(page).locator('.kp-sub').allTextContents(),
+    ['Not answered yet', 'Not answered yet', 'Snoozed until Dec 15, 9:00 am', 'Dismissed', 'Not answered · notification failed', 'Done']);
+  await more.click();
+  await page.getByText('Cancel the gym trial').waitFor();
+  assert.equal(await historyRows(page).count(), 7);
+  assert.equal(await more.count(), 0);
+
+  // An answer given on the page shows in History the next time it is opened.
+  await button(page, 'Back to Reminders').click();
+  await button(page, 'Mark “Renew parking permit” done').click();
+  await page.getByText('Completed “Renew parking permit”').first().waitFor();
+  await openHistory(page);
+  await historyRows(page).first().waitFor();
+  await more.click();
+  await page.getByText('Pay quarterly taxes').waitFor();
+  assert.deepEqual(await historyRows(page).locator('.kp-sub').allTextContents(), ['Not answered yet', 'Done', 'Snoozed until Dec 15, 9:00 am']);
+});
+
+test('History says when it is empty, loading, offline or could not be read', async t => {
+  const empty = await open(t, { scenario: 'empty' });
+  await empty.getByText('No reminders yet.').waitFor();
+  await openHistory(empty);
+  await empty.getByText('No reminder has come due yet.').waitFor();
+  assert.equal(await empty.getByRole('list').count(), 0);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await empty.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'reminders-phone-history-empty.png') });
+
+  const offline = await open(t, { scenario: 'offline-cold' });
+  await openHistory(offline);
+  await offline.getByRole('status').filter({ hasText: 'Offline. History loads when you reconnect.' }).waitFor();
+
+  // A failed read keeps the page usable: Try again reads it once more.
+  const failed = await open(t, { scenario: 'history-error' });
+  await due(failed).first().waitFor();
+  await openHistory(failed);
+  await failed.getByRole('alert').filter({ hasText: 'Could not load reminder history.' }).waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await failed.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'reminders-phone-history-error.png') });
+  await button(failed, 'Try again').click();
+  await historyRows(failed).first().waitFor();
+  assert.equal(await failed.getByRole('alert').count(), 0);
+  assert.equal(await historyRows(failed).count(), 7);
+  // The reminders page behind it never showed the failure.
+  await button(failed, 'Back to Reminders').click();
+  await due(failed).first().waitFor();
+  assert.equal(await failed.getByRole('alert').count(), 0);
 });
 
 // The same page in a computer's window, inside the app's desktop frame.
@@ -667,6 +966,81 @@ test('on a computer the page is a centred column: due reminders in one line each
     assert.equal((await rect(message)).width, 760);
     assert.equal(await css(message, 'text-align'), 'center');
     await shot(empty, `reminders-empty-desktop${tag}.png`);
+  }
+});
+
+test('on a computer the custom snooze is a word on the card and a dialog, and History is a panel of rows', async t => {
+  for (const theme of ['dark', 'light']) {
+    const tag = theme === 'dark' ? '' : '-light';
+    const desktop = desktops[0];
+    const page = await open(t, { desktop, theme });
+    await due(page).first().waitFor();
+    // The fourth answer has room for its word here, at the size of the others, and ends the card's row.
+    const first = due(page).first();
+    const choice = custom(first, 'Renew parking permit');
+    assert.equal(await choice.innerText(), 'Custom…');
+    assert.equal(await choice.locator('.k-icon').isVisible(), false);
+    const [card, word] = [await rect(first), await rect(choice)];
+    assert.equal(card.height, 58);
+    assert.equal(word.height, 28);
+    assert.equal(Math.round(word.right), card.right - 12);
+
+    // Opened from the keyboard: a dialog in the middle of the window that keeps the Tab key and gives the focus back.
+    await choice.focus();
+    await page.keyboard.press('Enter');
+    const sheet = snoozeSheet(page);
+    const form = sheet.getByRole('form', { name: 'Snooze reminder' });
+    await form.getByText('Until today, 5:00 pm').waitFor();
+    const box = await rect(sheet);
+    assert.equal(box.width, 480);
+    assert.equal(box.x + box.width / 2, desktop.width / 2);
+    assert.equal((await rect(form.getByRole('spinbutton', { name: 'Minutes from now' }))).height, 36);
+    assert.equal((await rect(button(form, 'Snooze'))).height, 28);
+    assert.equal(await focusPlace(page), 'dialog');
+    await shot(page, `reminders-snooze-desktop${tag}.png`);
+    for (let step = 0; step < 8; step++) {
+      await page.keyboard.press('Tab');
+      assert.notEqual(await focusPlace(page), 'page');
+    }
+    await button(form, 'Date and time').click();
+    await form.getByLabel('Date and time in America/Chicago').fill('2026-11-30T09:00');
+    await button(form, 'Snooze').click();
+    await form.getByRole('alert').filter({ hasText: 'Choose a time that is still to come.' }).waitFor();
+    await shot(page, `reminders-snooze-time-desktop${tag}.png`);
+    await page.keyboard.press('Escape');
+    await settled(page);
+    assert.equal(await focused(choice), true);
+
+    // History: the same column, the back row and title of a page inside Settings, and one panel of 40px rows.
+    const row = page.getByRole('button', { name: /^History/ });
+    assert.equal((await rect(row)).height, 44);
+    assert.equal((await rect(row)).y - (await rect(page.getByRole('button', { name: /^Notifications on this computer/ }))).bottom, 8);
+    await shot(page, `reminders-desktop-with-history-row${tag}.png`);
+    await row.focus();
+    await page.keyboard.press('Enter');
+    await historyRows(page).first().waitFor();
+    assert.equal(await focused(page.getByRole('heading', { level: 1, name: 'History' })), true);
+    const column = await rect(page.locator('section.kp'));
+    assert.equal(column.width, 760);
+    assert.equal(column.x + column.width / 2, desktop.width / 2);
+    const list = page.getByRole('list', { name: 'Past reminders' });
+    assert.notEqual(await css(list, 'background-color'), 'rgba(0, 0, 0, 0)');
+    const line = historyRows(page).first();
+    assert.equal((await rect(line)).height, 40);
+    assert.equal(Math.round((await rect(line.locator('.kp-sub'))).right), column.right - 12);
+    assert.equal((await rect(button(page, 'Back to Reminders'))).height, 28);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), desktop.width);
+    await shot(page, `reminders-history-desktop${tag}.png`);
+    await button(page, 'Back to Reminders').click();
+    await due(page).first().waitFor();
+    assert.equal(await focused(row), true);
+
+    const empty = await open(t, { desktop, theme, scenario: 'empty' });
+    await openHistory(empty);
+    const message = empty.getByText('No reminder has come due yet.');
+    await message.waitFor();
+    assert.equal((await rect(message)).width, 760);
+    await shot(empty, `reminders-history-empty-desktop${tag}.png`);
   }
 });
 
