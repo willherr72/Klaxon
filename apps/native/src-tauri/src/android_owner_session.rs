@@ -17,7 +17,7 @@ struct OwnerPlugin(PluginHandle<Wry>);
 struct OwnerIntents(PluginHandle<Wry>);
 struct OwnerNote(PluginHandle<Wry>);
 
-fn trusted_window(window: &WebviewWindow) -> bool {
+pub(super) fn trusted_window(window: &WebviewWindow) -> bool {
     window.config().identifier == IDENTIFIER
         && window
             .url()
@@ -225,6 +225,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
         })
         .build();
     builder
+        .manage(crate::legacy_backup::StagedBackups::default())
         .plugin(notes)
         .plugin(plugin)
         .plugin(intents)
@@ -240,7 +241,10 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             local_access,
             local_revoke,
             take_android_share,
-            take_android_task_link
+            take_android_task_link,
+            crate::legacy_backup::legacy_backup_begin,
+            crate::legacy_backup::legacy_backup_chunk,
+            crate::legacy_backup::legacy_backup_convert
         ])
         .setup(|app| open_owner_window(app, IDENTIFIER, "android", ORIGIN))
 }

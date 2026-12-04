@@ -34,14 +34,14 @@ export async function checkRehearsalSelection(artifacts: { manifest: string; pro
   if (sourceCount < 1 || sourceCount > 8) {
     problems.push(`This export has ${sourceCount.toLocaleString()} source labels. A rehearsal supports 1 to 8.`);
   }
-  if (problems.length) return { error: problems.join(' ') };
-  if (manifest.status !== 'complete') return { error: 'Select a completed legacy export. Run the exporter’s verify command to check it.' };
+  if (problems.length) return { error: problems.join(' '), entries };
+  if (manifest.status !== 'complete') return { error: 'Select a completed legacy export. Run the exporter’s verify command to check it.', entries };
   const encoder = new TextEncoder();
   for (const key of ['projection', 'report'] as const) {
     const name = key + '.json';
     if (await fileHash(encoder.encode(artifacts[key])) !== manifest.artifacts?.[name]) {
-      return { error: name + ' checksum differs from the manifest. Select all three files from the same verified export.' };
+      return { error: name + ' checksum differs from the manifest. Select all three files from the same verified export.', entries };
     }
   }
-  return { error: '', batched: bytes > 512 * 1024 || entries > 1000 };
+  return { error: '', entries, batched: bytes > 512 * 1024 || entries > 1000 };
 }
