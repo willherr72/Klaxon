@@ -62,6 +62,8 @@ Disconnecting a provider stops further imports. Purging is a separate action for
 
 The planned first owner rollout installs **Klaxon Planner** alongside v1 on Windows and Android. Keep using v1 while comparing the imported tasks, reminders and notes in Planner. Retain each device's encrypted `.klaxonbak` and leave Planner reminder delivery off during the comparison. [Migration and rollback](../docs/migration.md#owner-approved-cutover-and-rollback)
 
+To bring your Klaxon 1 data into Planner, export a backup in Klaxon 1 (**Settings → System → Export backup**). In Planner on Windows or Android, open **Settings → Legacy import rehearsal**, choose the `.klaxonbak` and enter its passphrase. Add the backup from each device that ran Klaxon 1. **Review rehearsal** opens the backups on the device, and **Create rehearsal** imports their tasks, reminders, thoughts and day notes into a separate workspace that you can compare before you move to it. The backup file and its passphrase stay on the device. [Import a Klaxon 1 backup](../docs/v2-legacy-import.md#import-a-klaxon-1-backup-in-the-app)
+
 ## Build and run
 
 Run the following from the repository root with the Node version in `.node-version`. The default frontend build works offline. Its package, lockfile, and generated output live under `apps/web/`.
