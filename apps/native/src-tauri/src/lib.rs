@@ -10,6 +10,13 @@ mod windows_owner_activation;
 mod windows_owner_session;
 #[cfg(all(windows, feature = "windows-owner-session"))]
 mod windows_window;
+// Reminder alerts: what rings and when, the tones, and the Windows windows, sound and startup entry.
+#[cfg(all(windows, feature = "windows-owner-session"))]
+mod alert_plan;
+#[cfg(all(windows, feature = "windows-owner-session"))]
+mod alert_tone;
+#[cfg(all(windows, feature = "windows-owner-session"))]
+mod windows_alerts;
 
 #[cfg(all(target_os = "android", feature = "android-owner-session"))]
 mod android_owner_session;
@@ -113,7 +120,7 @@ pub fn run() {
     #[cfg(windows)]
     let builder = builder.plugin(tray::plugin());
     #[cfg(all(windows, feature = "windows-owner-session"))]
-    let builder = windows_owner_session::install(builder);
+    let builder = windows_owner_session::install(builder).plugin(windows_alerts::plugin());
     #[cfg(all(target_os = "android", feature = "android-owner-session"))]
     let builder = android_owner_session::install(builder);
     #[cfg(all(

@@ -34,7 +34,8 @@ pub(super) fn open_owner_window(
     #[cfg(windows)]
     let window = {
         use tauri::Manager;
-        let window = window.general_autofill_enabled(false);
+        // Started by Windows at sign-in, the planner waits in the tray: its page still runs and keeps alerts current.
+        let window = window.general_autofill_enabled(false).visible(!crate::windows_alerts::started_hidden());
         // WindowConfig's relative WebView directory is based on the window label.
         // Keep the deployment's WebView data under this application's own data root.
         if let Some(directory) = &config.data_directory {
