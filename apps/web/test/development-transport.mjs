@@ -89,6 +89,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
   const queryAdded = messages();
   const taskRequested = messages();
   const writes = messages();
+  const undoWrites = messages();
   const captureQueries = messages();
   const captureReads = messages();
   const captureWrites = messages();
@@ -112,7 +113,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
   let tick = 0;
   const fixture = {
     nativeGrant: { userId: tokens.userId, accessToken: tokens.accessToken },
-    sockets, queryAdded, taskRequested, writes, captureQueries, captureReads, captureWrites, agendaRequested, upcomingRequested, agentWrites,
+    sockets, queryAdded, taskRequested, writes, undoWrites, captureQueries, captureReads, captureWrites, agendaRequested, upcomingRequested, agentWrites,
     connectionReads, outlookCalendarReads, linearTeamReads, githubRepositoryReads, connectionWrites, exportReads, restoreWrites, rehearsalWrites,
     signOuts: 0, httpRequests: 0,
   };
@@ -175,6 +176,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
     const queries = new Set();
     const taskQueries = new Set();
     const observedQueries = new Map();
+    const boardQueries = new Map();
     let selectedWorkspace;
     const captures = new Set();
     const agentQueries = new Set();
@@ -210,6 +212,9 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
         return socket.close({ code: 1001, reason: 'Synthetic connection loss' });
       },
       publish: (page, cursor) => publish(queries, page, cursor),
+      // Sends every open board the test's board again, after the test has changed what that returns.
+      publishBoard: () => transition(Array.from(boardQueries, ([queryId, args]) => ({
+        type: 'QueryUpdated', queryId, value: fixture.board(args), journal: null, logLines: [] }))),
       publishCaptures: (page, cursor) => publish(captures, page, cursor),
       failRead: code => transition(Array.from(queries, queryId => ({
         type: 'QueryFailed', queryId, errorMessage: 'Synthetic query failure', journal: null, logLines: [],
@@ -245,6 +250,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
               const { queryId } = modification;
               if (modification.type === 'Remove') {
                 observedQueries.get(queryId)?.();
+                boardQueries.delete(queryId);
                 assert.ok(queries.delete(queryId) || taskQueries.delete(queryId) || captures.delete(queryId) || agentQueries.delete(queryId) || observedQueries.delete(queryId));
                 updates.push({ type: 'QueryRemoved', queryId });
               } else if (overviewReads?.[modification.udfPath]) {
@@ -358,17 +364,20 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);
                 taskQueries.add(queryId);
+                boardQueries.set(queryId, args);
                 const columns = Array.from({ length: args.days }, (_, offset) => ({
                   localDate: new Date(Date.parse(args.from + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10),
                   tasks: [], partial: false }));
                 updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
                   value: fixture.board?.(args) ?? { from: args.from, columns } });
-              } else if (modification.udfPath === 'reminders:due' || modification.udfPath === 'pullRequests:list') {
-                assert.equal(modification.args[0].workspaceId, personal._id);
+              } else if (['reminders:due', 'reminders:history', 'pullRequests:list'].includes(modification.udfPath)) {
+                const [args] = modification.args;
+                assert.equal(args.workspaceId, personal._id);
                 taskQueries.add(queryId);
-                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
-                  value: modification.udfPath === 'reminders:due' ? { items: [], partial: false, deliveryEnabled: false }
-                    : { page: [], isDone: true, continueCursor: 'end' } });
+                // Empty unless a test names the reminders that are due and the times they were due before.
+                const value = modification.udfPath === 'reminders:due' ? { items: fixture.dueReminders?.(args) ?? [], partial: false, deliveryEnabled: false }
+                  : { page: modification.udfPath === 'reminders:history' ? fixture.reminderHistory?.(args) ?? [] : [], isDone: true, continueCursor: 'end' };
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value });
               } else if (modification.udfPath === 'agenda:navCounts') {
                 assert.equal(modification.args[0].workspaceId, personal._id);
                 taskQueries.add(queryId);
@@ -436,7 +445,18 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
               send({ ...common, success: true, result, ts: timestamp(tick + 1) });
             }
             const [args] = message.args;
-            if (message.udfPath === 'activity:undo') {
+            if (message.udfPath === 'activity:undo' && args.eventId !== 'event-local') {
+              // The undo of a change a test made itself: the test decides how it ends.
+              assert.equal(args.workspaceId, personal._id);
+              undoWrites.push({
+                args,
+                fail(errorData) { send({ ...common, success: false, result: 'Synthetic undo failure', errorData }); },
+                succeed() {
+                  succeed({ workspacePublicId: personal.publicId, revision: args.expectedRevision + 1, activityEventId: 'undo-event' });
+                  transition();
+                },
+              });
+            } else if (message.udfPath === 'activity:undo') {
               assert.equal(args.eventId,'event-local');
               assert.equal(args.expectedRevision,2);
               send({type:'MutationResponse',requestId:message.requestId,success:false,
@@ -493,7 +513,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
               });
             } else {
               const isCapture = message.udfPath === 'captures:apply';
-              if (!isCapture) assert.ok(['tasks:apply', 'planning:updatePreferences', 'reminders:create'].includes(message.udfPath));
+              if (!isCapture) assert.ok(['tasks:apply', 'planning:updatePreferences', 'reminders:create', 'reminders:snooze'].includes(message.udfPath));
               assert.equal(args.workspaceId, personal._id);
               const queue = isCapture ? captureWrites : writes;
               queue.push({
@@ -503,11 +523,13 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 fail(errorData) {
                   send({ ...common, success: false, result: 'Synthetic mutation failure', errorData });
                 },
-                succeed(page = []) {
+                // `receipt` overrides what the server reports back, such as the change's activity event.
+                succeed(page = [], receipt = {}) {
+                  const publicId = args.command?.publicId ?? args.publicId;
                   succeed({
-                    workspacePublicId: personal.publicId, targetPublicId: args.command.publicId,
-                    revision: page.find(row => row.publicId === args.command.publicId)?.revision ?? 1,
-                    activityEventId: 'activity-event',
+                    workspacePublicId: personal.publicId, targetPublicId: publicId,
+                    revision: page.find(row => row.publicId === publicId)?.revision ?? 1,
+                    activityEventId: 'activity-event', ...receipt,
                   });
                   publish(isCapture ? captures : queries, page);
                 },
@@ -533,6 +555,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
     },
     activeQueries: () => Array.from(sockets).reduce((sum, socket) => sum + socket.queries.size, 0),
     publish: (...args) => { for (const socket of sockets) socket.publish(...args); },
+    publishBoard: () => { for (const socket of sockets) socket.publishBoard(); },
     publishCaptures: (...args) => { for (const socket of sockets) socket.publishCaptures(...args); },
     failRead: code => { for (const socket of sockets) socket.failRead(code); },
     changeOwnerWorkspace: () => {
