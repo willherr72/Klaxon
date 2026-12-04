@@ -127,8 +127,7 @@ test('before signing in a strip at the top moves the window and holds minimize, 
 });
 
 test('signed in, the top bar is the title bar: it moves the window, its controls still click, and only the page panel scrolls', async t => {
-  const long = Array.from({ length: 60 }, (_, index) => ({ ...task('row-' + index, 'Upcoming task ' + index, 'ready'), priority: 'normal', rank: index }));
-  const { page, transport, windowCalls, setMaximized } = await open(t, { width: 1440, height: 900 });
+  const { page, windowCalls, setMaximized } = await open(t, { width: 1440, height: 900 });
   await signIn(page);
   const header = page.locator('.planner-header');
   const group = controls(page);
@@ -153,7 +152,6 @@ test('signed in, the top bar is the title bar: it moves the window, its controls
   await group.getByRole('button', { name: 'Restore', exact: true }).waitFor();
   assert.deepEqual(windowCalls, ['state']);
   assert.equal(await pageScrolls(page), false);
-  void transport; void long;
 });
 
 test('in a window narrow enough for the phone layout the strip sits above the page and the tab bar still ends at the window', async t => {
