@@ -22,7 +22,9 @@ mod error {
 }
 
 /// Klaxon 1's container, unchanged. Its own tests, including the known-answer archive, run with this file.
+/// The file belongs to Klaxon 1, so formatting this test leaves it alone.
 #[allow(dead_code)]
+#[rustfmt::skip]
 #[path = "../../../../src-tauri/src/backup/container.rs"]
 mod container;
 
