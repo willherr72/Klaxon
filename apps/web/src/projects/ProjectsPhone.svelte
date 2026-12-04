@@ -3,6 +3,7 @@
   import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
+  import { completionUndo, keyboardFocus, type UndoNotice } from '../activity/task-undo.svelte';
   import { boardMutations, readPreference, writePreference } from '../board/board-contract';
   import { errorCode, taskStatuses, titleLimit } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
@@ -32,7 +33,7 @@
   /** Where a new project goes: one of the two named areas, or an area of the owner's own (or none). */
   type AreaChoice = ProjectArea | 'other';
   /** A task as tasks:list returns it; the shared type names only the fields every page reads. */
-  type Row = ProjectTask & { plannedDate?: string; waitingPerson?: string };
+  type Row = ProjectTask & { plannedDate?: string; waitingPerson?: string; repeat?: string; repeatSuccessorPublicId?: string };
   type Layout = 'list' | 'board';
   /** The largest page the server returns. */
   const pageRows = 50;
@@ -54,6 +55,8 @@
     what: string;
     /** Said when it is saved, and when the workspace refuses it. */
     done?: string; failed: string;
+    /** The task this completes, so the message can offer Undo. Completing a repeating task adds its next occurrence. */
+    completed?: { publicId: string; title: string; addedNext: boolean };
     /** What follows a saved change: which form to clear, whether to leave the sheet or the project. */
     then?: { close?: true; leave?: true; showArea?: Filter; clearTask?: { projectId: string; title: string }; clearLane?: true;
       focusMove?: string };
@@ -100,7 +103,7 @@
   let showFinished = $state(false);
   let layout = $state<Layout>(readPreference('klaxon.projects.layout', ['list', 'board'] as const, 'list'));
   let wide = $state(typeof window !== 'undefined' && window.matchMedia(desktopQuery).matches);
-  let toast = $state<{ message: string; tone?: 'error'; key: number }>();
+  let toast = $state.raw<UndoNotice & { key: number }>();
   let toastKey = 0;
   /** The workspace refused a read. Everything it had shown is withdrawn until a fresh read succeeds. */
   let denied = $state(false);
@@ -134,9 +137,10 @@
     };
   });
 
-  function notify(message: string, tone: 'error' | undefined = undefined) {
-    toast = { message, tone, key: ++toastKey };
+  function show(notice: UndoNotice) {
+    toast = { ...notice, key: ++toastKey };
   }
+  const notify = (message: string, tone: 'error' | undefined = undefined) => show({ message, tone });
 
   /** A read is current when the workspace confirmed it on the connection that is open now. */
   function current(name: string) {
@@ -476,8 +480,11 @@
     inFlight = attempt;
     sheetError = '';
     unconfirmed = undefined;
+    // A completed task leaves its list and takes the keyboard's place with it; the message is the nearest thing left.
+    const control = attempt.completed ? keyboardFocus() : undefined;
+    let result;
     try {
-      await run(attempt.write);
+      result = await run(attempt.write);
     } catch (error) {
       if (!live()) return;
       busy = undefined;
@@ -509,13 +516,36 @@
     }
     if (then?.close) sheet?.close();
     if (then?.focusMove) void restoreMoveFocus(then.focusMove);
-    if (attempt.done) notify(attempt.done);
+    const { completed } = attempt;
+    if (completed && result && 'activityEventId' in result) {
+      await tick();
+      show({ ...undo.offer(completed, result, completed.addedNext), focus: Boolean(control && !control.isConnected) });
+    } else if (attempt.done) notify(attempt.done);
+  }
+
+  /** The keyboard goes back to the check of a task that Undo returned to its list. */
+  function focusTask(publicId: string) {
+    const check = root?.querySelector<HTMLElement>(`[data-check="${CSS.escape(publicId)}"]`);
+    check?.focus();
+    return Boolean(check);
+  }
+  const undo = completionUndo({ key: 'projects-undo', client: () => client, workspaceId: () => workspaceId, offline: () => offline,
+    disabled: () => disabled, offered: () => toast?.undo, notify: show, refuse, focusTask });
+
+  function toastAction() {
+    if (toast?.undo) void undo.run(toast.undo);
+    else if (toast?.open) {
+      const publicId = toast.open;
+      toast = undefined;
+      onOpenTask(publicId);
+    }
   }
 
   const operation = () => ({ workspaceId, operationId: crypto.randomUUID() });
 
   function complete(task: Row) {
     void perform({ what: task.publicId, done: `Completed “${task.title}”`, failed: `Could not complete “${task.title}”.`,
+      completed: { publicId: task.publicId, title: task.title, addedNext: Boolean(task.repeat && !task.repeatSuccessorPublicId) },
       write: { fn: 'complete', args: { ...operation(),
         command: { kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status: 'done' } } } } });
   }
@@ -697,7 +727,7 @@
         <span class="kp-check kp-check-on" aria-hidden="true"><Icon name="check" /></span>
       {:else}
         <button class="kp-check" disabled={locked || archived || busy === task.publicId} aria-label={`Mark “${task.title}” done`}
-          onclick={() => complete(task)}></button>
+          data-check={task.publicId} onclick={() => complete(task)}></button>
       {/if}
       <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
       {#if !finished && openLanes?.length && !archived}
@@ -981,7 +1011,9 @@
 
   {#if toast}
     {#key toast.key}
-      <Toast message={toast.message} tone={toast.tone} onDismiss={() => { toast = undefined; }} />
+      <Toast message={toast.message} spoken={toast.spoken} tone={toast.tone} focus={toast.focus}
+        actionLabel={toast.undo ? 'Undo' : toast.open ? 'Open' : undefined} actionBusy={undo.sending || disabled}
+        onAction={toastAction} onDismiss={() => { toast = undefined; }} />
     {/key}
   {/if}
 </section>

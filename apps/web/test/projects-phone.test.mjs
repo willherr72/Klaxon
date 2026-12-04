@@ -116,6 +116,8 @@ before(async () => {
         // The first reply to an operation is kept, so a retry of the same operation is answered without applying it twice.
         const operations = new Map();
         const writes = [];
+        /** Each completion's task as it was, by the event that Undo names. */
+        const completions = new Map();
         let loseNextResponse = false;
         let holdNextResponse = false;
         let releaseResponse;
@@ -140,6 +142,16 @@ before(async () => {
               return previous.result;
             }
             if (scenario === 'rejected') throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: 9 });
+            if (name === 'activity:undo') {
+              // Puts back the task that the named completion closed.
+              const before = completions.get(args.eventId);
+              if (!before) throw new ConvexError({ code: 'UNDO_UNAVAILABLE' });
+              tasks = tasks.map(row => row.publicId === before.publicId ? { ...before, revision: row.revision + 1 } : row);
+              publish();
+              const result = { revision: 2 };
+              operations.set(args.operationId, { args, result });
+              return result;
+            }
             const revise = (rows, patch) => rows.map(row => {
               if (row.publicId !== command.publicId) return row;
               if (row.revision !== command.expectedRevision) throw new ConvexError({ code: 'REVISION_CONFLICT', currentRevision: row.revision });
@@ -156,10 +168,13 @@ before(async () => {
             else if (command.kind === 'project.archive') projects = revise(projects, { archivedAt: 20 });
             else if (command.kind === 'project.restore') projects = revise(projects, { archivedAt: null });
             else if (command.kind === 'task.create') tasks = [...tasks, task(command.projectId, command.title, { publicId: command.publicId, status: command.status })];
-            else if (command.kind === 'task.update') tasks = revise(tasks, command.patch);
-            else throw new Error('Unexpected command ' + command.kind);
+            else if (command.kind === 'task.update') {
+              if (command.patch.status === 'done') completions.set('completed-' + command.publicId, tasks.find(row => row.publicId === command.publicId));
+              tasks = revise(tasks, command.patch);
+            } else throw new Error('Unexpected command ' + command.kind);
             publish();
-            const result = { revision: 1, activityEventId: 'event', targetPublicId: command?.publicId ?? args.publicId };
+            const result = { revision: 1, activityEventId: command?.patch?.status === 'done' ? 'completed-' + command.publicId : 'event',
+              targetPublicId: command?.publicId ?? args.publicId };
             operations.set(args.operationId, { args, result });
             if (holdNextResponse) {
               holdNextResponse = false;
@@ -178,6 +193,7 @@ before(async () => {
           reconnect() { holdReads = true; connectionCount++; connected = true; },
           publish(name) { holdReads = false; publish(name); },
           fail(name, code) { [...subscriptions].find(subscription => subscription.name === name).fail(code ? new ConvexError(code) : new Error('Read failed')); },
+          repeatTask(publicId) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, repeat: 'weekly' } : row); publish(); },
           renameTask(publicId, title) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, title, revision: row.revision + 1 } : row); },
           loseNextResponse() { loseNextResponse = true; },
           holdNextResponse() { holdNextResponse = true; },
@@ -426,6 +442,42 @@ test('completing a task and adding one send task commands for the open project',
   assert.match(sent[1].command.publicId, /^[0-9a-f-]{36}$/);
   assert.deepEqual({ ...sent[1].command, publicId: '' },
     { kind: 'task.create', publicId: '', title: 'Call the dentist', status: 'ready', projectId: 'p-klaxon' });
+});
+
+test('completing a task offers Undo, which puts it back; completing a repeating task offers none', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  const toast = page.getByRole('group', { name: 'Notification' });
+  const check = page.getByRole('button', { name: 'Mark “Write MergeLane migration notes” done' });
+  await check.focus();
+  await page.keyboard.press('Enter');
+  await toast.getByText('Completed “Write MergeLane migration notes”').first().waitFor();
+  // Screen readers also hear that Undo is there.
+  await page.getByRole('status').filter({ hasText: 'Completed “Write MergeLane migration notes”. Undo is available.' }).waitFor({ state: 'attached' });
+  assert.equal(await page.getByRole('button', { name: 'Write MergeLane migration notes', exact: true }).count(), 0);
+  await shot(page, 'projects-undo.png');
+  await toast.getByRole('button', { name: 'Undo', exact: true }).click();
+  await toast.getByText('Put “Write MergeLane migration notes” back').first().waitFor();
+  // The task is back in its group, and the keyboard is back on its check.
+  await page.getByRole('button', { name: 'Write MergeLane migration notes', exact: true }).waitFor();
+  assert.equal(await focused(check), true);
+  assert.equal(await page.locator('.kp-title p').textContent(), 'Work · 6 open · 1 waiting');
+  const writes = await sentWrites(page);
+  assert.deepEqual(writes.map(([name]) => name), ['tasks:apply', 'activity:undo']);
+  assert.match(writes[1][1].operationId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual({ ...writes[1][1], operationId: '' }, { workspaceId: 'w', eventId: 'completed-t4', expectedRevision: 1, operationId: '' });
+
+  // Ctrl+Z undoes the completion on offer.
+  await page.getByRole('button', { name: 'Mark “Ship Klaxon 2.0.7 release” done' }).click();
+  await toast.getByText('Completed “Ship Klaxon 2.0.7 release”').first().waitFor();
+  await page.keyboard.press('Control+z');
+  await toast.getByText('Put “Ship Klaxon 2.0.7 release” back').first().waitFor();
+
+  // Completing a repeating task also adds its next occurrence, which Undo would not take back, so none is offered.
+  await control(page, 'repeatTask', 't4');
+  await check.click();
+  await toast.getByText('Completed “Write MergeLane migration notes”. The next occurrence was added.').first().waitFor();
+  assert.equal(await toast.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
 });
 
 test('text left in Add task holds the app back only while its project is open', async t => {

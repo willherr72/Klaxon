@@ -9,7 +9,7 @@
     { keys: ['Ctrl', 'K'], does: 'Search and commands', where: 'Find a task or a note, go to a page, or start a new task or a quick capture.' },
     { keys: ['Ctrl', 'Enter'], does: 'Complete the open task', where: 'While a task is open and you are not typing in one of its fields.' },
     { keys: ['Ctrl', 'Enter'], does: 'Save a capture', where: 'While typing in the Capture box.' },
-    { keys: ['Ctrl', 'Z'], does: 'Undo completing a task', where: 'While the “Completed” message with Undo is showing on Tasks or the Board, and you are not typing.' },
+    { keys: ['Ctrl', 'Z'], does: 'Undo completing a task', where: 'While the “Completed” message with Undo is showing on Tasks, the Board or a project, and you are not typing.' },
     { keys: ['Enter'], does: 'Save a task’s title', where: 'While typing the title of an open task.' },
     { keys: ['Esc'], does: 'Close the open task, dialog or menu' },
     ...(nativeOwner?.platform === 'windows' ? [{ keys: ['Ctrl', 'Alt', 'T'], does: 'Quick capture from any app',
