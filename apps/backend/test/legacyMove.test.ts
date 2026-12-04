@@ -47,8 +47,17 @@ async function backend() {
     }
     throw new Error("The move did not finish");
   }
-  const rows = (workspaceId: Id<"workspaces">) => t.run(async ({ db }) => Object.fromEntries(await Promise.all(movedTables.map(
-    async table => [table, await db.query(table).withIndex("by_workspace_public_id", q => q.eq("workspaceId", workspaceId)).collect()]))));
+  const rows = (workspaceId: Id<"workspaces">) => t.run(async ({ db }) => {
+    const scoped = { workspaceId, ids: <T extends { workspaceId: Id<"workspaces"> }>(list: T[]) => list.filter(row => row.workspaceId === workspaceId) };
+    return {
+      lanes: scoped.ids(await db.query("lanes").collect()),
+      tasks: scoped.ids(await db.query("tasks").collect()),
+      taskSteps: scoped.ids(await db.query("taskSteps").collect()),
+      captures: scoped.ids(await db.query("captures").collect()),
+      reminders: scoped.ids(await db.query("reminders").collect()),
+      dayNotes: scoped.ids(await db.query("dayNotes").collect()),
+    };
+  });
   return { t, owner, other, ownerId, planner, personal, importCopy, move, rows };
 }
 

@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.11] — 2026-12-04
+
+### Klaxon Planner
+
+- **Pull requests stay on Pull requests.** The task the planner makes for a pull request you opened or were asked to review no longer shows in the Backlog, on the Inbox or Waiting pages, or in the Backlog count. Open it from **Task** on its Pull requests card to plan it like any other task.
+- **Move a Klaxon 1 import into your planner.** An import still lands in a separate copy so you can check it first. That copy's Settings now has **Move into my planner**, which moves its tasks, lanes, steps, captures, reminders and notes into your planner and then deletes the copy. Anything your planner already has from an earlier move is not added twice, and a note for a day that already has one is added to its end. Reminders stay off as imported, except ones you turned on in the copy, which stay on. If the move stops partway, choose it again to continue.
+
 ## [2.0.10] — 2026-12-04
 
 ### Klaxon Planner
