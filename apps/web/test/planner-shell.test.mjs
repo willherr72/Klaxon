@@ -250,25 +250,27 @@ test('native links keep their supplied URL when the parent does not intercept na
   assert.equal(await page.getByRole('heading', { level: 1 }).textContent(), 'calendar');
 });
 
-test('theme defaults to the dark reference design, toggles from the top bar, and follows a saved system choice', async t => {
+test('theme defaults to the dark reference design and follows the choice Settings saves', async t => {
   const page = await open(t, { colorScheme: 'light' });
   const main = page.getByRole('main');
   const scheme = () => main.evaluate(element => globalThis.getComputedStyle(element).colorScheme);
   const background = () => page.evaluate(() => globalThis.getComputedStyle(globalThis.document.querySelector('.planner-shell')).backgroundColor);
-  assert.equal(await page.getByRole('combobox', { name: 'Theme' }).count(), 0, 'the full theme choice lives in Settings');
+  // The shell has no theme control of its own: Settings saves the choice and the shell follows it.
+  assert.equal(await page.getByRole('combobox', { name: 'Theme' }).count(), 0, 'the theme choice lives in Settings');
+  assert.equal(await page.getByRole('button', { name: /^Switch to (light|dark) theme$/ }).count(), 0);
+  const save = value => page.evaluate(theme => globalThis.localStorage.setItem('klaxon.planner.theme', theme), value);
   assert.equal(await scheme(), 'dark');
   const darkBackground = await background();
-  await page.getByRole('button', { name: 'Switch to light theme' }).click();
-  assert.equal(await scheme(), 'light');
-  assert.notEqual(await background(), darkBackground);
+  await save('light');
   await page.reload();
   assert.equal(await scheme(), 'light');
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  assert.notEqual(await background(), darkBackground);
+  await save('dark');
   await page.reload();
   assert.equal(await scheme(), 'dark');
   assert.equal(await background(), darkBackground);
   // Settings can save "system"; the shell then follows the operating system.
-  await page.evaluate(() => globalThis.localStorage.setItem('klaxon.planner.theme', 'system'));
+  await save('system');
   await page.reload();
   assert.equal(await scheme(), 'light');
   await page.emulateMedia({ colorScheme: 'dark' });

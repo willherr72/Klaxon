@@ -177,6 +177,17 @@ async function signIn(page, password = 'inert-password', username = 'test-owner'
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+/** The desktop offers Sign out in Settings only. This goes there, signs out, and leaves the sign-in screen at the
+ *  route the test was on, so signing in again returns to the same page. */
+async function signOut(page) {
+  const hash = new URL(page.url()).hash;
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+  await page.evaluate(value => { globalThis.location.hash = value; }, hash);
+}
+
 test('Settings handles a denied export and cancels a pending export on navigation', { timeout: 60_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
   const downloads = [];
@@ -1541,8 +1552,7 @@ test('edits roll back on failure and retry with the original operation and revis
   create.succeed([task('first', 'Changed elsewhere', 'inbox', 6), task(publicId, 'Capture idea', 'inbox', 1)]);
   await page.getByText('Saving…').waitFor({ state: 'hidden' });
   assert.equal(await page.getByText('Capture idea', { exact: true }).count(), 1);
-  await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+  await signOut(page);
   assert.equal(await page.getByText('Capture idea', { exact: true }).count(), 0);
   assert.equal(transport.signOuts, 1);
 });
@@ -1684,8 +1694,7 @@ test('an ambiguous update is visible only after confirming the original account 
     await page.getByText('No inbox tasks.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Retry change' }).count(), 0);
     assert.equal(await page.getByText('Private draft title', { exact: true }).count(), 0);
-    await page.getByRole('button', { name: 'Sign out' }).click();
-    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    await signOut(page);
   }
 
   await checkDifferentWorkspace('test-other', 'other-personal-workspace');
@@ -1808,22 +1817,29 @@ test('dirty edits guard row and page navigation and return keyboard focus on can
   assert.ok(await saved.evaluate(element => element === element.ownerDocument.activeElement));
 });
 
+// A narrow window keeps Sign out in the More sheet, which opens over any page. The desktop has it in Settings, and a
+// page with unsaved work cannot be left for Settings, so only the narrow layout can sign out past a save in doubt.
 test('sign-out asks for explicit confirmation while a save outcome is unknown', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t);
+  const { page, transport } = await openDevelopment(t, { viewport: { width: 390, height: 844 } });
+  const more = page.getByRole('region', { name: 'More' });
+  const openMore = () => page.getByRole('button', { name: 'More', exact: true }).click();
   await signIn(page);
   await transport.queryAdded.next();
   transport.publish([]);
   await page.getByLabel('New task title').fill('Unconfirmed task');
   await page.getByRole('button', { name: 'Add task' }).click();
   const write = await transport.writes.next();
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('alert').getByText(/may already have been applied/i).waitFor();
+  await openMore();
+  await more.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await more.getByRole('alert').getByText(/may already have been applied/i).waitFor();
   assert.equal(transport.signOuts, 0);
-  await page.getByRole('button', { name: 'Stay signed in' }).click();
+  await more.getByRole('button', { name: 'Stay signed in' }).click();
+  await more.getByRole('button', { name: 'Close', exact: true }).click();
   write.fail();
   await page.getByRole('button', { name: 'Retry change' }).waitFor();
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('button', { name: 'Sign out and discard' }).click();
+  await openMore();
+  await more.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await more.getByRole('button', { name: 'Sign out and discard' }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   assert.equal(transport.signOuts, 1);
   await signIn(page);
@@ -2173,7 +2189,7 @@ test('Capture pauses writes offline and resumes an unconfirmed write only for it
   assert.equal(await body.inputValue(), '');
   const retry = page.getByRole('button', { name: 'Retry capture change' });
   assert.equal(await retry.count(), 0);
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await signOut(page);
 
   await signIn(page);
   await retry.click();
@@ -2386,7 +2402,8 @@ test('Tasks completes a task from its list against the revision it reads, and ex
   assert.equal(first.name, 'tasks:apply');
   assert.deepEqual(first.args.command, { kind: 'task.update', publicId: once.publicId, expectedRevision: once.revision, patch: { status: 'done' } });
   first.fail({ code: 'REVISION_CONFLICT', currentRevision: once.revision + 1 });
-  await notification.getByText('This task changed on another device. Try again.', { exact: true }).waitFor();
+  // The toast holds the words twice once its announcement is in place: as shown, and for screen readers.
+  await notification.getByText('This task changed on another device. Try again.', { exact: true }).first().waitFor();
   await page.getByRole('alert').filter({ hasText: 'This task changed on another device.' }).waitFor({ state: 'attached' });
 
   await complete.click();
@@ -2673,8 +2690,7 @@ test('task detail retries the original revision and operation after forced reaut
     requested.respond({ ...original, title: 'Different workspace detail' });
     assert.equal(await detail.getByLabel('Title', { exact: true }).inputValue(), 'Different workspace detail');
     assert.equal(await detail.getByRole('button', { name: 'Retry change' }).count(), 0);
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+    await signOut(page);
   }
   await checkOtherScope('test-other', 'other-personal-workspace');
   transport.changeOwnerWorkspace();
@@ -2896,7 +2912,43 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   assert.equal(await unloadGuarded(), false);
 });
 
-test('Settings Appearance chooses Dark, Light or the system theme and the top bar follows it', async t => {
+test('the desktop top bar holds search, New task and Settings; signing out and the shortcut list are in Settings', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { viewport: { width: 1440, height: 900 } });
+  await signIn(page);
+  await transport.queryAdded.next();
+  transport.publish([]);
+  const controls = page.locator('.planner-header-controls');
+  await controls.getByRole('button', { name: 'New task', exact: true }).waitFor();
+  // Everything in the right of the bar that shows: three controls, in this order. While all is in sync there is no
+  // status beside them, no workspace initial and no account button.
+  const shown = await controls.locator('*').evaluateAll(all => all.filter(element => element.checkVisibility({ visibilityProperty: true })
+    && (element.matches('a, button, output, [role="button"]') || element.matches('.workspace-avatar')))
+    .map(element => element.getAttribute('aria-label') ?? element.textContent.trim()));
+  assert.deepEqual(shown, ['Search and commands', 'New task', 'Settings']);
+  assert.equal(await page.getByRole('button', { name: 'Sign out', exact: true }).count(), 0);
+  assert.equal(await page.locator('.planner-header .workspace-avatar').count(), 0);
+
+  const snap = name => process.env.KLAXON_SCREENSHOT_DIR
+    ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `planner-${name}-desktop.png`) }) : undefined;
+  await snap('top-bar');
+  await controls.getByRole('link', { name: 'Settings', exact: true }).click();
+  const shortcuts = page.getByRole('region', { name: 'Keyboard shortcuts', exact: true });
+  for (const name of ['Search and commands', 'Complete the open task', 'Save a capture']) {
+    assert.equal(await shortcuts.getByText(name, { exact: true }).count(), 1, name);
+  }
+  // The Windows hotkey is listed only in the Windows app.
+  assert.equal(await shortcuts.getByText('Quick capture from any app', { exact: true }).count(), 0);
+  await snap('settings-shortcuts');
+  const account = page.getByRole('region', { name: 'Account', exact: true });
+  assert.match(await account.innerText(), /Klaxon Planner \d+\.\d+\.\d+/);
+  await account.scrollIntoViewIfNeeded();
+  await snap('settings-account');
+  await account.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
+  assert.equal(transport.signOuts, 1);
+});
+
+test('Settings Appearance chooses Dark, Light or the system theme and the whole planner follows it', async t => {
   const { page } = await openDevelopment(t, { hash: '#/settings' });
   await signIn(page);
   const select = page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' });
@@ -2904,8 +2956,10 @@ test('Settings Appearance chooses Dark, Light or the system theme and the top ba
   assert.equal(await select.inputValue(), 'dark');
   await select.selectOption('light');
   assert.equal(await scheme(), 'light');
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
-  assert.equal(await select.inputValue(), 'dark');
+  // The top bar has no theme button: Settings is the one place that changes it.
+  assert.equal(await page.getByRole('button', { name: /^Switch to (light|dark) theme$/ }).count(), 0);
+  await select.selectOption('dark');
+  assert.equal(await scheme(), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
   await select.selectOption('system');
   assert.equal(await scheme(), 'light');

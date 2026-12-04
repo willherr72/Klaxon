@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import AgentCredentials from './AgentCredentials.svelte';
   import AgentPlanReview from './AgentPlanReview.svelte';
@@ -11,16 +12,20 @@
   import LegacyImportReview from './LegacyImportReview.svelte';
   import PageHeader from '../ui/PageHeader.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
+  import KeyboardShortcuts from './KeyboardShortcuts.svelte';
   import '../ui/phone-pages.css';
   import './settings.css';
 
-  let { client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, onDirtyChange, onWorkspaceCreationUncertain, onStartupWritePending, onWorkspaceLink, onUnauthenticated }: {
+  let { client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, account, version, onDirtyChange, onWorkspaceCreationUncertain, onStartupWritePending, onWorkspaceLink, onUnauthenticated }: {
     client: ConvexClient;
     workspaceId: string;
     workspacePublicId: string;
     workspaceName: string;
     legacyImport: boolean;
     disabled: boolean;
+    /** Sign out and its confirmation. Settings is the only place the desktop offers it. */
+    account?: Snippet;
+    version?: string;
     onDirtyChange: (dirty: boolean) => void;
     onWorkspaceCreationUncertain: (uncertain: boolean) => void;
     onStartupWritePending?: (pending: boolean) => void;
@@ -44,7 +49,7 @@
 <!-- The same card look as the phone's Settings pages, with every section on one page in a centred column. -->
 <div class="kp k-settings-phone k-settings-all">
 <div class="k-settings">
-  <PageHeader title="Settings" subtitle="Appearance, workspace, integrations, Dot automation and your data" />
+  <PageHeader title="Settings" subtitle="Appearance, shortcuts, workspace, integrations, Dot automation, your data and your account" />
 
   <!-- Phones keep More short, so the page it no longer lists is reached from here. Desktop has it in its More menu. -->
   <nav class="k-settings-pages" aria-label="More pages">
@@ -55,6 +60,7 @@
   <div class="k-settings-group" aria-hidden="true">Preferences</div>
   <div class="k-settings-panel">
     <AppearanceSettings />
+    <KeyboardShortcuts />
   </div>
 
   <div class="k-settings-group" aria-hidden="true">Workspace</div>
@@ -81,5 +87,25 @@
     <LegacyRehearsal {client} {workspaceId} {disabled} {onUnauthenticated} {onWorkspaceLink}
       onDirtyChange={(dirty, uncertain) => { rehearsalDirty = dirty; rehearsalUncertain = uncertain; }} />
   {/if}
+
+  {#if account}
+    <div class="k-settings-group" aria-hidden="true">Account</div>
+    <section class="k-settings-section" aria-labelledby="account-heading">
+      <div class="k-settings-row">
+        <div class="k-settings-row-text">
+          <h2 class="k-settings-title" id="account-heading">Account</h2>
+          <p class="k-settings-desc">Klaxon Planner{version ? ` ${version}` : ''}. Signing out removes your sign-in from this device; your tasks stay in your workspace.</p>
+        </div>
+        <div class="k-settings-row-control settings-account">{@render account()}</div>
+      </div>
+    </section>
+  {/if}
 </div>
 </div>
+
+<style>
+  /* The app's own control: the button sits on the row's right, and its confirmation takes the line below it. */
+  .settings-account > :global(:not(button)) { flex: 1 1 100%; }
+  .settings-account :global(.account-confirm) { text-align: end; }
+  .settings-account :global(.account-actions) { justify-content: flex-end; }
+</style>

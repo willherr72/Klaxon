@@ -15,7 +15,7 @@
   <div class="k-settings-row">
     <div class="k-settings-row-text">
       <h2 class="k-settings-title" id="appearance-heading">Appearance</h2>
-      <p class="k-settings-desc" id="appearance-desc">Theme for this device. The sun/moon button in the top bar switches between light and dark.</p>
+      <p class="k-settings-desc" id="appearance-desc">Light, dark, or whatever this device is set to. The choice is kept on this device.</p>
     </div>
     <div class="k-settings-row-control">
       <label class="appearance-theme">

@@ -418,6 +418,8 @@ async function checkOwnerBridge(t, ownerPlatform) {
   await checkOwnerNoteHandoff(t, owner, row);
   transport.expire();
   await rotated;
+  // The top bar holds search, New task and Settings only; Sign out is on the Settings page.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await password.waitFor();
   assert.equal(transport.httpRequests, 0, 'password and refresh flow stay native');
@@ -693,8 +695,10 @@ test('pinned Android subscribes with Android IPC and its foreground reminder con
     else process.env.KLAXON_ANDROID_DEVELOPMENT_ORIGIN = previous;
   }
   const { page, transport, slot } = await openPlanner(t, 'android', { origin, bundle });
-  await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor();
   assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+  // Sign out is on the Settings page.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor();
   assert.equal(await page.locator('#android-reminder-availability').count(), 0);
   assert.ok(slot.commands.has('android_session_owner'));
   assert.equal(slot.commands.has('android_reminder_session'), false);
@@ -713,6 +717,10 @@ test('pinned Android subscribes with Android IPC and its foreground reminder con
 
 test('confirmed discard survives pending native revocation while involuntary expiry preserves the exact retry', { timeout: 60_000 }, async t => {
   const { page, transport, slot } = await openPlanner(t, 'windows');
+  // A narrow window keeps Sign out in the More sheet, over any page. A wide one has it in Settings, which a page
+  // holding a retry cannot be left for.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const more = page.getByRole('region', { name: 'More' });
   const retrySession = page.getByRole('button', { name: 'Retry saved session', exact: true });
   const retryChange = page.getByRole('button', { name: 'Retry change', exact: true });
   const title = page.getByLabel('New task title');
@@ -744,8 +752,9 @@ test('confirmed discard survives pending native revocation while involuntary exp
     slot.pendingRevoke = true;
     throw new Error('retry-required');
   };
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await page.getByRole('button', { name: 'Sign out and discard', exact: true }).click();
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await more.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await more.getByRole('button', { name: 'Sign out and discard', exact: true }).click();
   await retrySession.click();
   await page.getByLabel('Username').fill('test-owner');
   await page.getByLabel('Password').fill('inert-password');
@@ -767,17 +776,20 @@ for (const retryRevoke of [false, true]) {
   test('Android sign-out ' + (retryRevoke ? 'can retry an unconfirmed revoke' : 'returns to blank credentials')
     + ' after the open task query loses authentication', { timeout: 90_000 }, async t => {
     const { page, transport, slot } = await openPlanner(t, 'android');
+    // A phone has Sign out in the More sheet, which opens over the page and leaves its task query subscribed.
+    await page.setViewportSize({ width: 390, height: 844 });
     await transport.queryAdded.next();
     const row = task('sign-out', 'Task before sign-out');
     transport.publish([row]);
     const visibleTask = page.getByRole('link', { name: row.title, exact: true });
     await visibleTask.waitFor();
-    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+    const signOut = page.getByRole('region', { name: 'More' }).getByRole('button', { name: 'Sign out', exact: true });
     const savedSession = page.getByRole('button', { name: 'Retry saved session', exact: true });
     const password = page.getByLabel('Password', { exact: true });
     const requested = Promise.withResolvers();
     const ack = Promise.withResolvers();
     slot.revoke = () => { requested.resolve(); return ack.promise; };
+    await page.getByRole('button', { name: 'More', exact: true }).click();
     await signOut.click();
     await requested.promise;
     // Observe the SDK decoding the routed frame so the native reply cannot overtake it.
