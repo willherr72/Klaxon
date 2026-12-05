@@ -3,11 +3,12 @@ import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { authorize } from "./access";
 import { oauthBindings, principalFields, samePrincipal } from "./agentBindings";
+import { serverConfig } from "./oauthServerConfig";
 
 import { agentScopeNames, isWriteScope, type AgentScope } from "./agentScopes";
 export { agentScope, type AgentScope } from "./agentScopes";
 
-const oauthClaims = v.object({ ...principalFields, expiresAt: v.number(), scopes: v.array(v.string()) });
+const oauthClaims = v.object({ ...principalFields, expiresAt: v.number(), scopes: v.array(v.string()), grantId: v.optional(v.string()) });
 export const agentAuthArgs = { tokenHash: v.optional(v.string()), verifiedOAuth: v.optional(oauthClaims) };
 export type AgentAuth = { tokenHash?: string; verifiedOAuth?: Infer<typeof oauthClaims> };
 const TOKEN_HASH = /^[a-f0-9]{64}$/;
@@ -34,6 +35,7 @@ export function credentialMetadata(credential: Doc<"agentCredentials">) {
     expiresAt: credential.expiresAt,
     revokedAt: credential.revokedAt,
     createdAt: credential.createdAt,
+    lastUsedAt: credential.lastUsedAt,
   };
 }
 
@@ -43,6 +45,17 @@ async function credentialFrom(db: QueryCtx["db"], { tokenHash, verifiedOAuth }: 
     return db.query("agentCredentials").withIndex("by_token_hash", q => q.eq("tokenHash", tokenHash)).unique();
   }
   if (!verifiedOAuth || !Number.isSafeInteger(verifiedOAuth.expiresAt) || verifiedOAuth.expiresAt <= Date.now()) return null;
+  // Tokens from Klaxon's built-in authorization server resolve through the
+  // binding recorded at approval, never through the operator's env list.
+  const builtin = serverConfig();
+  if (builtin && verifiedOAuth.issuer === builtin.issuer) {
+    const grant = await db.query("oauthGrants").withIndex("by_principal", q => q.eq("issuer", verifiedOAuth.issuer)
+      .eq("subject", verifiedOAuth.subject).eq("clientId", verifiedOAuth.clientId)).unique();
+    if (!grant || grant.revokedAt !== undefined || verifiedOAuth.grantId === undefined || grant.grantKey !== verifiedOAuth.grantId) return null;
+    const row = await db.get("agentCredentials", grant.credentialId);
+    return row && row.workspaceId === grant.workspaceId && samePrincipal(row.oauthPrincipal, verifiedOAuth) ? row : null;
+  }
+  if (verifiedOAuth.grantId !== undefined) return null;
   const mapping = oauthBindings().find(entry => samePrincipal(entry, verifiedOAuth));
   if (!mapping) return null;
   const workspace = await db.query("workspaces").withIndex("by_public_id", q =>
@@ -84,6 +97,7 @@ export async function chargeAgentQuota(db: MutationCtx["db"], credential: Doc<"a
   const requestCount = activeWindow ? (credential.rateWindowRequests ?? 0) : 0;
   if (requestCount >= REQUESTS_PER_WINDOW) throw new ConvexError("AGENT_RATE_LIMITED");
   await db.patch("agentCredentials", credential._id, {
+    lastUsedAt: now,
     rateWindowStartedAt: activeWindow ? windowStartedAt : now,
     rateWindowRequests: requestCount + 1,
   });

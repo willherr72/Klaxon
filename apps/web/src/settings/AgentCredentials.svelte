@@ -29,6 +29,9 @@
     oauthBindingAvailable?: boolean;
     oauthBound?: boolean;
     oauthCandidate?: OAuthPrincipal;
+    lastUsedAt?: number;
+    // Present when the grant came from Klaxon's own OAuth sign-in page.
+    oauthGrant?: { clientName: string; redirectHost: string; refreshedAt?: number };
   };
   type CredentialPage = { page: Credential[]; isDone: boolean; continueCursor: string };
   type Issue = { workspaceId: string; label: string; scopes: Scope[]; expiresAt: number; tokenHash: string };
@@ -301,12 +304,20 @@
             <div>
               <strong>{row.label}</strong>
               <small>{row.scopes.map(scope => scopeLabels[scope]).join(' · ')}</small>
+              {#if row.oauthGrant}
+                <small>Connected through Klaxon sign-in by {row.oauthGrant.clientName}{row.oauthGrant.redirectHost
+                  ? ' · returns to ' + row.oauthGrant.redirectHost : ''}</small>
+              {/if}
+              {#if row.lastUsedAt !== undefined}
+                <small>Last used <time datetime={new Date(row.lastUsedAt).toISOString()}>{format.format(row.lastUsedAt)}</time></small>
+              {/if}
               {#if row.revokedAt === undefined}
                 <small>{expired ? 'Expired' : 'Expires'} <time datetime={new Date(row.expiresAt).toISOString()}>{format.format(row.expiresAt)}</time></small>
               {/if}
             </div>
             {#if row.revokedAt !== undefined}<StatusPill label="Revoked" />
             {:else if expired}<StatusPill tone="warning" label="Expired" />
+            {:else if row.oauthGrant}<StatusPill tone="success" label="OAuth sign-in" />
             {:else if row.oauthBound}<StatusPill tone="success" label="OAuth enabled" />
             {:else}<StatusPill tone="success" label="Valid" />{/if}
           </div>
@@ -324,6 +335,7 @@
               </div>
             {/if}
           {/if}
+          {#if !row.oauthGrant}
           <details>
             <summary>OAuth setup identifiers</summary>
             <dl>
@@ -331,6 +343,7 @@
               <dt>Credential public ID</dt><dd><code>{row.publicId}</code></dd>
             </dl>
           </details>
+          {/if}
         </li>
       {/each}
     </ul>

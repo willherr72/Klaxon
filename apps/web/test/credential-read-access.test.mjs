@@ -21,7 +21,10 @@ before(async () => {
       import AgentCredentials from '../src/settings/AgentCredentials.svelte';
       const row = { publicId: 'fixture-id', label: 'Test grant', scopes: ['tasks:read'], expiresAt: Date.now() + 3600000,
         oauthBindingAvailable: true, oauthCandidate: { issuer: 'fixture-issuer', subject: 'fixture-account', clientId: 'fixture-client' } };
-      const snapshot = { page: [row], isDone: true, continueCursor: '' };
+      const signedIn = { publicId: 'oauth-grant-id', label: 'ChatGPT (OAuth sign-in)', scopes: ['tasks:read', 'tasks:write'],
+        expiresAt: Date.now() + 3600000, lastUsedAt: Date.now() - 60000,
+        oauthGrant: { clientName: 'ChatGPT', redirectHost: 'chatgpt.com' } };
+      const snapshot = { page: [row, signedIn], isDone: true, continueCursor: '' };
       const writes = [];
       let publish, fail;
       const client = {
@@ -157,4 +160,17 @@ test('transport errors preserve the issuance retry while explicit denial clears 
   assert.equal(await page.getByRole('button', { name: 'Discard issuance retry' }).count(), 0);
   await failList(page, 'UNAUTHENTICATED');
   assert.equal(await page.evaluate(() => globalThis.fixture.expired), 1);
+});
+
+test('a grant from Klaxon OAuth sign-in shows its app, return host and last use, and revokes like any credential', async t => {
+  const page = await open(t);
+  await page.getByText('Connected through Klaxon sign-in by ChatGPT · returns to chatgpt.com').waitFor();
+  assert.equal(await page.getByText('OAuth sign-in', { exact: true }).count(), 1);
+  assert.equal(await page.getByText(/^Last used/u).count(), 1);
+  // Operator setup identifiers apply only to externally issued OAuth bindings.
+  assert.equal(await page.getByText('OAuth setup identifiers').count(), 1);
+  await page.getByRole('button', { name: 'Revoke ChatGPT (OAuth sign-in)' }).click();
+  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length > 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes[0].args), { workspaceId: 'workspace', publicId: 'oauth-grant-id' });
 });

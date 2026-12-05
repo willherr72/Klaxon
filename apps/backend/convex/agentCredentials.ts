@@ -6,6 +6,7 @@ import { authorize, requireSessionUser } from "./model/access";
 import { agentAuthArgs, agentScope, authorizeAgent, chargeAgentQuota, credentialMetadata, isAgentTokenHash } from "./model/agentCredentials";
 import { oauthBindings, oauthPrincipal, samePrincipal } from "./model/agentBindings";
 import { boundedPage } from "./model/pagination";
+import { revokeGrantsForCredential } from "./model/oauthServerStore";
 
 // A credential may last up to six months, so an MCP client set up once keeps working for a season.
 // The owner can still choose a shorter life, and revoke one at any time.
@@ -72,8 +73,19 @@ export const list = query({
     const page = await ctx.db.query("agentCredentials").withIndex("by_workspace_public_id", q =>
       q.eq("workspaceId", workspaceId)).paginate(boundedPage(paginationOpts));
     const mappings = oauthBindings().filter(entry => entry.workspacePublicId === workspace.publicId);
+    // Grants approved through Klaxon's own OAuth sign-in page.
+    const grants = new Map<string, { clientName: string; redirectHost: string; refreshedAt?: number }>();
+    for (const row of page.page) {
+      const grant = await ctx.db.query("oauthGrants").withIndex("by_credential", q => q.eq("credentialId", row._id)).first();
+      if (!grant) continue;
+      const client = await ctx.db.query("oauthClients").withIndex("by_client_id", q => q.eq("clientId", grant.clientId)).unique();
+      grants.set(row.publicId, { clientName: client?.name ?? "Removed app",
+        redirectHost: client?.redirectUris[0] ? new URL(client.redirectUris[0]).host : "", refreshedAt: grant.refreshedAt });
+    }
     return { ...page, page: page.page.map(row => {
       const metadata = credentialMetadata(row);
+      const oauthGrant = grants.get(row.publicId);
+      if (oauthGrant) return { ...metadata, oauthGrant };
       const candidate = mappings.find(entry => entry.credentialPublicId === row.publicId);
       if (!candidate || row.revokedAt !== undefined || row.expiresAt <= Date.now()) return metadata;
       const { issuer, subject, clientId } = candidate;
@@ -112,6 +124,8 @@ export const revoke = mutation({
     await ctx.db.patch("agentCredentials", credential._id, {
       revokedAt, updatedAt: revokedAt, revision: credential.revision + 1,
     });
+    // End any built-in OAuth grant on this credential, including its refresh tokens.
+    await revokeGrantsForCredential(ctx.db, credential._id, revokedAt);
     return credentialMetadata({ ...credential, revokedAt });
   },
 });

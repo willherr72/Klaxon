@@ -77,6 +77,7 @@ export const ledgerTables = {
     revokedAt: v.optional(instant),
     rateWindowStartedAt: v.optional(instant),
     rateWindowRequests: v.optional(v.number()),
+    lastUsedAt: v.optional(instant),
   })
     .index("by_token_hash", ["tokenHash"])
     .index("by_workspace_user", ["workspaceId", "userId"])

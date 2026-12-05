@@ -5,6 +5,8 @@ import { hashAgentToken } from "./model/agentCredentials";
 import { bearerFrom, dispatchAgentRequest, errorResponse, json, readAgentRequest } from "./model/agentHttp";
 import { oauthMetadataPath, oauthMetadataResponse } from "./model/agentOAuth";
 import { agentEndpoints, type AgentEndpoint } from "./model/agentEndpoints";
+import { serverRoutes } from "./model/oauthServerConfig";
+import { registerOAuthServer } from "./model/oauthServerHttp";
 import { obsidianCaptureArgs } from "./obsidianCapture";
 import { linearCallbackPath } from "./model/linearOAuth";
 import { defineLinearOAuthCallback } from "./model/linearOAuthCallback";
@@ -64,10 +66,9 @@ for (const method of ["POST", "GET", "DELETE"] as const) {
   http.route({ path: "/mcp", method, handler: agentMcp });
 }
 
-http.route({
-  path: oauthMetadataPath,
-  method: "GET",
-  handler: httpAction(async () => oauthMetadataResponse()),
-});
+for (const path of [oauthMetadataPath, serverRoutes.resourceMetadataRoot]) {
+  http.route({ path, method: "GET", handler: httpAction(async (_ctx, request) => oauthMetadataResponse(request)) });
+}
+registerOAuthServer(http);
 
 export default http;
