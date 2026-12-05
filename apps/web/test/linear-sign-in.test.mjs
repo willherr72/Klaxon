@@ -515,3 +515,30 @@ test('a provider that already has a connection is managed in its row, not connec
   assert.equal(await page.getByRole('button', { name:'Connect Linear', exact:true }).count(), 0);
   await page.getByRole('button', { name:'Connect GitHub', exact:true }).waitFor();
 });
+
+test('Google Calendar connects from its secret iCal address and refuses any other link', async t => {
+  const { page, outside } = await openEmpty(t);
+  const address = 'https://calendar.google.com/calendar/ical/will%40gmail.com/private-0123456789abcdef0123456789abcdef/basic.ics';
+  await page.getByRole('button', { name:'Connect Google Calendar', exact:true }).click();
+  const field = page.getByLabel('Secret address in iCal format', { exact:true });
+  // The public address and other sites are refused before anything is sent.
+  for (const wrong of [address.replace('/private-', '/public-'), 'https://example.org/basic.ics']) {
+    await field.fill(wrong);
+    await page.getByRole('button', { name:'Connect', exact:true }).click();
+    await page.getByRole('alert').filter({ hasText:'Paste the secret address in iCal format' }).waitFor();
+  }
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+  await field.fill(address);
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  const write = await page.evaluate(() => { const { name, args } = globalThis.fixture.writes[0]; return { name, args }; });
+  assert.deepEqual(write, { name:'calendarFeed:connect', args:{ workspaceId:'workspace-a', operationId:write.args.operationId, url:address } });
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('CALENDAR_FEED_NOT_FOUND'));
+  await page.getByRole('alert').filter({ hasText:'Google did not find a calendar at this address' }).waitFor();
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.evaluate(() => globalThis.fixture.writes[1].done({ publicId:'feed-new', name:'Will Personal' }));
+  await page.getByRole('status').filter({ hasText:'“Will Personal” connected. Its events appear on Calendar within a minute.' }).waitFor();
+  await field.waitFor({ state:'detached' });
+  assert.deepEqual(outside, []);
+});
