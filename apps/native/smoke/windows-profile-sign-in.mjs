@@ -92,7 +92,7 @@ test("Windows Development uses the current profile for sign-in, resume and accou
         const sessions = account => admin.function("public:listSessions", "auth", { userId: account.owner });
         const title = "Synthetic Windows task " + randomUUID();
         const draft = "Device-only Windows capture " + randomUUID();
-        const captureField = page => page.getByRole("textbox", { name: "Capture text", exact: true });
+        const captureField = page => page.getByRole("textbox", { name: "New thought", exact: true });
         let taskId, taskUri, sessionId;
         await withLoopbackRelay(3230, relay => launch(async page => {
           await expectSignedOut(page);
@@ -161,7 +161,7 @@ test("Windows Development uses the current profile for sign-in, resume and accou
           await captureField(page).and(page.locator(":enabled:not([readonly])")).waitFor();
           assert.ok(await captureField(page).inputValue() === "");
           assert.equal(await page.getByText(draft, { exact: true }).count(), 0);
-          assert.equal(await button(page, "Sync pending capture").count(), 0);
+          assert.equal(await button(page, "Sync pending thought").count(), 0);
           await stop();
           await button(page, "Sign out").click();
           // Keep the backend stopped until the signed-in process has exited.

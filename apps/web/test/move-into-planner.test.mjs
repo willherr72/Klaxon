@@ -69,7 +69,7 @@ test('the owner moves an imported copy into the planner in steps, and a stopped 
   assert.equal(await button.count(), 0);
   const link = page.getByRole('link', { name: 'Open your planner' });
   assert.equal(await link.getAttribute('href'), '?workspace=planner%20id#/');
-  assert.ok(await link.evaluate(element => element === document.activeElement));
+  assert.ok(await link.evaluate(element => element === globalThis.document.activeElement));
   await link.click();
   assert.equal(await page.evaluate(() => globalThis.fixture.linked), 1);
 });

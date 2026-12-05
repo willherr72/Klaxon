@@ -20,8 +20,8 @@ const body = "Android 現場記録\n" + "界".repeat(32_755); // 32,768 UTF-16 c
 const recordFile = "no_backup/planner-pending-capture-v1.bin";
 const empty = { captures: [], creates: [] };
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-const field = page => page.getByRole("textbox", { name: "Capture text", exact: true });
-const pending = page => page.getByText("Pending capture on this device.", { exact: true });
+const field = page => page.getByRole("textbox", { name: "New thought", exact: true });
+const pending = page => page.getByText("Pending thought on this device.", { exact: true });
 const upgrade = process.argv.includes("--upgrade");
 
 async function capturePackages(root, owner, sdk, java) {
@@ -59,7 +59,7 @@ const read = (page, scope) => invoke(page, "android_pending_capture_read", { sco
 
 async function checkHidden(page) {
   assert.equal(await pending(page).count(), 0);
-  assert.equal(await button(page, "Sync pending capture").count(), 0);
+  assert.equal(await button(page, "Sync pending thought").count(), 0);
   assert.ok(!(await page.locator("body").innerText()).includes(body));
 }
 
@@ -78,9 +78,9 @@ async function queueOffline(page, scope, witness, route, relay, adb) {
     }));
     throw new Error("Android sign-in did not become available " + JSON.stringify({ ...state, window: focus(adb) }), { cause: error });
   }
-  await page.getByRole("link", { name: "Capture", exact: true }).click();
+  await page.getByRole("link", { name: "Thoughts", exact: true }).click();
   await field(page).and(page.locator(":enabled:not([readonly])")).waitFor();
-  await button(page, "Save capture").waitFor();
+  await button(page, "Save thought").waitFor();
   route.remove();
   relay.disconnect();
   assert.ok(relay.evidence().connectionsCut > 0);
@@ -89,9 +89,9 @@ async function queueOffline(page, scope, witness, route, relay, adb) {
   await field(page).fill("Synthetic discarded Android capture");
   await save.click();
   await pending(page).waitFor();
-  await button(page, "Discard pending capture").click();
+  await button(page, "Discard pending thought").click();
   await button(page, "Confirm discard").click();
-  await page.getByText("Pending capture discarded.", { exact: true }).waitFor();
+  await page.getByText("Pending thought discarded.", { exact: true }).waitFor();
   assert.equal(await read(page, scope), null);
   assert.deepEqual(await savedRows(await witness(), scope.workspaceId), empty);
 
@@ -101,7 +101,7 @@ async function queueOffline(page, scope, witness, route, relay, adb) {
   // Deliver an ordinary package-targeted Android share while the planner has no backend route.
   adb("shell", "am", "start", "-W", "--user", "0", "-a", "android.intent.action.SEND", "-t", "text/plain",
     "--es", "android.intent.extra.TEXT", sharedText, "-p", appId);
-  await page.waitForURL("**/#/capture");
+  await page.waitForURL("**/#/thoughts");
   await page.waitForFunction(expected => document.querySelector("textarea[data-quick-capture]")?.value === expected,
     sharedText);
   await field(page).and(page.locator(":enabled:not([readonly])")).waitFor();
@@ -110,7 +110,7 @@ async function queueOffline(page, scope, witness, route, relay, adb) {
   await field(page).fill(body);
   await save.click();
   await pending(page).waitFor();
-  assert.ok(await button(page, "Sync pending capture").isDisabled());
+  assert.ok(await button(page, "Sync pending thought").isDisabled());
   const record = await read(page, scope);
   assert.equal(record.body, body);
   assert.match(record.publicId, /^[a-f0-9-]{36}$/);
@@ -182,7 +182,7 @@ async function exercise(adb, bytes, route, relay, scope, other, witness, replace
 
   let eventId;
   await launch(async page => {
-    await page.getByRole("link", { name: "Capture", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Thoughts", exact: true }).waitFor();
     const address = new URL(page.url());
     address.hash = "#/capture";
     address.searchParams.set("workspace", other.workspacePublicId);
@@ -200,7 +200,7 @@ async function exercise(adb, bytes, route, relay, scope, other, witness, replace
     await pending(page).waitFor();
     assert.deepEqual(await read(page, scope), record);
     assert.deepEqual(await savedRows(await witness(), scope.workspaceId), empty);
-    await button(page, "Sync pending capture").click();
+    await button(page, "Sync pending thought").click();
     const sent = await Promise.race([ack.promise, delay(30_000, null, { ref: false })]);
     assert.deepEqual(sent, { workspaceId: scope.workspaceId, operationId: record.operationId,
       command: { kind: "capture.create", publicId: record.publicId, body } });
@@ -211,10 +211,10 @@ async function exercise(adb, bytes, route, relay, scope, other, witness, replace
     stop();
   });
   await launch(async page => {
-    await page.getByRole("link", { name: "Capture", exact: true }).click();
+    await page.getByRole("link", { name: "Thoughts", exact: true }).click();
     await pending(page).waitFor();
     assert.deepEqual(await read(page, scope), record);
-    await button(page, "Sync pending capture").click();
+    await button(page, "Sync pending thought").click();
     await page.getByText("Capture synced.", { exact: true }).waitFor();
     assert.equal(await pending(page).count(), 0);
     assert.equal(await read(page, scope), null);
