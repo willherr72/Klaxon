@@ -45,7 +45,7 @@ function toolResult(output: Record<string, unknown>, isError = false): CallToolR
 
 export const agentMcp = httpAction(async (ctx, request) => {
   const oauth = oauthConfig();
-  const builtin = serverConfigFor(request);
+  const builtin = await serverConfigFor(request);
   const challenge = builtin ? oauthChallenge(builtin) : oauth ? oauthChallenge(oauth) : undefined;
   try {
     const url = new URL(request.url);

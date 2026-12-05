@@ -42,8 +42,8 @@ export function builtinResourceMetadata(builtin: ServerConfig, external = oauthC
   };
 }
 
-export function oauthMetadataResponse(request: Request) {
-  const builtin = serverConfigFor(request);
+export async function oauthMetadataResponse(request: Request) {
+  const builtin = await serverConfigFor(request);
   if (builtin) return json(builtinResourceMetadata(builtin));
   const config = oauthConfig();
   return config ? json(oauthMetadata(config)) : json({ error: { code: "NOT_FOUND" } }, 404);

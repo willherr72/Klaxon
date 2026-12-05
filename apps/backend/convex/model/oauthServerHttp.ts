@@ -18,13 +18,14 @@ type TokenGrant = { ok: true; subject: string; clientId: string; grantKey: strin
   | { ok: false; error: "invalid_grant" | "invalid_scope" };
 
 const fn = {
-  client: makeFunctionReference<"query", { clientId: string }, { name: string; redirectUris: string[] } | null>("oauthServer:client"),
+  client: makeFunctionReference<"query", { clientId: string },
+    { name: string; redirectUris: string[]; registeredAt: number } | null>("oauthServer:client"),
   register: makeFunctionReference<"mutation", { clientId: string; name: string; redirectUris: string[] },
-    { createdAt: number } | { error: "invalid_redirect_uri" | "rate_limited" | "capacity" }>("oauthServer:register"),
+    { createdAt: number } | { error: "invalid_redirect_uri" | "rate_limited" | "capacity" | "pairing_closed" }>("oauthServer:register"),
   begin: makeFunctionReference<"mutation", {
     handleHash: string; browserHash: string; clientId: string; redirectUri: string; codeChallenge: string;
     scopes: string[]; state?: string;
-  }, { ok: true } | { ok: false; error: "invalid_client" | "busy" }>("oauthServer:begin"),
+  }, { ok: true } | { ok: false; error: "invalid_client" | "busy" | "pairing_closed" }>("oauthServer:begin"),
   signIn: makeFunctionReference<"mutation", {
     handleHash: string; browserHash: string; nextHandleHash: string; username: string; password: string;
   }, { kind: "invalid" } | ({ kind: "ended" } & View) | ({ kind: "signin"; error: "credentials" | "throttled" } & View)
@@ -32,7 +33,8 @@ const fn = {
   decide: makeFunctionReference<"mutation", {
     handleHash: string; browserHash: string; approve: boolean; workspacePublicId?: string; scopes: string[];
     codeHash: string; grantKey: string; credentialTokenHash: string;
-  }, { kind: "invalid" } | { kind: "redirect"; redirectUri: string; state?: string; error?: "access_denied" }>("oauthServer:decide"),
+  }, { kind: "invalid" } | { kind: "closed" }
+    | { kind: "redirect"; redirectUri: string; state?: string; error?: "access_denied" }>("oauthServer:decide"),
   redeemCode: makeFunctionReference<"mutation", {
     codeHash: string; clientId: string; redirectUri: string; challenge: string; refreshHash: string;
   }, TokenGrant>("oauthServer:redeemCode"),
@@ -41,7 +43,11 @@ const fn = {
   revokeToken: makeFunctionReference<"mutation", { tokenHash: string; clientId: string }, null>("oauthServer:revokeToken"),
 };
 
-const browserCookie = "__Host-klaxon-oauth";
+// One browser cookie per authorization request, so parallel tabs do not collide.
+const cookiePrefix = "__Host-klaxon-oauth-";
+const requestIdPattern = /^[A-Za-z0-9_-]{12}$/u;
+const clearCookie = (requestId: string) => `${cookiePrefix}${requestId}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`;
+const pairingHelp = "Open Klaxon Settings → Agent credentials, choose Open connection window, then start the connection from the app again.";
 const noStore = { "cache-control": "no-store", pragma: "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 
 function json(body: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -65,12 +71,13 @@ const failurePage = (title: string, message: string, status = 400) =>
 
 // Only a registered, allowlisted redirect URI ever receives a redirect. RFC
 // 9207: every authorization response carries `iss`.
-function redirect(config: ServerConfig, redirectUri: string, params: Record<string, string | undefined>, status: 302 | 303) {
+function redirect(config: ServerConfig, redirectUri: string, params: Record<string, string | undefined>, status: 302 | 303,
+  requestId?: string) {
   const url = new URL(redirectUri);
   for (const [key, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(key, value);
   url.searchParams.set("iss", config.issuer);
   return new Response(null, { status, headers: { ...noStore, location: url.href,
-    "set-cookie": `${browserCookie}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` } });
+    ...(requestId ? { "set-cookie": clearCookie(requestId) } : {}) } });
 }
 
 export function authorizationServerMetadata(config: ServerConfig) {
@@ -103,7 +110,7 @@ function sanitizeName(value: unknown) {
 }
 
 const register = httpAction(async (ctx, request) => {
-  const config = serverConfigFor(request);
+  const config = await serverConfigFor(request);
   if (!config) return notFound();
   if (new URL(request.url).search) return oauthError("invalid_request");
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/iu.test(request.headers.get("content-type") ?? "")) {
@@ -130,8 +137,11 @@ const register = httpAction(async (ctx, request) => {
   const name = sanitizeName(metadata.client_name);
   const result = await ctx.runMutation(fn.register, { clientId, name, redirectUris: uris as string[] });
   if ("error" in result) {
-    return result.error === "invalid_redirect_uri" ? oauthError("invalid_redirect_uri")
-      : json({ error: "temporarily_unavailable" }, 429, { "retry-after": "3600" });
+    if (result.error === "invalid_redirect_uri") return oauthError("invalid_redirect_uri");
+    if (result.error === "pairing_closed") {
+      return json({ error: "access_denied", error_description: "Registration is closed. " + pairingHelp }, 403);
+    }
+    return json({ error: "temporarily_unavailable" }, 429, { "retry-after": "3600" });
   }
   // Klaxon registers only public clients. A requested secret-based method is
   // replaced with "none" (RFC 7591 3.2.1); no client secret is ever issued.
@@ -143,7 +153,7 @@ const register = httpAction(async (ctx, request) => {
 });
 
 const authorizePage = httpAction(async (ctx, request) => {
-  const config = serverConfigFor(request);
+  const config = await serverConfigFor(request);
   if (!config) return notFound();
   const url = new URL(request.url);
   const params = url.searchParams;
@@ -176,17 +186,19 @@ const authorizePage = httpAction(async (ctx, request) => {
 
   const handle = randomToken();
   const browser = randomToken();
+  const requestId = randomToken(9);
   const opened = await ctx.runMutation(fn.begin, { handleHash: await digest(handle), browserHash: await digest(browser),
     clientId, redirectUri, codeChallenge: challenge, scopes: scopes.scopes, ...(state !== null ? { state: state! } : {}) });
   if (!opened.ok) {
+    if (opened.error === "pairing_closed") return failurePage("Connection window closed", "Klaxon is not accepting new connections. " + pairingHelp, 403);
     return opened.error === "busy"
       ? failurePage("Try again shortly", "Too many sign-in requests are open for this app. Wait a few minutes and try again.", 429)
       : failurePage("Invalid sign-in link", "This app or its return address is not registered with Klaxon.");
   }
-  return html(context => signInPage({ clientName: owner.name, redirectUri, scopes: scopes.scopes, handle }, context), 200,
-    new URL(redirectUri).origin, {
-      "set-cookie": `${browserCookie}=${browser}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`,
-    });
+  return html(context => signInPage({ clientName: owner.name, registeredAt: owner.registeredAt, redirectUri,
+    scopes: scopes.scopes, handle, request: requestId }, context), 200, new URL(redirectUri).origin, {
+    "set-cookie": `${cookiePrefix}${requestId}=${browser}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=600`,
+  });
 });
 
 function validState(value: string) {
@@ -194,7 +206,7 @@ function validState(value: string) {
 }
 
 const authorizeSubmit = httpAction(async (ctx, request) => {
-  const config = serverConfigFor(request);
+  const config = await serverConfigFor(request);
   if (!config) return notFound();
   // Same-origin form posts only. The pages use Referrer-Policy: no-referrer,
   // so browsers send `Origin: null` with their own form posts; Sec-Fetch-Site
@@ -209,11 +221,13 @@ const authorizeSubmit = httpAction(async (ctx, request) => {
   const form = await readForm(request);
   const handle = form && single(form, "handle");
   const action = form && single(form, "action");
-  const browser = cookie(request, browserCookie);
+  const requestId = form && single(form, "request");
   if (!form || hasRepeats(form, ["scope"]) || !handle || !handlePattern.test(handle) ||
+      !requestId || !requestIdPattern.test(requestId) ||
       (action !== "signin" && action !== "approve" && action !== "deny")) {
     return failurePage("Request blocked", "This sign-in form was incomplete. Start the connection again from the app.");
   }
+  const browser = cookie(request, cookiePrefix + requestId);
   if (!browser || !handlePattern.test(browser)) {
     return failurePage("Sign-in expired", "This sign-in request expired, or your browser blocked its cookie.");
   }
@@ -229,13 +243,15 @@ const authorizeSubmit = httpAction(async (ctx, request) => {
       username: typeof username === "string" ? username : "", password: typeof password === "string" ? password : "" });
     if (result.kind === "invalid") return expired();
     if (result.kind === "ended") {
-      return redirect(config, result.redirectUri, { error: "access_denied", error_description: "Too many sign-in attempts", state: result.state }, 303);
+      return redirect(config, result.redirectUri, { error: "access_denied", error_description: "Too many sign-in attempts", state: result.state },
+        303, requestId);
     }
     const formTarget = new URL(result.redirectUri).origin;
     if (result.kind === "signin") {
-      return html(context => signInPage({ ...result, handle: next }, context), result.error === "throttled" ? 429 : 400, formTarget);
+      return html(context => signInPage({ ...result, handle: next, request: requestId }, context),
+        result.error === "throttled" ? 429 : 400, formTarget);
     }
-    return html(context => consentPage({ ...result, handle: next }, context), 200, formTarget);
+    return html(context => consentPage({ ...result, handle: next, request: requestId }, context), 200, formTarget);
   }
 
   const code = newCode();
@@ -246,9 +262,10 @@ const authorizeSubmit = httpAction(async (ctx, request) => {
     codeHash: await digest(code), grantKey: newGrantKey(), credentialTokenHash: randomHex(),
   });
   if (result.kind === "invalid") return failurePage("Approval not completed", "This approval request expired, was already used, or was not valid.");
+  if (result.kind === "closed") return failurePage("Connection window closed", "Your connection window closed before you allowed access. " + pairingHelp, 403);
   return redirect(config, result.redirectUri, result.error
     ? { error: result.error, state: result.state }
-    : { code, state: result.state }, 303);
+    : { code, state: result.state }, 303, requestId);
 });
 
 // A placeholder credential digest with no bearer preimage: OAuth grants never
@@ -258,7 +275,7 @@ function randomHex() {
 }
 
 const token = httpAction(async (ctx, request) => {
-  const config = serverConfigFor(request);
+  const config = await serverConfigFor(request);
   if (!config) return notFound();
   if (new URL(request.url).search) return oauthError("invalid_request");
   if (request.headers.has("authorization")) return oauthError("invalid_client", 401, "Public clients do not authenticate");
@@ -308,7 +325,7 @@ const token = httpAction(async (ctx, request) => {
 // RFC 7009. Revoking a refresh token ends the whole grant, including the
 // agent credential behind its access tokens.
 const revoke = httpAction(async (ctx, request) => {
-  const config = serverConfigFor(request);
+  const config = await serverConfigFor(request);
   if (!config) return notFound();
   if (request.headers.has("authorization")) return oauthError("invalid_client", 401);
   const form = await readForm(request);
@@ -323,11 +340,11 @@ const revoke = httpAction(async (ctx, request) => {
 
 export function registerOAuthServer(http: HttpRouter) {
   http.route({ path: serverRoutes.metadata, method: "GET", handler: httpAction(async (_ctx, request) => {
-    const config = serverConfigFor(request);
+    const config = await serverConfigFor(request);
     return config ? json(authorizationServerMetadata(config), 200, { "cache-control": "max-age=300" }) : notFound();
   }) });
   http.route({ path: serverRoutes.jwks, method: "GET", handler: httpAction(async (_ctx, request) => {
-    const config = serverConfigFor(request);
+    const config = await serverConfigFor(request);
     return config ? json({ keys: config.publicKeys }, 200, { "cache-control": "max-age=300" }) : notFound();
   }) });
   http.route({ path: serverRoutes.register, method: "POST", handler: register });

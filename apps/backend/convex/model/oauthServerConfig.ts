@@ -1,4 +1,4 @@
-import type { JWK } from "jose";
+import { CompactSign, compactVerify, importJWK, type JWK } from "jose";
 
 // Configuration for Klaxon's built-in OAuth 2.1 authorization server. It is
 // active only when the site origin and a valid signing key are configured.
@@ -132,8 +132,49 @@ function parse(values: Environment): ServerConfig | undefined {
   };
 }
 
-// Returns the configuration only for requests addressed to the configured origin.
-export function serverConfigFor(request: Request) {
+const usable = new WeakMap<ServerConfig, Promise<boolean>>();
+
+function integer(value: string | undefined) {
+  if (!value) throw new Error("Missing RSA parameter");
+  const bytes = atob(value.replace(/-/gu, "+").replace(/_/gu, "/") + "=".repeat((4 - value.length % 4) % 4));
+  let result = 0n;
+  for (let index = 0; index < bytes.length; index++) result = (result << 8n) | BigInt(bytes.charCodeAt(index));
+  return result;
+}
+
+// The CRT parameters must describe the same key as n, e and d. WebCrypto signs
+// with the CRT values alone, so a mismatched d would otherwise go unnoticed.
+function consistentRsa(key: JWK) {
+  const [n, e, d, p, q, dp, dq, qi] = [key.n, key.e, key.d, key.p, key.q, key.dp, key.dq, key.qi].map(integer);
+  return p > 1n && q > 1n && n === p * q && dp === d % (p - 1n) && dq === d % (q - 1n) &&
+    (e * d) % (p - 1n) === 1n && (e * d) % (q - 1n) === 1n && (qi * q) % p === 1n;
+}
+
+// Proves once per configuration that the private key is a consistent RSA key,
+// imports as an RS256 signing key and matches its published public key.
+export function signingKeyWorks(config: ServerConfig) {
+  let check = usable.get(config);
+  if (!check) {
+    check = (async () => {
+      try {
+        if (!consistentRsa(config.signingKey)) return false;
+        const [privateKey, publicKey] = await Promise.all([importJWK(config.signingKey, "RS256"),
+          importJWK(config.publicKeys[0], "RS256")]);
+        const probe = await new CompactSign(new TextEncoder().encode("klaxon-oauth-key-check"))
+          .setProtectedHeader({ alg: "RS256" }).sign(privateKey);
+        await compactVerify(probe, publicKey, { algorithms: ["RS256"] });
+        return true;
+      } catch { return false; }
+    })();
+    usable.set(config, check);
+  }
+  return check;
+}
+
+// Returns the configuration only for requests addressed to the configured
+// origin, and only when its signing key works.
+export async function serverConfigFor(request: Request) {
   const config = serverConfig();
-  return config && new URL(request.url).origin === config.issuer ? config : undefined;
+  if (!config || new URL(request.url).origin !== config.issuer) return;
+  return await signingKeyWorks(config) ? config : undefined;
 }

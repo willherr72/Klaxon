@@ -9,6 +9,8 @@ import { components } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
 import { redirectRules, serverConfig } from "../convex/model/oauthServerConfig";
+import { sha256 } from "../convex/model/operations";
+import authSchema from "../node_modules/@convex-dev/auth/dist/component/schema.js";
 import usernameSchema from "../node_modules/@convex-dev/auth/dist/components/username/schema.js";
 import passwordSchema from "../node_modules/@convex-dev/auth/dist/components/password/schema.js";
 import limiterSchema from "../node_modules/@convex-dev/rate-limiter/dist/component/schema.js";
@@ -24,7 +26,6 @@ const origin = "https://some.convex.site";
 const resource = origin + "/mcp";
 const callback = "https://chatgpt.com/connector_platform_oauth_redirect";
 const password = "correct horse battery staple";
-const cookieName = "__Host-klaxon-oauth";
 let signingJwk: Record<string, unknown>;
 let previousJwk: Record<string, unknown>;
 let foreignKey: Awaited<ReturnType<typeof generateKeyPair>>;
@@ -53,6 +54,7 @@ function backend() {
     "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
     "../convex/http.ts": () => import("../convex/http"),
     "../convex/oauthServer.ts": () => import("../convex/oauthServer"),
+    "../convex/auth.ts": () => import("../convex/auth"),
     "../convex/agentCredentials.ts": () => import("../convex/agentCredentials"),
     "../convex/agentTasks.ts": () => import("../convex/agentTasks"),
     "../convex/agentTaskActions.ts": () => import("../convex/agentTaskActions"),
@@ -62,6 +64,7 @@ function backend() {
     "../convex/integrationSync.ts": () => import("../convex/integrationSync"),
     "../convex/outlookSync.ts": () => import("../convex/outlookSync"),
   } });
+  t.registerComponent("auth", authSchema, import.meta.glob("../node_modules/@convex-dev/auth/dist/component/**/*.js"));
   t.registerComponent("authUsername", usernameSchema,
     import.meta.glob("../node_modules/@convex-dev/auth/dist/components/username/**/*.js"));
   t.registerComponent("authPassword", passwordSchema,
@@ -104,7 +107,21 @@ const form = (values: Record<string, string | string[]>, headers: Record<string,
   return { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", ...headers }, body };
 };
 
+// Opens a pairing window for every user, as Settings → Connect Dot would.
+async function armAll(t: Backend) {
+  await t.run(async ({ db }) => {
+    const users = await db.query("users").collect();
+    const ids = users.length ? users.map(user => user._id) : [await db.insert("users", {})];
+    for (const userId of ids) {
+      const row = await db.query("oauthPairings").withIndex("by_user", q => q.eq("userId", userId)).first();
+      if (row) await db.patch(row._id, { armedUntil: Date.now() + 600_000 });
+      else await db.insert("oauthPairings", { userId, armedUntil: Date.now() + 600_000 });
+    }
+  });
+}
+
 async function registerClient(t: Backend, overrides: Record<string, unknown> = {}) {
+  await armAll(t);
   const response = await t.fetch("/oauth/register", json({ client_name: "ChatGPT", redirect_uris: [callback],
     token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], ...overrides }));
   expect(response.status).toBe(201);
@@ -126,20 +143,25 @@ function authorizePath(clientId: string, challenge: string, overrides: Record<st
 
 const handleIn = (body: string) => /name="handle" value="([A-Za-z0-9_-]{43})"/u.exec(body)?.[1];
 
-async function openPage(t: Backend, path: string) {
+type Browser = { cookie: string; secret: string; request: string };
+
+async function openPage(t: Backend, path: string, arm = true) {
+  if (arm) await armAll(t);
   const response = await t.fetch(path);
   expect(response.status).toBe(200);
   expect(response.headers.get("location")).toBeNull();
-  const browser = /__Host-klaxon-oauth=([A-Za-z0-9_-]{43});/u.exec(response.headers.get("set-cookie") ?? "")?.[1];
+  const cookie = /(__Host-klaxon-oauth-([A-Za-z0-9_-]{12}))=([A-Za-z0-9_-]{43});/u.exec(response.headers.get("set-cookie") ?? "");
   const body = await response.text();
   const handle = handleIn(body);
-  expect(browser && handle).toBeTruthy();
-  return { response, body, browser: browser!, handle: handle! };
+  expect(cookie && handle).toBeTruthy();
+  expect(body).toContain(`name="request" value="${cookie![2]}"`);
+  const browser: Browser = { cookie: cookie![1] + "=" + cookie![3], secret: cookie![3], request: cookie![2] };
+  return { response, body, browser, handle: handle! };
 }
 
-function submit(t: Backend, browser: string, values: Record<string, string | string[]>, headers: Record<string, string> = {}) {
-  return t.fetch("/oauth/authorize", form(values, {
-    cookie: `${cookieName}=${browser}`, origin, "sec-fetch-site": "same-origin", ...headers,
+function submit(t: Backend, browser: Browser, values: Record<string, string | string[]>, headers: Record<string, string> = {}) {
+  return t.fetch("/oauth/authorize", form({ request: browser.request, ...values }, {
+    cookie: browser.cookie, origin, "sec-fetch-site": "same-origin", ...headers,
   }));
 }
 
@@ -259,6 +281,7 @@ test("discovery documents match the MCP challenge and describe a PKCE-only publi
 
 test("registration accepts only public clients with allowlisted HTTPS callbacks", async () => {
   const t = backend();
+  await armAll(t);
   const reply = await t.fetch("/oauth/register", json({ client_name: "Dot‮\u0007 helper", token_endpoint_auth_method: "client_secret_basic",
     redirect_uris: [callback, "https://chatgpt.com/connector/oauth/abc_123-XYZ"] }));
   expect(reply.status).toBe(201);
@@ -355,7 +378,7 @@ test("the full flow signs the owner in, issues a scoped grant, serves MCP and ro
   // Only digests are stored.
   const stored = JSON.stringify(await t.run(async ({ db }) => [await db.query("oauthCodes").collect(),
     await db.query("oauthRefreshTokens").collect(), await db.query("oauthRequests").collect()]));
-  for (const secret of [code, tokens.refresh_token, page.handle, page.browser, verifier]) expect(stored).not.toContain(secret);
+  for (const secret of [code, tokens.refresh_token, page.handle, page.browser.secret, verifier]) expect(stored).not.toContain(secret);
 
   const tools = await rpc(await mcp(t, tokens.access_token, "tools/list"));
   expect(tools.result.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(["list_tasks", "get_task", "create_task", "update_task"]));
@@ -532,13 +555,15 @@ test("wrong passwords are throttled per request, per username and per client wit
   const ended = await attempt("owner", "wrong password value");
   expect(ended.status).toBe(303);
   expect(new URL(ended.location!).searchParams.get("error")).toBe("access_denied");
-  // The provider's per-account bucket now refuses even the right password.
+  // The provider's per-account bucket is now empty. Its refusal of even the
+  // right password reads exactly like a wrong password, so it cannot reveal
+  // that the account exists.
   page = await openPage(t, authorizePath(clientId, challenge));
   handle = page.handle;
   expect((await attempt("owner", "wrong password value")).status).toBe(400);
-  const throttled = await attempt("owner", password);
-  expect(throttled.status).toBe(429);
-  expect(throttled.body).toContain("Too many sign-in attempts");
+  const limited = await attempt("owner", password);
+  expect(limited.status).toBe(400);
+  expect(limited.body.match(/role="alert">([^<]+)/u)?.[1]).toBe(wrong.body.match(/role="alert">([^<]+)/u)?.[1]);
 
   // Klaxon's own per-username budget applies before the password is checked.
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -581,8 +606,9 @@ test("the sign-in form requires its single-use handle, browser cookie and same-o
   const fields = { handle: page.handle, action: "signin", username: "owner", password };
   expect((await submit(t, page.browser, fields, { origin: "https://evil.example" })).status).toBe(403);
   expect((await submit(t, page.browser, fields, { "sec-fetch-site": "cross-site" })).status).toBe(403);
-  expect((await submit(t, base64url.encode(new Uint8Array(32)), fields)).status).toBe(400);
-  expect((await t.fetch("/oauth/authorize", form(fields, { origin }))).status).toBe(400);
+  const forged = base64url.encode(new Uint8Array(32));
+  expect((await submit(t, { ...page.browser, cookie: page.browser.cookie.replace(/=.*/u, "=" + forged) }, fields)).status).toBe(400);
+  expect((await t.fetch("/oauth/authorize", form({ ...fields, request: page.browser.request }, { origin }))).status).toBe(400);
   expect((await submit(t, page.browser, { ...fields, handle: base64url.encode(new Uint8Array(32)) })).status).toBe(400);
   // Browsers send `Origin: null` under the page's no-referrer policy.
   const consent = await submit(t, page.browser, fields, { origin: "null" });
@@ -694,6 +720,7 @@ test("the official MCP client discovers, registers, signs in and calls tools", a
     redirectToAuthorization: url => { session.authorization = url; },
   };
   const options = { serverUrl: resource, fetchFn: localFetch };
+  await armAll(t);
   expect(await auth(provider, options)).toBe("REDIRECT");
   expect(session.client?.client_id).toMatch(/^kxc_/u);
   const url = session.authorization!;
@@ -737,4 +764,189 @@ test("expired rows are swept and unauthorized clients are bounded", async () => 
   await registerClient(t);
   expect(await tableCount(t, "oauthRequests")).toBe(0);
   expect(await t.run(({ db }) => db.query("oauthClients").collect()).then(rows => rows.map(row => row.clientId))).not.toContain(clientId);
+});
+
+test("registration and new sign-ins need an owner-opened pairing window that one approval closes", async () => {
+  const t = backend();
+  const { userId, workspaceId } = await seed(t);
+  const owner = t.withIdentity({ subject: userId });
+  const listArgs = { workspaceId, paginationOpts: { cursor: null, numItems: 10 } };
+  expect((await owner.query(anyApi.agentCredentials.list, listArgs)).oauthPairing).toEqual({ mcpUrl: resource });
+
+  const closed = await t.fetch("/oauth/register", json({ client_name: "ChatGPT", redirect_uris: [callback] }));
+  expect(closed.status).toBe(403);
+  expect(await closed.json()).toMatchObject({ error: "access_denied" });
+  expect(await tableCount(t, "oauthClients")).toBe(0);
+
+  // Only a workspace owner can open it, from Settings.
+  const plannerId = await t.run(async ({ db }) => {
+    const id = await db.insert("users", {});
+    await db.insert("memberships", { workspaceId, userId: id, role: "planner", publicId: "planner-seat", ...recordVersion });
+    return id;
+  });
+  await expect(t.withIdentity({ subject: plannerId }).mutation(anyApi.agentCredentials.openOAuthPairing, { workspaceId }))
+    .rejects.toThrow(/FORBIDDEN/u);
+  const opened = await owner.mutation(anyApi.agentCredentials.openOAuthPairing, { workspaceId });
+  expect(opened).toEqual({ mcpUrl: resource, armedUntil: expect.any(Number) });
+  expect(opened.armedUntil - Date.now()).toBeGreaterThan(9 * 60_000);
+  expect((await owner.query(anyApi.agentCredentials.list, listArgs)).oauthPairing).toEqual(opened);
+
+  const registered = await t.fetch("/oauth/register", json({ client_name: "ChatGPT", redirect_uris: [callback] }));
+  expect(registered.status).toBe(201);
+  const clientId = (await registered.json()).client_id as string;
+  const { verifier, challenge } = await pkce();
+
+  // Cancelling leaves the window open; approving closes it.
+  const cancel = await openPage(t, authorizePath(clientId, challenge), false);
+  expect(cancel.body).toContain("<dt>Registered</dt><dd>less than a minute ago</dd>");
+  expect((await submit(t, cancel.browser, { handle: cancel.handle, action: "deny" })).status).toBe(303);
+  const page = await openPage(t, authorizePath(clientId, challenge), false);
+  const consent = await submit(t, page.browser, { handle: page.handle, action: "signin", username: "owner", password });
+  const consentBody = await consent.text();
+  expect(consentBody).toContain("less than a minute ago");
+  const approved = await submit(t, page.browser, { handle: handleIn(consentBody)!, action: "approve", workspace: "owner-planner", scope: "tasks:read" });
+  expect(approved.status).toBe(303);
+  expect(await t.run(({ db }) => db.query("oauthPairings").collect())).toEqual([]);
+  const code = new URL(approved.headers.get("location")!).searchParams.get("code")!;
+  expect((await exchange(t, { client_id: clientId, code, code_verifier: verifier })).status).toBe(200);
+
+  // Closed again: no new sign-in page and no redirect, and existing access keeps working.
+  const refused = await t.fetch(authorizePath(clientId, challenge));
+  expect(refused.status).toBe(403);
+  expect(refused.headers.get("location")).toBeNull();
+  expect(await refused.text()).toContain("Connection window closed");
+  expect(await t.run(({ db }) => db.query("oauthRequests").collect())).toEqual([]);
+  expect((await t.fetch("/oauth/register", json({ redirect_uris: [callback] }))).status).toBe(403);
+});
+
+test("an approval after the owner's window lapses is refused, and an old registration shows its age", async () => {
+  const t = backend();
+  const { userId } = await seed(t);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const clientId = await registerClient(t);
+  const createdAt = Date.now() - 2 * 60_000 - 5_000;
+  await t.run(async ({ db }) => {
+    const row = (await db.query("oauthClients").collect())[0];
+    await db.patch(row._id, { createdAt });
+  });
+  const { challenge } = await pkce();
+  const consent = await signIn(t, authorizePath(clientId, challenge));
+  expect(consent.body).toContain("<dt>Registered</dt><dd>2 minutes ago</dd>");
+  await t.run(async ({ db }) => {
+    const row = (await db.query("oauthPairings").withIndex("by_user", q => q.eq("userId", userId)).first())!;
+    await db.patch(row._id, { armedUntil: Date.now() + 60_000 });
+  });
+  vi.setSystemTime(Date.now() + 2 * 60_000);
+  const late = await submit(t, consent.browser, { handle: consent.handle, action: "approve", workspace: "owner-planner", scope: "tasks:read" });
+  expect(late.status).toBe(403);
+  expect(late.headers.get("location")).toBeNull();
+  expect(await late.text()).toContain("Connection window closed");
+  expect(await tableCount(t, "oauthGrants")).toBe(0);
+  expect(await tableCount(t, "oauthCodes")).toBe(0);
+});
+
+test("unapproved registrations and their requests cannot crowd out the owner", async () => {
+  const t = backend();
+  const { userId, workspaceId } = await seed(t);
+  await armAll(t);
+  await t.run(async ({ db }) => {
+    for (let index = 0; index < 50; index++) {
+      await db.insert("oauthClients", { clientId: "kxc_" + String(index).padStart(22, "x"), name: "Spam", redirectUris: [callback], createdAt: Date.now() - index });
+    }
+    for (let index = 0; index < 500; index++) {
+      await db.insert("oauthRequests", { handleHash: "spam" + index, browserHash: "x", clientId: "kxc_" + "s".repeat(22), redirectUri: callback,
+        codeChallenge: "x", scopes: ["tasks:read"], clientApproved: false, stage: "signin", failures: 0, expiresAt: Date.now() + 600_000 });
+    }
+    await db.insert("oauthThrottles", { key: "register", count: 20, resetsAt: Date.now() + 3_600_000 });
+  });
+  expect((await t.fetch("/oauth/register", json({ redirect_uris: [callback] }))).status).toBe(429);
+  // Opening the window from Settings resets the registration budget.
+  await t.withIdentity({ subject: userId }).mutation(anyApi.agentCredentials.openOAuthPairing, { workspaceId });
+  const clientId = await registerClient(t);
+  // The oldest unapproved registration gave way.
+  expect(await tableCount(t, "oauthClients")).toBe(50);
+  const { verifier, challenge } = await pkce();
+  const code = await approve(t, clientId, challenge);
+  expect((await exchange(t, { client_id: clientId, code, code_verifier: verifier })).status).toBe(200);
+  // Requests for approved clients have their own deployment-wide cap.
+  await t.run(async ({ db }) => {
+    for (let index = 0; index < 500; index++) {
+      await db.insert("oauthRequests", { handleHash: "busy" + index, browserHash: "x", clientId: "kxc_" + "a".repeat(22), redirectUri: callback,
+        codeChallenge: "x", scopes: ["tasks:read"], clientApproved: true, stage: "signin", failures: 0, expiresAt: Date.now() + 600_000 });
+    }
+  });
+  await armAll(t);
+  expect((await t.fetch(authorizePath(clientId, challenge))).status).toBe(429);
+});
+
+test("a lost refresh response can be retried for a minute without revoking the grant", async () => {
+  const t = backend();
+  await seed(t);
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const { clientId, tokens } = await connect(t);
+  const first = await (await refresh(t, clientId, tokens.refresh_token)).json() as Tokens;
+  // The client never saw `first` and retries with the token it still holds.
+  const retried = await refresh(t, clientId, tokens.refresh_token);
+  expect(retried.status).toBe(200);
+  const second = await retried.json() as Tokens;
+  expect((await refresh(t, clientId, first.refresh_token)).status).toBe(400);
+  expect((await mcp(t, second.access_token, "tools/list")).status).toBe(200);
+  const third = await (await refresh(t, clientId, second.refresh_token)).json() as Tokens;
+  expect((await mcp(t, third.access_token, "tools/list")).status).toBe(200);
+  // Once the successor has been used, the old token is reuse and revokes the grant.
+  expect((await refresh(t, clientId, tokens.refresh_token)).status).toBe(400);
+  expect((await mcp(t, third.access_token, "tools/list")).status).toBe(401);
+
+  // A retry after the minute is reuse too, even while the successor is unused.
+  const again = await connect(t);
+  await refresh(t, again.clientId, again.tokens.refresh_token);
+  vi.setSystemTime(Date.now() + 61_000);
+  expect((await refresh(t, again.clientId, again.tokens.refresh_token)).status).toBe(400);
+  expect((await mcp(t, again.tokens.access_token, "tools/list")).status).toBe(401);
+});
+
+test("a signing key that does not import or match its public half leaves the server off", async () => {
+  const t = backend();
+  const other = await exportJWK((await generateKeyPair("RS256", { extractable: true })).publicKey);
+  for (const key of [{ ...signingJwk, n: other.n }, { ...signingJwk, d: base64url.encode(new Uint8Array(256)) }]) {
+    vi.stubEnv("KLAXON_OAUTH_SIGNING_JWK", JSON.stringify(key));
+    expect(serverConfig()).toBeDefined();
+    expect((await t.fetch("/.well-known/oauth-authorization-server")).status).toBe(404);
+    expect((await t.fetch("/oauth/jwks")).status).toBe(404);
+    expect((await mcp(t, undefined, "tools/list")).headers.get("www-authenticate")).toBe("Bearer");
+  }
+});
+
+test("an account recovery revokes the owner's built-in OAuth grants", async () => {
+  const t = backend();
+  const { userId } = await seed(t);
+  const { clientId, tokens } = await connect(t);
+  const recoveryCode = "a".repeat(64);
+  await t.run(async ({ db }) => db.insert("accountRecovery", { userId,
+    codeDigest: await sha256(new TextEncoder().encode(recoveryCode)) }));
+  expect(await t.mutation(anyApi.auth.recoverAccount, { username: "owner", password: "a brand new passphrase",
+    recoveryCode, newRecoveryCode: "b".repeat(64) })).toEqual({ status: "ok" });
+  expect((await mcp(t, tokens.access_token, "tools/list")).status).toBe(401);
+  expect((await refresh(t, clientId, tokens.refresh_token)).status).toBe(400);
+  expect(await t.run(async ({ db }) => (await db.query("oauthGrants").collect()).map(row => row.revokedAt !== undefined))).toEqual([true]);
+  expect(await t.run(({ db }) => db.query("oauthPairings").withIndex("by_user", q => q.eq("userId", userId)).collect())).toEqual([]);
+});
+
+test("two authorizations in different tabs keep separate browser cookies", async () => {
+  const t = backend();
+  await seed(t);
+  const clientId = await registerClient(t);
+  const { challenge } = await pkce();
+  const first = await openPage(t, authorizePath(clientId, challenge));
+  const second = await openPage(t, authorizePath(clientId, challenge));
+  expect(first.browser.request === second.browser.request).toBe(false);
+  const both = { ...first.browser, cookie: first.browser.cookie + "; " + second.browser.cookie };
+  const reply = await submit(t, both, { handle: first.handle, action: "signin", username: "owner", password });
+  expect(reply.status).toBe(200);
+  const other = await submit(t, { ...second.browser, cookie: both.cookie }, { handle: second.handle, action: "deny" });
+  expect(other.status).toBe(303);
+  expect(other.headers.get("set-cookie")).toContain(`__Host-klaxon-oauth-${second.browser.request}=; Path=/`);
+  // A cookie from the other tab does not stand in for this one.
+  const third = await openPage(t, authorizePath(clientId, challenge));
+  expect((await submit(t, { ...third.browser, cookie: first.browser.cookie }, { handle: third.handle, action: "deny" })).status).toBe(400);
 });
