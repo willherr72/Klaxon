@@ -27,7 +27,13 @@ const limits = {
   failureWindowMs: 15 * minute,
   unauthorizedClientMs: 24 * 60 * minute,
   refreshHistory: 20,
+  refreshRetryMs: minute,
 };
+
+// True while any owner has a pairing window open.
+async function pairingOpen(db: QueryCtx["db"], now: number) {
+  return !!await db.query("oauthPairings").withIndex("by_armed_until", q => q.gt("armedUntil", now)).first();
+}
 
 function requireConfig() {
   const config = serverConfig();
@@ -47,6 +53,9 @@ async function sweep(db: Db, now: number) {
   }
   for (const row of await db.query("oauthThrottles").withIndex("by_resets", q => q.lte("resetsAt", now)).take(16)) {
     await db.delete("oauthThrottles", row._id);
+  }
+  for (const row of await db.query("oauthPairings").withIndex("by_armed_until", q => q.lte("armedUntil", now)).take(8)) {
+    await db.delete("oauthPairings", row._id);
   }
   for (const row of await db.query("oauthClients").withIndex("by_authorized_created", q =>
     q.eq("authorizedAt", undefined).lt("createdAt", now - limits.unauthorizedClientMs)).take(8)) {
@@ -90,7 +99,7 @@ export const client = internalQuery({
   args: { clientId: v.string() },
   handler: async ({ db }, { clientId }) => {
     const row = await db.query("oauthClients").withIndex("by_client_id", q => q.eq("clientId", clientId)).unique();
-    return row && { name: row.name, redirectUris: row.redirectUris };
+    return row && { name: row.name, redirectUris: row.redirectUris, registeredAt: row.createdAt };
   },
 });
 
@@ -101,12 +110,15 @@ export const register = internalMutation({
     const now = Date.now();
     await sweep(db, now);
     if (!redirectUris.length || !redirectUris.every(uri => allowedRedirect(config, uri))) return { error: "invalid_redirect_uri" as const };
+    if (!await pairingOpen(db, now)) return { error: "pairing_closed" as const };
     if (await exhausted(db, "register", limits.registrationsPerHour, now)) return { error: "rate_limited" as const };
     await charge(db, "register", 60 * minute, now);
+    // Unapproved registrations never block a new one: the oldest gives way.
     const unauthorized = await db.query("oauthClients").withIndex("by_authorized_created", q =>
       q.eq("authorizedAt", undefined)).take(limits.unauthorizedClients);
+    if (unauthorized.length >= limits.unauthorizedClients) await db.delete("oauthClients", unauthorized[0]._id);
     const total = await db.query("oauthClients").take(limits.clients);
-    if (unauthorized.length >= limits.unauthorizedClients || total.length >= limits.clients) return { error: "capacity" as const };
+    if (total.length >= limits.clients) return { error: "capacity" as const };
     if (await clientFor(db, clientId)) throw new Error("Client ID collision");
     await db.insert("oauthClients", { clientId, name, redirectUris, createdAt: now });
     return { createdAt: now };
@@ -124,12 +136,16 @@ export const begin = internalMutation({
     requireConfig();
     const now = Date.now();
     await sweep(db, now);
-    if (!usableRedirect(await clientFor(db, request.clientId), request.redirectUri)) return { ok: false as const, error: "invalid_client" as const };
+    const owner = await clientFor(db, request.clientId);
+    if (!usableRedirect(owner, request.redirectUri)) return { ok: false as const, error: "invalid_client" as const };
+    if (!await pairingOpen(db, now)) return { ok: false as const, error: "pairing_closed" as const };
+    const clientApproved = owner!.authorizedAt !== undefined;
     const forClient = await db.query("oauthRequests").withIndex("by_client_expiry", q =>
       q.eq("clientId", request.clientId).gt("expiresAt", now)).take(limits.pendingPerClient);
-    const all = await db.query("oauthRequests").withIndex("by_expiry", q => q.gt("expiresAt", now)).take(limits.pending);
-    if (forClient.length >= limits.pendingPerClient || all.length >= limits.pending) return { ok: false as const, error: "busy" as const };
-    await db.insert("oauthRequests", { ...request, stage: "signin", failures: 0, expiresAt: now + requestLifetimeMs });
+    const approved = clientApproved ? await db.query("oauthRequests").withIndex("by_approved_expiry", q =>
+      q.eq("clientApproved", true).gt("expiresAt", now)).take(limits.pending) : [];
+    if (forClient.length >= limits.pendingPerClient || approved.length >= limits.pending) return { ok: false as const, error: "busy" as const };
+    await db.insert("oauthRequests", { ...request, clientApproved, stage: "signin", failures: 0, expiresAt: now + requestLifetimeMs });
     return { ok: true as const };
   },
 });
@@ -147,7 +163,8 @@ async function takeRequest(db: Db, handleHash: string, browserHash: string, stag
 }
 
 function view(request: Doc<"oauthRequests">, client: Doc<"oauthClients">) {
-  return { clientName: client.name, redirectUri: request.redirectUri, scopes: request.scopes, state: request.state };
+  return { clientName: client.name, registeredAt: client.createdAt, redirectUri: request.redirectUri, scopes: request.scopes,
+    state: request.state };
 }
 
 async function successor(db: Db, request: Doc<"oauthRequests">, fields: Partial<Doc<"oauthRequests">>) {
@@ -203,7 +220,10 @@ export const signIn = internalMutation({
     } catch {
       return fail("credentials");
     }
-    if (!verified.success) return fail(verified.userError.error === "RATE_LIMITED" ? "throttled" : "credentials");
+    // The provider's own per-account limit exists only for real accounts, so
+    // it reads exactly like a wrong password. Only Klaxon's budgets, which
+    // treat real and unknown names alike, produce "throttled".
+    if (!verified.success) return fail("credentials");
     await successor(db, request, { handleHash: nextHandleHash, stage: "consent", userId, expiresAt: Math.min(request.expiresAt, now + requestLifetimeMs) });
     return { kind: "consent" as const, ...view(request, owner), workspaces: await ownedWorkspaces(db, userId) };
   },
@@ -264,6 +284,10 @@ export const decide = internalMutation({
     try {
       await authorize(db, workspace._id, userId, "manage");
     } catch { return { kind: "invalid" as const }; }
+    const pairing = await db.query("oauthPairings").withIndex("by_user", q => q.eq("userId", userId)).unique();
+    if (!pairing || pairing.armedUntil <= now) return { kind: "closed" as const };
+    // One approval per window.
+    await db.delete("oauthPairings", pairing._id);
     const grantId = await issueGrant(db, {
       issuer: config.issuer, subject: await subjectFor(userId), clientId: request.clientId, clientName: owner.name, userId,
       workspaceId: workspace._id, scopes, grantKey: args.grantKey, credentialTokenHash: args.credentialTokenHash, now,
@@ -277,13 +301,14 @@ export const decide = internalMutation({
 
 async function rotate(db: Db, grant: Doc<"oauthGrants">, credential: Doc<"agentCredentials">, scopes: string[],
   refreshHash: string, now: number) {
-  await db.insert("oauthRefreshTokens", { tokenHash: refreshHash, grantId: grant._id, grantKey: grant.grantKey,
+  const id = await db.insert("oauthRefreshTokens", { tokenHash: refreshHash, grantId: grant._id, grantKey: grant.grantKey,
     clientId: grant.clientId, scopes, issuedAt: now, expiresAt: Math.min(credential.expiresAt, now + refreshIdleMs) });
   // Keep a short history of used tokens for reuse detection, and no more.
   const history = await db.query("oauthRefreshTokens").withIndex("by_grant_issued", q => q.eq("grantId", grant._id))
     .order("desc").take(limits.refreshHistory + 8);
   for (const row of history.slice(limits.refreshHistory)) await db.delete("oauthRefreshTokens", row._id);
   await db.patch("oauthGrants", grant._id, { refreshedAt: now });
+  return id;
 }
 
 const tokenResult = (grant: Doc<"oauthGrants">, credential: Doc<"agentCredentials">, scopes: string[]) => ({
@@ -331,17 +356,25 @@ export const refresh = internalMutation({
     const token = await db.query("oauthRefreshTokens").withIndex("by_token", q => q.eq("tokenHash", args.tokenHash)).unique();
     if (!token || token.clientId !== args.clientId) return denied();
     const grant = await db.get("oauthGrants", token.grantId);
+    let retiredSuccessor: Doc<"oauthRefreshTokens"> | null = null;
     if (token.usedAt !== undefined) {
-      // A rotated token came back: treat the grant as compromised.
-      if (grant && grant.grantKey === token.grantKey) await revokeGrant(db, grant, now);
-      return denied();
+      // A client whose previous response was lost may retry the same token
+      // for a minute, while the token issued to it is still unused. Anything
+      // else is reuse of a rotated token: treat the grant as compromised.
+      retiredSuccessor = token.successorId ? await db.get("oauthRefreshTokens", token.successorId) : null;
+      if (now - token.usedAt > limits.refreshRetryMs || !retiredSuccessor || retiredSuccessor.usedAt !== undefined) {
+        if (grant && grant.grantKey === token.grantKey) await revokeGrant(db, grant, now);
+        return denied();
+      }
     }
     if (token.expiresAt <= now) return denied();
     const credential = await activeCredential(db, grant, token.grantKey, now);
     if (!grant || !credential) return denied();
     if (args.scopes && (!args.scopes.length || !args.scopes.every(scope => token.scopes.includes(scope)))) return denied("invalid_scope");
-    await db.patch("oauthRefreshTokens", token._id, { usedAt: now });
-    await rotate(db, grant, credential, token.scopes, args.nextHash, now);
+    if (retiredSuccessor) await db.delete("oauthRefreshTokens", retiredSuccessor._id);
+    const successorId = await rotate(db, grant, credential, token.scopes, args.nextHash, now);
+    // The retry window keeps counting from the first redemption.
+    await db.patch("oauthRefreshTokens", token._id, { usedAt: token.usedAt ?? now, successorId });
     return tokenResult(grant, credential, args.scopes ?? token.scopes);
   },
 });

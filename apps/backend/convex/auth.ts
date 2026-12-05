@@ -6,6 +6,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { api, components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, mutation, type MutationCtx } from "./_generated/server";
+import { revokeGrantsForUser } from "./model/oauthServerStore";
 import { sha256 } from "./model/operations";
 
 const day = 24 * 60 * 60;
@@ -137,6 +138,8 @@ export const recoverAccount = mutation({
     if (!result.success) return { status: "invalid" };
     const sessions = await ctx.runQuery(components.auth.public.listSessions, { userId });
     await ctx.runMutation(components.auth.public.revokeSessions, { sessionIds: sessions.map(session => session.sessionId) });
+    // Agent access approved with the old password through Klaxon's OAuth sign-in ends too.
+    await revokeGrantsForUser(ctx.db, userId, Date.now());
     await ctx.db.patch(recovery._id, { codeDigest: nextCodeDigest, lastResetDigest: await resetDigest() });
     return { status: "ok" };
   },

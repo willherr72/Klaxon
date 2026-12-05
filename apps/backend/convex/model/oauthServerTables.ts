@@ -28,6 +28,9 @@ export const oauthServerTables = {
     codeChallenge: v.string(),
     scopes: v.array(v.string()),
     state: v.optional(v.string()),
+    // Requests from clients that have never been approved count only against
+    // their own client's cap, never the deployment-wide one.
+    clientApproved: v.boolean(),
     stage: v.union(v.literal("signin"), v.literal("consent")),
     userId: v.optional(v.id("users")),
     failures: v.number(),
@@ -35,7 +38,8 @@ export const oauthServerTables = {
   })
     .index("by_handle", ["handleHash"])
     .index("by_expiry", ["expiresAt"])
-    .index("by_client_expiry", ["clientId", "expiresAt"]),
+    .index("by_client_expiry", ["clientId", "expiresAt"])
+    .index("by_approved_expiry", ["clientApproved", "expiresAt"]),
 
   // The built-in binding from (issuer, subject, clientId) to the owner-issued
   // agent credential. grantKey changes on every approval, so tokens and codes
@@ -55,7 +59,8 @@ export const oauthServerTables = {
     revokedAt: v.optional(instant),
   })
     .index("by_principal", ["issuer", "subject", "clientId"])
-    .index("by_credential", ["credentialId"]),
+    .index("by_credential", ["credentialId"])
+    .index("by_user", ["userId"]),
 
   oauthCodes: defineTable({
     codeHash: v.string(),
@@ -81,10 +86,19 @@ export const oauthServerTables = {
     issuedAt: instant,
     expiresAt: instant,
     usedAt: v.optional(instant),
+    // The token issued when this one was redeemed, for the retry grace period.
+    successorId: v.optional(v.id("oauthRefreshTokens")),
   })
     .index("by_token", ["tokenHash"])
     .index("by_grant_issued", ["grantId", "issuedAt"])
     .index("by_expiry", ["expiresAt"]),
+
+  // Owner-opened pairing windows. Registration and new authorization requests
+  // are accepted only while some owner's window is open, and an approval
+  // requires (and closes) the approving owner's own window.
+  oauthPairings: defineTable({ userId: v.id("users"), armedUntil: instant })
+    .index("by_user", ["userId"])
+    .index("by_armed_until", ["armedUntil"]),
 
   // Fixed-window failure and registration budgets.
   oauthThrottles: defineTable({ key: v.string(), count: v.number(), resetsAt: instant })

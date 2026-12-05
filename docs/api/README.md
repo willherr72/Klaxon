@@ -244,9 +244,10 @@ plus `/mcp`.
 
 The default redirect allowlist is ChatGPT's documented connector callbacks:
 `https://chatgpt.com/connector_platform_oauth_redirect` and
-`https://chatgpt.com/connector/oauth/*`. When the signing key is absent or any
-of these settings is malformed, every endpoint below answers 404 and MCP keeps
-its previous behavior. When the server is on, it takes precedence in discovery.
+`https://chatgpt.com/connector/oauth/*`. When the signing key is absent, any of
+these settings is malformed, or the key fails a one-time check (its RSA
+parameters must agree, and a probe signature must verify with its public key),
+every endpoint below answers 404 and MCP keeps its previous behavior. When the server is on, it takes precedence in discovery.
 An external issuer from `KLAXON_OAUTH_ISSUER` is listed second only when its
 `KLAXON_OAUTH_RESOURCE` equals the built-in resource. Tokens that carry the
 built-in issuer are always verified locally and resolved through built-in grants.
@@ -256,25 +257,41 @@ built-in issuer are always verified locally and resolved through built-in grants
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata, including `authorization_response_iss_parameter_supported` |
 | `GET /.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource` | RFC 9728 metadata naming this issuer. The MCP 401 challenge points here. |
 | `GET /oauth/jwks` | Public signing keys |
-| `POST /oauth/register` | RFC 7591 registration of public clients. Each redirect URI must be on the allowlist. Klaxon never issues a client secret, so a requested secret-based method is replaced with `none`. Registration allows 20 clients per hour for the deployment, and at most 50 that have not completed an approval. An unapproved registration is removed after a day. |
-| `GET`, `POST /oauth/authorize` | Sign-in and consent page. Requires `response_type=code` and S256 PKCE. |
+| `POST /oauth/register` | RFC 7591 registration of public clients. Each redirect URI must be on the allowlist. Klaxon never issues a client secret, so a requested secret-based method is replaced with `none`. Accepted only while a pairing window is open, otherwise HTTP 403 `access_denied`. Registration allows 20 clients per hour for the deployment, and opening a window resets that budget. At most 50 clients that have not completed an approval are kept: the oldest gives way to a new one, and each is removed after a day. |
+| `GET`, `POST /oauth/authorize` | Sign-in and consent page. Requires `response_type=code`, S256 PKCE and an open pairing window. |
 | `POST /oauth/token` | `authorization_code` (S256 verifier and the exact `redirect_uri` required) and `refresh_token` |
 | `POST /oauth/revoke` | RFC 7009. Revoking a refresh token ends the whole grant. |
+
+Klaxon accepts new connections only while the owner has a pairing window open.
+In Settings → Agent credentials, **Connect Dot / ChatGPT** shows the MCP URL with
+a copy button and **Open connection window**, which opens a 10-minute window for
+the signed-in owner. Registration and new authorization requests are refused
+while no window is open. Allowing access requires the approving owner's own
+window and closes it, so one window admits one approval. Cancel and Deny leave
+it open. Outside a window, a link someone else prepared cannot start a sign-in,
+and an anonymous caller cannot fill the registration or request limits ahead of
+the owner. Requests from clients that were never approved count only against
+their own client's limit of 20, never the deployment-wide limit of 500.
 
 An unknown client or an unregistered callback gets an error page and no
 redirect. All other authorization errors, and the result, return to the
 registered callback with `state` and `iss`. The page shows the client's
-self-chosen name, the exact callback host and the requested permissions in plain
-words. The owner enters a Klaxon username and password, then picks one of their
+self-chosen name, the exact callback host, how long ago the client registered,
+and the requested permissions in plain words. The owner enters a Klaxon username and password, then picks one of their
 owned workspaces and may clear permissions. Cancel returns
 `error=access_denied`. The password is checked with the Convex Auth password
 component directly, so no session is created. Failed sign-ins are limited to 5
-per authorization request, 10 per username and 30 per client in 15 minutes,
-in addition to the password component's per-account limit. The page has no
+per authorization request, 10 per username and 30 per client in 15 minutes.
+Real and unknown usernames are counted alike, and only these limits produce the
+"too many attempts" answer. The password component's own per-account limit
+looks exactly like a wrong password, so it does not reveal which usernames
+exist. A password reset through account recovery revokes all of the account's
+built-in OAuth grants. The page has no
 scripts or external assets and is sent with `default-src 'none'`,
 `frame-ancestors 'none'` and `Referrer-Policy: no-referrer`. Each form step uses
 a single-use handle that expires 10 minutes after the request opens. It is bound
-to an `HttpOnly`, `SameSite=Strict` `__Host-` cookie. Klaxon stores only SHA-256
+to an `HttpOnly`, `SameSite=Strict` `__Host-` cookie named for that request, so
+authorizations in separate tabs do not interfere. Klaxon stores only SHA-256
 digests of handles, cookies, codes and refresh tokens.
 
 Approval issues an agent credential for the chosen workspace with exactly the
@@ -288,8 +305,11 @@ seconds. Replaying a redeemed code revokes the grant. Access tokens are RS256
 `at+jwt` JWTs with `iss`, `aud` (the `/mcp` URL), `sub`, `client_id`, `scope`,
 `iat`, `exp` (at most one hour), `jti` and `grant_id`. Refresh tokens rotate on
 every use. They expire after 90 days without use, or when the credential
-expires. Presenting a rotated refresh token again revokes the whole grant,
-including the credential. A token request may narrow `scope`, but never widen it.
+expires. A client whose response was lost may present the same refresh token
+again within 60 seconds while the token issued in its place is still unused.
+Klaxon then returns a fresh pair and invalidates that unused token. Otherwise,
+presenting a rotated refresh token again revokes the whole grant, including the
+credential. A token request may narrow `scope`, but never widen it.
 
 Settings → Agent credentials lists these grants as **OAuth sign-in**, with the
 app's name, its return host and the last use. Revoking the credential there

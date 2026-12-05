@@ -43,35 +43,50 @@ function page(title: string, body: string, context: PageContext) {
     `<body><main><section>${body}</section></main></body></html>`;
 }
 
-export type ClientView = { clientName: string; redirectUri: string; scopes: string[] };
+export type ClientView = { clientName: string; registeredAt: number; redirectUri: string; scopes: string[] };
+type FormView = ClientView & { handle: string; request: string };
+
+export function registeredAgo(registeredAt: number, now = Date.now()) {
+  const minutes = Math.floor(Math.max(0, now - registeredAt) / 60_000);
+  if (minutes < 1) return "less than a minute ago";
+  if (minutes < 60) return minutes === 1 ? "1 minute ago" : `${minutes} minutes ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
 
 function clientDetails(view: ClientView) {
   const host = new URL(view.redirectUri).host;
   return `<p><strong>${escapeHtml(view.clientName)}</strong> wants to connect to your Klaxon planner.</p>` +
-    `<dl><dt>Returns to</dt><dd><code>${escapeHtml(host)}</code></dd></dl>` +
-    `<p class="muted">The app chose its own name. Continue only if you started this connection and recognize the return address.</p>`;
+    `<dl><dt>Returns to</dt><dd><code>${escapeHtml(host)}</code></dd>` +
+    `<dt>Registered</dt><dd>${registeredAgo(view.registeredAt)}</dd></dl>` +
+    `<p class="muted">The app chose its own name. Continue only if you opened a connection window in Klaxon Settings, ` +
+    `started this connection yourself just now, and recognize the return address. If it was registered before you started, choose Cancel.</p>`;
+}
+
+function hidden(view: FormView) {
+  return `<input type="hidden" name="handle" value="${escapeHtml(view.handle)}">` +
+    `<input type="hidden" name="request" value="${escapeHtml(view.request)}">`;
 }
 
 function scopeList(scopes: string[]) {
   return `<ul>${scopes.map(scope => `<li>${escapeHtml(scopeDescriptions[scope as AgentScope] ?? scope)}</li>`).join("")}</ul>`;
 }
 
-export function signInPage(view: ClientView & { handle: string; error?: "credentials" | "throttled" }, context: PageContext) {
+export function signInPage(view: FormView & { error?: "credentials" | "throttled" }, context: PageContext) {
   const message = view.error === "credentials" ? "That username and password did not match. Try again."
     : view.error === "throttled" ? "Too many sign-in attempts. Wait a few minutes, then try again." : "";
   return page("Sign in to Klaxon", `<h1>Sign in to Klaxon</h1>` + clientDetails(view) +
     `<p>It is asking to:</p>` + scopeList(view.scopes) +
     (message ? `<p class="alert" role="alert">${message}</p>` : "") +
-    `<form method="post" action="${serverRoutes.authorize}">` +
-    `<input type="hidden" name="handle" value="${escapeHtml(view.handle)}">` +
+    `<form method="post" action="${serverRoutes.authorize}">` + hidden(view) +
     `<label for="username">Klaxon username</label><input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="200" required autofocus>` +
     `<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" required>` +
     `<div class="actions"><button class="primary" type="submit" name="action" value="signin">Sign in</button>` +
     `<button type="submit" name="action" value="deny" formnovalidate>Cancel</button></div></form>`, context);
 }
 
-export function consentPage(view: ClientView & { handle: string; workspaces: { publicId: string; name: string }[] },
-  context: PageContext) {
+export function consentPage(view: FormView & { workspaces: { publicId: string; name: string }[] }, context: PageContext) {
   const workspaces = view.workspaces.map((workspace, index) =>
     `<label class="choice"><input type="radio" name="workspace" value="${escapeHtml(workspace.publicId)}"${index === 0 ? " checked" : ""} required>` +
     `<span>${escapeHtml(workspace.name)}</span></label>`).join("");
@@ -81,13 +96,14 @@ export function consentPage(view: ClientView & { handle: string; workspaces: { p
   const body = view.workspaces.length
     ? `<fieldset><legend>Workspace</legend>${workspaces}</fieldset>` +
       `<fieldset><legend>Allow it to</legend>${scopes}<p class="muted">Clear any permission you do not want to grant. At least one is required.</p></fieldset>` +
-      `<p class="muted">Access lasts up to six months. Revoke it any time in Klaxon Settings under Agent credentials.</p>` +
+      `<p class="muted">Access lasts up to six months. Revoke it any time in Klaxon Settings under Agent credentials. ` +
+      `Allowing access closes your connection window.</p>` +
       `<div class="actions"><button class="primary" type="submit" name="action" value="approve">Allow access</button>` +
       `<button type="submit" name="action" value="deny" formnovalidate>Deny</button></div>`
     : `<p class="alert" role="alert">You do not own a workspace this app can connect to.</p>` +
       `<div class="actions"><button type="submit" name="action" value="deny">Return to the app</button></div>`;
   return page("Allow access to Klaxon", `<h1>Allow access to Klaxon</h1>` + clientDetails(view) +
-    `<form method="post" action="${serverRoutes.authorize}"><input type="hidden" name="handle" value="${escapeHtml(view.handle)}">` +
+    `<form method="post" action="${serverRoutes.authorize}">` + hidden(view) +
     body + `</form>`, context);
 }
 

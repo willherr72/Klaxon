@@ -24,7 +24,8 @@ before(async () => {
       const signedIn = { publicId: 'oauth-grant-id', label: 'ChatGPT (OAuth sign-in)', scopes: ['tasks:read', 'tasks:write'],
         expiresAt: Date.now() + 3600000, lastUsedAt: Date.now() - 60000,
         oauthGrant: { clientName: 'ChatGPT', redirectHost: 'chatgpt.com' } };
-      const snapshot = { page: [row, signedIn], isDone: true, continueCursor: '' };
+      const snapshot = { page: [row, signedIn], isDone: true, continueCursor: '',
+        oauthPairing: { mcpUrl: 'https://fixture.convex.site/mcp' } };
       const writes = [];
       let publish, fail;
       const client = {
@@ -40,7 +41,7 @@ before(async () => {
             succeed: () => resolve(row), loseAck: () => reject(new Error('Lost response')) }));
         },
       };
-      globalThis.fixture = { writes, publish: () => publish(), fail: code => fail(code), expired: 0 };
+      globalThis.fixture = { writes, snapshot, publish: () => publish(), fail: code => fail(code), expired: 0 };
       mount(AgentCredentials, { target: document.querySelector('#app'), props: {
         client, workspaceId: 'workspace', workspacePublicId: 'public-workspace', disabled: false,
         onDirtyChange: dirty => globalThis.fixture.dirty = dirty, onUnauthenticated: () => globalThis.fixture.expired++,
@@ -173,4 +174,21 @@ test('a grant from Klaxon OAuth sign-in shows its app, return host and last use,
   await page.getByRole('button', { name: 'Confirm revocation' }).click();
   await page.waitForFunction(() => globalThis.fixture.writes.length > 0);
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes[0].args), { workspaceId: 'workspace', publicId: 'oauth-grant-id' });
+});
+
+test('the owner opens a pairing window and copies the MCP URL to connect Dot', async t => {
+  const page = await open(t);
+  const section = page.getByRole('region', { name: 'Connect Dot / ChatGPT' });
+  assert.equal(await section.getByLabel('MCP URL').inputValue(), 'https://fixture.convex.site/mcp');
+  await section.getByText('Connection window closed.').waitFor();
+  await section.getByRole('button', { name: 'Open connection window' }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length > 0);
+  assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes[0].args), { workspaceId: 'workspace' });
+  await page.evaluate(() => {
+    globalThis.fixture.writes[0].succeed();
+    globalThis.fixture.snapshot.oauthPairing.armedUntil = Date.now() + 600000;
+    globalThis.fixture.publish();
+  });
+  await section.getByText(/^Connection window open until/u).waitFor();
+  await section.getByRole('button', { name: 'Restart the 10-minute window' }).waitFor();
 });

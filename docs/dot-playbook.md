@@ -18,14 +18,15 @@ Operator, once per deployment:
 2. Set `KLAXON_OAUTH_SIGNING_JWK` with the command in the API guide. It pipes the key into the deployment without displaying it. Leave `KLAXON_OAUTH_REDIRECT_URIS` unset to allow only ChatGPT's connector callbacks.
 3. Check `https://<deployment>.convex.site/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/mcp`. Both should name `https://<deployment>.convex.site` as the issuer. An unauthenticated `POST /mcp` should answer 401 with a `resource_metadata` challenge.
 
-Owner, in Dot (ChatGPT):
+Owner, in Klaxon and then in Dot (ChatGPT):
 
-1. Add a custom MCP connector with the URL `https://<deployment>.convex.site/mcp` and choose OAuth. Leave the client ID and secret empty, because ChatGPT registers itself.
-2. ChatGPT opens Klaxon's sign-in page. Check that it says it returns to `chatgpt.com`, then sign in with your Klaxon username and password.
-3. Pick the workspace, clear any permissions Dot should not have, and choose **Allow access**.
-4. Ask Dot to list ready tasks. Each Dot connection appears in Klaxon Settings → Agent credentials as **OAuth sign-in**, with its last use. **Revoke** there disconnects Dot at its next call.
+1. In Klaxon, open Settings → Agent credentials → **Connect Dot / ChatGPT**, copy the MCP URL and choose **Open connection window**. The next steps must finish within 10 minutes.
+2. Add a custom MCP connector in ChatGPT with that URL (`https://<deployment>.convex.site/mcp`) and choose OAuth. Leave the client ID and secret empty, because ChatGPT registers itself.
+3. ChatGPT opens Klaxon's sign-in page. Check that it returns to `chatgpt.com` and was registered moments ago, then sign in with your Klaxon username and password.
+4. Pick the workspace, clear any permissions Dot should not have, and choose **Allow access**. This closes the connection window.
+5. Ask Dot to list ready tasks. Each Dot connection appears in Klaxon Settings → Agent credentials as **OAuth sign-in**, with its last use. **Revoke** there disconnects Dot at its next call.
 
-Access lasts up to six months, then Dot asks you to sign in again. If ChatGPT calls Klaxon's revocation endpoint when you remove the connector, the grant ends there too. Otherwise revoke it in Settings.
+Access lasts up to six months. To reconnect after that, or after a revocation, open a new connection window first. If ChatGPT calls Klaxon's revocation endpoint when you remove the connector, the grant ends there too. Otherwise revoke it in Settings.
 
 ## Scheduled browser fallback
 
