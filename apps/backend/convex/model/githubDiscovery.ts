@@ -121,7 +121,7 @@ export function validateDiscoveryPage(records: DiscoveredPullRequest[], reposito
 }
 
 /**
- * Creates at most one Inbox task per newly seen PR that the owner authored or was asked to review.
+ * Creates at most one Inbox task per newly seen PR that the owner authored.
  * The whole page is validated before the first write. Never completes, closes or archives anything.
  */
 export async function applyDiscovery(ctx: MutationCtx, selected: SelectedDiscovery, ownerGithubId: number,
@@ -133,8 +133,9 @@ export async function applyDiscovery(ctx: MutationCtx, selected: SelectedDiscove
   let created = 0;
   for (const pr of records) {
     if (created >= maxCreatedPerRun) break;
+    // Only the owner's own pull requests become tasks; review requests do not.
     const authored = pr.authorId === ownerGithubId;
-    if (!authored && !pr.reviewerIds.includes(ownerGithubId)) continue;
+    if (!authored) continue;
     const key = repository.toLowerCase() + "#" + pr.number;
     const seen = await ctx.db.query("githubDiscoveredPullRequests").withIndex("by_workspace_key", q =>
       q.eq("workspaceId", workspaceId).eq("key", key)).first();

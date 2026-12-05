@@ -4,23 +4,33 @@ import { validRepository } from "./connectionPolicy";
 import { parseGithubTimestamp } from "./githubPullRequest";
 
 const endpoint = "https://api.github.com/graphql";
-/** Open PRs read per repository per run. The newest-updated page is enough for discovery. */
-export const discoveryPageSize = 50;
-/** Individual review requests read per PR. Team requests are ignored. */
+/** Open PRs by the owner read per repository per run. Search returns only theirs, however old. */
+export const discoveryPageSize = 100;
+/** Kept for the record shape; discovery no longer reads review requests. */
 export const discoveryReviewerLimit = 10;
 const maximumTitleLength = 1024;
-// Only identity, title and the two user IDs that decide relevance. No bodies, diffs, comments or logins.
-export const discoveryQuery = `query KlaxonDiscoverPullRequests($owner: String!, $name: String!) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: ${discoveryPageSize}, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
+// Only identity, title and the author's user ID, which decides relevance. No bodies, diffs, comments or logins.
+export const discoveryQuery = `query KlaxonDiscoverPullRequests($search: String!) {
+  search(query: $search, type: ISSUE, first: ${discoveryPageSize}) {
+    nodes {
+      __typename
+      ... on PullRequest {
         number url title updatedAt
         author { __typename ... on User { databaseId } }
-        reviewRequests(first: ${discoveryReviewerLimit}) { nodes { requestedReviewer { __typename ... on User { databaseId } } } }
       }
     }
   }
 }`;
+
+/** GitHub logins are 1-39 letters, digits or single hyphens, so one cannot add search qualifiers. */
+export function validGithubLogin(login: unknown): login is string {
+  return typeof login === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/.test(login);
+}
+
+/** Open pull requests in one repository written by one user. */
+export function discoverySearch(repository: string, login: string) {
+  return "repo:" + repository + " is:pr is:open author:" + login;
+}
 
 export type DiscoveredPullRequest = {
   number: number; url: string; title: string; updatedAt: string;
@@ -32,7 +42,7 @@ export type GithubDiscoveryReadResult =
   | { kind: "unauthorized" | "unavailable" | "transient" | "malformed" }
   | { kind: "rate_limited"; retryAfterMs?: number };
 
-export type ReadGithubDiscovery = (repository: string, accessToken: string) => Promise<GithubDiscoveryReadResult>;
+export type ReadGithubDiscovery = (repository: string, accessToken: string, login: string) => Promise<GithubDiscoveryReadResult>;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -59,26 +69,18 @@ export function validDiscoveredPullRequest(pr: DiscoveredPullRequest, repository
 /** A whole page parses or nothing does: one malformed node rejects the response. */
 export function parseDiscoveryPage(body: unknown, repository: string): DiscoveredPullRequest[] | undefined {
   if (!record(body) || Object.keys(body).some(key => key !== "data" && key !== "extensions") ||
-      !record(body.data) || !record(body.data.repository)) return;
-  const connection = body.data.repository.pullRequests;
-  if (!record(connection) || !Array.isArray(connection.nodes) || connection.nodes.length > discoveryPageSize) return;
+      !record(body.data) || !record(body.data.search)) return;
+  const nodes = body.data.search.nodes;
+  if (!Array.isArray(nodes) || nodes.length > discoveryPageSize) return;
   const records: DiscoveredPullRequest[] = [];
   const seen = new Set<number>();
-  for (const node of connection.nodes) {
-    if (!record(node) || typeof node.number !== "number" || seen.has(node.number)) return;
+  for (const node of nodes) {
+    if (!record(node) || node.__typename !== "PullRequest" || typeof node.number !== "number" || seen.has(node.number)) return;
     const authorId = githubUserId(node.author);
-    const requests = node.reviewRequests;
-    if (authorId === undefined || !record(requests) || !Array.isArray(requests.nodes) ||
-        requests.nodes.length > discoveryReviewerLimit) return;
-    const reviewerIds: number[] = [];
-    for (const request of requests.nodes) {
-      if (!record(request)) return;
-      const id = githubUserId(request.requestedReviewer);
-      if (id === undefined) return;
-      if (id !== null) reviewerIds.push(id);
-    }
+    if (authorId === undefined) return;
     const pr = { number: node.number, url: node.url as string, title: node.title as string,
-      updatedAt: node.updatedAt as string, authorId, reviewerIds };
+      updatedAt: node.updatedAt as string, authorId, reviewerIds: [] };
+    // The URL must name the requested repository, so a search result elsewhere rejects the page.
     if (!validDiscoveredPullRequest(pr, repository)) return;
     seen.add(pr.number);
     records.push(pr);
@@ -87,16 +89,15 @@ export function parseDiscoveryPage(body: unknown, repository: string): Discovere
 }
 
 export function makeGithubDiscoveryReader(fetchImpl: (request: Request) => Promise<Response> = fetch): ReadGithubDiscovery {
-  return async (repository, accessToken) => {
-    if (!validRepository(repository)) return { kind: "unavailable" };
-    const [owner, name] = repository.split("/");
+  return async (repository, accessToken, login) => {
+    if (!validRepository(repository) || !validGithubLogin(login)) return { kind: "unavailable" };
     let response: Response | undefined;
     try {
       response = await fetchImpl(new Request(endpoint, {
         method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(15_000),
         headers: { Authorization: "Bearer " + accessToken, Accept: "application/json",
           "Content-Type": "application/json", "User-Agent": "Klaxon" },
-        body: JSON.stringify({ query: discoveryQuery, variables: { owner, name } }),
+        body: JSON.stringify({ query: discoveryQuery, variables: { search: discoverySearch(repository, login) } }),
       }));
       if (response.redirected) return { kind: "transient" };
       const { headers, status } = response;

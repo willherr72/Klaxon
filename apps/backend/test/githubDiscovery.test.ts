@@ -32,13 +32,12 @@ const run = anyApi.githubDiscoveryAction.run;
 const api = anyApi.githubDiscovery;
 
 type Node = Record<string, unknown>;
-function pr(number: number, { author = me as number | null | "bot", reviewers = [] as (number | "team")[], title = "PR " + number } = {}): Node {
-  return { number, url: "https://github.com/" + repository + "/pull/" + number, title, updatedAt: "2026-11-30T10:00:00Z",
-    author: author === null ? null : author === "bot" ? { __typename: "Bot" } : { __typename: "User", databaseId: author },
-    reviewRequests: { nodes: reviewers.map(id => ({ requestedReviewer: id === "team" ? { __typename: "Team" }
-      : { __typename: "User", databaseId: id } })) } };
+function pr(number: number, { author = me as number | null | "bot", title = "PR " + number } = {}): Node {
+  return { __typename: "PullRequest", number, url: "https://github.com/" + repository + "/pull/" + number, title,
+    updatedAt: "2026-11-30T10:00:00Z",
+    author: author === null ? null : author === "bot" ? { __typename: "Bot" } : { __typename: "User", databaseId: author } };
 }
-const page = (...nodes: Node[]) => Response.json({ data: { repository: { pullRequests: { nodes } } } });
+const page = (...nodes: Node[]) => Response.json({ data: { search: { nodes } } });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -100,12 +99,13 @@ async function fixture(tokens: ProviderTokens = live(), accountId = proof.instal
   return { ...h, t, owner, queue, job, discover, tasks, links, events, seen, discovery, connection, status, setEnabled };
 }
 
-test("authored and review-requested PRs each become one Inbox task with a reference link and activity; others are ignored", async () => {
+test("each open PR the owner wrote becomes one Inbox task with a reference link and activity; others are ignored", async () => {
   const h = await fixture();
   provider.fetch.mockImplementation(async () => page(
     pr(11, { title: "Ship\u0000 the\nplanner" }),
-    pr(12, { author: someoneElse, reviewers: ["team", me] }),
-    pr(13, { author: someoneElse, reviewers: [someoneElse, "team"] }),
+    // A search result by someone else is still checked by author ID and ignored.
+    pr(12, { author: someoneElse }),
+    pr(13, { author: someoneElse }),
     pr(14, { author: "bot" }),
     pr(15, { author: null }),
   ));
@@ -113,18 +113,19 @@ test("authored and review-requested PRs each become one Inbox task with a refere
   const request: Request = provider.fetch.mock.calls[0][0];
   expect(request.headers.get("authorization")).toBe("Bearer current");
   const { query, variables } = await request.json();
-  expect(variables).toEqual({ owner: "Fixture", name: "Planner" });
-  expect(query).toMatch(/pullRequests\(states: OPEN, first: 50, orderBy: \{field: UPDATED_AT, direction: DESC\}\)/);
+  // GitHub's search returns every open PR the owner wrote in the repository, however old.
+  expect(variables).toEqual({ search: "repo:Fixture/Planner is:pr is:open author:owner" });
+  expect(query).toMatch(/search\(query: \$search, type: ISSUE, first: 100\)/);
   expect(query).not.toMatch(/\b(body|bodyText|comments|files|diff|login)\b/);
 
   const tasks = await h.tasks();
-  expect(tasks.map(task => task.title).sort()).toEqual(["Review: PR 12", "Ship the planner"]);
+  expect(tasks.map(task => task.title).sort()).toEqual(["Ship the planner"]);
   for (const task of tasks) {
     expect(task).toMatchObject({ status: "inbox", revision: 1, source: { kind: "integration", connectionId: h.connectionId } });
     expect(task.description).toBeUndefined();
   }
   const links = await h.links();
-  expect(links.map(link => link.githubPrKey).sort()).toEqual(["fixture/planner#11", "fixture/planner#12"]);
+  expect(links.map(link => link.githubPrKey).sort()).toEqual(["fixture/planner#11"]);
   for (const link of links) {
     expect(link).toMatchObject({ provider: "url", relationship: "reference", revision: 1 });
     expect(link.connectionId).toBeUndefined();
@@ -135,28 +136,28 @@ test("authored and review-requested PRs each become one Inbox task with a refere
   expect(links.find(link => link.githubPrKey === "fixture/planner#11")).toMatchObject({
     canonicalUrl: "https://github.com/Fixture/Planner/pull/11", label: "Fixture/Planner#11" });
   const events = await h.events();
-  expect(events).toHaveLength(2);
+  expect(events).toHaveLength(1);
   for (const event of events) {
     expect(event).toMatchObject({ action: "github.pr_discovered", origin: "integration", outcome: "applied",
       actor: { kind: "integration", connectionId: h.connectionId }, target: { kind: "task" }, afterRevision: 1 });
   }
-  expect(await h.discovery()).toMatchObject({ lastResult: "success", lastCreated: 2 });
+  expect(await h.discovery()).toMatchObject({ lastResult: "success", lastCreated: 1 });
   expect((await h.discovery())!.operationId).toBeUndefined();
-  // The workspace PR view lists both, unverified until the queued refresh confirms them.
+  // The workspace PR view lists it, unverified until the queued refresh confirms it.
   const view = await h.owner.query(anyApi.pullRequests.list, { workspaceId: h.workspaceId, paginationOpts: { cursor: null, numItems: 10 } });
-  expect(view.page.map((row: { reference: string }) => row.reference).sort()).toEqual(["Fixture/Planner#11", "Fixture/Planner#12"]);
+  expect(view.page.map((row: { reference: string }) => row.reference).sort()).toEqual(["Fixture/Planner#11"]);
   expect(await h.status()).toEqual({ enabled: true, repositories: [{ repository, running: false, lastResult: "success",
-    lastResultAt: expect.any(Number), lastCreated: 2 }] });
+    lastResultAt: expect.any(Number), lastCreated: 1 }] });
 });
 
 test("a discovered PR task is listed on Pull requests but kept out of the Backlog and its count", async () => {
   const h = await fixture();
-  provider.fetch.mockImplementation(async () => page(pr(21), pr(22, { author: someoneElse, reviewers: [me] })));
+  provider.fetch.mockImplementation(async () => page(pr(21), pr(22)));
   await h.discover();
   await h.t.run(async ({ db }) => { await applyTaskDomainCommand(db, h.workspaceId,
     { kind: "task.create", publicId: "mine", title: "Written by hand", status: "inbox" }); });
   expect((await h.tasks()).filter(task => task.tracksPullRequest).map(task => task.title).sort())
-    .toEqual(["PR 21", "Review: PR 22"]);
+    .toEqual(["PR 21", "PR 22"]);
   const pageOpts = { cursor: null, numItems: 10 };
   const list = (kind: "backlog" | "rankedStatus") => h.owner.query(anyApi.tasks.list,
     { workspaceId: h.workspaceId, filter: { kind, status: "inbox" }, paginationOpts: pageOpts });
@@ -180,17 +181,18 @@ test("a discovered PR task is listed on Pull requests but kept out of the Backlo
 
 test("a personal access token connection decides relevance by the GitHub user verified at connect time", async () => {
   const h = await fixture({ accessToken: "github_pat_fixture", githubUser: { id: me, login: "Owner" } }, "owner");
-  provider.fetch.mockImplementation(async () => page(pr(21), pr(22, { author: someoneElse, reviewers: [me] }),
-    pr(23, { author: someoneElse })));
+  provider.fetch.mockImplementation(async () => page(pr(21), pr(22, { author: someoneElse }), pr(23, { author: someoneElse })));
   await h.discover();
-  expect((provider.fetch.mock.calls[0][0] as Request).headers.get("authorization")).toBe("Bearer github_pat_fixture");
-  expect((await h.tasks()).map(task => task.title).sort()).toEqual(["PR 21", "Review: PR 22"]);
+  const request = provider.fetch.mock.calls[0][0] as Request;
+  expect(request.headers.get("authorization")).toBe("Bearer github_pat_fixture");
+  expect((await request.json()).variables).toEqual({ search: "repo:Fixture/Planner is:pr is:open author:Owner" });
+  expect((await h.tasks()).map(task => task.title).sort()).toEqual(["PR 21"]);
   expect(provider.renew).not.toHaveBeenCalled();
 });
 
 test("a second run over the same PRs is idempotent", async () => {
   const h = await fixture();
-  provider.fetch.mockImplementation(async () => page(pr(21), pr(22, { author: someoneElse, reviewers: [me] })));
+  provider.fetch.mockImplementation(async () => page(pr(21), pr(22)));
   await h.discover();
   const [tasks, links, events, seen] = [await h.tasks(), await h.links(), await h.events(), await h.seen()];
   expect(tasks).toHaveLength(2);
@@ -344,9 +346,9 @@ test.each([
   ["a node with a foreign URL", () => page(pr(71), { ...pr(72), url: "https://github.com/Other/Repo/pull/72" }), "malformed"],
   ["a user author without an ID", () => page(pr(71), { ...pr(72), author: { __typename: "User" } }), "malformed"],
   ["duplicate numbers", () => page(pr(71), pr(71)), "malformed"],
-  ["more than 50 nodes", () => page(...Array.from({ length: 51 }, (_, i) => pr(i + 1))), "malformed"],
-  ["a missing reviewRequests connection", () => page(pr(71), { ...pr(72), reviewRequests: null }), "malformed"],
-  ["GraphQL errors beside data", () => Response.json({ data: { repository: null }, errors: [{ type: "NOT_FOUND" }] }), "unavailable"],
+  ["more than 100 nodes", () => page(...Array.from({ length: 101 }, (_, i) => pr(i + 1))), "malformed"],
+  ["an issue among the results", () => page(pr(71), { ...pr(72), __typename: "Issue" }), "malformed"],
+  ["GraphQL errors beside data", () => Response.json({ data: { search: null }, errors: [{ type: "NOT_FOUND" }] }), "unavailable"],
   ["a non-JSON body", () => new Response("<html>", { headers: { "content-type": "text/html" } }), "transient"],
 ] as const)("a malformed response (%s) is rejected without partial writes", async (_name, response, result) => {
   const h = await fixture();
@@ -447,4 +449,15 @@ test("purging a disconnected connection forgets its discovered PR keys", async (
   expect(tasks).toHaveLength(1);
   expect(tasks[0]).toMatchObject({ source: { kind: "manual" }, revision: 2, title: "PR 95", status: "inbox" });
   expect((await h.links())[0].removedAt).toBeUndefined();
+});
+
+test("a login that is not a plain GitHub login is never put in a search", async () => {
+  const { makeGithubDiscoveryReader } = await import("../convex/model/githubDiscoveryHttp");
+  const read = makeGithubDiscoveryReader();
+  for (const login of ["owner is:closed", "owner repo:Other/Repo", "-owner", ""]) {
+    expect(await read(repository, "token", login)).toEqual({ kind: "unavailable" });
+  }
+  expect(provider.fetch).not.toHaveBeenCalled();
+  provider.fetch.mockImplementation(async () => page(pr(1)));
+  expect(await read(repository, "token", "Some-User1")).toMatchObject({ kind: "success" });
 });

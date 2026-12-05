@@ -39,7 +39,10 @@ export const run = internalAction({
       if (!await ctx.runMutation(api.stillAuthorized, { ...args, grant })) return;
       const expired = () => token.expiresAt !== undefined && token.expiresAt <= Date.now();
       if (expired()) return { kind: "expired" };
-      const result = await read(repository, token.accessToken);
+      // The login sealed with the grant names the author to search for; relevance is still checked by user ID.
+      const login = token.githubInstallation?.login ?? token.githubUser?.login;
+      if (!login) return { kind: "unavailable" };
+      const result = await read(repository, token.accessToken, login);
       return result.kind === "unauthorized" && expired() ? { kind: "expired" } : result;
     };
     try {
