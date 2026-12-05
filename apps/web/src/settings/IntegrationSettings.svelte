@@ -375,7 +375,7 @@
   <div class="k-settings-row k-settings-head">
     <div class="k-settings-row-text">
       <h2 class="k-settings-title" id="integrations-heading" bind:this={heading} tabindex="-1">Integrations</h2>
-      <p class="k-settings-desc">Linear, Outlook and GitHub connections. Stored credentials are never shown here.</p>
+      <p class="k-settings-desc">Linear, Outlook, GitHub and Google Calendar connections. Stored credentials are never shown here.</p>
     </div>
     {#if page && !loadFailed && !consentOpen && !quickOpen}
       <div class="k-settings-row-control">
