@@ -104,6 +104,7 @@ async function build(root, profile, target, sdk, java, { sideBySide, skipRelease
   for (const [source, pkg] of [
     ["apps/native/android-owner-session/MainActivity.kt", "dev/klaxon/v2/ownercandidate"],
     ["apps/native/android-development/ObsidianNote.kt", "dev/klaxon/v2/notes"],
+    ["apps/native/android-owner-session/ExternalLink.kt", "dev/klaxon/v2/links"],
     ["apps/native/android-development/WorkspaceDocuments.kt", "dev/klaxon/v2/documents"],
     ["apps/native/android-development/ShareSlot.kt", "dev/klaxon/v2/intents"],
     ["apps/native/android-development/PlannerIntents.kt", "dev/klaxon/v2/intents"],

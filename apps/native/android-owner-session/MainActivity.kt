@@ -15,6 +15,7 @@ import dev.klaxon.v2.intents.PlannerIntents
 import dev.klaxon.v2.intents.ShareArgs
 import dev.klaxon.v2.intents.TextShareActivity
 import dev.klaxon.v2.intents.signalPlannerIntentReady
+import dev.klaxon.v2.links.openExternalLink
 import dev.klaxon.v2.notes.openMappedObsidianNote
 import java.lang.ref.WeakReference
 
@@ -81,4 +82,8 @@ class OwnerIntentsPlugin(private val host: Activity) : Plugin(host) {
 class OwnerNotePlugin(private val host: Activity) : Plugin(host) {
     @Command
     fun openObsidianNote(invoke: Invoke) = openMappedObsidianNote(host, invoke)
+
+    // An outside https:// link from the planner, in the system browser.
+    @Command
+    fun openExternal(invoke: Invoke) = openExternalLink(host, invoke)
 }

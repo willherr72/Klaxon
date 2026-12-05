@@ -84,6 +84,9 @@ export async function openNativeSession(events: Events, resume: boolean, credent
       } catch (error) {
         const clockMessage = clockErrorMessage(error);
         if (clockMessage) throw new SignInError(clockMessage);
+        if (failureCode(error) === 'offline') {
+          throw new SignInError('Could not reach the sign-in service. Check your connection and try again.');
+        }
         throw new SignInError('Sign-in failed. Check your username and password, then try again.');
       }
     } else {
@@ -117,32 +120,58 @@ export async function openNativeSession(events: Events, resume: boolean, credent
 // or when a reply is lost. Each attempt may present the saved refresh token once more. Convex Auth
 // revokes a session after three issued successors go unredeemed, so retry at most twice.
 const transientRetryDelaysMs = [500, 2_000];
+// 'offline' means the native call never reached the server: no connection, so no token was
+// presented. A phone that has just woken can take a while to rejoin its network. Wait for it,
+// about a minute in all, without spending the budget above. The browser's 'online' event ends a wait early.
+const offlineRetryDelaysMs = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
+function failureCode(error: unknown) {
+  return error instanceof Error ? error.message : error;
+}
 
 function transientFailure(error: unknown) {
-  const code = error instanceof Error ? error.message : error;
+  const code = failureCode(error);
   return code === 'retry-required' || code === 'unavailable';
 }
 
-function pause(ms: number, wake?: (resume: () => void) => void) {
+/** The delay before trying again after each failure, or undefined once retrying must stop. */
+function retryBudget() {
+  let transient = 0;
+  let offline = 0;
+  return (error: unknown): { delay: number; online: boolean } | undefined => {
+    if (failureCode(error) === 'offline') {
+      return offline < offlineRetryDelaysMs.length ? { delay: offlineRetryDelaysMs[offline++], online: true } : undefined;
+    }
+    if (transientFailure(error) && transient < transientRetryDelaysMs.length) {
+      return { delay: transientRetryDelaysMs[transient++], online: false };
+    }
+  };
+}
+
+function pause(ms: number, wake?: (resume: () => void) => void, untilOnline = false) {
   return new Promise<void>(resolve => {
-    const timer = setTimeout(resolve, ms);
-    wake?.(() => {
+    const done = () => {
       clearTimeout(timer);
+      if (untilOnline) window.removeEventListener('online', done);
       resolve();
-    });
+    };
+    const timer = setTimeout(done, ms);
+    if (untilOnline) window.addEventListener('online', done);
+    wake?.(done);
   });
 }
 
 async function retryTransient<T>(operation: () => Promise<T>) {
-  for (const delay of transientRetryDelaysMs) {
+  const next = retryBudget();
+  for (;;) {
     try {
       return await operation();
     } catch (error) {
-      if (!transientFailure(error)) throw error;
+      const retry = next(error);
+      if (!retry) throw error;
+      await pause(retry.delay, undefined, retry.online);
     }
-    await pause(delay);
   }
-  return operation();
 }
 
 function createSession(
@@ -166,13 +195,14 @@ function createSession(
   }
 
   async function refreshAccess() {
+    const next = retryBudget();
     try {
       return await access(true);
     } catch (error) {
-      if (!recover || !transientFailure(error)) throw error;
+      if (!recover) throw error;
       let failure = error;
-      for (const delay of transientRetryDelaysMs) {
-        await pause(delay, wake => { wakeRecovery = wake; });
+      for (let retry = next(failure); retry; retry = next(failure)) {
+        await pause(retry.delay, wake => { wakeRecovery = wake; }, retry.online);
         wakeRecovery = undefined;
         if (!active || signingOut) return null;
         try {
@@ -180,7 +210,6 @@ function createSession(
           if (!await recover()) return null;
           return active && !signingOut ? await access(false) : null;
         } catch (retryError) {
-          if (!transientFailure(retryError)) throw retryError;
           failure = retryError;
         }
       }

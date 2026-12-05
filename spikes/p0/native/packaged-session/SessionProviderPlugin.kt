@@ -18,6 +18,8 @@ abstract class SessionProviderPlugin(host: Activity) : Plugin(host) {
         const val MAX_INPUT_BYTES = 4096
         const val MAX_RECORD_BYTES = 16 * 1024
         const val RETRY = "retry-required"
+        // A provider call that never reached the server. It presented no token, so waiting is safe.
+        const val OFFLINE = "offline"
         const val SIGNED_OUT = "signed-out"
         const val UNAVAILABLE = "unavailable"
         // Convex signs `iat` with its own clock. A phone a few seconds behind must not discard a
@@ -81,6 +83,7 @@ abstract class SessionProviderPlugin(host: Activity) : Plugin(host) {
             when (reply[0]) {
                 "no-session" -> return null
                 RETRY -> fail(RETRY)
+                OFFLINE -> fail(OFFLINE)
             }
         }
         if (reply?.size != 4 || reply[0] != "grant") fail(UNAVAILABLE)

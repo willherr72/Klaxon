@@ -16,6 +16,14 @@ impl NoteOpener {
         let uri = crate::obsidian_note::obsidian_note_uri(vault, note_path)?;
         (self.0)(&uri)
     }
+
+    #[cfg(feature = "windows-owner-session")]
+    fn open_external(&self, trusted_window: bool, url: &str) -> Result<(), &'static str> {
+        if !trusted_window {
+            return Err("unavailable");
+        }
+        (self.0)(&crate::external_link::external_https_url(url)?)
+    }
 }
 
 pub(super) fn shell_open(uri: &str) -> Result<(), &'static str> {
@@ -46,9 +54,42 @@ pub(super) fn windows_open_obsidian_note(
     opener.open(is_note_window(&window), &vault, &note_path)
 }
 
+/// An outside https:// link from the planner, opened in the default browser.
+#[cfg(feature = "windows-owner-session")]
+#[tauri::command]
+pub(super) fn open_external(
+    window: WebviewWindow,
+    opener: State<'_, NoteOpener>,
+    url: String,
+) -> Result<(), &'static str> {
+    opener.open_external(is_note_window(&window), &url)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "windows-owner-session")]
+    #[test]
+    fn outside_links_reach_the_shell_only_as_validated_https() {
+        const LINK: &str = "https://github.com/willherr72/Klaxon/pull/43";
+        let opened = NoteOpener(|uri| {
+            assert_eq!(uri, LINK);
+            Ok(())
+        });
+        let unused = NoteOpener(|_| panic!("an invalid or untrusted link reached the shell"));
+        assert_eq!(unused.open_external(false, LINK), Err("unavailable"));
+        for url in [
+            "http://example.com/",
+            "file:///C:/Windows/System32/calc.exe",
+            r"C:\Windows\System32\calc.exe",
+            "javascript:alert(1)",
+            "https://tauri.localhost/",
+        ] {
+            assert_eq!(unused.open_external(true, url), Err("invalid-link"));
+        }
+        assert_eq!(opened.open_external(true, LINK), Ok(()));
+    }
 
     #[test]
     fn mapped_note_handoff_validates_before_opening_and_reports_shell_failure() {

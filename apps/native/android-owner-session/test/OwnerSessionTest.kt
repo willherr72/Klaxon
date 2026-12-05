@@ -44,8 +44,7 @@ private fun expect(command: (Invoke) -> Unit, vararg expected: String, args: Str
 
 private fun checkCommands(cache: File, applicationId: String) {
     val commands = OwnerSessionPlugin::class.java.methods.filter { it.isAnnotationPresent(Command::class.java) }
-    check(commands.map { it.name }.toSet() == setOf("signInEntered", "sessionOwner", "resume", "access", "refreshAccess", "revoke", "pendingCapture"))
-    fun launch() = OwnerSessionPlugin(Activity(cache))
+    check(commands.map { it.name }.toSet() == setOf("signInEntered", "sessionOwner", "resume", "access", "refreshAccess", "revoke", "pendingCapture"))    fun launch() = OwnerSessionPlugin(Activity(cache))
     val file = File(cache, "p0-local-input.json").apply { writeText("fixture sentinel") }
     val invalid = listOf("{}", """{"username":" ","password":"valid"}""", """{"username":1,"password":"valid"}""",
         """{"username":"entered","password":"synthetic password","owner":null}""",
@@ -136,6 +135,11 @@ private fun checkCommands(cache: File, applicationId: String) {
     nextRefresh = grant("different-owner-refresh", 200, owner = "other")
     expect(first::resume, "unavailable")
     check(current.contentEquals(KeystoreSessionStore.records[slot]))
+    // A refresh that never reached the issuer presented no token. The planner may wait and resume the same grant.
+    nextRefresh = arrayOf("offline")
+    expect(first::resume, "offline")
+    check(refreshes.last() == "replacement-probe" && current.contentEquals(KeystoreSessionStore.records[slot]))
+    check(KeystoreSessionStore.markers.isEmpty())
     nextRefresh = grant("current-refresh", 200)
     expect(first::resume, "authenticated")
 

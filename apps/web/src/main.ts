@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
 
 import { mount } from 'svelte';
-import { nativeOwner, nativeSession } from './native-development';
+import { nativeInvoke, nativeOwner, nativeSession } from './native-development';
+import { installExternalLinks } from './external-links';
 import App from './App.svelte';
 
 const target = document.getElementById('app');
@@ -17,6 +18,9 @@ function browserOrigin() {
     ? document.querySelector<HTMLMetaElement>('meta[name="klaxon-development-origin"]')?.content
     : undefined;
 }
+
+// The planner window cannot open new windows itself: outside links go to the system browser.
+if (nativeOwner) installExternalLinks(url => nativeInvoke('open_external', { url }));
 
 // The Windows app has no title bar; the app draws the window's frame on every screen, signed in or not.
 if (nativeOwner?.platform === 'windows') {

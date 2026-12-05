@@ -49,6 +49,10 @@ def main():
         layoutlib = studio / "plugins/design-tools/lib/layoutlib.jar"
         subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (notes, layoutlib, api, kotlin / "lib/kotlin-stdlib.jar"))),
                         "dev.klaxon.v2.notes.ObsidianNoteTestKt"], check=True)
+        links = work / "link-test.jar"
+        subprocess.run([*compiler, "-d", links, candidate / "ExternalLink.kt", candidate / "test/ExternalLinkTest.kt"], check=True)
+        subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (links, layoutlib, api, kotlin / "lib/kotlin-stdlib.jar"))),
+                        "dev.klaxon.v2.links.ExternalLinkTestKt"], check=True)
         intents = work / "intents-test.jar"
         subprocess.run([*compiler, "-d", intents, candidate.parent / "android-development/PlannerIntents.kt",
                         candidate.parent / "android-development/ShareSlot.kt", candidate / "test/PlannerIntentsTest.kt"], check=True)

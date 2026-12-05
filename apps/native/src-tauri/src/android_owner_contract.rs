@@ -30,6 +30,8 @@ pub(super) fn renderer_reply(
     match (command, fields.as_mut_slice()) {
         ("resume", [status]) if status == "signed-out" => Ok(std::mem::take(status)),
         (_, [status]) if status == "retry-required" => Err("retry-required"),
+        // A refresh or resume that never reached the server spent no token.
+        (_, [status]) if status == "offline" => Err("offline"),
         (_, [status]) if status == "signed-out" => Err("signed-out"),
         ("resume" | "signInEntered", [status]) if status == "authenticated" => {
             Ok(std::mem::take(status))
@@ -112,6 +114,14 @@ mod tests {
             assert_eq!(
                 renderer_reply(command, fields(&["retry-required"])),
                 Err("retry-required")
+            );
+            assert_eq!(
+                renderer_reply(command, fields(&["offline"])),
+                Err("offline")
+            );
+            assert_eq!(
+                renderer_reply(command, fields(&["offline", "private"])),
+                Err("unavailable")
             );
         }
         assert_eq!(
