@@ -45,7 +45,9 @@ const ownerCommands = nativeOwner
   ? [`${ownerPlatform}_sign_in`, `${ownerPlatform}_session_owner`, 'local_resume', 'local_access', 'local_revoke',
     `${ownerPlatform}_open_obsidian_note`,
     `${ownerPlatform}_pending_capture_read`, `${ownerPlatform}_pending_capture_save`, `${ownerPlatform}_pending_capture_clear`,
-    'legacy_backup_begin', 'legacy_backup_chunk', 'legacy_backup_convert'] : [];
+    'legacy_backup_begin', 'legacy_backup_chunk', 'legacy_backup_convert',
+    // Outside https:// links open in the system browser (src/external-links.ts).
+    'open_external'] : [];
 if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_capture_ready', 'windows_take_task_link', 'windows_window');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');
 // Reminder alerts: the planner's side of the native schedule (src/alerts).

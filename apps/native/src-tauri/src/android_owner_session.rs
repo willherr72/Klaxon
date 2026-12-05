@@ -132,6 +132,28 @@ async fn android_open_obsidian_note(
     note::open(&plugin.0, &vault, &note_path).await
 }
 
+/// An outside https:// link from the planner, opened in the system browser.
+#[tauri::command]
+async fn open_external(
+    window: WebviewWindow,
+    plugin: State<'_, OwnerNote>,
+    url: String,
+) -> Result<(), &'static str> {
+    if !trusted_window(&window) {
+        return Err(UNAVAILABLE);
+    }
+    let address = crate::external_link::external_https_url(&url)?;
+    let reply: Vec<String> = plugin
+        .0
+        .run_mobile_plugin_async("openExternal", serde_json::json!({ "address": address }))
+        .await
+        .map_err(|_| UNAVAILABLE)?;
+    if !reply.is_empty() {
+        return Err(UNAVAILABLE);
+    }
+    Ok(())
+}
+
 async fn take_intent(
     window: WebviewWindow,
     intents: State<'_, OwnerIntents>,
@@ -250,6 +272,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             capture::android_pending_capture_save,
             capture::android_pending_capture_clear,
             android_open_obsidian_note,
+            open_external,
             android_save_workspace_document,
             alerts::android_alerts,
             android_sign_in,

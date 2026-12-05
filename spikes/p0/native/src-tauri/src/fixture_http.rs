@@ -37,5 +37,9 @@ pub(super) fn post_mutation(
     let configure = provider_tls::configure;
     #[cfg(not(any(feature = "p0-hosted-provider", feature = "android-pinned-provider")))]
     let configure = Ok;
-    provider_http::post_mutation(url, request, https_only, configure)
+    // The P0 fixtures keep their original contract: any failed send requires a retry.
+    provider_http::post_mutation(url, request, https_only, configure).map_err(|status| match status {
+        "offline" => "retry-required",
+        status => status,
+    })
 }
