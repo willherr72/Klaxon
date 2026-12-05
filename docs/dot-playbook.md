@@ -8,6 +8,25 @@ Will approved one disposable Free Development test. After the operator verifies 
 
 The operator verified a separate empty Development deployment and staged [setup-only discovery](../spikes/p3/dot-oauth/README.md). The public MCP challenge and both discovery documents passed the hosted check. The setup page can show Will the actual client-proposed redirect URI as plain text. The operator must pin that exact URI before enabling sign-in. At this checkpoint there were zero tasks and no OAuth grant.
 
+## Production connection with Klaxon sign-in
+
+Klaxon signs Dot in itself. No operator binding is needed per grant. [Built-in OAuth reference](api/README.md#built-in-oauth-sign-in-klaxon-as-the-authorization-server)
+
+Operator, once per deployment:
+
+1. Deploy the backend that contains the built-in authorization server.
+2. Set `KLAXON_OAUTH_SIGNING_JWK` with the command in the API guide. It pipes the key into the deployment without displaying it. Leave `KLAXON_OAUTH_REDIRECT_URIS` unset to allow only ChatGPT's connector callbacks.
+3. Check `https://<deployment>.convex.site/.well-known/oauth-authorization-server` and `/.well-known/oauth-protected-resource/mcp`. Both should name `https://<deployment>.convex.site` as the issuer. An unauthenticated `POST /mcp` should answer 401 with a `resource_metadata` challenge.
+
+Owner, in Dot (ChatGPT):
+
+1. Add a custom MCP connector with the URL `https://<deployment>.convex.site/mcp` and choose OAuth. Leave the client ID and secret empty, because ChatGPT registers itself.
+2. ChatGPT opens Klaxon's sign-in page. Check that it says it returns to `chatgpt.com`, then sign in with your Klaxon username and password.
+3. Pick the workspace, clear any permissions Dot should not have, and choose **Allow access**.
+4. Ask Dot to list ready tasks. Each Dot connection appears in Klaxon Settings → Agent credentials as **OAuth sign-in**, with its last use. **Revoke** there disconnects Dot at its next call.
+
+Access lasts up to six months, then Dot asks you to sign in again. If ChatGPT calls Klaxon's revocation endpoint when you remove the connector, the grant ends there too. Otherwise revoke it in Settings.
+
 ## Scheduled browser fallback
 
 **Passed on November 24, 2026.** Will confirmed Windows was off before the one-time scheduled run. Dot used its independent cloud browser. The prior tab and managed preview were gone, so Dot restored the same verified portable account client in a new managed preview and signed in to the disposable Development account. The client required no external hosting.

@@ -3,6 +3,7 @@ import { ConvexError } from "convex/values";
 import { createRemoteJWKSet, customFetch, decodeProtectedHeader, jwtVerify } from "jose";
 import { oauthConfig, validOAuthConfig, validOAuthIdentity, type OAuthConfig } from "./agentBindings";
 import { json, readBoundedJson } from "./agentHttp";
+import { serverConfigFor, type ServerConfig } from "./oauthServerConfig";
 export { oauthConfig, type OAuthConfig } from "./agentBindings";
 
 export const oauthMetadataPath = "/.well-known/oauth-protected-resource/mcp";
@@ -14,6 +15,8 @@ export type VerifiedOAuth = {
   clientId: string;
   scopes: string[];
   expiresAt: number;
+  // Present only on tokens from Klaxon's built-in authorization server.
+  grantId?: string;
 };
 
 export function oauthMetadata(config: OAuthConfig) {
@@ -25,12 +28,28 @@ export function oauthMetadata(config: OAuthConfig) {
   };
 }
 
-export function oauthMetadataResponse() {
+// With the built-in authorization server enabled, discovery points at it. An
+// external issuer is listed second only when it protects the same resource.
+export function builtinResourceMetadata(builtin: ServerConfig, external = oauthConfig()) {
+  const servers = [builtin.issuer];
+  if (external && external.resource === builtin.resource && external.issuer !== builtin.issuer) servers.push(external.issuer);
+  return {
+    resource: builtin.resource,
+    authorization_servers: servers,
+    scopes_supported: [...scopes],
+    bearer_methods_supported: ["header"],
+    resource_name: "Klaxon",
+  };
+}
+
+export function oauthMetadataResponse(request: Request) {
+  const builtin = serverConfigFor(request);
+  if (builtin) return json(builtinResourceMetadata(builtin));
   const config = oauthConfig();
   return config ? json(oauthMetadata(config)) : json({ error: { code: "NOT_FOUND" } }, 404);
 }
 
-export function oauthChallenge(config: OAuthConfig) {
+export function oauthChallenge(config: Pick<OAuthConfig, "resource">) {
   const metadata = new URL(oauthMetadataPath, config.resource);
   return 'Bearer resource_metadata="' + metadata.href + '"';
 }

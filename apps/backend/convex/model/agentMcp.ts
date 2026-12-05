@@ -5,6 +5,8 @@ import { httpAction } from "../_generated/server";
 import { hashAgentToken, type AgentScope } from "./agentCredentials";
 import { bearerFrom, dispatchAgentRequest, errorDetail, errorResponse, json, matches, type AgentAuthProof, type RequestFields } from "./agentHttp";
 import { maxOAuthTokenLength, oauthChallenge, oauthConfig, verifyOAuthToken } from "./agentOAuth";
+import { serverConfigFor } from "./oauthServerConfig";
+import { unverifiedIssuer, verifyAccessToken } from "./oauthServerProtocol";
 import { agentEndpoints } from "./agentEndpoints";
 
 const open = makeFunctionReference<"mutation", AgentAuthProof, {
@@ -43,6 +45,8 @@ function toolResult(output: Record<string, unknown>, isError = false): CallToolR
 
 export const agentMcp = httpAction(async (ctx, request) => {
   const oauth = oauthConfig();
+  const builtin = serverConfigFor(request);
+  const challenge = builtin ? oauthChallenge(builtin) : oauth ? oauthChallenge(oauth) : undefined;
   try {
     const url = new URL(request.url);
     const origin = request.headers.get("origin");
@@ -51,9 +55,10 @@ export const agentMcp = httpAction(async (ctx, request) => {
 
     // Charge each authenticated transport request once, including discovery.
     // Domain handlers check the current permission again before accessing data.
-    const bearer = bearerFrom(request, oauth ? maxOAuthTokenLength : undefined);
-    const proof: AgentAuthProof = oauth && !bearer.startsWith("klx_")
-      ? { verifiedOAuth: await verifyOAuthToken(bearer, oauth) }
+    const bearer = bearerFrom(request, builtin || oauth ? maxOAuthTokenLength : undefined);
+    const proof: AgentAuthProof = bearer.startsWith("klx_") ? { tokenHash: await hashAgentToken(bearer) }
+      : builtin && unverifiedIssuer(bearer) === builtin.issuer ? { verifiedOAuth: await verifyAccessToken(bearer, builtin) }
+      : oauth ? { verifiedOAuth: await verifyOAuthToken(bearer, oauth) }
       : { tokenHash: await hashAgentToken(bearer) };
     const grant = await ctx.runMutation(open, proof);
     const handler = createMcpHandler(() => {
@@ -94,6 +99,6 @@ export const agentMcp = httpAction(async (ctx, request) => {
     headers.set("x-content-type-options", "nosniff");
     return new Response(response.body, { status: response.status, headers });
   } catch (error) {
-    return errorResponse(error, oauth ? oauthChallenge(oauth) : undefined);
+    return errorResponse(error, challenge);
   }
 });
