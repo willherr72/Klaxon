@@ -23,7 +23,7 @@ export type BacklogTask = {
 };
 export type BacklogPage = { page: BacklogTask[]; isDone: boolean; continueCursor: string };
 
-type BoardPatch = Partial<{ status: Exclude<TaskStatus, 'archived'>; plannedDate: string | null }>;
+export type BoardPatch = Partial<{ status: Exclude<TaskStatus, 'archived'>; plannedDate: string | null }>;
 export type BoardCommand =
   | { kind: 'task.create'; publicId: string; title: string; status: Exclude<TaskStatus, 'archived'>; plannedDate?: string }
   | { kind: 'task.update'; publicId: string; expectedRevision: number; patch: BoardPatch };

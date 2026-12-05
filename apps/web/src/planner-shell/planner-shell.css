@@ -681,6 +681,12 @@ html:has(.planner-shell) body {
   background: var(--planner-border);
 }
 
+/* Dragging the grabber or the title moves the sheet, so the browser must not pan from them. */
+.planner-shell .planner-sheet-grab,
+.planner-shell .planner-sheet-head {
+  touch-action: none;
+}
+
 .planner-shell .planner-sheet-head {
   display: flex;
   align-items: center;

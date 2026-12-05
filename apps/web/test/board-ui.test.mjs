@@ -155,8 +155,9 @@ after(async () => {
   await browser?.close();
 });
 
-async function open(t, { scenario = 'data', width = 1440, height = 900, time } = {}) {
-  const context = await browser.newContext({ viewport: { width, height } });
+async function open(t, { scenario = 'data', width = 1440, height = 900, time, touch = false, init } = {}) {
+  const context = await browser.newContext({ viewport: { width, height }, hasTouch: touch });
+  if (init) await context.addInitScript(init);
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -577,4 +578,278 @@ test('read failures explain themselves and a signed-out read hands control back'
   await offline.getByRole('region', { name: 'Today' }).waitFor();
   assert.equal(await offline.getByRole('textbox', { name: 'Add a task for today' }).isDisabled(), true);
   assert.equal(await offline.getByRole('button', { name: 'Mark “Review the sync window change” done' }).isDisabled(), true);
+});
+
+/** One finger on the touchscreen, sent through Chromium's input pipeline so touch-action and scrolling apply. */
+async function finger(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  let at;
+  return {
+    async down(x, y) { at = { x, y }; await send('touchStart', [{ x, y }]); },
+    /** Moves in even steps; a pause between steps keeps it a drag rather than a flick. */
+    async move(x, y, { steps = 8, pause = 16 } = {}) {
+      const from = at;
+      for (let step = 1; step <= steps; step++) {
+        at = { x: from.x + (x - from.x) * step / steps, y: from.y + (y - from.y) * step / steps };
+        await send('touchMove', [at]);
+        if (pause) await page.waitForTimeout(pause);
+      }
+    },
+    async up() { await send('touchEnd', []); },
+    async drag(from, to, options) { await this.down(from.x, from.y); await this.move(to.x, to.y, options); await this.up(); },
+  };
+}
+
+const shotDir = process.env.KLAXON_SCREENSHOT_DIR;
+const card = (page, publicId) => page.locator(`[data-task="${publicId}"]`);
+const row = (page, publicId) => card(page, publicId).locator('xpath=..');
+/** Swipes a card sideways through its vertical middle: from a share of its width, by a share of its width. */
+async function swipe(page, publicId, from, by, options) {
+  const box = await card(page, publicId).boundingBox();
+  const y = box.y + box.height / 2;
+  const hand = await finger(page);
+  await hand.drag({ x: box.x + box.width * from, y }, { x: box.x + box.width * (from + by), y }, options);
+}
+/** The card is back in its place and the row has no swipe state. */
+const settled = (page, publicId) => page.waitForFunction(id => {
+  const article = globalThis.document.querySelector(`[data-task="${id}"]`);
+  return article && !article.parentElement.dataset.swipe && globalThis.getComputedStyle(article).transform === 'none';
+}, publicId);
+
+test('on phones a half swipe right starts a task and a full swipe completes it, each with Undo', async t => {
+  const page = await open(t, { width: 390, height: 844, touch: true });
+  await card(page, 't-review').waitFor();
+  // Half way: the row follows the finger over a blue "In progress" layer, and letting go starts the task.
+  const box = await card(page, 't-review').boundingBox();
+  const hand = await finger(page);
+  await hand.down(box.x + box.width * 0.2, box.y + box.height / 2);
+  await hand.move(box.x + box.width * 0.65, box.y + box.height / 2);
+  assert.equal(await row(page, 't-review').getAttribute('data-swipe-zone'), 'half');
+  assert.equal(await row(page, 't-review').locator('[data-for="half"]').isVisible(), true);
+  assert.equal(await row(page, 't-review').locator('[data-for="full"]').isVisible(), false);
+  const moved = (await card(page, 't-review').boundingBox()).x - box.x;
+  assert.ok(moved > box.width * 0.4, `the card follows the finger: ${moved}px`);
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'today-swipe-half.png') });
+  await hand.up();
+  await said(page, '“Review the sync window change” is in progress').waitFor();
+  assert.deepEqual((await mutations(page)).at(-1).command,
+    { kind: 'task.update', publicId: 't-review', expectedRevision: 3, patch: { status: 'in_progress' } });
+  await undoButton(page).waitFor();
+  await settled(page, 't-review');
+  // Letting go never opens the task under the finger.
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), '');
+
+  // All the way: a green "Done" layer, and the same completion as the check, with its Undo.
+  const carried = await card(page, 't-carried').boundingBox();
+  await hand.down(carried.x + carried.width * 0.15, carried.y + carried.height / 2);
+  await hand.move(carried.x + carried.width * 0.95, carried.y + carried.height / 2);
+  assert.equal(await row(page, 't-carried').getAttribute('data-swipe-zone'), 'full');
+  assert.equal(await row(page, 't-carried').locator('[data-for="full"]').isVisible(), true);
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'today-swipe-full.png') });
+  await hand.up();
+  await said(page, 'Completed “Answer IT about the Entra request”').waitFor();
+  assert.deepEqual((await mutations(page)).at(-1).command.patch, { status: 'done' });
+  await undoButton(page).click();
+  await said(page, 'Put “Answer IT about the Entra request” back').waitFor();
+  assert.equal((await undone(page)).length, 1);
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), '');
+});
+
+test('on phones a left swipe offers Ready, Waiting, Inbox and Tomorrow, and each move can be undone', async t => {
+  const page = await open(t, { width: 390, height: 844, touch: true });
+  await card(page, 't-linear').waitFor();
+  const box = await card(page, 't-linear').boundingBox();
+  const hand = await finger(page);
+  await hand.down(box.x + box.width * 0.85, box.y + box.height / 2);
+  await hand.move(box.x + box.width * 0.4, box.y + box.height / 2);
+  assert.equal(await row(page, 't-linear').getAttribute('data-swipe-zone'), 'left');
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'today-swipe-left.png') });
+  await hand.up();
+  // The task is in progress, so the sheet offers the other statuses and tomorrow.
+  const sheet = page.getByRole('dialog', { name: 'Move “Fix CSV export dropping time zones”' });
+  await sheet.waitFor();
+  assert.deepEqual(await sheet.locator('.board-move-option b').allTextContents(), ['Ready', 'Waiting', 'Inbox', 'Tomorrow']);
+  for (const option of await sheet.getByRole('button').all()) {
+    const target = await option.boundingBox();
+    assert.ok(target.height >= 44 && target.width >= 44, `option ${target.width}x${target.height}`);
+  }
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'today-move-sheet.png') });
+  await sheet.getByRole('button', { name: /^Tomorrow/ }).click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  await said(page, 'Planned “Fix CSV export dropping time zones” for tomorrow').waitFor();
+  assert.deepEqual((await mutations(page)).at(-1).command,
+    { kind: 'task.update', publicId: 't-linear', expectedRevision: 3, patch: { plannedDate: tomorrow } });
+
+  // A ready task: Inbox takes it back to the backlog with no date, and Undo puts it back.
+  await swipe(page, 't-review', 0.85, -0.5);
+  const review = page.getByRole('dialog', { name: 'Move “Review the sync window change”' });
+  await review.waitFor();
+  assert.deepEqual(await review.locator('.board-move-option b').allTextContents(), ['Waiting', 'Inbox', 'Tomorrow']);
+  await review.getByRole('button', { name: /^Inbox/ }).click();
+  await said(page, 'Moved “Review the sync window change” back to the inbox').waitFor();
+  assert.deepEqual((await mutations(page)).at(-1).command.patch, { status: 'inbox', plannedDate: null });
+  await undoButton(page).click();
+  await said(page, 'Put “Review the sync window change” back').waitFor();
+
+  // Close and Escape leave the task as it was.
+  await swipe(page, 't-carried', 0.85, -0.5);
+  const carried = page.getByRole('dialog', { name: /^Move “Answer IT/ });
+  await carried.getByRole('button', { name: 'Close', exact: true }).click();
+  await settled(page, 't-carried');
+  await swipe(page, 't-carried', 0.85, -0.5);
+  await carried.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.equal((await mutations(page)).filter(entry => entry.name === 'tasks:apply').length, 2);
+});
+
+test('on phones a short swipe springs back, a vertical drag scrolls, and taps still open and complete', async t => {
+  const page = await open(t, { width: 390, height: 420, touch: true });
+  await card(page, 't-review').waitFor();
+  // Under a third of the row: nothing happens and the card slides home.
+  await swipe(page, 't-review', 0.2, 0.25);
+  await settled(page, 't-review');
+  await swipe(page, 't-review', 0.8, -0.25);
+  await settled(page, 't-review');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(await mutations(page), []);
+
+  // Mostly up with a little sideways drift: the page scrolls and the row stays put.
+  const scrollTop = () => page.evaluate(() => globalThis.document.scrollingElement.scrollTop);
+  assert.equal(await scrollTop(), 0);
+  const box = await card(page, 't-carried').boundingBox();
+  const hand = await finger(page);
+  await hand.down(box.x + box.width / 2, box.y + box.height / 2);
+  await hand.move(box.x + box.width / 2 + 14, box.y + box.height / 2 - 160, { steps: 10, pause: 16 });
+  assert.equal(await row(page, 't-carried').getAttribute('data-swipe'), null);
+  await hand.up();
+  await page.waitForFunction(() => globalThis.document.scrollingElement.scrollTop > 60);
+  assert.deepEqual(await mutations(page), []);
+
+  // A tap opens the task, and a tap on the check completes it.
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
+  const title = page.getByRole('button', { name: 'Review the sync window change', exact: true });
+  const titleBox = await title.boundingBox();
+  await page.touchscreen.tap(titleBox.x + titleBox.width / 2, titleBox.y + titleBox.height / 2);
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-review');
+  const check = page.getByRole('button', { name: 'Mark “Review the sync window change” done' });
+  const checkBox = await check.boundingBox();
+  await page.touchscreen.tap(checkBox.x + checkBox.width / 2, checkBox.y + checkBox.height / 2);
+  await said(page, 'Completed “Review the sync window change”').waitFor();
+  assert.deepEqual((await mutations(page)).map(entry => entry.command.patch), [{ status: 'done' }]);
+});
+
+test('on phones Add task docks above the bottom bar and rides above the keyboard', async t => {
+  // Stands in for the on-screen keyboard: a visual viewport that loses its bottom part.
+  const init = () => {
+    let cover = 0;
+    const viewport = new EventTarget();
+    Object.defineProperties(viewport, {
+      height: { get: () => globalThis.innerHeight - cover }, offsetTop: { get: () => 0 }, scale: { get: () => 1 },
+      width: { get: () => globalThis.innerWidth }, offsetLeft: { get: () => 0 },
+    });
+    Object.defineProperty(globalThis, 'visualViewport', { configurable: true, get: () => viewport });
+    globalThis.keyboard = height => { cover = height; viewport.dispatchEvent(new Event('resize')); };
+  };
+  const page = await open(t, { width: 390, height: 844, init });
+  const todayColumn = page.getByRole('region', { name: 'Today' });
+  await card(page, 't-done').waitFor();
+  // Not at the top of the list any more: the composer sits just above the 57px bottom bar.
+  assert.equal(await todayColumn.locator('.board-add').count(), 0);
+  const add = page.getByRole('textbox', { name: 'Add a task for today' });
+  const composer = page.locator('.board-composer');
+  let box = await composer.boundingBox();
+  assert.equal(Math.round(box.y + box.height), 844 - 57);
+  assert.equal(box.width, 390);
+  assert.match(await composer.textContent(), /2:15/);
+  // The list keeps room at its end, so the last card scrolls clear of the composer.
+  await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.scrollingElement.scrollHeight));
+  const last = await card(page, 't-done').boundingBox();
+  box = await composer.boundingBox();
+  assert.ok(last.y + last.height <= box.y, `last card ends at ${last.y + last.height}, composer starts at ${box.y}`);
+  await page.evaluate(() => globalThis.scrollTo(0, 0));
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'today-composer.png') });
+
+  await add.focus();
+  await page.evaluate(() => globalThis.keyboard(320));
+  await page.waitForFunction(() => Math.round(globalThis.document.querySelector('.board-composer').getBoundingClientRect().bottom) === 844 - 320);
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'today-composer-keyboard.png') });
+  await add.fill('Call the dentist');
+  await add.press('Enter');
+  await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Mutations"]').textContent.includes('Call the dentist'));
+  assert.equal(await add.inputValue(), '');
+  assert.equal(await add.evaluate(element => globalThis.document.activeElement === element), true);
+  await page.evaluate(() => globalThis.keyboard(0));
+  await page.waitForFunction(() => Math.round(globalThis.document.querySelector('.board-composer').getBoundingClientRect().bottom) === 844 - 57);
+  // The Undo message rises above the composer.
+  await page.getByRole('button', { name: 'Mark “Review the sync window change” done' }).click();
+  await undoButton(page).waitFor();
+  const toast = await notification(page).boundingBox();
+  box = await composer.boundingBox();
+  assert.ok(toast.y + toast.height <= box.y, `toast ends at ${toast.y + toast.height}, composer starts at ${box.y}`);
+});
+
+test('on phones the schedule and backlog sheets close when dragged down and spring back from a short drag', async t => {
+  const page = await open(t, { width: 390, height: 844, touch: true });
+  await card(page, 't-review').waitFor();
+  const sheet = page.getByRole('dialog', { name: 'Backlog', exact: true });
+  const openBacklog = async () => {
+    await page.getByRole('button', { name: 'Bottom bar: Backlog' }).click();
+    await sheet.getByRole('list', { name: 'Backlog' }).waitFor();
+  };
+  const closed = () => page.getByRole('dialog').waitFor({ state: 'detached' });
+  await openBacklog();
+  const box = await sheet.boundingBox();
+  const head = { x: box.x + box.width / 2, y: box.y + 24 };
+  const hand = await finger(page);
+
+  // A short, slow drag by the title springs back.
+  await hand.down(head.x, head.y);
+  await hand.move(head.x, head.y + 90, { steps: 9, pause: 30 });
+  assert.ok(Math.abs((await sheet.boundingBox()).y - (box.y + 90)) <= 2, 'the sheet follows the finger');
+  await page.waitForTimeout(150);
+  await hand.up();
+  await page.waitForFunction(() => {
+    const dialog = globalThis.document.querySelector('dialog[open]');
+    return dialog && !dialog.dataset.sheetDrag && !dialog.style.transform;
+  });
+  assert.equal(Math.round((await sheet.boundingBox()).y), Math.round(box.y));
+
+  // Past a quarter of its height, it slides away and closes, as Close does.
+  await hand.down(head.x, head.y);
+  await hand.move(head.x, head.y + box.height * 0.4, { steps: 10, pause: 20 });
+  if (shotDir) await page.screenshot({ path: join(shotDir, 'sheet-drag.png') });
+  await hand.up();
+  await closed();
+
+  // A quick flick closes it from a short distance.
+  await openBacklog();
+  // Under a quarter of the sheet's 560px, but fast.
+  await hand.drag(head, { x: head.x, y: head.y + 100 }, { steps: 3, pause: 0 });
+  await closed();
+
+  // From the list: dragging up scrolls it as usual; dragging down from the top closes the sheet.
+  await openBacklog();
+  const item = await sheet.getByRole('listitem').first().boundingBox();
+  const middle = { x: item.x + 40, y: item.y + item.height / 2 };
+  await hand.drag(middle, { x: middle.x, y: middle.y - 120 }, { steps: 8, pause: 16 });
+  await page.waitForTimeout(250);
+  assert.equal(await sheet.isVisible(), true);
+  await hand.drag(middle, { x: middle.x, y: middle.y + box.height * 0.4 }, { steps: 10, pause: 20 });
+  await closed();
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), '', 'the drag opened nothing');
+
+  // The schedule sheet does the same, with a mouse too.
+  await page.getByRole('button', { name: /Schedule$/ }).click();
+  const schedule = page.getByRole('dialog', { name: /^Schedule/ });
+  await schedule.waitFor();
+  const scheduleBox = await schedule.boundingBox();
+  await page.mouse.move(scheduleBox.x + scheduleBox.width / 2, scheduleBox.y + 24);
+  await page.mouse.down();
+  await page.mouse.move(scheduleBox.x + scheduleBox.width / 2, scheduleBox.y + 24 + scheduleBox.height * 0.5, { steps: 12 });
+  await page.mouse.up();
+  await closed();
+  assert.deepEqual(await mutations(page), []);
 });
