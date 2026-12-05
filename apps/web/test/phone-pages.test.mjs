@@ -44,13 +44,20 @@ before(async () => {
           allDay: false, availability: 'busy', connectionState: 'active', startAt: at(date, start), endAt: at(date, end), title });
         // A long planner, three rows to a page: more upcoming work, waiting tasks and undated tasks than one page holds.
         // Rows keep their place by "order", and a cursor names the last row of its page, as the server's cursors do.
-        const pageRows = 3;
+        const pageRows = Number(params.get('rows') ?? 3);
         const row = (prefix, index, fields = {}) => ({ order: index * 10, publicId: prefix + index, title: prefix.toUpperCase() + ' task ' + index, ...fields });
         const long = {
           upcoming: [1, 2, 3, 4, 5, 6, 7].map(index => row('u', index, { date: index < 6 ? '2026-12-03' : '2026-12-04', kind: 'planned' })),
           waiting: [1, 2, 3, 4, 5].map(index => ({ ...task('', ''), ...row('w', index, { status: 'waiting', plannedDate: undefined }) })),
           unplanned: [1, 2, 3, 4].map(index => row('n', index, { status: 'ready' })),
+          done: [1, 2, 3, 4, 5].map(index => ({ ...task('', ''), ...row('d', index, { status: 'done', plannedDate: undefined }) })),
         };
+        // A list longer than a screen: 45 tasks without a date, read a page at a time as the list is scrolled.
+        const many = Array.from({ length: 45 }, (_, index) => row('m', index + 1, { status: 'ready' }));
+        const finished = [task('d1', 'Send the November invoice', { status: 'done', revision: 7 }),
+          task('d2', 'Renew the domain', { status: 'done', revision: 2 })];
+        // With "fail", the first read of a page after the first is refused once.
+        let refused = !params.has('fail');
         const pageOf = (rows, cursor) => {
           const rest = rows.filter(item => cursor == null || item.order > Number(cursor)).sort((a, b) => a.order - b.order);
           const items = rest.slice(0, pageRows);
@@ -110,14 +117,19 @@ before(async () => {
               { date: '2026-12-04', publicId: 'u2', title: 'Draft Q1 test plan for firmware release', kind: 'deadline' },
               { date: '2026-12-04', publicId: 'w1', title: 'IT approval for Klaxon in Microsoft Entra', kind: 'follow_up' }] }
             : { nextCursor: null, items: [] },
-          'tasks:list': args => scenario === 'long' ? (page => ({ page: page.items, isDone: page.next === null, continueCursor: page.next ?? 'end' }))(
+          'tasks:list': args => args.filter.status === 'done' ? (scenario === 'long'
+              ? (page => ({ page: page.items, isDone: page.next === null, continueCursor: page.next ?? 'end' }))(pageOf(long.done, args.paginationOpts.cursor))
+              : { isDone: true, continueCursor: 'end', page: finished })
+            : scenario === 'long' ? (page => ({ page: page.items, isDone: page.next === null, continueCursor: page.next ?? 'end' }))(
               pageOf(long.waiting, args.paginationOpts.cursor))
             : scenario === 'week' ? { isDone: true, continueCursor: 'end', page: week.waiting }
             : ({ isDone: true, continueCursor: 'end', page: [
             task('w1', 'IT approval for Klaxon in Microsoft Entra', { status: 'waiting', waitingPerson: 'IT', waitingReason: 'Security review',
               followUpDate: '2026-12-04', revision: 9, plannedDate: undefined }),
             task('w2', 'Vendor quote for the test fixtures', { status: 'waiting', waitingPerson: 'Casey', revision: 4, plannedDate: undefined })] }),
-          'agenda:unplannedCommitments': args => scenario === 'long' ? (page => ({ items: page.items, nextCursor: page.next }))(pageOf(long.unplanned, args.cursor))
+          'agenda:unplannedCommitments': args => scenario === 'many' ? (args.cursor && !refused ? (refused = true, new ConvexError({ code: 'INTERNAL' }))
+              : (page => ({ items: page.items, nextCursor: page.next }))(pageOf(many, args.cursor)))
+            : scenario === 'long' ? (page => ({ items: page.items, nextCursor: page.next }))(pageOf(long.unplanned, args.cursor))
             : scenario === 'week' ? { nextCursor: null, items: week.unplanned }
             : ({ nextCursor: null, items: [
             { publicId: 'n1', title: 'Document the busy-only calendar grant', status: 'ready' },
@@ -237,8 +249,8 @@ after(async () => {
 
 const phone = { width: 390, height: 844 };
 
-async function open(t, query = '', viewport = phone) {
-  const context = await browser.newContext({ viewport });
+async function open(t, query = '', viewport = phone, options = {}) {
+  const context = await browser.newContext({ viewport, ...options });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -255,6 +267,18 @@ async function open(t, query = '', viewport = phone) {
 }
 
 const mutations = async page => JSON.parse(await page.getByRole('status', { name: 'Mutations' }).textContent() || '[]');
+
+/** A finger on a touch screen, moved from one point to another in even steps, through the browser's own touch input. */
+async function touchDrag(page, from, to, steps = 10) {
+  const cdp = await page.context().newCDPSession(page);
+  const point = step => ({ x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(0)] });
+  for (let step = 1; step <= steps; step++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(step)] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+  // The views slide out and in again.
+  await page.waitForTimeout(450);
+}
 const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR
   ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
 
@@ -378,7 +402,7 @@ test('the phone Tasks page lists what is beyond today as Upcoming, Waiting and N
   await page.getByRole('heading', { level: 1, name: 'Tasks' }).waitFor();
   const tabs = page.getByRole('tablist', { name: 'Task views' });
   await page.getByRole('heading', { level: 2, name: 'Tomorrow · Thu, Dec 3' }).waitFor();
-  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Upcoming', 'Waiting · 2', 'No date · 2']);
+  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['Upcoming', 'Waiting · 2', 'No date · 2', 'Done']);
   assert.equal(await tabs.getByRole('tab', { selected: true }).textContent(), 'Upcoming');
   // Upcoming starts tomorrow and groups by day; each card says why it is there.
   assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['Tomorrow · Thu, Dec 3', 'Fri, Dec 4']);
@@ -413,6 +437,20 @@ test('the phone Tasks page lists what is beyond today as Upcoming, Waiting and N
   await page.getByText('Planned “Document the busy-only calendar grant” for today').first().waitFor();
   assert.deepEqual((await mutations(page)).at(-1).command, { kind: 'task.update', publicId: 'n1', expectedRevision: 12, patch: { plannedDate: '2026-12-02' } });
   assert.equal(await page.locator('.kp-card').nth(1).locator('.kp-meta').textContent(), 'In progress');
+
+  // Done: finished tasks, each of which opens; it is read only once its tab is opened.
+  const doneReads = async () => (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.args.filter?.status === 'done').length;
+  assert.equal(await doneReads(), 0);
+  await tabs.getByRole('tab', { name: 'Done' }).click();
+  const finished = page.getByRole('list', { name: 'Finished tasks' });
+  await finished.getByRole('button', { name: 'Send the November invoice', exact: true }).waitFor();
+  assert.deepEqual(await finished.locator('.kp-card-title').allTextContents(), ['Send the November invoice', 'Renew the domain']);
+  assert.equal(await finished.getByRole('button', { name: /^Mark/ }).count(), 0);
+  assert.deepEqual((await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.args.filter?.status === 'done').map(read => read.args),
+    [{ workspaceId: 'w', filter: { kind: 'rankedStatus', status: 'done' }, paginationOpts: { cursor: null, numItems: 25 } }]);
+  await shot(page, 'tasks-done-phone.png');
+  await finished.getByRole('button', { name: 'Renew the domain', exact: true }).click();
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 'd2');
 });
 
 test('the Waiting route opens the Tasks page on its Waiting tab', async t => {
@@ -421,23 +459,24 @@ test('the Waiting route opens the Tasks page on its Waiting tab', async t => {
   assert.equal(await page.getByRole('tablist', { name: 'Task views' }).getByRole('tab', { selected: true }).textContent(), 'Waiting · 2');
 });
 
-test('Show more keeps every page live, so a change on any page shows and no row is lost', async t => {
+test('every page loaded at the end of the list stays live, so a change on any page shows and no row is lost', async t => {
   const page = await open(t, '?page=tasks&scenario=long');
   const titles = () => page.locator('.kp-card .kp-card-title').allTextContents();
-  const more = page.getByRole('button', { name: 'Show more' });
-  await page.getByRole('button', { name: 'U task 1', exact: true }).waitFor();
-  assert.deepEqual(await titles(), ['U task 1', 'U task 2', 'U task 3']);
-  await more.click();
-  await page.getByRole('button', { name: 'U task 6', exact: true }).waitFor();
-  assert.deepEqual(await titles(), ['U task 1', 'U task 2', 'U task 3', 'U task 4', 'U task 5', 'U task 6']);
+  // The whole list fits on the screen, so each next page loads by itself, once, until there are no more.
+  await page.getByRole('button', { name: 'U task 7', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['U task 1', 'U task 2', 'U task 3', 'U task 4', 'U task 5', 'U task 6', 'U task 7']);
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
+  assert.equal(await page.getByRole('status').filter({ hasText: 'Loading…' }).count(), 0);
+  const cursors = async () => (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'agenda:upcomingPage')
+    .map(read => read.args.cursor);
+  assert.deepEqual(await cursors(), [null, '30', '60']);
 
-  // A task finished on the first page: the rows of the second page stay, nothing shows twice, and both pages fill up again.
+  // A task finished on the first page: the rows of the later pages stay, nothing shows twice, and the pages fill up again.
   await page.getByRole('button', { name: 'Mark “U task 2” done' }).click();
   await page.getByText('Completed “U task 2”').first().waitFor();
-  await page.getByRole('button', { name: 'U task 7', exact: true }).waitFor();
+  await page.waitForFunction(() => globalThis.document.querySelectorAll('.kp-card').length === 6);
   assert.deepEqual(await titles(), ['U task 1', 'U task 3', 'U task 4', 'U task 5', 'U task 6', 'U task 7']);
-  assert.equal(await more.count(), 0);
-  // A task finished on the second page leaves the list, as the message says.
+  // A task finished on a later page leaves the list, as the message says.
   await page.getByRole('button', { name: 'Mark “U task 5” done' }).click();
   await page.getByText('Completed “U task 5”').first().waitFor();
   assert.deepEqual(await titles(), ['U task 1', 'U task 3', 'U task 4', 'U task 6', 'U task 7']);
@@ -446,9 +485,10 @@ test('Show more keeps every page live, so a change on any page shows and no row 
   await page.evaluate(() => globalThis.fixture.addUpcoming(15, 'Planned elsewhere'));
   await page.getByRole('button', { name: 'Planned elsewhere', exact: true }).waitFor();
   assert.deepEqual(await titles(), ['U task 1', 'Planned elsewhere', 'U task 3', 'U task 4', 'U task 6', 'U task 7']);
-  // Each page starts where the page before it ends now.
-  const cursors = (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'agenda:upcomingPage').map(read => read.args.cursor);
-  assert.deepEqual(cursors, [null, '30', '40', '30']);
+  // Each page starts where the page before it ends now, and a page that was dropped is not asked for again by itself.
+  const asked = await cursors();
+  assert.deepEqual(asked.slice(0, 3), [null, '30', '60']);
+  assert.equal(asked.at(-1), '30');
   assert.deepEqual(await page.getByRole('heading', { level: 2 }).allTextContents(), ['Tomorrow · Thu, Dec 3', 'Fri, Dec 4']);
 });
 
@@ -456,27 +496,20 @@ test('Waiting and No date go past their first page', async t => {
   const page = await open(t, '?page=tasks&scenario=long');
   const tabs = page.getByRole('tablist', { name: 'Task views' });
   const titles = () => page.locator('.kp-card .kp-card-title').allTextContents();
-  const more = page.getByRole('button', { name: 'Show more' });
-  // The tab says there are more than the rows read so far.
-  await tabs.getByRole('tab', { name: 'No date · 3+' }).click();
-  assert.deepEqual(await titles(), ['N task 1', 'N task 2', 'N task 3']);
-  assert.ok((await more.boundingBox()).height >= 36);
-  await more.click();
+  // The tab counts the rows read so far; the next page loads by itself at the end of the list.
+  await tabs.getByRole('tab', { name: /^No date/ }).click();
   await page.getByRole('button', { name: 'N task 4', exact: true }).waitFor();
-  await shot(page, 'tasks-nodate-more-phone.png');
-  assert.equal(await more.count(), 0);
+  assert.deepEqual(await titles(), ['N task 1', 'N task 2', 'N task 3', 'N task 4']);
   assert.equal(await tabs.getByRole('tab', { selected: true }).textContent(), 'No date · 4');
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
   // A task planned from the second page leaves the list.
   await page.getByRole('button', { name: 'Plan “N task 4” for today' }).click();
   await page.getByText('Planned “N task 4” for today').first().waitFor();
   assert.deepEqual(await titles(), ['N task 1', 'N task 2', 'N task 3']);
 
   await tabs.getByRole('tab', { name: /^Waiting/ }).click();
-  assert.deepEqual(await titles(), ['W task 1', 'W task 2', 'W task 3']);
-  await more.click();
   await page.getByRole('button', { name: 'W task 5', exact: true }).waitFor();
   assert.deepEqual(await titles(), ['W task 1', 'W task 2', 'W task 3', 'W task 4', 'W task 5']);
-  assert.equal(await more.count(), 0);
   await page.getByRole('button', { name: 'Mark “W task 4” done' }).click();
   await page.getByText('Completed “W task 4”').first().waitFor();
   assert.deepEqual(await titles(), ['W task 1', 'W task 2', 'W task 3', 'W task 5']);
@@ -484,6 +517,112 @@ test('Waiting and No date go past their first page', async t => {
   assert.deepEqual(waiting.map(args => [args.filter, args.paginationOpts]), [
     [{ kind: 'rankedStatus', status: 'waiting' }, { cursor: null, numItems: 25 }],
     [{ kind: 'rankedStatus', status: 'waiting' }, { cursor: '30', numItems: 25 }]]);
+
+  // Done goes past its first page the same way.
+  await tabs.getByRole('tab', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'D task 5', exact: true }).waitFor();
+  assert.deepEqual(await titles(), ['D task 1', 'D task 2', 'D task 3', 'D task 4', 'D task 5']);
+});
+
+test('scrolling near the end of a long list loads its next page once, says so while it loads, and stops at the end', async t => {
+  const page = await open(t, '?page=tasks&scenario=many&rows=20');
+  const tabs = page.getByRole('tablist', { name: 'Task views' });
+  const cards = page.locator('.kp-card');
+  const asked = async () => (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'agenda:unplannedCommitments')
+    .map(read => read.args.cursor);
+  await tabs.getByRole('tab', { name: /^No date/ }).click();
+  await page.getByRole('button', { name: 'M task 20', exact: true }).waitFor();
+  // The end of the first page is well below the screen: nothing more is read until the list is scrolled.
+  await page.waitForTimeout(300);
+  assert.equal(await cards.count(), 20);
+  assert.deepEqual(await asked(), [null]);
+  assert.equal(await tabs.getByRole('tab', { selected: true }).textContent(), 'No date · 20+');
+
+  // A little way down, the end of the first page comes within reach and the second page loads.
+  await page.mouse.wheel(0, 500);
+  await page.getByRole('button', { name: 'M task 40', exact: true }).waitFor();
+  assert.deepEqual(await asked(), [null, '200']);
+  // Scrolling about while the second page is the last one asks for nothing again.
+  await page.mouse.wheel(0, -200);
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(200);
+  assert.deepEqual(await asked(), [null, '200']);
+
+  await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.documentElement.scrollHeight));
+  await page.getByRole('button', { name: 'M task 45', exact: true }).waitFor();
+  assert.deepEqual(await asked(), [null, '200', '400']);
+  assert.equal(await cards.count(), 45);
+  // Everything is loaded: no status, no button, and nothing more is asked for.
+  await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.documentElement.scrollHeight));
+  await page.waitForTimeout(200);
+  assert.equal(await page.getByRole('status').filter({ hasText: 'Loading…' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
+  assert.deepEqual(await asked(), [null, '200', '400']);
+  assert.equal(await tabs.getByRole('tab', { selected: true }).textContent(), 'No date · 45');
+  await shot(page, 'tasks-nodate-end-phone.png');
+});
+
+test('a next page that fails stops loading and offers Try again in its place', async t => {
+  const page = await open(t, '?page=tasks&scenario=many&rows=20&fail');
+  const tabs = page.getByRole('tablist', { name: 'Task views' });
+  await tabs.getByRole('tab', { name: /^No date/ }).click();
+  await page.getByRole('button', { name: 'M task 20', exact: true }).waitFor();
+  await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.documentElement.scrollHeight));
+  const failed = page.getByRole('alert').filter({ hasText: 'Could not load more.' });
+  await failed.waitFor();
+  // The rows already read stay, and the failed page is not asked for again by scrolling.
+  assert.equal(await page.locator('.kp-card').count(), 20);
+  const asked = async () => (await page.evaluate(() => globalThis.fixture.watched)).filter(read => read.name === 'agenda:unplannedCommitments').length;
+  const before = await asked();
+  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 600);
+  await page.waitForTimeout(200);
+  assert.equal(await asked(), before);
+  await shot(page, 'tasks-load-failed-phone.png');
+  await failed.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: 'M task 40', exact: true }).waitFor();
+  assert.equal(await failed.count(), 0);
+});
+
+test('on a phone a sideways swipe moves between the Tasks views in order, and scrolling up and down does not', async t => {
+  const page = await open(t, '?page=tasks&scenario=many&rows=20', phone, { hasTouch: true });
+  const tabs = page.getByRole('tablist', { name: 'Task views' });
+  const selected = () => tabs.getByRole('tab', { selected: true }).textContent();
+  await page.getByRole('heading', { level: 2, name: 'Tomorrow · Thu, Dec 3' }).waitFor();
+  assert.equal(await page.locator('section.tasks').evaluate(element => globalThis.getComputedStyle(element).touchAction), 'pan-y pinch-zoom');
+  // Swiping right on the first view goes nowhere: the views do not wrap around.
+  await touchDrag(page, { x: 60, y: 420 }, { x: 330, y: 430 });
+  assert.equal(await selected(), 'Upcoming');
+  // Swiping left moves one view along each time, starting on a card as well as on empty space.
+  await touchDrag(page, { x: 330, y: 300 }, { x: 60, y: 310 });
+  assert.equal(await selected(), 'Waiting · 2');
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), '');
+  await touchDrag(page, { x: 330, y: 600 }, { x: 60, y: 600 });
+  assert.match(await selected(), /^No date/);
+  await page.getByRole('button', { name: 'M task 20', exact: true }).waitFor();
+  assert.equal(await page.locator('#tasks-panel').evaluate(element => element.style.transform), '');
+
+  // Up and down scrolls the list, even when it leans a little sideways; the view stays.
+  const scrolled = () => page.evaluate(() => globalThis.scrollY);
+  await touchDrag(page, { x: 200, y: 700 }, { x: 240, y: 250 });
+  assert.ok(await scrolled() > 100, `scrolled ${await scrolled()}px`);
+  assert.match(await selected(), /^No date/);
+  // A sideways move too short to count is not a swipe either.
+  await touchDrag(page, { x: 200, y: 500 }, { x: 192, y: 500 });
+  assert.match(await selected(), /^No date/);
+
+  // On to Done, the last view, which goes no further.
+  await touchDrag(page, { x: 330, y: 500 }, { x: 60, y: 500 });
+  assert.equal(await selected(), 'Done');
+  await page.getByRole('button', { name: 'Send the November invoice', exact: true }).waitFor();
+  await touchDrag(page, { x: 330, y: 500 }, { x: 60, y: 500 });
+  assert.equal(await selected(), 'Done');
+  // Back the other way, and the tabs still take a tap.
+  await touchDrag(page, { x: 60, y: 500 }, { x: 330, y: 500 });
+  assert.match(await selected(), /^No date/);
+  await tabs.getByRole('tab', { name: 'Upcoming' }).click();
+  assert.equal(await selected(), 'Upcoming');
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
 });
 
 test('a time zone that cannot be read is an error with a way to try again, not an endless wait', async t => {
@@ -523,7 +662,7 @@ test('on a computer the Tasks page is a centred column with its views beside the
     // The views are as wide as their labels and share the title's row.
     const tabs = page.getByRole('tablist', { name: 'Task views' });
     const [title, strip] = [await rect(page.getByRole('heading', { level: 1 })), await rect(tabs)];
-    assert.ok(strip.width < 320 && strip.right === column.right, `views at ${JSON.stringify(strip)}`);
+    assert.ok(strip.width < 360 && strip.right === column.right, `views at ${JSON.stringify(strip)}`);
     assert.ok(strip.y < title.bottom && strip.bottom > title.y, 'the views sit beside the title');
     assert.equal((await rect(page.locator('.kp-title p'))).y < title.bottom, true);
     // Pointer sizes: 28px controls, an 18px check, 14px titles.
@@ -577,7 +716,7 @@ test('on a computer the Tasks page is a centred column with its views beside the
     await shot(page, `tasks-nodate-desktop${tag}.png`);
 
     // A week with nothing in it says so in the place the list would take; the arrows have not moved, and the way back follows the week's name.
-    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Home');
     const next = page.getByRole('button', { name: 'Next week' });
     const before = await rect(next);
     await next.click();

@@ -2,19 +2,22 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
-  import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
+  import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
   import { completionUndo, keyboardFocus, type UndoNotice } from '../activity/task-undo.svelte';
   import { boardMutations, cardClock } from '../board/board-contract';
   import { conflictRevision, errorCode } from '../contracts';
   import { reminderHref } from '../planner-route';
   import { detailApi } from '../task-detail/detail-contract';
+  import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import Icon from '../ui/Icon.svelte';
+  import { swipeViews } from '../ui/swipe-views';
   import Toast from '../ui/Toast.svelte';
+  import ViewTabs, { viewTabId } from '../ui/ViewTabs.svelte';
   import { watchQuery } from '../watch-query';
   import { addDays, localDate, queries, type NavCounts, type UnplannedCommitments, type Upcoming, type Waiting } from './queries';
   import '../ui/phone-pages.css';
 
-  /** The phone Tasks page, from the approved artboard: everything beyond today, as Upcoming, Waiting and No date. */
+  /** The phone Tasks page, from the approved artboard: everything beyond today, as Upcoming, Waiting and No date, then Done. */
   let { client, workspaceId, connectionCount, disabled = false, view = 'upcoming', counts, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
     /** The route that opened the page; Waiting opens on its own tab. */
@@ -23,13 +26,21 @@
     onOpenTask: (publicId: string) => void; onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
-  type Tab = 'upcoming' | 'waiting' | 'nodate';
+  type Tab = 'upcoming' | 'waiting' | 'nodate' | 'done';
   type UpcomingItem = Upcoming['items'][number];
   /** A row of the Waiting list, which is the task as stored: it says whether the task repeats and has its next occurrence. */
   type WaitingTask = Waiting['page'][number] & { repeat?: 'daily' | 'weekly'; repeatSuccessorPublicId?: string };
+  /** A finished task, as tasks:list returns it. */
+  type DoneTask = { publicId: string; title: string; status: string; revision: number; plannedDate?: string; updatedAt?: number };
   /** One page of a list: what it lists, its rows, and where the page after it starts (null at the end). */
   type Loaded<Row> = { scope: string; rows: Row[]; next: string | null };
-  const tabs: readonly Tab[] = ['upcoming', 'waiting', 'nodate'];
+  const tabs: readonly Tab[] = ['upcoming', 'waiting', 'nodate', 'done'];
+  /**
+   * Finished tasks, in the workspace's own order. The server has no index by completion time, so this is the rank the
+   * tasks had while they were open.
+   */
+  const doneQuery = makeFunctionReference<'query', { workspaceId: string; filter: { kind: 'rankedStatus'; status: 'done' };
+    paginationOpts: { cursor: string | null; numItems: number } }, { page: DoneTask[]; isDone: boolean; continueCursor: string }>('tasks:list');
   // svelte-ignore state_referenced_locally
   let tab = $state<Tab>(view === 'waiting' ? 'waiting' : 'upcoming');
   let timezone = $state('');
@@ -110,6 +121,8 @@
   function pagedList<Row>(scope: () => string, id: (row: Row) => string,
     subscribe: (cursor: string | null, receive: (rows: Row[], next: string | null) => void, failed: (() => void) | undefined) => () => void) {
     let asked = $state.raw({ scope: '', pages: 1 });
+    /** The scope whose next page failed to load. Loading waits for Try again. */
+    let failure = $state<string>();
     const wanted = $derived(asked.scope === scope() ? asked.pages : 1);
     const pages = new SvelteMap<number, Loaded<Row>>();
     const live = new Map<string, () => void>();
@@ -126,7 +139,7 @@
         starts.push([`${key}\n${index}\n${cursor}`, () => subscribe(cursor, (rows, next) => { pages.set(index, { scope: key, rows, next }); },
           index ? () => {
             asked = { scope: key, pages: index };
-            notify('Could not load more.', 'error');
+            failure = key;
           } : undefined)]);
       }
       // A page whose start did not move keeps its subscription.
@@ -149,8 +162,9 @@
         next = loaded.next;
         count++;
       }
-      return { rows, pages: count, more: next !== null, loading: next !== null && count < wanted };
+      return { rows, pages: count, more: next !== null, loading: next !== null && count < wanted, next };
     });
+    const showMore = () => { if (view.more && !view.loading) asked = { scope: scope(), pages: view.pages + 1 }; };
     return {
       get loaded() { return view.pages > 0; },
       get rows() { return view.rows; },
@@ -158,7 +172,15 @@
       get more() { return view.more; },
       /** The next page was asked for and has not arrived. */
       get loading() { return view.loading; },
-      showMore() { if (view.more && !view.loading) asked = { scope: scope(), pages: view.pages + 1 }; },
+      /** Where the next page starts, which names it for loading at the end of the list. */
+      get cursor() { return `${scope()}\n${view.pages}\n${view.next}`; },
+      /** Reading the next page failed. */
+      get failed() { return failure !== undefined && failure === scope(); },
+      showMore,
+      retry() {
+        failure = undefined;
+        showMore();
+      },
     };
   }
 
@@ -188,6 +210,14 @@
 
   const waitingCount = $derived(counts ? counts.waiting.count + (counts.waiting.partial ? '+' : '')
     : waiting.loaded ? waiting.rows.length + (waiting.more ? '+' : '') : '');
+  // Done reads only once its tab is opened: a long history of finished work is not needed to show the other views.
+  let doneOpened = $state(untrack(() => tab) === 'done');
+  $effect(() => { if (tab === 'done') doneOpened = true; });
+  const done = pagedList<DoneTask>(() => doneOpened ? workspaceId : '', task => task.publicId,
+    (cursor, receive, failed) => watch(doneQuery, { workspaceId, filter: { kind: 'rankedStatus', status: 'done' },
+      paginationOpts: { cursor, numItems: 25 } }, 'done', value => receive(value.page, value.isDone ? null : value.continueCursor),
+      'finished tasks', failed));
+
   const noDateCount = $derived(unplanned.loaded ? unplanned.rows.length + (unplanned.more ? '+' : '') : '');
   const days = $derived.by(() => {
     const groups: { date: string; items: UpcomingItem[] }[] = [];
@@ -266,13 +296,13 @@
     }
   }
 
-  function selectTab(event: KeyboardEvent) {
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    tab = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
-    document.getElementById(`tasks-tab-${tab}`)?.focus();
-  }
+  const tabLabels = $derived([
+    { value: 'upcoming' as const, label: 'Upcoming' },
+    { value: 'waiting' as const, label: `Waiting${waitingCount && waitingCount !== '0' ? ` · ${waitingCount}` : ''}` },
+    { value: 'nodate' as const, label: `No date${noDateCount && noDateCount !== '0' ? ` · ${noDateCount}` : ''}` },
+    { value: 'done' as const, label: 'Done' },
+  ]);
+  let panel = $state<HTMLElement>();
 </script>
 
 {#snippet check(row: Row)}
@@ -280,13 +310,13 @@
     onclick={() => complete(row)}></button>
 {/snippet}
 
-{#snippet showMore(list: { more: boolean; loading: boolean; showMore: () => void })}
-  {#if list.more}
-    <button class="kp-sm kp-more" disabled={list.loading || locked} onclick={list.showMore}>{list.loading ? 'Loading…' : 'Show more'}</button>
-  {/if}
+{#snippet showMore(list: { more: boolean; loading: boolean; cursor: string; failed: boolean; showMore: () => void; retry: () => void })}
+  <AutoLoadMore more={list.more} loading={list.loading} cursor={list.cursor} failed={list.failed} disabled={offline}
+    onLoad={list.showMore} onRetry={list.retry} />
 {/snippet}
 
-<section class="kp tasks" aria-labelledby="tasks-heading" bind:this={section}>
+<section class="kp tasks" aria-labelledby="tasks-heading" bind:this={section}
+  {@attach swipeViews({ index: () => tabs.indexOf(tab), count: () => tabs.length, onSwipe: index => { tab = tabs[index]; }, panel: () => panel })}>
   <header class="kp-head">
     <div class="kp-title">
       <h1 id="tasks-heading" tabindex="-1">Tasks</h1>
@@ -294,18 +324,11 @@
     </div>
   </header>
 
-  <div class="kp-seg" role="tablist" aria-label="Task views" tabindex="-1" onkeydown={selectTab}>
-    <button role="tab" id="tasks-tab-upcoming" aria-selected={tab === 'upcoming'} aria-controls="tasks-panel" tabindex={tab === 'upcoming' ? 0 : -1}
-      onclick={() => { tab = 'upcoming'; }}>Upcoming</button>
-    <button role="tab" id="tasks-tab-waiting" aria-selected={tab === 'waiting'} aria-controls="tasks-panel" tabindex={tab === 'waiting' ? 0 : -1}
-      onclick={() => { tab = 'waiting'; }}>Waiting{waitingCount && waitingCount !== '0' ? ` · ${waitingCount}` : ''}</button>
-    <button role="tab" id="tasks-tab-nodate" aria-selected={tab === 'nodate'} aria-controls="tasks-panel" tabindex={tab === 'nodate' ? 0 : -1}
-      onclick={() => { tab = 'nodate'; }}>No date{noDateCount && noDateCount !== '0' ? ` · ${noDateCount}` : ''}</button>
-  </div>
+  <ViewTabs tabs={tabLabels} selected={tab} label="Task views" id="tasks" panel="tasks-panel" onSelect={value => { tab = value; }} />
 
-  <div class="kp" role="tabpanel" id="tasks-panel" aria-labelledby={`tasks-tab-${tab}`}>
+  <div class="kp tasks-panel" role="tabpanel" id="tasks-panel" aria-labelledby={viewTabId('tasks', tabs.indexOf(tab))} bind:this={panel}>
     {#if errors[tab]}<p class="kp-error" role="alert">{errors[tab]}</p>{/if}
-    {#if zoneFailed && tab !== 'waiting'}
+    {#if zoneFailed && (tab === 'upcoming' || tab === 'nodate')}
       <p class="kp-error" role="alert">Could not load planning preferences.</p>
       <button class="kp-sm kp-more" disabled={offline} onclick={() => { zoneReload += 1; }}>Try again</button>
     {/if}
@@ -345,7 +368,7 @@
             {/each}
           </ul>
         {/each}
-        {@render showMore(upcoming)}
+        {#key from}{@render showMore(upcoming)}{/key}
       {/if}
 
     {:else if tab === 'waiting'}
@@ -372,6 +395,25 @@
           {/each}
         </ul>
         {@render showMore(waiting)}
+      {/if}
+
+    {:else if tab === 'done'}
+      {#if !done.loaded}
+        {#if !errors.done}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading finished tasks…'}</p>{/if}
+      {:else if !done.rows.length && !done.more}
+        <p class="kp-empty">No finished tasks yet.</p>
+      {:else}
+        <ul class="kp-list tasks-first" aria-label="Finished tasks">
+          {#each done.rows as task (task.publicId)}
+            <li class="kp-card tasks-done">
+              <div class="kp-card-row">
+                <span class="kp-check kp-check-on" aria-hidden="true"><Icon name="check" /></span>
+                <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+              </div>
+            </li>
+          {/each}
+        </ul>
+        {@render showMore(done)}
       {/if}
 
     {:else}
@@ -419,6 +461,12 @@
   .tasks-row { align-items: center; }
   .tasks-bell { display: inline-flex; align-items: center; justify-content: center; flex: none; inline-size: 22px; block-size: 22px; color: var(--planner-warning); }
   .tasks-bell :global(.k-icon) { inline-size: 16px; block-size: 16px; }
+  .tasks-done :global(.kp-card-title) { color: var(--planner-text-secondary); text-decoration: line-through; text-decoration-color: var(--planner-text-muted); }
+  .tasks-done :global(.kp-check) { cursor: default; }
+  /* On a phone the views swipe; the panel fills the screen below the tabs, so a swipe can start anywhere under them. */
+  @media (max-width: 50rem) {
+    .tasks-panel { min-block-size: calc(100dvh - 240px); }
+  }
 
   /*
    * On a computer the three views sit beside the title, at the size of their labels. The week's arrows lead its row,
