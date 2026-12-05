@@ -4,13 +4,28 @@ import { canEditRepeat, priorities, repeatOptions, type Deadline, type DetailPat
 export const estimateLimit = 525_600;
 export const rankLimit = Number.MAX_SAFE_INTEGER;
 
+/** This device's time zone, which deadlines are shown and entered in. */
+export function deviceTimezone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
+
+/** An instant as this device's wall time, in the form a datetime-local field shows: YYYY-MM-DDTHH:MM. */
+export function localDateTime(at: number) {
+  const time = new Date(at);
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+  const year = time.getFullYear();
+  const yearText = year >= 0 && year <= 9999 ? pad(year, 4) : (year < 0 ? '-' : '+') + pad(Math.abs(year), 6);
+  return `${yearText}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}T${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
 export function taskDraft(task: TaskDetail) {
   const { deadline } = task;
   return {
     title: task.title, status: task.status, description: task.description ?? '', priority: task.priority,
     rank: String(task.rank), plannedDate: task.plannedDate ?? '', repeat: task.repeat ?? '', deadlineType: deadline?.kind ?? 'none',
     deadlineDate: deadline?.kind === 'date' ? deadline.date : '',
-    deadlineTime: deadline?.kind === 'instant' ? new Date(deadline.at).toISOString().slice(0, -1) : '',
+    // Shown and typed in this device's time; the saved instant does not change unless the time is edited.
+    deadlineTime: deadline?.kind === 'instant' ? localDateTime(deadline.at) : '',
     deadlineTimezone: deadline?.kind === 'instant' ? deadline.timezone ?? '' : '',
     estimateMinutes: task.estimateMinutes === undefined ? '' : String(task.estimateMinutes),
     waitingPerson: task.waitingPerson ?? '', waitingReason: task.waitingReason ?? '',
@@ -32,8 +47,7 @@ function fieldChanged(field: DraftField, first: TaskDraft, second: TaskDraft) {
   if (field !== 'deadlineType') return first[field] !== second[field];
   if (first.deadlineType !== second.deadlineType) return true;
   if (first.deadlineType === 'date') return first.deadlineDate !== second.deadlineDate;
-  return first.deadlineType === 'instant' && (first.deadlineTime !== second.deadlineTime
-    || first.deadlineTimezone !== second.deadlineTimezone);
+  return first.deadlineType === 'instant' && first.deadlineTime !== second.deadlineTime;
 }
 
 /** Fields whose text differs from the saved task, including ones that only differ in how they were typed. */
@@ -70,21 +84,14 @@ function editedDeadline(draft: TaskDraft): Deadline | null {
     return { kind: 'date', date };
   }
   const time = draft.deadlineTime;
+  // A wall time without an offset is read in this device's time zone.
   const at = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(time)
-    ? Date.parse(time + 'Z') : NaN;
+    ? Date.parse(time) : NaN;
   // Date.parse accepts some out-of-range calendar values by rolling them into the next day.
-  if (!Number.isFinite(at) || !new Date(at).toISOString().startsWith(time.slice(0, time.indexOf('T') + 6))) {
-    throw new Error('Enter a valid deadline time in UTC.');
+  if (!Number.isFinite(at) || localDateTime(at) !== time.slice(0, time.indexOf('T') + 6)) {
+    throw new Error('Enter a valid deadline time.');
   }
-  const timezone = draft.deadlineTimezone.trim();
-  if (!timezone) return { kind: 'instant', at };
-  try {
-    if (/^[+-]/.test(timezone)) throw new RangeError();
-    new Intl.DateTimeFormat('en', { timeZone: timezone });
-  } catch {
-    throw new Error('Enter a valid IANA time zone, such as America/Chicago.');
-  }
-  return { kind: 'instant', at, timezone };
+  return { kind: 'instant', at, timezone: deviceTimezone() };
 }
 
 function sameDeadline(first: Deadline | null | undefined, second: Deadline | null | undefined) {
@@ -184,7 +191,7 @@ function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string
   switch (field) {
     case 'deadlineType':
       if (draft.deadlineType === 'instant') {
-        return `${draft.deadlineTime.replace('T', ' ')} UTC${draft.deadlineTimezone ? ` (${draft.deadlineTimezone})` : ''}`;
+        return draft.deadlineTime.replace('T', ' ');
       }
       return draft.deadlineType === 'date' ? draft.deadlineDate : '';
     case 'status': return taskStatuses[draft.status];

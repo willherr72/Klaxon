@@ -967,49 +967,41 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
     patch: { deadline: { kind: 'date', date: '2026-12-06' } },
   });
   await page.getByLabel('Deadline type').selectOption('instant');
-  await page.getByLabel('Deadline time (UTC)').fill('2026-12-07T12:34:56.789');
-  await page.getByLabel('Deadline time zone (optional)').fill('America/Chicago');
+  // Typed in the device's time (Chicago here); the device's zone is saved with it.
+  await page.getByLabel('Deadline time').fill('2026-12-07T06:34');
   await page.getByLabel('Planned date').fill('');
   await page.getByLabel('Estimate').selectOption('');
   await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
   assert.deepEqual((await writes(page))[2].command, {
     kind: 'task.update', publicId: 'task-public', expectedRevision: 6,
     patch: { plannedDate: null, estimateMinutes: null,
-      deadline: { kind: 'instant', at: Date.parse('2026-12-07T12:34:56.789Z'), timezone: 'America/Chicago' } },
+      deadline: { kind: 'instant', at: Date.parse('2026-12-07T12:34:00.000Z'), timezone: 'America/Chicago' } },
   });
 });
 
-test('a deadline typed as a whole minute or with a stray space saves once, then the task can be completed and closed', async t => {
+test('a deadline is shown and typed in the device time, saves once, then the task can be completed and closed', async t => {
   const page = await open(t);
-  const time = page.getByLabel('Deadline time (UTC)');
-  const zone = page.getByLabel('Deadline time zone (optional)');
-  // The browser reports a whole-minute time without seconds, unlike the saved form the field starts with.
+  const time = page.getByLabel('Deadline time');
+  // The saved 18:30:45 UTC deadline shows as 12:30 in Chicago, and there is no separate time zone field.
+  assert.equal(await time.inputValue(), '2026-12-04T12:30');
+  assert.equal(await page.getByLabel(/time zone/i).count(), 0);
   await time.fill('2026-12-07T12:34');
   await page.getByText('Saved', { exact: true }).waitFor();
   await draftState(page, 'Clean');
   await page.waitForTimeout(pastAutosave);
-  assert.equal((await writes(page)).length, 1);
   assert.equal(await time.inputValue(), '2026-12-07T12:34');
-  await zone.fill('America/Denver ');
-  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
-  await draftState(page, 'Clean');
-  await page.waitForTimeout(2 * pastAutosave);
-  const at = Date.parse('2026-12-07T12:34:00.000Z');
+  const at = Date.parse('2026-12-07T18:34:00.000Z');
   assert.deepEqual((await writes(page)).map(write => write.command), [
     { kind: 'task.update', publicId: 'task-public', expectedRevision: 4,
       patch: { deadline: { kind: 'instant', at, timezone: 'America/Chicago' } } },
-    { kind: 'task.update', publicId: 'task-public', expectedRevision: 5,
-      patch: { deadline: { kind: 'instant', at, timezone: 'America/Denver' } } },
   ]);
-  // What was typed stays as typed.
-  assert.equal(await zone.inputValue(), 'America/Denver ');
   await page.getByRole('button', { name: 'Complete task' }).click();
   await page.getByRole('button', { name: 'Reopen task' }).waitFor();
   await page.getByRole('button', { name: 'Close task' }).click();
   await panelClosed(page);
   const all = await writes(page);
-  assert.equal(all.length, 3);
-  assert.deepEqual(all[2].command.patch, { status: 'done' });
+  assert.equal(all.length, 2);
+  assert.deepEqual(all[1].command.patch, { status: 'done' });
 });
 
 test('a draft the workspace refused can be kept or discarded when closing', async t => {
