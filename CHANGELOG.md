@@ -5,6 +5,24 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.13] — 2026-12-04
+
+### Klaxon Planner
+
+- **Google Calendar.** In Settings → Connections, paste your calendar's secret address in iCal format (Google Calendar → Settings → your calendar → Integrate calendar). Klaxon reads it every 15 minutes and shows your events on Calendar and the Board, from two weeks ago to six months ahead. It never changes your Google Calendar. **Refresh now** reads it at once.
+- **Phone: swipe a task on Today.** Swipe right halfway for In progress, all the way for Done. Swipe left to move it to Ready, Waiting, Inbox or tomorrow. Each change offers Undo.
+- **Phone: swipe between views.** Tasks (Upcoming, Waiting, No date, and a new **Done** tab), Projects and Notes switch views with a sideways swipe as well as a tap.
+- **Phone: inputs at the bottom.** Add task, Remind me to…, a project's Add task and New thought sit just above the tab bar and move up with the keyboard.
+- **Phone: lists load as you scroll.** Tasks, Projects, Reminders and Pull requests load more at the bottom instead of a Show more button.
+- **Phone: sheets close by dragging.** Drag the Backlog, Schedule, More and move sheets down by their bar to close them.
+- **Projects use the same tabs as Tasks**, one per area, instead of chips.
+- **Thoughts are part of Notes.** Notes has two tabs, Notes and Thoughts. Shares from other apps and Windows quick capture still land in Thoughts. The Inbox shows only tasks.
+- **Pull requests show when they were checked**: "Checking GitHub…", then when GitHub was last read.
+- **Outside links open in your browser** on the phone and Windows: pull requests, task links and help links.
+- **Staying signed in after the phone wakes.** If the network is still coming back, the app now waits for it instead of asking you to retry the saved session.
+- **Task details.** A specific-time deadline is one field in your device's time; the UTC and time zone fields are gone. The Rank field is gone; Priority stays at the top.
+- **Dot can sign in to Klaxon itself.** The service can now act as Dot's OAuth sign-in: in Settings → Agent access, choose Connect Dot, add the connector in Dot within ten minutes, sign in with your Klaxon account and choose what Dot may do. It stays off until the operator turns it on.
+
 ## Planner service update — 2026-12-04
 
 No app update is needed; this is a change to the Planner's service.
