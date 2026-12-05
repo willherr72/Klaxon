@@ -6,6 +6,7 @@
   import type { IconName } from '../ui/icons';
   import { phoneSheet, type PhoneSheet } from './phone-sheet.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
+  import { sheetDrag } from '../ui/gestures';
   import { routeLabels, type PlannerDestination, type PlannerRoute } from './routes';
   import './planner-shell.css';
 
@@ -330,7 +331,10 @@
       {/if}
       <!-- Stays mounted while closed so search and its Ctrl+K shortcut keep working; CSS hides it. -->
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <section class="planner-sheet" id={sheetId} aria-label="More" data-open={moreOpen || undefined} bind:this={sheet} onkeydown={closeMore}>
+      <!-- Dragging the sheet down by its grabber or title, or from the top of its list, closes it like Close does. -->
+      <section class="planner-sheet" id={sheetId} aria-label="More" data-open={moreOpen || undefined} bind:this={sheet} onkeydown={closeMore}
+        use:sheetDrag={{ enabled: moreOpen, onClose: () => { moreOpen = false; moreButton?.focus(); },
+          handle: '.planner-sheet-grab, .planner-sheet-head' }}>
         <span class="planner-sheet-grab" aria-hidden="true"></span>
         <div class="planner-sheet-head">
           <h2>More</h2>

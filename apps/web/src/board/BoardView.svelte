@@ -3,6 +3,9 @@
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { completionUndo, keyboardFocus, type UndoNotice } from '../activity/task-undo.svelte';
+  import { backLayer } from '../ui/back-layer.svelte';
+  import { sheetDrag, swipeRow, type SwipeAction } from '../ui/gestures';
+  import { keyboardInset } from '../ui/keyboard-inset';
   import { conflictRevision, errorCode, taskPlanReviewLimitMessage } from '../contracts';
   import { calendarApi, calendarEventLabels, placementConflicts, type Preferences } from '../calendar/calendar-contract';
   import { adoptDeviceTimezone } from '../overview/device-timezone';
@@ -15,7 +18,7 @@
   import BoardPanel from './BoardPanel.svelte';
   import {
     bareClock, boardDays, boardMutations, boardPanels, boardQueries, cardClock, formatMinutes, readPreference, spokenMinutes, writePreference,
-    type BacklogTask, type Board, type BoardCommand, type BoardPanel as Panel, type BoardTask,
+    type BacklogTask, type Board, type BoardCommand, type BoardPanel as Panel, type BoardPatch, type BoardTask,
   } from './board-contract';
   import './board.css';
 
@@ -265,6 +268,79 @@
     }
   }
 
+  /** Where a swipe on a phone card, or the Move sheet it opens, sends the task. */
+  type Move = 'in_progress' | 'ready' | 'waiting' | 'inbox' | 'tomorrow';
+  const moveLabels: Record<Move, (title: string) => string> = {
+    in_progress: title => `${title} is in progress`,
+    ready: title => `Moved ${title} to Ready`,
+    waiting: title => `Moved ${title} to Waiting`,
+    inbox: title => `Moved ${title} back to the inbox`,
+    tomorrow: title => `Planned ${title} for tomorrow`,
+  };
+
+  /** A status or date change from a swipe. Like a completion, it offers Undo, which puts the task back as it was. */
+  async function change(task: BoardTask, move: Move) {
+    if (busy || offline || disabled) return;
+    const tomorrow = today ? addDays(today, 1) : '';
+    if (move === 'tomorrow' && !tomorrow) return;
+    const patch: BoardPatch = move === 'tomorrow' ? { plannedDate: tomorrow, ...(task.status === 'inbox' ? { status: 'ready' as const } : {}) }
+      : move === 'inbox' ? { status: 'inbox', plannedDate: null } : { status: move };
+    busy = task.publicId;
+    const title = `“${task.title}”`;
+    const result = await apply({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch },
+      `Could not move ${title}.`);
+    busy = undefined;
+    if (!result) return;
+    const message = moveLabels[move](title);
+    show({ message, spoken: `${message}. Undo is available.`, undo: { publicId: task.publicId, title: task.title,
+      eventId: result.activityEventId, revision: result.revision, operationId: crypto.randomUUID() } });
+  }
+
+  /** Phones: right past a third starts the task, right past two thirds completes it, left offers other moves. */
+  function swiped(task: BoardTask, action: SwipeAction) {
+    if (action === 'full') { if (task.status !== 'done') void toggle(task); }
+    else if (action === 'half') { if (task.status !== 'in_progress') void change(task, 'in_progress'); }
+    else moving = task;
+  }
+
+  /** The task whose Move sheet is open. */
+  let moving = $state<BoardTask>();
+  let moveSheet = $state<HTMLDialogElement>();
+  const moveOptions = $derived.by(() => {
+    const task = moving;
+    if (!task) return [];
+    const tomorrow = today ? addDays(today, 1) : '';
+    const options: { move: Move; label: string; hint: string }[] = [
+      { move: 'ready', label: 'Ready', hint: 'Planned, not started' },
+      { move: 'waiting', label: 'Waiting', hint: 'On hold for someone else' },
+      { move: 'inbox', label: 'Inbox', hint: 'Back to the backlog, with no date' },
+      { move: 'tomorrow', label: 'Tomorrow', hint: tomorrow ? `Plan it for ${weekday.format(at(tomorrow))}` : '' },
+    ];
+    return options.filter(option => option.move === 'tomorrow' ? Boolean(tomorrow) && task.plannedDate !== tomorrow : option.move !== task.status);
+  });
+  $effect(() => {
+    if (!moveSheet) return;
+    if (moving && !moveSheet.open) moveSheet.showModal();
+    else if (!moving && moveSheet.open) moveSheet.close();
+  });
+  // The back button closes the Move sheet before it leaves the Board.
+  backLayer(() => phone && Boolean(moving), () => moveSheet?.close());
+
+  function choose(move: Move) {
+    const chosen = moving;
+    moveSheet?.close();
+    // The card may have changed while the sheet was open; send the change against what is on screen now.
+    const task = chosen && (columns?.flatMap(column => column.tasks).find(other => other.publicId === chosen.publicId) ?? chosen);
+    if (task) void change(task, move);
+  }
+
+  /** A tap on the backdrop lands on the dialog element itself, outside its content box. */
+  function backdropClose(event: MouseEvent, dialog: HTMLDialogElement | undefined) {
+    if (!dialog || event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientY < box.top || event.clientY > box.bottom || event.clientX < box.left || event.clientX > box.right) dialog.close();
+  }
+
   async function plan(task: { publicId: string; revision: number; status: BoardTask['status']; title: string }, date: string) {
     if (planning || offline) return;
     planning = task.publicId;
@@ -375,6 +451,17 @@
   }
 </script>
 
+{#snippet addRow(date: string, minutes: number)}
+  <form class="board-add" onsubmit={event => { event.preventDefault(); void add(date); }}>
+    <Icon name="plus" size={phone ? 18 : 15} />
+    <label class="board-sr" for={`board-add-${date}`}>Add a task for {dayPhrase(date)}</label>
+    <input id={`board-add-${date}`} placeholder="Add task" autocomplete="off" maxlength="512"
+      disabled={disabled || offline || adding === date} bind:value={drafts[date]} />
+    {#if minutes}<span class="board-duration" title="Planned time"><span aria-hidden="true">{formatMinutes(minutes)}</span><span
+      class="board-sr">{spokenMinutes(minutes)} planned</span></span>{/if}
+  </form>
+{/snippet}
+
 <section class="board" aria-label="Board" data-layout={effectiveLayout} bind:this={root}>
   {#if phone}
     {@const stats = columns?.[0] ? summary(columns[0].tasks) : undefined}
@@ -450,21 +537,25 @@
                 <span class="board-next-link">Schedule</span>
               </button>
             {/if}
-            <form class="board-add" onsubmit={event => { event.preventDefault(); void add(column.localDate); }}>
-              <Icon name="plus" size={phone ? 18 : 15} />
-              <label class="board-sr" for={`board-add-${column.localDate}`}>Add a task for {dayPhrase(column.localDate)}</label>
-              <input id={`board-add-${column.localDate}`} placeholder="Add task" autocomplete="off" maxlength="512"
-                disabled={disabled || offline || adding === column.localDate} bind:value={drafts[column.localDate]} />
-              {#if stats.minutes}<span class="board-duration" title="Planned time"><span aria-hidden="true">{formatMinutes(stats.minutes)}</span><span
-                class="board-sr">{spokenMinutes(stats.minutes)} planned</span></span>{/if}
-            </form>
+            <!-- Phones keep Add task in a composer docked above the bottom bar, in thumb reach. -->
+            {#if !phone}{@render addRow(column.localDate, stats.minutes)}{/if}
             <ul class="board-cards">
               {#each column.tasks as task (task.publicId)}
-                <li>
+                <!-- Phones: swipe a card right to start or complete it, left for other moves. The check and the task
+                     itself offer the same changes without a gesture. -->
+                <li class="board-swipe" use:swipeRow={{ enabled: phone && !disabled && !offline && !busy,
+                  onSwipe: action => swiped(task, action) }}>
+                  {#if phone}
+                    <div class="board-swipe-under" aria-hidden="true">
+                      <span class="board-swipe-label" data-for="half"><Icon name="clock" size={16} />In progress</span>
+                      <span class="board-swipe-label" data-for="full"><Icon name="check" size={16} />Done</span>
+                      <span class="board-swipe-label" data-for="left">Move<Icon name="more" size={16} /></span>
+                    </div>
+                  {/if}
                   <BoardCard {task} busy={busy === task.publicId} disabled={disabled || offline}
                     deadlineLabel={deadlineLabel(task, column.localDate)} timeLabel={timeLabel(task, column.localDate)}
                     carryLabel={carryLabel(task)} onToggle={toggle} onOpen={onOpenTask}
-                    onDragStart={startDrag} onDragEnd={endDrag} />
+                    onDragStart={phone ? undefined : startDrag} onDragEnd={endDrag} />
                 </li>
               {/each}
             </ul>
@@ -482,6 +573,29 @@
       onTimeBlock={timeBlock}
       onDragStart={startDrag} onDragEnd={endDrag} {onUnauthenticated} {onWorkspaceUnavailable} />
   </div>
+
+  {#if phone && columns?.[0]}
+    {@const column = columns[0]}
+    <div class="board-composer" use:keyboardInset>{@render addRow(column.localDate, summary(column.tasks).minutes)}</div>
+  {/if}
+
+  {#if phone}
+    <!-- A left swipe on a card opens this: the task's other statuses, and tomorrow. -->
+    <dialog class="board-sheet board-move" bind:this={moveSheet} aria-labelledby="board-move-title"
+      onclose={() => { moving = undefined; }} onclick={event => backdropClose(event, moveSheet)}
+      use:sheetDrag={{ onClose: () => moveSheet?.close(), handle: '.board-sheet-grab, .board-sheet-head' }}>
+      <span class="board-sheet-grab" aria-hidden="true"></span>
+      <div class="board-sheet-head">
+        <h2 id="board-move-title">Move “{moving?.title ?? ''}”</h2>
+        <button class="board-sheet-close" onclick={() => moveSheet?.close()} aria-label="Close"><Icon name="close" size={18} /></button>
+      </div>
+      <ul class="board-move-list">
+        {#each moveOptions as option (option.move)}
+          <li><button class="board-move-option" onclick={() => choose(option.move)}><b>{option.label}</b><small>{option.hint}</small></button></li>
+        {/each}
+      </ul>
+    </dialog>
+  {/if}
 
   {#if toast}
     {#key toast.key}

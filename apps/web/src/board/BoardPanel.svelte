@@ -11,6 +11,7 @@
   import { reminderHref } from '../planner-route';
   import AgentPlanReview from '../settings/AgentPlanReview.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
+  import { sheetDrag } from '../ui/gestures';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
   import { watchQuery } from '../watch-query';
@@ -553,8 +554,10 @@
 
 <aside class="board-panel" aria-label="Side panel">
   {#if phone}
-    <!-- The approved mockup's sheet: grabber, title, close, then a plain list. A backdrop tap, Escape or Close dismisses it. -->
-    <dialog class="board-sheet" bind:this={sheet} aria-labelledby="board-sheet-title" onclose={sheetClosed} onclick={sheetClick}>
+    <!-- The approved mockup's sheet: grabber, title, close, then a plain list. A backdrop tap, Escape or Close dismisses
+         it, and so does dragging it down by its grabber or title, or by its list once that is scrolled to the top. -->
+    <dialog class="board-sheet" bind:this={sheet} aria-labelledby="board-sheet-title" onclose={sheetClosed} onclick={sheetClick}
+      use:sheetDrag={{ onClose: () => sheet?.close(), handle: '.board-sheet-grab, .board-sheet-head', scroller: '.board-sheet-body' }}>
       <span class="board-sheet-grab" aria-hidden="true"></span>
       <div class="board-sheet-head">
         <h2 id="board-sheet-title">{sheetTitle}</h2>
