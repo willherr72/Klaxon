@@ -131,7 +131,7 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
   await more.click();
   const menu = page.getByRole('navigation', { name: 'More planner destinations' });
-  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Inbox', 'Projects', 'Capture']);
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Inbox', 'Projects', 'Thoughts']);
   assert.equal(await menu.getByRole('link', { name: 'Inbox', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
   await page.keyboard.press('Escape');
   assert.equal(await menu.count(), 0);

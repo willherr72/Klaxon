@@ -28,6 +28,7 @@
   import PullRequestsView from './pull-requests/PullRequestsView.svelte';
   import CalendarPhone from './calendar/CalendarPhone.svelte';
   import NotesPhone from './day-notes/NotesPhone.svelte';
+  import NotesPage, { type NotesView } from './day-notes/NotesPage.svelte';
   import DotPhone from './dot/DotPhone.svelte';
   import { takeLayerEntry, withoutLayer } from './ui/back-layer.svelte';
   import TasksPhone from './overview/TasksPhone.svelte';
@@ -37,7 +38,9 @@
   import AndroidReminders from './reminders/AndroidReminders.svelte';
   import { clearReminderPushDevice, reconcileReminderPushBinding } from './reminders/push-device';
   import { nativeTaskLink, parseNativeTaskLink } from './native-task-link';
-  import { dayNoteHref, destinations, readRoute, reminderHref, routeHref, taskHref, validReminderLinkId, type Route } from './planner-route';
+  import {
+    captureHref, dayNoteHref, destinations, readRoute, reminderHref, routeHref, taskHref, validReminderLinkId, type Route,
+  } from './planner-route';
   import { validDate } from './calendar/calendar-clock';
   import PlannerShell from './planner-shell/PlannerShell.svelte';
   import { pullRequestQueries } from './pull-requests/contract';
@@ -125,6 +128,10 @@
   let historyKey = savedPosition?.key ?? performance.timeOrigin;
   let routePosition: HistoryPosition = savedPosition ?? { index: 0 };
   let route = $state.raw(readRoute(location.hash, routePosition.taskView, routePosition.taskViewDate, routePosition.taskViewReminder));
+  /** Thoughts, the Notes page's other tab. `#/capture`, the old Capture page, opens it ready to type. */
+  const thoughtsHref = routeHref(readRoute(captureHref));
+  /** The day the Notes tab last showed, so coming back from Thoughts returns to it. */
+  let notesDate: string | undefined = untrack(() => route.view.id === 'dayNotes' ? route.localDate : undefined);
   const childRecovery = createDraftRecovery(() => routeHref(route));
   let routeWarning = $state('');
   let shareMessage = $state('');
@@ -325,6 +332,8 @@
       window.addEventListener('klaxon-windows-quick-capture', requestWindowsCapture);
     }
     routePosition = { ...routePosition, taskView: detailId ? route.view.id : undefined };
+    // The old Capture address opens Thoughts with its composer ready, once the workspace is open.
+    if (location.hash === captureHref) createFocus = 'capture';
     writeHistory(route, routePosition, true);
     if (nativeSession) {
       if (nativeSession.platform === 'android') {
@@ -369,7 +378,7 @@
   function openWindowsCapture() {
     if (!nativeCaptureScope || accountBusy
       || destroyed || uncertainWrite || restoringHistory || document.querySelector('dialog:modal')) return;
-    if (routeHref(route) === '#/capture') {
+    if (routeHref(route) === thoughtsHref) {
       createFocus = 'capture';
     } else {
       quickCreate('capture');
@@ -468,8 +477,9 @@
         shareMessage = 'Shared text was discarded because another draft is open. Share it again after saving or discarding your draft.';
         return;
       }
-      navigate('#/capture');
-      if (routeHref(route) !== '#/capture') return;
+      // A share lands in Thoughts, in the composer, ready to save.
+      navigate(captureHref);
+      if (routeHref(route) !== thoughtsHref) return;
       shareMessage = '';
       captureDraft = { body: text };
       createFocus = 'capture';
@@ -560,6 +570,7 @@
     }
     clearEdit();
     captureDraft = undefined;
+    if (next.view.id === 'dayNotes') notesDate = next.localDate;
     detailDirty = false;
     pageDirty = false;
     workspaceCreationUncertain = false;
@@ -591,7 +602,7 @@
 
   function quickCreate(kind: 'task'|'capture') {
     if (!canNavigate()) return;
-    const href = kind === 'task' ? '#/inbox' : '#/capture';
+    const href = kind === 'task' ? '#/inbox' : thoughtsHref;
     navigate(href);
     if (routeHref(route) !== href) return;
     if (kind === 'task') {
@@ -637,6 +648,14 @@
       if (position) routePosition = position;
       return;
     }
+    if (!position && routeHref(next) === routeHref(route) && next.view.id === route.view.id) {
+      // An older address of the page that is showing, such as #/capture on Thoughts: tidy the address and stay,
+      // keeping whatever is typed.
+      routePosition = { ...routePosition, index: routePosition.index + 1 };
+      writeHistory(route, routePosition, true);
+      if (hash === captureHref) createFocus = 'capture';
+      return;
+    }
     if (!canNavigate()) {
       if (position && position.index !== routePosition.index) {
         restoringHistory = true;
@@ -651,6 +670,12 @@
     const nextPosition = position ?? positionFor(next);
     if (!position || hash !== routeHref(next)) writeHistory(next, nextPosition, true);
     commitRoute(next, nextPosition);
+    if (hash === captureHref && routeHref(route) === thoughtsHref) createFocus = 'capture';
+  }
+
+  /** Show the Notes page's other tab. Notes comes back on the day it last showed. */
+  function selectNotesView(view: NotesView) {
+    navigate(view === 'thoughts' ? thoughtsHref : notesDate ? dayNoteHref(notesDate) : '#/day-notes');
   }
 
   function openTask(event: MouseEvent, publicId: string) {
@@ -1402,31 +1427,11 @@
   </main>
 {/snippet}
 
-{#snippet captureView(mode: 'inbox' | 'capture', active: Session, personal: Workspace)}
-  {#key active}
-    {#key personal}
-      <Captures {mode} client={active.client} workspaceId={personal._id} {connected}
-        connectionCount={connected ? connection?.connectionCount : undefined}
-        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-        offlineScope={nativeCaptureScope} confirmOfflineScope={() => confirmCaptureWorkspace(active, personal)}
-        disabled={accountBusy || Boolean(detailId) || hasTaskDraft} bind:draft={captureDraft}
-        onUnauthenticated={active.expire} onOpenTask={openTask} />
-    {/key}
-  {/key}
-{/snippet}
-
-{#snippet inboxView(active: Session, personal: Workspace)}
+{#snippet inboxView()}
   <div class="inbox">
     <PageHeader eyebrow="Workspace" title="Inbox" subtitle="Capture now. Organize later." headingId="tasks-heading" bind:heading={taskHeading} />
-    <div class="inbox-columns">
-      {@render tasksView()}
-      {@render captureView('inbox', active, personal)}
-    </div>
+    {@render tasksView()}
   </div>
-{/snippet}
-
-{#snippet capturePage(active: Session, personal: Workspace)}
-  <div class="capture-page">{@render captureView('capture', active, personal)}</div>
 {/snippet}
 
 {#snippet projectsPage(active: Session, personal: Workspace)}
@@ -1476,22 +1481,42 @@
   {/key}
 {/snippet}
 
-{#snippet dayNotesPage(active: Session, personal: Workspace)}
-    {#key [active, personal._id]}
-      <!-- The note saves itself and keeps unsaved text for each day, so choosing another day is never held back.
-        Leaving Notes is, while some text could not be saved. -->
-      <NotesPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-        disabled={accountBusy || Boolean(detailId)} localDate={route.localDate}
-        onSelectDate={date => {
-          if (!validDate(date)) return;
-          const held = pageDirty;
-          pageDirty = false;
-          navigate(dayNoteHref(date));
-          if (route.localDate !== date) pageDirty = held;
-        }}
-        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
-        onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
-    {/key}
+<!-- Notes has two tabs, day notes and thoughts, each with its own address. One page shows both, so the tabs and
+  their swipe stay in place while the route changes between them. -->
+{#snippet notesPage(active: Session, personal: Workspace)}
+  {@const view = route.view.id === 'capture' ? 'thoughts' : 'notes'}
+  <NotesPage {view} onSelect={selectNotesView}>
+    {#snippet page(tabs)}
+      {#if view === 'thoughts'}
+        {#key active}
+          {#key personal}
+            <Captures {tabs} client={active.client} workspaceId={personal._id} {connected}
+              connectionCount={connected ? connection?.connectionCount : undefined}
+              onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
+              offlineScope={nativeCaptureScope} confirmOfflineScope={() => confirmCaptureWorkspace(active, personal)}
+              disabled={accountBusy || Boolean(detailId) || hasTaskDraft} bind:draft={captureDraft}
+              onUnauthenticated={active.expire} onOpenTask={openTask} />
+          {/key}
+        {/key}
+      {:else}
+        {#key [active, personal._id]}
+          <!-- The note saves itself and keeps unsaved text for each day, so choosing another day is never held back.
+            Leaving Notes is, while some text could not be saved. -->
+          <NotesPhone {tabs} client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+            disabled={accountBusy || Boolean(detailId)} localDate={route.localDate}
+            onSelectDate={date => {
+              if (!validDate(date)) return;
+              const held = pageDirty;
+              pageDirty = false;
+              navigate(dayNoteHref(date));
+              if (route.localDate !== date) pageDirty = held;
+            }}
+            onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
+            onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
+        {/key}
+      {/if}
+    {/snippet}
+  </NotesPage>
 {/snippet}
 
 {#snippet remindersPage(active: Session, personal: Workspace)}
@@ -1589,9 +1614,10 @@
   {@render signInView()}
 {:else}
   {@const active = session}
-  {@const views = { inbox: inboxView, capture: capturePage, projects: projectsPage, calendar: calendarPage,
-    reminders: remindersPage, activity: activityPage, pullRequests: pullRequestsPage, settings: settingsPage, dayNotes: dayNotesPage, dot: dotPage }}
-  <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id} routeKey={routeHref(route)}
+  {@const views = { inbox: inboxView, capture: notesPage, projects: projectsPage, calendar: calendarPage,
+    reminders: remindersPage, activity: activityPage, pullRequests: pullRequestsPage, settings: settingsPage, dayNotes: notesPage, dot: dotPage }}
+  <!-- Thoughts is a tab of Notes, so Notes stays the current page in the navigation. -->
+  <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id === 'capture' ? 'dayNotes' : primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
     counts={shellCounts} {dotPending} {remindersDue} workspace={workspace ? workspaceCard : undefined}
     sync={!workspace ? undefined : offline ? { label: 'Offline', tone: 'offline' }
@@ -1684,13 +1710,8 @@
 
 <style>
   :global(body) { margin: 0; }
-  /* Inbox: page header, then the task list and captured thoughts as two panels. */
-  .inbox { container-type: inline-size; }
-  .inbox-columns { display: grid; gap: 17px; align-items: start; }
-  .inbox-columns > :global(*) { min-inline-size: 0; }
-  @container (min-width: 64rem) {
-    .inbox-columns { grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.85fr); }
-  }
+  /* Inbox: page header, then the task list. Thoughts have moved to the Notes page. */
+  .inbox { max-inline-size: 1040px; }
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .actions button {
@@ -1923,8 +1944,6 @@
     .edit input, .edit select { min-block-size: var(--planner-target); font-size: 16px; }
     .inline-notice, .confirmation, .stale { margin-inline: 13px; }
   }
-
-  .capture-page { max-inline-size: 900px; }
 
   .connection, .route-warning { margin-block: 0.25rem; }
   .personal-link { color: var(--planner-accent); }

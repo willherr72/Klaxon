@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
 import { assets, disconnectPlanner, entry, pageFor, root, signIn, withdrawFixtureMembership, withHeldReconnect } from './planner-fixture.mjs';
 
-test('a capture edit survives a revision conflict, promotion and restore into a second workspace', {
+test('a thought edit survives a revision conflict, promotion and restore into a second workspace', {
   timeout: 180_000,
 }, async t => {
   const output = await mkdtemp(join(root, '.verification-promoted-capture-'));
@@ -37,32 +37,33 @@ test('a capture edit survives a revision conflict, promotion and restore into a 
     const browser = await chromium.launch({ channel: process.env.KLAXON_BROWSER_CHANNEL,
       args: ['--host-resolver-rules=MAP * ~NOTFOUND'] });
     try {
-      async function openInbox(workspacePublicId) {
-        const inbox = new URL(entry);
-        if (workspacePublicId) inbox.searchParams.set('workspace', workspacePublicId);
-        inbox.hash = '/inbox';
+      // Thoughts are the Notes page's second tab.
+      async function openThoughts(workspacePublicId) {
+        const thoughts = new URL(entry);
+        if (workspacePublicId) thoughts.searchParams.set('workspace', workspacePublicId);
+        thoughts.hash = '/thoughts';
         const page = await pageFor(browser, site, url);
-        await page.goto(inbox.href);
+        await page.goto(thoughts.href);
         await signIn(page, credentials.username, credentials.password);
         return page;
       }
-      const captureRow = (page, text = body) => page.getByRole('list', { name: 'Captures' }).getByRole('listitem')
+      const captureRow = (page, text = body) => page.getByRole('list', { name: 'Thoughts' }).getByRole('listitem')
         .filter({ has: page.getByText(text, { exact: true }) });
-      const writer = await openInbox();
-      const writerCaptures = writer.getByRole('region', { name: 'Captures', exact: true });
-      await writerCaptures.getByLabel('Search captures').fill('spindle');
+      const writer = await openThoughts();
+      const writerCaptures = writer.getByRole('region', { name: 'Thoughts', exact: true });
+      await writerCaptures.getByLabel('Search thoughts').fill('spindle');
       await writerCaptures.getByRole('button', { name: 'Search', exact: true }).click();
-      await captureRow(writer, originalBody).getByRole('button', { name: 'Edit capture' }).click();
-      const textField = writer.getByLabel('Capture text');
+      await captureRow(writer, originalBody).getByRole('button', { name: 'Edit', exact: true }).click();
+      const textField = writer.getByLabel('Thought text');
       const tagField = writer.getByLabel('Tags', { exact: true });
       const saveChanges = writer.getByRole('button', { name: 'Save changes', exact: true });
       await tagField.fill(tags.join('\n'));
       await owner.mutation('captures:apply', { workspaceId, operationId: randomUUID(), command: {
         kind: 'capture.update', publicId: captureId, expectedRevision: 1, body,
       } });
-      await writerCaptures.getByText('No matching captures.', { exact: true }).waitFor();
+      await writerCaptures.getByText('No matching thoughts.', { exact: true }).waitFor();
       await saveChanges.click();
-      await writer.getByRole('alert').filter({ hasText: 'This capture changed elsewhere.' }).waitFor();
+      await writer.getByRole('alert').filter({ hasText: 'This thought changed elsewhere.' }).waitFor();
       const review = writer.locator('dl').filter({ has: writer.getByText('Latest saved text', { exact: true }) });
       await review.getByText(body, { exact: true }).waitFor();
       await review.getByText('Latest saved tags', { exact: true }).waitFor();
@@ -79,12 +80,12 @@ test('a capture edit survives a revision conflict, promotion and restore into a 
       assert.equal(beforeSave.page[0].publicId, captureId);
       assert.deepEqual(beforeSave.page[0].tags, [originalTag]);
       await saveChanges.click();
-      await writer.getByText('Capture updated.', { exact: true }).waitFor();
+      await writer.getByText('Thought updated.', { exact: true }).waitFor();
       await writerCaptures.getByRole('button', { name: 'Clear search', exact: true }).click();
       await captureRow(writer).getByRole('button', { name: 'Promote to task' }).click();
       await writer.getByLabel('Promoted task title').fill(title);
       await writer.getByRole('button', { name: 'Create task', exact: true }).click();
-      await writer.getByRole('list', { name: 'Inbox tasks' }).getByRole('link', { name: title }).waitFor();
+      await writer.getByRole('link', { name: 'Open created task', exact: true }).waitFor();
       await writer.context().close();
 
       const result = await owner.query('tasks:list', { workspaceId, filter: { kind: 'status', status: 'inbox' },
@@ -94,10 +95,10 @@ test('a capture edit survives a revision conflict, promotion and restore into a 
       const readTask = id => owner.query('tasks:get', { workspaceId: id, publicId: taskPublicId });
 
       async function reopenFromSearch(workspacePublicId) {
-        const page = await openInbox(workspacePublicId);
-        const captures = page.getByRole('region', { name: 'Captures', exact: true });
-        await captures.getByText('No captures to triage.', { exact: true }).waitFor();
-        await captures.getByLabel('Search captures').fill('gantry');
+        const page = await openThoughts(workspacePublicId);
+        const captures = page.getByRole('region', { name: 'Thoughts', exact: true });
+        await captures.getByText('No thoughts yet.', { exact: true }).waitFor();
+        await captures.getByLabel('Search thoughts').fill('gantry');
         await captures.getByRole('button', { name: 'Search', exact: true }).click();
         const row = captureRow(page);
         await row.waitFor();
@@ -118,8 +119,8 @@ test('a capture edit survives a revision conflict, promotion and restore into a 
       const source = await reopenFromSearch();
       assert.deepEqual((await readTask(workspaceId)).tags, tags);
       await source.detail.getByRole('button', { name: 'Close task' }).click();
-      await source.page.waitForURL(entry + '#/inbox');
-      assert.equal(await source.page.getByLabel('Search captures').inputValue(), 'gantry');
+      await source.page.waitForURL(entry + '#/thoughts');
+      assert.equal(await source.page.getByLabel('Search thoughts').inputValue(), 'gantry');
       await source.link.and(source.page.locator(':focus')).waitFor();
       await source.page.context().close();
 
@@ -139,7 +140,7 @@ test('a capture edit survives a revision conflict, promotion and restore into a 
   }, 3548);
 });
 
-test('capture editing waits for the Inbox on reconnect and closes after membership withdrawal', {
+test('thought editing waits for its list on reconnect and closes after membership withdrawal', {
   timeout: 180_000,
 }, async t => {
   const output = await mkdtemp(join(root, '.verification-capture-reconnect-'));
@@ -165,16 +166,17 @@ test('capture editing waits for the Inbox on reconnect and closes after membersh
     try {
       const connection = { offline: false };
       const page = await pageFor(browser, site, url, connection);
-      await page.goto(entry + '#/inbox');
+      await page.goto(entry + '#/thoughts');
       await signIn(page, credentials.username, credentials.password);
-      const captures = page.getByRole('region', { name: 'Captures', exact: true });
-      const newTask = page.getByLabel('New task title');
-      await newTask.and(page.locator(':enabled')).waitFor();
+      const captures = page.getByRole('region', { name: 'Thoughts', exact: true });
+      // A thought can be changed only over a list read on the current connection.
+      const edit = captures.getByRole('button', { name: 'Edit', exact: true });
+      await edit.and(page.locator(':enabled')).waitFor();
       await disconnectPlanner(page, connection);
-      await withHeldReconnect(t, page, connection, async () => assert.ok(await newTask.isDisabled()));
-      await newTask.and(page.locator(':enabled')).waitFor({ timeout: 5000 });
-      await captures.getByRole('button', { name: 'Edit capture' }).click();
-      const text = captures.getByLabel('Capture text');
+      await withHeldReconnect(t, page, connection, async () => assert.ok(await edit.isDisabled()));
+      await edit.and(page.locator(':enabled')).waitFor({ timeout: 5000 });
+      await edit.click();
+      const text = captures.getByLabel('Thought text');
       const save = captures.getByRole('button', { name: 'Save changes' });
       await text.fill(draft);
       async function reconnect(offlineAction) {
@@ -184,7 +186,7 @@ test('capture editing waits for the Inbox on reconnect and closes after membersh
         if (offlineAction) await offlineAction();
         await withHeldReconnect(t, page, connection, async () => {
           assert.equal(await text.inputValue(), draft);
-          assert.ok(await save.isDisabled(), 'opening the WebSocket must not unlock the existing capture');
+          assert.ok(await save.isDisabled(), 'opening the WebSocket must not unlock the existing thought');
         });
       }
       await reconnect();
@@ -192,7 +194,7 @@ test('capture editing waits for the Inbox on reconnect and closes after membersh
       await reconnect(() => command({ kind: 'capture.update', expectedRevision: 1, body, tags: ['inspected'] }));
       await captures.getByText('inspected', { exact: true }).waitFor();
       await save.click();
-      await captures.getByText('This capture changed elsewhere.', { exact: true }).waitFor();
+      await captures.getByText('This thought changed elsewhere.', { exact: true }).waitFor();
       await captures.getByRole('button', { name: 'Use latest revision' }).click();
       assert.equal(await text.inputValue(), draft);
       assert.equal(await captures.getByLabel('Tags', { exact: true }).inputValue(), 'inspected');

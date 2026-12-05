@@ -57,7 +57,8 @@ export function tagsText(capture: Capture) {
 
 export function sourceLabel(source: Capture['source']) {
   switch (source?.kind) {
-    case 'legacy': return source.source === 'thoughts' ? 'Legacy thought' : `Legacy · ${source.source}`;
+    // Imported from the first Klaxon app.
+    case 'legacy': return source.source === 'thoughts' ? 'Klaxon 1' : `Klaxon 1 · ${source.source}`;
     case 'manual': return 'Manual capture';
     case 'integration': return 'Integration';
     case 'agent': return 'Agent';

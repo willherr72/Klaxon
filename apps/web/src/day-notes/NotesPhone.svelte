@@ -18,7 +18,7 @@
 </script>
 
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
   import { validDate } from '../calendar/calendar-clock';
@@ -33,9 +33,11 @@
   import '../ui/phone-pages.css';
 
   /** The phone Notes page, from the approved artboard: a week strip, one day's note that saves by itself, and the week's earlier notes. */
-  let { client, workspaceId, connectionCount, disabled = false, localDate: routeDate, onSelectDate, onDirtyChange, onUnauthenticated,
+  let { client, workspaceId, connectionCount, disabled = false, localDate: routeDate, tabs, onSelectDate, onDirtyChange, onUnauthenticated,
     onWorkspaceUnavailable }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
+    /** The Notes and Thoughts tabs, shown in the header. */
+    tabs?: Snippet;
     /** The date in the route (YYYY-MM-DD), or undefined for today. */
     localDate?: string;
     /** Ask the app to show another date (it updates the route, then passes the new localDate back). */
@@ -360,6 +362,7 @@
       <button class="kp-iconbtn" aria-label="Pick a date" disabled={!shown} onclick={openPicker}><Icon name="calendar" /></button>
       <input bind:this={picker} type="date" tabindex="-1" aria-hidden="true" value={shown} onchange={event => pick(event.currentTarget)} />
     </span>
+    {@render tabs?.()}
   </header>
 
   {#if shown}
@@ -444,7 +447,7 @@
   .notes { --kp-shadow: 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), transparent),
     0 1px 2px light-dark(transparent, rgb(0 0 0 / 0.6)); }
   /* The artboard puts the week strip 8px under the header, which the page's own gap already gives. */
-  .notes-head { padding-block-end: 0; }
+  .notes-head { flex-wrap: wrap; row-gap: 8px; padding-block-end: 0; }
   /* The week strip as the artboard draws it: both lines of a day 20px tall, and no mark under today's number, where the dot goes. */
   .notes :global(.kp-day-name) { line-height: 20px; }
   .notes :global(.kp-day[data-today] .kp-day-number) { text-decoration: none; }
