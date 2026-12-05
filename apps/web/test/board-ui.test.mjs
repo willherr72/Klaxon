@@ -617,18 +617,18 @@ const settled = (page, publicId) => page.waitForFunction(id => {
   return article && !article.parentElement.dataset.swipe && globalThis.getComputedStyle(article).transform === 'none';
 }, publicId);
 
-test('on phones a half swipe right starts a task and a full swipe completes it, each with Undo', async t => {
+test('on phones a half swipe left starts a task and a full swipe completes it, each with Undo', async t => {
   const page = await open(t, { width: 390, height: 844, touch: true });
   await card(page, 't-review').waitFor();
   // Half way: the row follows the finger over a blue "In progress" layer, and letting go starts the task.
   const box = await card(page, 't-review').boundingBox();
   const hand = await finger(page);
-  await hand.down(box.x + box.width * 0.2, box.y + box.height / 2);
-  await hand.move(box.x + box.width * 0.65, box.y + box.height / 2);
+  await hand.down(box.x + box.width * 0.8, box.y + box.height / 2);
+  await hand.move(box.x + box.width * 0.35, box.y + box.height / 2);
   assert.equal(await row(page, 't-review').getAttribute('data-swipe-zone'), 'half');
   assert.equal(await row(page, 't-review').locator('[data-for="half"]').isVisible(), true);
   assert.equal(await row(page, 't-review').locator('[data-for="full"]').isVisible(), false);
-  const moved = (await card(page, 't-review').boundingBox()).x - box.x;
+  const moved = box.x - (await card(page, 't-review').boundingBox()).x;
   assert.ok(moved > box.width * 0.4, `the card follows the finger: ${moved}px`);
   if (shotDir) await page.screenshot({ path: join(shotDir, 'today-swipe-half.png') });
   await hand.up();
@@ -642,8 +642,8 @@ test('on phones a half swipe right starts a task and a full swipe completes it, 
 
   // All the way: a green "Done" layer, and the same completion as the check, with its Undo.
   const carried = await card(page, 't-carried').boundingBox();
-  await hand.down(carried.x + carried.width * 0.15, carried.y + carried.height / 2);
-  await hand.move(carried.x + carried.width * 0.95, carried.y + carried.height / 2);
+  await hand.down(carried.x + carried.width * 0.85, carried.y + carried.height / 2);
+  await hand.move(carried.x + carried.width * 0.05, carried.y + carried.height / 2);
   assert.equal(await row(page, 't-carried').getAttribute('data-swipe-zone'), 'full');
   assert.equal(await row(page, 't-carried').locator('[data-for="full"]').isVisible(), true);
   if (shotDir) await page.screenshot({ path: join(shotDir, 'today-swipe-full.png') });
@@ -656,14 +656,14 @@ test('on phones a half swipe right starts a task and a full swipe completes it, 
   assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), '');
 });
 
-test('on phones a left swipe offers Ready, Waiting, Inbox and Tomorrow, and each move can be undone', async t => {
+test('on phones a right swipe offers Ready, Waiting, Inbox and Tomorrow, and each move can be undone', async t => {
   const page = await open(t, { width: 390, height: 844, touch: true });
   await card(page, 't-linear').waitFor();
   const box = await card(page, 't-linear').boundingBox();
   const hand = await finger(page);
-  await hand.down(box.x + box.width * 0.85, box.y + box.height / 2);
-  await hand.move(box.x + box.width * 0.4, box.y + box.height / 2);
-  assert.equal(await row(page, 't-linear').getAttribute('data-swipe-zone'), 'left');
+  await hand.down(box.x + box.width * 0.15, box.y + box.height / 2);
+  await hand.move(box.x + box.width * 0.6, box.y + box.height / 2);
+  assert.equal(await row(page, 't-linear').getAttribute('data-swipe-zone'), 'move');
   if (shotDir) await page.screenshot({ path: join(shotDir, 'today-swipe-left.png') });
   await hand.up();
   // The task is in progress, so the sheet offers the other statuses and tomorrow.
@@ -683,7 +683,7 @@ test('on phones a left swipe offers Ready, Waiting, Inbox and Tomorrow, and each
     { kind: 'task.update', publicId: 't-linear', expectedRevision: 3, patch: { plannedDate: tomorrow } });
 
   // A ready task: Inbox takes it back to the backlog with no date, and Undo puts it back.
-  await swipe(page, 't-review', 0.85, -0.5);
+  await swipe(page, 't-review', 0.15, 0.5);
   const review = page.getByRole('dialog', { name: 'Move “Review the sync window change”' });
   await review.waitFor();
   assert.deepEqual(await review.locator('.board-move-option b').allTextContents(), ['Waiting', 'Inbox', 'Tomorrow']);
@@ -694,11 +694,11 @@ test('on phones a left swipe offers Ready, Waiting, Inbox and Tomorrow, and each
   await said(page, 'Put “Review the sync window change” back').waitFor();
 
   // Close and Escape leave the task as it was.
-  await swipe(page, 't-carried', 0.85, -0.5);
+  await swipe(page, 't-carried', 0.15, 0.5);
   const carried = page.getByRole('dialog', { name: /^Move “Answer IT/ });
   await carried.getByRole('button', { name: 'Close', exact: true }).click();
   await settled(page, 't-carried');
-  await swipe(page, 't-carried', 0.85, -0.5);
+  await swipe(page, 't-carried', 0.15, 0.5);
   await carried.waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);

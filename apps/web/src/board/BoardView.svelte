@@ -296,7 +296,7 @@
       eventId: result.activityEventId, revision: result.revision, operationId: crypto.randomUUID() } });
   }
 
-  /** Phones: right past a third starts the task, right past two thirds completes it, left offers other moves. */
+  /** Phones: left past a third starts the task, left past two thirds completes it, right offers other moves. */
   function swiped(task: BoardTask, action: SwipeAction) {
     if (action === 'full') { if (task.status !== 'done') void toggle(task); }
     else if (action === 'half') { if (task.status !== 'in_progress') void change(task, 'in_progress'); }
@@ -541,15 +541,15 @@
             {#if !phone}{@render addRow(column.localDate, stats.minutes)}{/if}
             <ul class="board-cards">
               {#each column.tasks as task (task.publicId)}
-                <!-- Phones: swipe a card right to start or complete it, left for other moves. The check and the task
+                <!-- Phones: swipe a card left to start or complete it, right for other moves. The check and the task
                      itself offer the same changes without a gesture. -->
                 <li class="board-swipe" use:swipeRow={{ enabled: phone && !disabled && !offline && !busy,
                   onSwipe: action => swiped(task, action) }}>
                   {#if phone}
                     <div class="board-swipe-under" aria-hidden="true">
-                      <span class="board-swipe-label" data-for="half"><Icon name="clock" size={16} />In progress</span>
-                      <span class="board-swipe-label" data-for="full"><Icon name="check" size={16} />Done</span>
-                      <span class="board-swipe-label" data-for="left">Move<Icon name="more" size={16} /></span>
+                      <span class="board-swipe-label" data-for="move"><Icon name="more" size={16} />Move</span>
+                      <span class="board-swipe-label" data-for="half">In progress<Icon name="clock" size={16} /></span>
+                      <span class="board-swipe-label" data-for="full">Done<Icon name="check" size={16} /></span>
                     </div>
                   {/if}
                   <BoardCard {task} busy={busy === task.publicId} disabled={disabled || offline}
@@ -580,7 +580,7 @@
   {/if}
 
   {#if phone}
-    <!-- A left swipe on a card opens this: the task's other statuses, and tomorrow. -->
+    <!-- A right swipe on a card opens this: the task's other statuses, and tomorrow. -->
     <dialog class="board-sheet board-move" bind:this={moveSheet} aria-labelledby="board-move-title"
       onclose={() => { moving = undefined; }} onclick={event => backdropClose(event, moveSheet)}
       use:sheetDrag={{ onClose: () => moveSheet?.close(), handle: '.board-sheet-grab, .board-sheet-head' }}>

@@ -545,7 +545,7 @@ button.board-agenda-text { cursor: pointer; }
 .board-meta-time { color: var(--planner-text-muted); font-variant-numeric: tabular-nums; }
 .board-meta-carry { color: var(--planner-warning); }
 
-/* Phones: a left swipe's Move sheet, sized to its few choices. */
+/* Phones: a right swipe's Move sheet, sized to its few choices. */
 .board-sheet.board-move { block-size: fit-content; }
 .board-move .board-sheet-head h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-move-list { list-style: none; margin: 0; padding: 0 8px 12px; }
@@ -653,8 +653,8 @@ button.board-agenda-text { cursor: pointer; }
   .board.board .k-toast { inset-block-end: calc(76px + var(--board-composer) + env(safe-area-inset-bottom, 0px)); }
 
   /*
-   * Swiping a card: it follows the finger over a layer that names what letting go does. Right past a third starts
-   * the task (progress blue), past two thirds completes it (success green), left past a third offers other moves.
+   * Swiping a card: it follows the finger over a layer that names what letting go does. Left past a third starts
+   * the task (progress blue), past two thirds completes it (success green), right past a third offers other moves.
    * Vertical pans stay with the browser, so the list still scrolls.
    */
   .board-swipe { position: relative; border-radius: 10px; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
@@ -677,10 +677,10 @@ button.board-agenda-text { cursor: pointer; }
   .board-swipe[data-swipe] > .board-swipe-under { display: flex; }
   .board-swipe[data-swipe-dir='left'] > .board-swipe-under { justify-content: flex-end; }
   .board-swipe-label { display: none; align-items: center; gap: 6px; }
-  .board-swipe[data-swipe-dir='right']:not([data-swipe-zone='full']) .board-swipe-label[data-for='half'],
+  .board-swipe[data-swipe-dir='left']:not([data-swipe-zone='full']) .board-swipe-label[data-for='half'],
   .board-swipe[data-swipe-zone='full'] .board-swipe-label[data-for='full'],
-  .board-swipe[data-swipe-dir='left'] .board-swipe-label[data-for='left'] { display: inline-flex; }
+  .board-swipe[data-swipe-dir='right'] .board-swipe-label[data-for='move'] { display: inline-flex; }
   .board-swipe[data-swipe-zone='half'] > .board-swipe-under { background: var(--planner-progress); color: var(--planner-on-accent); }
   .board-swipe[data-swipe-zone='full'] > .board-swipe-under { background: var(--planner-success); color: var(--planner-on-accent); }
-  .board-swipe[data-swipe-zone='left'] > .board-swipe-under { background: var(--planner-warning); color: var(--planner-on-accent); }
+  .board-swipe[data-swipe-zone='move'] > .board-swipe-under { background: var(--planner-warning); color: var(--planner-on-accent); }
 }

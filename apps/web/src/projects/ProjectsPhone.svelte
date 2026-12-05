@@ -798,7 +798,7 @@
   </li>
 {/snippet}
 
-<section class="kp projects" class:projects-board={board} aria-labelledby="projects-heading" bind:this={root}
+<section class="kp projects" class:projects-board={board} class:projects-list={!selected} aria-labelledby="projects-heading" bind:this={root}
   {@attach swipeViews({ index: () => tabs.findIndex(tab => tab.value === shown), count: () => tabs.length,
     onSwipe: index => { filter = tabs[index].value; }, panel: () => listPanel, enabled: () => !selected && !sheetMode })}>
   {#if selected}
@@ -1113,6 +1113,12 @@
 
   /* On a computer: pointer sizes, and a project's lanes as columns when Board is chosen. */
   @media (min-width: 50.01rem) {
+    /* The project list's area tabs sit beside the title, at the size of their labels, as on Tasks and Notes. */
+    .projects-list { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+    .projects-list > :global(.kp-head) { padding-block-end: 0; }
+    .projects-list > :global(.kp-seg) { justify-self: end; }
+    .projects-list > :global(.kp-seg button) { flex: none; }
+    .projects-list > :global(:not(.kp-head):not(.kp-seg)) { grid-column: 1 / -1; }
     .projects-top { gap: 4px; margin: 0 0 0 -6px; }
     .projects-name { margin-block-start: 0; }
     .projects .kp-card-title { font-size: 14px; line-height: 20px; }

@@ -23,25 +23,25 @@ export function gestureAxis(dx: number, dy: number, slop = gestureSlop, ratio = 
   return undefined;
 }
 
-/** A row swipe that does something: right past half, right past full, or left past half. */
-export type SwipeAction = 'half' | 'full' | 'left';
-export type SwipeThresholds = { half: number; full: number; left: number };
+/** A row swipe that does something: left past `half`, left past `full`, or right past `move`. */
+export type SwipeAction = 'half' | 'full' | 'move';
+export type SwipeThresholds = { half: number; full: number; move: number };
 /** Fractions of the row's width. */
-export const swipeThresholds: SwipeThresholds = { half: 0.35, full: 0.7, left: 0.35 };
+export const swipeThresholds: SwipeThresholds = { half: 0.35, full: 0.7, move: 0.35 };
 
 /** What letting go of a row moved `dx` pixels across a row `width` pixels wide would do, if anything. */
 export function swipeZone(dx: number, width: number, thresholds: SwipeThresholds = swipeThresholds): SwipeAction | undefined {
   if (!(width > 0)) return undefined;
-  const share = dx / width;
+  const share = -dx / width;
   if (share >= thresholds.full) return 'full';
   if (share >= thresholds.half) return 'half';
-  if (share <= -thresholds.left) return 'left';
+  if (share <= -thresholds.move) return 'move';
   return undefined;
 }
 
-/** How far a row may follow the finger: up to its own width to the right and most of it to the left. */
+/** How far a row may follow the finger: up to its own width to the left and most of it to the right. */
 export function swipeOffset(dx: number, width: number) {
-  return Math.max(-0.6 * width, Math.min(width, dx));
+  return Math.max(-width, Math.min(0.6 * width, dx));
 }
 
 export type SheetDismissal = { fraction: number; flick: number; flickDistance: number };

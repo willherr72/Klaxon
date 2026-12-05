@@ -20,24 +20,24 @@ test('a gesture is decided only once it is clearly sideways or clearly vertical'
   assert.equal(gestureAxis(12, 9), undefined);
 });
 
-test('a row swipe completes past 70%, starts work past 35% and opens the menu left past 35%', () => {
+test('a row swipe left completes past 70% and starts work past 35%; right past 35% opens the menu', () => {
   const width = 358;
   assert.equal(swipeZone(0, width), undefined);
-  assert.equal(swipeZone(0.34 * width, width), undefined);
-  assert.equal(swipeZone(0.35 * width, width), 'half');
-  assert.equal(swipeZone(0.69 * width, width), 'half');
-  assert.equal(swipeZone(0.7 * width, width), 'full');
-  assert.equal(swipeZone(2 * width, width), 'full');
   assert.equal(swipeZone(-0.34 * width, width), undefined);
-  assert.equal(swipeZone(-0.35 * width, width), 'left');
-  assert.equal(swipeZone(-width, width), 'left');
+  assert.equal(swipeZone(-0.35 * width, width), 'half');
+  assert.equal(swipeZone(-0.69 * width, width), 'half');
+  assert.equal(swipeZone(-0.7 * width, width), 'full');
+  assert.equal(swipeZone(-2 * width, width), 'full');
+  assert.equal(swipeZone(0.34 * width, width), undefined);
+  assert.equal(swipeZone(0.35 * width, width), 'move');
+  assert.equal(swipeZone(width, width), 'move');
   // A row that has not been measured does nothing.
-  assert.equal(swipeZone(100, 0), undefined);
-  assert.equal(swipeZone(30, 100, { half: 0.2, full: 0.5, left: 0.2 }), 'half');
-  // The row follows the finger, up to its width to the right and 60% of it to the left.
-  assert.equal(swipeOffset(50, width), 50);
-  assert.equal(swipeOffset(500, width), width);
-  assert.equal(swipeOffset(-500, width), -0.6 * width);
+  assert.equal(swipeZone(-100, 0), undefined);
+  assert.equal(swipeZone(-30, 100, { half: 0.2, full: 0.5, move: 0.2 }), 'half');
+  // The row follows the finger, up to its width to the left and 60% of it to the right.
+  assert.equal(swipeOffset(-50, width), -50);
+  assert.equal(swipeOffset(-500, width), -width);
+  assert.equal(swipeOffset(500, width), 0.6 * width);
 });
 
 test('a sheet closes past a quarter of its height or on a downward flick, and resists being pulled up', () => {
