@@ -212,9 +212,9 @@ for (const width of [1280, 390]) {
       await card.getByText('9 open · 1 waiting').waitFor();
       await check('Projects heading', page.getByRole('heading', { level: 1, name: 'Projects', exact: true }));
       await check('Project count', page.getByText('5 projects', { exact: true }));
-      const areas = page.getByRole('group', { name: 'Area' });
-      await check('Chosen area', areas.getByRole('button', { name: 'All', exact: true }));
-      await check('Other area', areas.getByRole('button', { name: 'Work', exact: true }));
+      const areas = page.getByRole('tablist', { name: 'Areas' });
+      await check('Chosen area', areas.getByRole('tab', { name: 'All', exact: true }));
+      await check('Other area', areas.getByRole('tab', { name: 'Work', exact: true }));
       await check('Area label', page.getByRole('heading', { level: 2, name: 'Work', exact: true }));
       await check('Project name', card.locator('.kp-nav-text'));
       await check('Project counts', card.locator('.kp-sub'));

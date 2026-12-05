@@ -3227,7 +3227,7 @@ for (const view of [
     const field = page.getByLabel(view.field, { exact: true });
     await signIn(page);
     // The page's own area filter, not the same choice inside the New project dialog.
-    const personalArea = page.locator('.projects > .kp-chips').getByRole('button', { name: 'Personal', exact: true });
+    const personalArea = page.getByRole('tablist', { name: 'Areas' }).getByRole('tab', { name: 'Personal', exact: true });
     if (view.route === 'projects') await personalArea.click();
     await page.getByRole('button', { name: view.edit, exact: true }).click();
     await field.fill(view.value);
@@ -3241,7 +3241,7 @@ for (const view of [
     assert.equal(await field.count(), 0);
     await signIn(page);
     assert.equal(await field.inputValue(), view.value);
-    if (view.route === 'projects') assert.equal(await personalArea.getAttribute('aria-pressed'), 'true');
+    if (view.route === 'projects') assert.equal(await personalArea.getAttribute('aria-selected'), 'true');
     await page.getByRole('button', { name: view.retry, exact: true }).click();
     const retry = await transport.writes.next();
     assert.equal(retry.name, view.mutation);

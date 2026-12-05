@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { taskStatuses, errorCode } from '../contracts';
   import { watchPages } from '../watch-pages';
+  import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import Icon from '../ui/Icon.svelte';
   import Panel from '../ui/Panel.svelte';
   import { untrack } from 'svelte';
@@ -21,12 +22,24 @@
   // pull request now. The backend reads a repository at most once a minute, so repeats are cheap.
   let refreshing = $state(false);
   let refreshNote = $state('');
+  /** An automatic check is on its way to GitHub; the status line says so. */
+  let checking = $state(false);
+  /** When GitHub was last asked, and whether the last automatic ask failed. */
+  let checkedAt = $state<number>();
+  let checkFailed = $state(false);
   async function refresh(manual: boolean) {
     if (refreshing || connectionCount === undefined || (manual && disabled)) return;
     refreshing = true;
+    checking = !manual;
     if (manual) refreshNote = '';
     try {
       const result = await client.mutation(refreshNow, { workspaceId });
+      // Nothing was asked when no repository is connected, so there is no check to report.
+      if (result.repositories || result.recent) {
+        checkedAt = Date.now();
+        now = checkedAt;
+      }
+      checkFailed = false;
       if (!manual) return;
       refreshNote = result.repositories || result.recent
         ? 'Asked GitHub for updates. Changes appear here as they arrive.'
@@ -35,8 +48,10 @@
     } catch (reason) {
       if (errorCode(reason) === 'UNAUTHENTICATED') onUnauthenticated();
       else if (manual) refreshNote = 'Could not ask GitHub for updates. Try again in a moment.';
+      else checkFailed = true;
     } finally {
       refreshing = false;
+      checking = false;
     }
   }
   $effect(() => {
@@ -62,6 +77,10 @@
   let loadError = $state('');
   let reload = $state(0);
   let now = $state(Date.now());
+  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  /** The quiet line beside Refresh: an automatic check under way, or when GitHub was last asked. */
+  const checkLine = $derived(checking ? 'Checking GitHub…' : checkFailed ? 'Could not check GitHub'
+    : checkedAt === undefined ? '' : now - checkedAt < 60_000 ? 'Checked just now' : `Updated ${clock.format(checkedAt)}`);
   /** Repository shown, or undefined for all of them. */
   let repository = $state<string>();
   let showRules = $state(false);
@@ -182,6 +201,8 @@
     <h1>Pull requests</h1>
     {#if summary}<span class="summary">{summary}</span>{/if}
     <span class="spacer"></span>
+    <span class="checked" role="status" aria-live="polite">{#if checkLine}{#if checkedAt !== undefined && !checking && !checkFailed}<time
+      datetime={new Date(checkedAt).toISOString()}>{checkLine}</time>{:else}{checkLine}{/if}{/if}</span>
     {#if repositories.length > 1}
       <div class="chips" role="group" aria-label="Repository filter">
         <button class="chip" aria-pressed={!shownRepository} onclick={() => { repository = undefined; }}>All repositories</button>
@@ -324,12 +345,9 @@
         </section>
       {/if}
     {/each}
-    {#if snapshot.cursor}
-      <div class="more">
-        <button class="sm" disabled={disabled || !current || loadingMore} onclick={() => pages?.loadMore()}>
-          {loadingMore ? 'Loading more…' : 'Load more pull requests'}</button>
-      </div>
-    {/if}
+    <!-- The next page loads as the list is scrolled near its end. -->
+    <AutoLoadMore more={Boolean(snapshot.cursor)} loading={loadingMore} cursor={snapshot.cursor} disabled={disabled || !current}
+      onLoad={() => pages?.loadMore()} />
   {/if}
 </section>
 
@@ -418,7 +436,8 @@
     background:var(--planner-surface-active);color:var(--planner-accent)}
   .emptystate h2 {margin:6px 0 0;font-size:15px;font-weight:640}
   .emptystate p {margin:0;max-inline-size:34rem;color:var(--planner-text-secondary);font-size:13px;line-height:1.5}
-  .more {display:flex;justify-content:center;margin-block-start:14px}
+  .checked {color:var(--planner-text-muted);font-size:12px;white-space:nowrap}
+  .checked:empty {display:none}
 
   /* Phones: one tray per row and the phone mockup's sizes. Controls are drawn compact, as designed there (36px buttons),
      with an invisible margin that brings each touch target to 44px. */
