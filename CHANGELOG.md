@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## Planner service update — 2026-12-04
+
+No app update is needed; this is a change to the Planner's service.
+
+- **All of your pull requests, and only yours.** Each repository with automatic refresh on now finds every open pull request you wrote, however long ago it was opened. It used to look only at the 50 most recently updated open pull requests in each repository. Pull requests where you were asked to review are no longer added.
+
 ## [2.0.12] — 2026-12-04
 
 ### Klaxon Planner
