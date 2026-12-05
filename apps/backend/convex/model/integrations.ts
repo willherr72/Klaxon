@@ -222,6 +222,13 @@ export const integrationTables = {
     linearCadence: v.optional(cadence),
     githubCadence: v.optional(cadence),
     githubCadenceCursor: v.optional(v.string()),
+    // A calendar feed's own schedule (calendarFeed.ts): one read every 15 minutes while the connection is active.
+    icalFeed: v.optional(v.object({
+      connectionRevision: v.number(), jobId: v.optional(v.id("_scheduled_functions")), nextAt: v.optional(instant),
+      lastRunAt: v.optional(instant), lastSuccessAt: v.optional(instant), lastErrorAt: v.optional(instant),
+      lastError: v.optional(v.string()), failures: v.optional(v.number()), eventCount: v.optional(v.number()),
+      truncated: v.optional(v.literal(true)),
+    })),
     // When the owner last asked for every tracked pull request in this repository to be read now.
     githubRefreshNowAt: v.optional(instant),
     githubDiscovery: v.optional(githubDiscovery),

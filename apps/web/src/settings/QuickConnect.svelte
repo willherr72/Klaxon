@@ -9,16 +9,18 @@
    * Connect Linear or GitHub by pasting one key. The backend asks the provider who the key belongs to and which teams
    * or repositories it covers, records that as the connection's consent, and stores the key. Nothing else is typed.
    */
-  type Provider = 'linear' | 'github';
+  type Provider = 'linear' | 'github' | 'google';
   type LinearResult = { publicId: string; teams: number; moreTeams: boolean; created: boolean };
   type GithubResult = { publicId: string; repositories: number; moreRepositories: boolean; checks: boolean; created: boolean };
   const setup = {
     linear: makeFunctionReference<'action', { workspaceId: string; operationId: string; apiKey: string }, LinearResult>('linearApiKey:setup'),
     github: makeFunctionReference<'action', { workspaceId: string; operationId: string; token: string }, GithubResult>('githubToken:setup'),
+    google: makeFunctionReference<'action', { workspaceId: string; operationId: string; url: string }, { publicId: string; name?: string }>('calendarFeed:connect'),
   };
   const patterns = {
     linear: /^lin_api_[A-Za-z0-9]{20,128}$/u,
     github: /^(?:ghp_[A-Za-z0-9]{36,251}|github_pat_[A-Za-z0-9_]{22,245})$/u,
+    google: /^(?:https|webcal):\/\/calendar\.google\.com\/calendar\/ical\/[^/\s]+\/private-[0-9a-f]{16,64}\/basic\.ics$/iu,
   };
   const copy = {
     linear: {
@@ -34,6 +36,13 @@
       help: 'Paste a personal access token. Klaxon finds your GitHub username and the repositories the token can read, stores the token encrypted, and only reads pull requests and their checks.',
       where: 'Use a fine-grained token: set Pull requests to Read-only, and Commit statuses to Read-only to show checks. A classic token also works, but its repo scope can write to your repositories.',
       link: 'https://github.com/settings/personal-access-tokens', linkLabel: 'Open GitHub’s token settings',
+    },
+    google: {
+      name: 'Google Calendar', field: 'Secret address in iCal format', checking: 'Checking the address with Google…',
+      malformed: 'Paste the secret address in iCal format. It starts with https://calendar.google.com/calendar/ical/ and ends with /basic.ics.',
+      help: 'Paste your calendar’s secret iCal address. Klaxon stores it encrypted, reads your events every 15 minutes, and shows them on Calendar and the Board. It never changes your Google Calendar.',
+      where: 'On a computer, open Google Calendar → Settings → your calendar under “Settings for my calendars” → Integrate calendar → Secret address in iCal format. Anyone with this address can see your calendar, so keep it private.',
+      link: 'https://calendar.google.com/calendar/r/settings', linkLabel: 'Open Google Calendar settings',
     },
   } as const;
 
@@ -77,6 +86,16 @@
     if (code === 'INTEGRATION_REVISION_CONFLICT' || code === 'INTEGRATION_UNAVAILABLE' || code === 'OPERATION_ID_CONFLICT') {
       return 'The saved connection changed while connecting. Review it below, then try again.';
     }
+    if (provider === 'google') {
+      switch (code) {
+        case 'CALENDAR_FEED_ADDRESS_INVALID': return text.malformed;
+        case 'CALENDAR_FEED_NOT_FOUND': return 'Google did not find a calendar at this address. If you reset the secret address, copy the new one.';
+        case 'CALENDAR_FEED_NOT_CALENDAR': return 'This address did not return a calendar. Copy the secret address in iCal format again.';
+        case 'CALENDAR_FEED_PAUSED': return 'This calendar is already connected but paused. Resume or disconnect it below.';
+        case 'FORBIDDEN': case 'WORKSPACE_UNAVAILABLE': return 'The workspace owner must connect Google Calendar.';
+        default: return 'Klaxon could not reach Google Calendar. Try again.';
+      }
+    }
     if (provider === 'linear') {
       switch (code) {
         case 'LINEAR_API_KEY_REJECTED': return 'Linear did not accept this key. Check that it is active and try again.';
@@ -111,7 +130,10 @@
     operationId ??= crypto.randomUUID();
     try {
       let connected: string;
-      if (provider === 'linear') {
+      if (provider === 'google') {
+        const result = await client.action(setup.google, { workspaceId, operationId, url: value });
+        connected = (result.name ? '“' + result.name + '”' : 'Google Calendar') + ' connected. Its events appear on Calendar within a minute.';
+      } else if (provider === 'linear') {
         const result = await client.action(setup.linear, { workspaceId, operationId, apiKey: value });
         connected = result.created
           ? 'Linear connected with ' + count(result.teams, 'team', 'teams') + (result.moreTeams ? ', the most a connection holds' : '') + '.'

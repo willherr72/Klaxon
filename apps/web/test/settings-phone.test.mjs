@@ -239,6 +239,7 @@ test('the list matches the artboard: appearance, connections, Dot, workspace and
     ['Linear', 'Connected · 2 teams', 'success'],
     ['GitHub', 'Connected · 2 repositories', 'success'],
     ['Outlook calendar', 'Sign in again to keep syncing', 'warning'],
+    ['Google Calendar', 'Not connected', ''],
     ['What Dot may do on its own', 'Asks before changing your plan', ''],
     // One valid credential: the revoked and the expired one are not counted.
     ['Agent access', '1 credential', ''],
@@ -266,15 +267,15 @@ test('the list matches the artboard: appearance, connections, Dot, workspace and
   const box = locator => locator.boundingBox();
   assert.deepEqual(await box(page.locator('.kp-title')).then(at => [at.x, at.y, at.height]), [16, 16, 48]);
   const labels = page.locator('.kp-group');
-  assert.deepEqual(await labels.evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y)), [76, 162, 362, 510]);
+  assert.deepEqual(await labels.evaluateAll(elements => elements.map(element => element.getBoundingClientRect().y)), [76, 162, 414, 562]);
   assert.deepEqual(await box(page.getByRole('group', { name: 'Theme' })), { x: 16, y: 104, width: 358, height: 42 });
-  assert.deepEqual(await box(page.getByRole('list', { name: 'Connections' })), { x: 16, y: 190, width: 358, height: 156 });
+  assert.deepEqual(await box(page.getByRole('list', { name: 'Connections' })), { x: 16, y: 190, width: 358, height: 208 });
   assert.deepEqual(await box(linear), { x: 16, y: 190, width: 358, height: 52 });
   assert.deepEqual(await box(row(page, 'github')), { x: 16, y: 242, width: 358, height: 52 });
-  assert.deepEqual(await box(page.getByRole('list', { name: 'Workspace and data' })), { x: 16, y: 538, width: 358, height: 208 });
+  assert.deepEqual(await box(page.getByRole('list', { name: 'Workspace and data' })), { x: 16, y: 590, width: 358, height: 208 });
   // Version on the left; Sign out on the right, drawn 36px tall.
   const signOut = page.getByRole('button', { name: 'Sign out' });
-  assert.deepEqual(await box(signOut).then(at => [Math.round(at.x + at.width), at.y, at.height]), [374, 762, 36]);
+  assert.deepEqual(await box(signOut).then(at => [Math.round(at.x + at.width), at.y, at.height]), [374, 814, 36]);
   assert.deepEqual(await page.locator('.settings-version').evaluate(element => [element.getBoundingClientRect().x,
     globalThis.getComputedStyle(element).fontSize]), [16, '12px']);
 
@@ -523,8 +524,8 @@ test('the app’s sign-out control sits beside the version, with its confirmatio
   const confirm = page.locator('.account-confirm');
   await confirm.getByText('Sign out of this workspace?').waitFor();
   // The button keeps its place on the version's line; the question takes the full width under it.
-  assert.deepEqual(await signOut.boundingBox().then(box => [Math.round(box.x + box.width), box.y, box.height]), [374, 762, 36]);
-  assert.deepEqual(await confirm.boundingBox().then(box => [box.x, box.y, box.width]), [16, 806, 358]);
+  assert.deepEqual(await signOut.boundingBox().then(box => [Math.round(box.x + box.width), box.y, box.height]), [374, 808, 36]);
+  assert.deepEqual(await confirm.boundingBox().then(box => [box.x, box.y, box.width]), [16, 852, 358]);
   assert.deepEqual(await smallTargets(page), []);
   assert.equal(await overflow(page), 390);
   await shots(page, 'settings-phone-sign-out');
@@ -545,10 +546,11 @@ test('Activity is a link, not a page inside Settings', async t => {
 test('each row says only what is known: other states, nothing set up, failed reads, a signed-out session', async t => {
   const mixed = await open(t, 'mixed');
   await row(mixed, 'agents').getByText('No active credentials').waitFor();
-  assert.deepEqual((await rows(mixed)).slice(0, 6), [
+  assert.deepEqual((await rows(mixed)).slice(0, 7), [
     ['Linear', 'Paused', ''],
     ['GitHub', 'Sign in to finish connecting', 'warning'],
     ['Outlook calendar', 'Not connected', ''],
+    ['Google Calendar', 'Not connected', ''],
     ['What Dot may do on its own', 'Applies plans on its own, in set hours', ''],
     ['Agent access', 'No active credentials', ''],
     ['Workspaces', 'Personal', ''],
@@ -556,8 +558,9 @@ test('each row says only what is known: other states, nothing set up, failed rea
 
   const empty = await open(t, 'empty', '&name=Team%20workspace');
   await row(empty, 'agents').getByText('No credentials').waitFor();
-  assert.deepEqual((await rows(empty)).slice(0, 6), [
+  assert.deepEqual((await rows(empty)).slice(0, 7), [
     ['Linear', 'Not connected', ''], ['GitHub', 'Not connected', ''], ['Outlook calendar', 'Not connected', ''],
+    ['Google Calendar', 'Not connected', ''],
     ['What Dot may do on its own', 'Applies plans on its own', ''],
     ['Agent access', 'No credentials', ''],
     ['Workspaces', 'Team workspace', ''],
@@ -574,7 +577,7 @@ test('each row says only what is known: other states, nothing set up, failed rea
   await failed.waitForFunction(() => globalThis.fixture.reads.length >= 7);
   await failed.getByRole('heading', { level: 1, name: 'Settings' }).click();
   assert.deepEqual(await rows(failed), [
-    ['Linear', '', ''], ['GitHub', '', ''], ['Outlook calendar', '', ''],
+    ['Linear', '', ''], ['GitHub', '', ''], ['Outlook calendar', '', ''], ['Google Calendar', '', ''],
     ['What Dot may do on its own', '', ''], ['Agent access', '', ''],
     ['Workspaces', 'Personal', ''],
     ['Activity', 'Recent changes, with undo', ''],

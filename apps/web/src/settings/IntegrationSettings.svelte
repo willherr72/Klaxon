@@ -12,6 +12,7 @@
   import LinearApiKey from './LinearApiKey.svelte';
   import GithubToken from './GithubToken.svelte';
   import QuickConnect from './QuickConnect.svelte';
+  import CalendarFeedStatus from './CalendarFeedStatus.svelte';
   import StatusPill from './StatusPill.svelte';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
@@ -50,10 +51,10 @@
   const linearTeams = makeFunctionReference<'query', { workspaceId: string; publicId: string }, LinearTeam[]>('connections:linearTeams');
   const outlookCalendars = makeFunctionReference<'query', { workspaceId: string; publicId: string }, OutlookCalendar[]>('connections:outlookCalendars');
   const githubRepositories = makeFunctionReference<'query', { workspaceId: string; publicId: string }, GithubRepository[]>('connections:githubRepositories');
-  const names: Record<string, string> = { linear: 'Linear', outlook: 'Outlook', github: 'GitHub' };
+  const names: Record<string, string> = { linear: 'Linear', outlook: 'Outlook', github: 'GitHub', ical: 'Google Calendar' };
   const states = { active: 'Active', paused: 'Paused', reauthorization_required: 'Sign-in required', disconnected: 'Disconnected' };
   const stateTones = { active: 'success', paused: 'waiting', reauthorization_required: 'warning', disconnected: 'muted' } as const;
-  const providerIcons: Record<string, IconName> = { linear: 'layers', outlook: 'calendar', github: 'github' };
+  const providerIcons: Record<string, IconName> = { linear: 'layers', outlook: 'calendar', github: 'github', ical: 'calendar' };
   const succeeded = { pause: 'Connection paused.', resume: 'Connection resumed.', retry: 'Retry limit reset. The saved sync position was preserved.',
     disconnect: 'Connection disconnected.', purgePage: 'Metadata removal batch processed.', refreshLinearTeam: 'Team refresh requested.',
     refreshOutlook: 'Calendar refresh requested.', setLinearCadence: 'Automatic refresh updated.', setGithubCadence: 'Automatic refresh updated.',
@@ -64,7 +65,7 @@
   let { client, workspaceId, workspaceName, workspacePublicId, disabled, provider, onDirtyChange, onUnauthenticated }: {
     client: ConvexClient; workspaceId: string; workspaceName: string; workspacePublicId: string; disabled: boolean;
     /** Phone Settings shows one provider at a time. The other rows stay mounted, so nothing typed in them is lost. */
-    provider?: 'linear' | 'outlook' | 'github';
+    provider?: 'linear' | 'outlook' | 'github' | 'ical';
     onDirtyChange: (dirty: boolean) => void; onUnauthenticated: () => void;
   } = $props();
   let page = $state.raw<ConnectionPage>();
@@ -90,15 +91,17 @@
   let consentOpen = $state(false), consentDirty = $state(false);
   let consentOpener = $state<HTMLButtonElement>();
   /** Which one-step connect form is open. */
-  let quickOpen = $state<'linear' | 'github'>();
+  let quickOpen = $state<'linear' | 'github' | 'google'>();
+  /** The connection provider each one-step form creates. */
+  const quickRow = { linear: 'linear', github: 'github', google: 'ical' } as const;
   /**
    * Providers that connect from one pasted key and have no connection yet (on a provider's own page, just that one).
    * A provider whose form is open stays listed: its connection appears in the list partway through connecting, and
    * the form must live to report how that ended.
    */
-  const quickProviders = $derived((['linear', 'github'] as const).filter(candidate =>
-    (provider === undefined || provider === candidate) &&
-    (quickOpen === candidate || !page?.page.some(row => row.provider === candidate && row.state !== 'disconnected'))));
+  const quickProviders = $derived((['linear', 'github', 'google'] as const).filter(candidate =>
+    (provider === undefined || provider === quickRow[candidate]) &&
+    (quickOpen === candidate || !page?.page.some(row => row.provider === quickRow[candidate] && row.state !== 'disconnected'))));
   let savedConsentId = $state<string>();
   let savedConsentOpener: HTMLButtonElement | undefined;
   let busy = $state(false), notice = $state(''), error = $state('');
@@ -425,7 +428,7 @@
         <div class="k-settings-item-head">
           <div>
             <h3 class="k-settings-title"><span class="provider" aria-hidden="true"><Icon name={providerIcons[row.provider] ?? 'link'} /></span>{names[row.provider] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
-            {#if row.state !== 'disconnected'}
+            {#if row.state !== 'disconnected' && row.provider !== 'ical'}
               <p class="k-settings-meta">{row.resourceCount} selected {row.resourceCount === 1 ? 'resource' : 'resources'} · {row.metadataPolicy === 'busy_only' ? 'Busy time only' : 'Minimal metadata'}</p>
               {#if row.grantedScopes.length}<p class="k-settings-meta">Granted scopes · {row.grantedScopes.join(', ')}</p>
               {:else if row.requestedScopes.length}<p class="k-settings-meta">Requested scopes · {row.requestedScopes.join(', ')}</p>{/if}
@@ -438,6 +441,9 @@
           <p id={'identity-' + row.publicId}>Microsoft uses OpenID and profile to verify your mailbox identity. Calendars.ReadBasic is the only Microsoft Graph permission requested.</p>
         {:else if needsSignIn && signInProvider === 'github'}
           <p id={'identity-' + row.publicId}>Connect with a personal access token for the saved GitHub username, or, if you saved a GitHub App installation ID, sign in as a repository administrator to verify that the installation can read pull requests{row.requestedScopes.includes('checks:read') ? ' and checks' : ''} in the selected repositories. Klaxon keeps this read access while the connection is active. Disconnect in Settings to stop it.</p>
+        {/if}
+        {#if row.provider === 'ical' && row.state !== 'disconnected'}
+          <CalendarFeedStatus {client} {workspaceId} publicId={row.publicId} disabled={rowBlocked(row) || !!confirmation} {onUnauthenticated} />
         {/if}
         <div class="controls">
           {#if needsSignIn && signInProvider}
@@ -459,7 +465,9 @@
                 (acknowledged?.publicId === row.publicId && row.revision < acknowledged.revision)}
               onclick={e => { savedConsentOpener = e.currentTarget; savedConsentId = savedConsentId === row.publicId ? undefined : row.publicId; }}>Review saved consent</button>
           {/if}
-          <button aria-expanded={details === row.publicId} disabled={!!confirmation || webhookDirty} onclick={() => showDetails(row.publicId)}>Sync details</button>
+          {#if row.provider !== 'ical'}
+            <button aria-expanded={details === row.publicId} disabled={!!confirmation || webhookDirty} onclick={() => showDetails(row.publicId)}>Sync details</button>
+          {/if}
           {#if row.provider === 'linear' && (row.state === 'active' || row.state === 'paused')}
             <button disabled={rowBlocked(row) || !!confirmation} onclick={e => {
               filterOpener = e.currentTarget; filterTarget = row.publicId; error = notice = '';
