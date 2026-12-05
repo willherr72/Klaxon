@@ -397,6 +397,42 @@ test('the add row offers quick times once it has a title, and creates a one-time
     dueAt: Date.parse('2026-12-20T14:30:00Z'), recurrence: { kind: 'daily' } });
 });
 
+test('on a phone the add row is a composer at the bottom of the screen, with its times above it and messages above both', async t => {
+  const page = await open(t);
+  await due(page).first().waitFor();
+  const field = page.getByRole('textbox', { name: 'Remind me to' });
+  const composer = page.locator('.bc');
+  // Fixed to the bottom edge, full width: here there is no bottom bar, so it sits on the edge itself.
+  assert.equal(await composer.evaluate(element => globalThis.getComputedStyle(element).position), 'fixed');
+  const rest = await composer.boundingBox();
+  assert.deepEqual(rest, { x: 0, y: 844 - 61, width: 390, height: 61 });
+  assert.deepEqual(await page.locator('.kp-add').boundingBox(), { x: 16, y: 844 - 8 - 44, width: 358, height: 44 });
+  // The page keeps room for it: at the end of the page the History row ends above it.
+  await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.documentElement.scrollHeight));
+  const last = await page.locator('.kp-nav').last().boundingBox();
+  assert.ok(last.y + last.height <= rest.y, `History ends at ${last.y + last.height}, under the composer at ${rest.y}`);
+  await shot(page, 'reminders-composer-phone.png');
+
+  // Typing grows it upwards: the times sit above the field, nearer the list, and the field stays where the thumb is.
+  await field.fill('Call the dentist');
+  const times = page.getByRole('group', { name: 'When to remind you' });
+  const [timesBox, fieldBox] = [await times.boundingBox(), await page.locator('.kp-add').boundingBox()];
+  assert.ok(timesBox.y + timesBox.height <= fieldBox.y, 'the times are above the field');
+  assert.equal(fieldBox.y, 844 - 8 - 44);
+  await shot(page, 'reminders-composer-times-phone.png');
+  await button(times, 'Tomorrow').click();
+  const toast = page.locator('.k-toast');
+  await toast.getByText('Added “Call the dentist” for tomorrow, 9:00 am').waitFor();
+  assert.equal(await field.inputValue(), '');
+  // The message shows above the composer, so the field can take the next reminder straight away.
+  const [toastBox, after] = [await toast.boundingBox(), await composer.boundingBox()];
+  assert.ok(toastBox.y + toastBox.height <= after.y, `the message ends at ${toastBox.y + toastBox.height}, the composer starts at ${after.y}`);
+  await field.fill('Water the plants');
+  await button(times, 'In 1 hour').click();
+  await page.getByText('Added “Water the plants” for today, 5:30 pm').first().waitFor();
+  await shot(page, 'reminders-composer-added-phone.png');
+});
+
 test('a reminder opens in a sheet and closes back to its row', async t => {
   const page = await open(t);
   const row = page.getByRole('button', { name: /^Ask IT about the Entra approval/ });
@@ -521,22 +557,18 @@ test('the last row opens the notification settings for this phone', async t => {
   await unset.getByRole('button', { name: /^Notifications on this phone/ }).getByText('Not set up').waitFor();
 });
 
-test('a long list reads past finished reminders by itself, then waits for Show more', async t => {
+test('a long list reads past finished reminders by itself, and on to its end as the end comes into reach', async t => {
   const page = await open(t, { scenario: 'paged' });
-  // Page one holds only the finished reminder; the page goes on until something upcoming shows.
-  await coming(page).first().waitFor();
-  assert.deepEqual(await coming(page).locator('.kp-sub').allTextContents(), ['Snoozed from Dec 1']);
-  assert.equal(await page.locator('.kp-title p').textContent(), '2 due · 1+ coming up');
-  const more = button(page, 'Show more');
-  // Pages three and four hold the two due reminders, which stay under Due.
-  await more.click();
-  await more.click();
-  await more.click();
-  await page.getByText('2 due · 2+ coming up').waitFor();
-  await more.click();
-  await more.click();
+  // Page one holds only the finished reminder; pages three and four hold the two due reminders, which stay under Due.
+  // The list fits on the screen, so each next page is read by itself, once, until there are no more.
   await page.getByText('2 due · 4 coming up').waitFor();
-  assert.equal(await more.count(), 0);
+  assert.deepEqual(await coming(page).locator('.kp-sub').allTextContents(), ['Once', 'Every week', 'Linked to a task', 'Snoozed from Dec 1']);
+  assert.equal(await button(page, 'Show more').count(), 0);
+  assert.equal(await page.getByRole('status').filter({ hasText: 'Loading…' }).count(), 0);
+  // Each page is asked for once at the end of the list; a page that is followed by another is then read up to where that
+  // one starts, which is the same page kept live, not another load.
+  const opened = (await page.evaluate(() => globalThis.fixture.listed)).filter(entry => entry.endCursor === undefined).map(entry => String(entry.cursor));
+  assert.equal(opened.length, new Set(opened).size, `pages asked for more than once: ${opened}`);
 
   // A new reminder that falls inside an earlier page (an hour from now, between the dentist and the recycling) must
   // not push that page's last reminder out of sight: every page but the last is read up to where the next one starts.
@@ -764,32 +796,23 @@ test('History reads past what is still to come, then a page at a time', async t 
   const page = await open(t, { scenario: 'history-paged' });
   await due(page).first().waitFor();
   await openHistory(page);
-  // The first page of three holds nothing that has come due, so the next is read without being asked.
-  await historyRows(page).first().waitFor();
-  assert.deepEqual(await historyRows(page).locator('.kp-row-main').evaluateAll(rows => rows.map(row => row.firstChild.textContent)),
-    ['Send weekly status to team']);
-  const more = button(page, 'Show more');
-  await more.click();
-  await page.getByText('Pay quarterly taxes').waitFor();
-  await more.click();
-  await page.getByText('Book the movers').waitFor();
-  // The occurrence a snooze replaced arrived two pages back and stays out of the list.
-  assert.deepEqual(await historyRows(page).locator('.kp-sub').allTextContents(),
-    ['Not answered yet', 'Not answered yet', 'Snoozed until Dec 15, 9:00 am', 'Dismissed', 'Not answered · notification failed', 'Done']);
-  await more.click();
+  // The first page of three holds nothing that has come due, so the next is read without being asked; the rest follow
+  // as the end of the list comes within reach, which on this screen is at once.
   await page.getByText('Cancel the gym trial').waitFor();
   assert.equal(await historyRows(page).count(), 7);
-  assert.equal(await more.count(), 0);
+  // The occurrence a snooze replaced arrived two pages back and stays out of the list.
+  assert.deepEqual(await historyRows(page).locator('.kp-sub').allTextContents(),
+    ['Not answered yet', 'Not answered yet', 'Snoozed until Dec 15, 9:00 am', 'Dismissed', 'Not answered · notification failed', 'Done', 'Cancelled']);
+  assert.equal(await button(page, 'Show more').count(), 0);
+  assert.equal(await page.getByRole('status').filter({ hasText: 'Loading…' }).count(), 0);
 
   // An answer given on the page shows in History the next time it is opened.
   await button(page, 'Back to Reminders').click();
   await button(page, 'Mark “Renew parking permit” done').click();
   await page.getByText('Completed “Renew parking permit”').first().waitFor();
   await openHistory(page);
-  await historyRows(page).first().waitFor();
-  await more.click();
-  await page.getByText('Pay quarterly taxes').waitFor();
-  assert.deepEqual(await historyRows(page).locator('.kp-sub').allTextContents(), ['Not answered yet', 'Done', 'Snoozed until Dec 15, 9:00 am']);
+  await page.getByText('Cancel the gym trial').waitFor();
+  assert.deepEqual((await historyRows(page).locator('.kp-sub').allTextContents()).slice(0, 3), ['Not answered yet', 'Done', 'Snoozed until Dec 15, 9:00 am']);
 });
 
 test('History says when it is empty, loading, offline or could not be read', async t => {

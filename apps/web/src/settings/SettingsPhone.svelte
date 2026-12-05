@@ -45,7 +45,7 @@
     onUnauthenticated: () => void;
   } = $props();
 
-  type Provider = 'linear' | 'github' | 'outlook';
+  type Provider = 'linear' | 'github' | 'outlook' | 'ical';
   type Status = { text: string; tone?: 'success' | 'warning' };
   type Row = { key: string; title: string; href?: string };
   type Paging = { workspaceId: string; paginationOpts: { cursor: string | null; numItems: number } };
@@ -64,6 +64,7 @@
     linear: { title: 'Linear', scope: 'read', one: 'team', many: 'teams' },
     github: { title: 'GitHub', scope: 'pull_requests:read', one: 'repository', many: 'repositories' },
     outlook: { title: 'Outlook calendar', scope: 'Calendars.ReadBasic', one: 'calendar', many: 'calendars' },
+    ical: { title: 'Google Calendar', scope: 'calendar:read', one: 'calendar', many: 'calendars' },
   };
   const isProvider = (key: string): key is Provider => Object.hasOwn(providers, key);
 
@@ -142,6 +143,7 @@
     linear: connectionStatus('linear'),
     github: connectionStatus('github'),
     outlook: connectionStatus('outlook'),
+    ical: connectionStatus('ical'),
     autonomy: policy && { text: policy.policy.planApplication === 'review' ? 'Asks before changing your plan'
       : policy.policy.schedule.length ? 'Applies plans on its own, in set hours' : 'Applies plans on its own' },
     agents: credentialStatus(),
@@ -152,7 +154,7 @@
     import: { text: legacyImport ? 'Move it into your planner, or check what came in' : 'Rehearse and review an import' },
   });
   const groups = $derived<{ label: string; rows: Row[] }[]>([
-    { label: 'Connections', rows: (['linear', 'github', 'outlook'] as const).map(key => ({ key, title: providers[key].title })) },
+    { label: 'Connections', rows: (['linear', 'github', 'outlook', 'ical'] as const).map(key => ({ key, title: providers[key].title })) },
     ...(nativeAlerts ? [{ label: 'This device', rows: [{ key: 'alerts', title: 'Reminder alerts' }] }] : []),
     { label: 'Dot', rows: [{ key: 'autonomy', title: 'What Dot may do on its own' }, { key: 'agents', title: 'Agent access' }] },
     { label: 'Workspace and data', rows: [

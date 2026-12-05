@@ -101,6 +101,8 @@ fn grant_reply(env: &mut JNIEnv<'_>, result: Result<Option<Grant>, &'static str>
         ],
         Ok(None) => &["no-session"],
         Err("retry-required") => &["retry-required"],
+        // Nothing reached the server. The session may wait for the network and send it again.
+        Err("offline") => &["offline"],
         Err(_) => &[UNAVAILABLE],
     };
     let reply = (|| {

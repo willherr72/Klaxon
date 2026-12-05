@@ -29,8 +29,13 @@
     oauthBindingAvailable?: boolean;
     oauthBound?: boolean;
     oauthCandidate?: OAuthPrincipal;
+    lastUsedAt?: number;
+    // Present when the grant came from Klaxon's own OAuth sign-in page.
+    oauthGrant?: { clientName: string; redirectHost: string; refreshedAt?: number };
   };
-  type CredentialPage = { page: Credential[]; isDone: boolean; continueCursor: string };
+  // Present when Klaxon's built-in OAuth sign-in is enabled on the deployment.
+  type Pairing = { mcpUrl: string; armedUntil?: number };
+  type CredentialPage = { page: Credential[]; isDone: boolean; continueCursor: string; oauthPairing?: Pairing };
   type Issue = { workspaceId: string; label: string; scopes: Scope[]; expiresAt: number; tokenHash: string };
   const list = makeFunctionReference<'query',
     { workspaceId: string; paginationOpts: { cursor: string | null; numItems: number } }, CredentialPage>(
@@ -39,6 +44,9 @@
   const issue = makeFunctionReference<'mutation', Issue, Credential>('agentCredentials:issue');
   const revoke = makeFunctionReference<'mutation', { workspaceId: string; publicId: string }, Credential>(
     'agentCredentials:revoke',
+  );
+  const openPairing = makeFunctionReference<'mutation', { workspaceId: string }, { mcpUrl: string; armedUntil: number }>(
+    'agentCredentials:openOAuthPairing',
   );
   const enableOAuth = makeFunctionReference<'mutation',
     { workspaceId: string; publicId: string; expectedPrincipal: OAuthPrincipal }, { publicId: string; oauthBound: boolean }>(
@@ -68,6 +76,12 @@
   let selection = $state.raw<{ row: Credential } &
     ({ action: 'revoke' } | { action: 'oauth'; principal: OAuthPrincipal })>();
   let notice = $state('');
+  let pairingPending = $state(false);
+  let pairingMessage = $state('');
+  let now = $state(Date.now());
+  const ticker = setInterval(() => { now = Date.now(); }, 15_000);
+  const pairing = $derived(page?.oauthPairing);
+  const pairingOpen = $derived(pairing?.armedUntil !== undefined && pairing.armedUntil > now);
   let error = $state('');
   let loadError = $state(false);
   let refresh = $state(0);
@@ -76,6 +90,7 @@
   let accessRevision = 0;
 
   onDestroy(() => {
+    clearInterval(ticker);
     alive = false;
     attempt = undefined;
     disclosure = '';
@@ -178,6 +193,37 @@
     notice = 'Issuance retry discarded. Check the credential list for a grant to revoke.';
   }
 
+  async function openConnectionWindow() {
+    if (!canManage || disabled || pairingPending) return;
+    const revision = accessRevision;
+    pairingPending = true;
+    pairingMessage = '';
+    try {
+      await client.mutation(openPairing, { workspaceId });
+      if (!currentAccess(revision)) return;
+      now = Date.now();
+      pairingMessage = 'Connection window open for 10 minutes.';
+    } catch (reason) {
+      if (!currentAccess(revision)) return;
+      const code = errorCode(reason);
+      if (code === 'UNAUTHENTICATED') onUnauthenticated();
+      else pairingMessage = code === 'OAUTH_SERVER_DISABLED' ? 'OAuth sign-in is not enabled on this deployment.'
+        : 'The connection window could not be opened. Retry.';
+    } finally {
+      if (currentAccess(revision)) pairingPending = false;
+    }
+  }
+
+  async function copyMcpUrl() {
+    if (!pairing) return;
+    try {
+      await navigator.clipboard.writeText(pairing.mcpUrl);
+      if (alive) pairingMessage = 'MCP URL copied.';
+    } catch {
+      if (alive) pairingMessage = 'Clipboard unavailable. Select and copy the URL manually.';
+    }
+  }
+
   async function copyToken() {
     if (!canManage || !disclosure) return;
     const token = disclosure;
@@ -265,6 +311,29 @@
     </form>
   {/if}
   </div>
+  {#if pairing}
+    <div class="k-settings-row issued">
+      <div class="k-settings-row-text"><h3 class="k-settings-title" id="connect-dot-heading">Connect Dot / ChatGPT</h3></div>
+    </div>
+    <section class="k-settings-body pairing" aria-labelledby="connect-dot-heading">
+      <p>Open a 10-minute connection window, then add a custom MCP connector in ChatGPT with this URL and choose OAuth.
+        Sign in with your Klaxon username and password and allow one workspace. The window closes after one approval,
+        and Klaxon refuses new connections while it is closed.</p>
+      <label>MCP URL <input type="text" value={pairing.mcpUrl} readonly autocomplete="off" spellcheck="false" /></label>
+      <div class="row-actions">
+        <button type="button" onclick={copyMcpUrl}>Copy URL</button>
+        <button type="button" class="k-primary" disabled={!canManage || disabled || pairingPending} onclick={openConnectionWindow}>
+          {pairingOpen ? 'Restart the 10-minute window' : 'Open connection window'}
+        </button>
+      </div>
+      {#if pairingOpen && pairing.armedUntil !== undefined}
+        <p role="status">Connection window open until <time datetime={new Date(pairing.armedUntil).toISOString()}>{format.format(pairing.armedUntil)}</time>.</p>
+      {:else}
+        <p class="pairing-closed">Connection window closed.</p>
+      {/if}
+      {#if pairingMessage}<p role="status">{pairingMessage}</p>{/if}
+    </section>
+  {/if}
   <div class="k-settings-row issued">
     <div class="k-settings-row-text"><h3 class="k-settings-title">Issued credentials</h3></div>
   </div>
@@ -301,12 +370,20 @@
             <div>
               <strong>{row.label}</strong>
               <small>{row.scopes.map(scope => scopeLabels[scope]).join(' · ')}</small>
+              {#if row.oauthGrant}
+                <small>Connected through Klaxon sign-in by {row.oauthGrant.clientName}{row.oauthGrant.redirectHost
+                  ? ' · returns to ' + row.oauthGrant.redirectHost : ''}</small>
+              {/if}
+              {#if row.lastUsedAt !== undefined}
+                <small>Last used <time datetime={new Date(row.lastUsedAt).toISOString()}>{format.format(row.lastUsedAt)}</time></small>
+              {/if}
               {#if row.revokedAt === undefined}
                 <small>{expired ? 'Expired' : 'Expires'} <time datetime={new Date(row.expiresAt).toISOString()}>{format.format(row.expiresAt)}</time></small>
               {/if}
             </div>
             {#if row.revokedAt !== undefined}<StatusPill label="Revoked" />
             {:else if expired}<StatusPill tone="warning" label="Expired" />
+            {:else if row.oauthGrant}<StatusPill tone="success" label="OAuth sign-in" />
             {:else if row.oauthBound}<StatusPill tone="success" label="OAuth enabled" />
             {:else}<StatusPill tone="success" label="Valid" />{/if}
           </div>
@@ -324,6 +401,7 @@
               </div>
             {/if}
           {/if}
+          {#if !row.oauthGrant}
           <details>
             <summary>OAuth setup identifiers</summary>
             <dl>
@@ -331,6 +409,7 @@
               <dt>Credential public ID</dt><dd><code>{row.publicId}</code></dd>
             </dl>
           </details>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -355,6 +434,9 @@
   form > fieldset { justify-self: stretch; }
   .disclosure { display: grid; gap: .6rem; padding: 1rem; border: 1px solid var(--planner-border, #e0e2e9); border-radius: .5rem; }
   .disclosure p { margin: 0; }
+  .pairing { display: grid; gap: .6rem; }
+  .pairing p { margin: 0; }
+  .pairing-closed { color: var(--planner-text-muted, #666979); font-size: 12px; }
   button { min-height: var(--planner-target, 44px); }
   .issued { padding-block-end: 4px; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
   ul { display: grid; margin: 0; padding: 0; list-style: none; border-block-start: 1px solid var(--planner-border, #e0e2e9); }

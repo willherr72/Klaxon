@@ -137,20 +137,20 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
               assert.equal(new URL(page.url()).hash, "#/inbox");
               const first = "Synthetic-warm-shared-text";
               deliver(...share(first));
-              const body = page.getByLabel("Capture text", { exact: true });
+              const body = page.getByLabel("New thought", { exact: true });
               await page.waitForFunction(text => document.querySelector("textarea[data-quick-capture]")?.value === text, first);
-              assert.equal(new URL(page.url()).hash, "#/capture");
+              assert.equal(new URL(page.url()).hash, "#/thoughts");
               deliver(...share("Synthetic-blocked-share"));
               await page.getByRole("status").filter({ hasText: "Shared text was discarded" }).waitFor();
               assert.equal(await body.inputValue(), first);
-              await page.getByRole("button", { name: "Discard capture draft", exact: true }).click();
+              await page.getByRole("button", { name: "Discard thought draft", exact: true }).click();
               await page.waitForFunction(() => document.querySelector("textarea[data-quick-capture]")?.value === "");
               await page.getByRole("link", { name: "Tasks", exact: true }).click();
               deliver(...share(first));
               await page.waitForFunction(text => document.querySelector("textarea[data-quick-capture]")?.value === text, first);
               await body.fill(first + "-reviewed");
-              await page.getByRole("button", { name: "Save capture", exact: true }).click();
-              await page.getByText("Capture saved.", { exact: true }).waitFor();
+              await page.getByRole("button", { name: "Save thought", exact: true }).click();
+              await page.getByText("Thought saved.", { exact: true }).waitFor();
               await page.getByRole("link", { name: "Tasks", exact: true }).click();
               deliver(...share("Synthetic-file-share", "--eu", "android.intent.extra.STREAM", "content://synthetic/file"));
               await delay(1250);
@@ -164,13 +164,13 @@ test("Android Development reviews shared text, opens task links, resumes edits, 
               assert.ok(!new URL(page.url()).hash.startsWith("#/tasks/"));
             }, view(taskUri));
             await launch(async page => {
-              const body = page.getByLabel("Capture text", { exact: true });
-              await page.waitForFunction(() => location.hash === "#/capture" &&
+              const body = page.getByLabel("New thought", { exact: true });
+              await page.waitForFunction(() => location.hash === "#/thoughts" &&
                 document.querySelector("textarea[data-quick-capture]")?.value === "Synthetic-cold-shared-text");
               assert.equal(await body.inputValue(), "Synthetic-cold-shared-text");
               await body.fill("Synthetic-cold-shared-text-reviewed");
-              await page.getByRole("button", { name: "Save capture", exact: true }).click();
-              await page.getByText("Capture saved.", { exact: true }).waitFor();
+              await page.getByRole("button", { name: "Save thought", exact: true }).click();
+              await page.getByText("Thought saved.", { exact: true }).waitFor();
               if (!await page.getByRole("button", { name: "Sign out", exact: true }).isVisible()) await page.getByRole("button", { name: "More", exact: true }).click();
               await page.getByRole("button", { name: "Sign out", exact: true }).click();
               await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();

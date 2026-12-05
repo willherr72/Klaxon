@@ -64,8 +64,8 @@ before(async () => {
 
 after(() => browser?.close());
 
-async function open(t, { width = 1200, colorScheme = 'light', query = '' } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 720 }, colorScheme });
+async function open(t, { width = 1200, colorScheme = 'light', query = '', touch = false } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 720 }, colorScheme, hasTouch: touch });
   t.after(() => context.close());
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
@@ -131,7 +131,7 @@ test('desktop More menu lists the remaining routes, closes on Escape and marks t
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
   await more.click();
   const menu = page.getByRole('navigation', { name: 'More planner destinations' });
-  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Inbox', 'Projects', 'Capture']);
+  assert.deepEqual(await menu.getByRole('link').allTextContents(), ['Inbox', 'Projects', 'Thoughts']);
   assert.equal(await menu.getByRole('link', { name: 'Inbox', exact: true }).evaluate(element => globalThis.document.activeElement === element), true);
   await page.keyboard.press('Escape');
   assert.equal(await menu.count(), 0);
@@ -275,4 +275,49 @@ test('theme defaults to the dark reference design and follows the choice Setting
   assert.equal(await scheme(), 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   assert.equal(await scheme(), 'dark');
+});
+
+/** Drags one finger through Chromium's input pipeline, in even steps with a pause between them. */
+async function touchDrag(page, from, to, { steps = 10, pause = 20, hold } = {}) {
+  const cdp = await page.context().newCDPSession(page);
+  const send = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  await send('touchStart', [from]);
+  for (let step = 1; step <= steps; step++) {
+    await send('touchMove', [{ x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps }]);
+    if (pause) await page.waitForTimeout(pause);
+  }
+  if (hold) await hold();
+  await send('touchEnd', []);
+}
+
+test('on phones the More sheet follows a drag down from its grabber and closes past a quarter of its height', async t => {
+  const page = await open(t, { width: 390, touch: true });
+  const more = page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('button', { name: 'More', exact: true });
+  const sheet = page.getByRole('region', { name: 'More' });
+  await more.click();
+  await sheet.getByRole('heading', { name: 'More' }).waitFor();
+  const opened = () => sheet.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+  await opened();
+  const box = await sheet.boundingBox();
+  const head = { x: box.x + box.width / 2, y: box.y + 30 };
+  // A short drag springs back.
+  await touchDrag(page, head, { x: head.x, y: head.y + 50 }, { hold: () => page.waitForTimeout(150) });
+  await page.waitForFunction(() => {
+    const element = globalThis.document.querySelector('.planner-sheet');
+    return !element.dataset.sheetDrag && !element.style.transform;
+  });
+  assert.equal(await sheet.count(), 1);
+  assert.equal(Math.round((await sheet.boundingBox()).y), Math.round(box.y));
+  // Past a quarter: it slides down and closes, handing focus back to More as Close does.
+  const shots = process.env.KLAXON_SCREENSHOT_DIR;
+  await touchDrag(page, head, { x: head.x, y: head.y + box.height * 0.45 }, {
+    hold: shots ? () => page.screenshot({ path: join(shots, 'more-sheet-drag.png') }) : undefined });
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  assert.equal(await more.evaluate(element => globalThis.document.activeElement === element), true);
+  // It opens in place again.
+  await more.click();
+  await sheet.getByRole('heading', { name: 'More' }).waitFor();
+  await opened();
+  assert.equal(Math.round((await sheet.boundingBox()).y), Math.round(box.y));
 });

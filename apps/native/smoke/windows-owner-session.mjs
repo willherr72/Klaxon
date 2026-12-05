@@ -89,7 +89,7 @@ test('packaged Windows planner restores its signed-out window and consumes cold 
     await withWindowsHost(executable, profile, async page => {
       page.setDefaultTimeout(10_000);
       const signIn = page.getByRole('button', { name: 'Sign in', exact: true });
-      const captureEditor = page.getByRole('textbox', { name: 'Capture text', exact: true });
+      const captureEditor = page.getByRole('textbox', { name: 'New thought', exact: true });
       await signIn.waitFor();
       const signedOutUrl = page.url();
       assert.equal(new URL(signedOutUrl).hash, '#/today');

@@ -65,6 +65,10 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         if (resumeGate) await resumeGate;
         slot.resumes = (slot.resumes ?? 0) + 1;
         if (slot.resumeError) throw new Error(slot.resumeError);
+        if (slot.offlineResumes > 0) {
+          slot.offlineResumes--;
+          throw new Error('offline');
+        }
         if (slot.resumeFailures > 0) {
           slot.resumeFailures--;
           throw new Error('retry-required');
@@ -89,9 +93,13 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         if (!slot.available) throw new Error('retry-required');
         if (args.forceRefresh && slot.refreshFailures > 0) {
           slot.refreshFailures--;
-          throw new Error('retry-required');
+          throw new Error(slot.refreshFailure ?? 'retry-required');
         }
         return slot.access ?? transport.nativeGrant.accessToken;
+      case 'open_external':
+        (slot.opened ??= []).push(args);
+        if (slot.openFailure) throw new Error(slot.openFailure);
+        return null;
       case platform + '_pending_capture_read':
       case 'windows_take_task_link':
       case 'take_android_task_link':
@@ -195,6 +203,53 @@ test('Android Settings reports a document saved only after the picker confirms t
 });
 
 for (const [platform, name] of [['windows', 'Windows'], ['android', 'Android']]) {
+  test(name + ' owner build hands outside https links to the system browser', { timeout: 90_000 }, async t => {
+    const origin = 'https://offline-proof-v2.convex.cloud';
+    const bundle = await buildOwnerAssets(platform, origin);
+    const { page, context, slot } = await openPlanner(t, platform, { origin, bundle, owner: true });
+    await t.waitFor(() => assert.ok(slot.commands.has('local_resume')));
+    const popups = [];
+    context.on('page', popup => popups.push(popup.url()));
+    const opened = () => (slot.opened ?? []).map(args => args.url);
+    // Links as the pages write them, added outside any page component.
+    await page.evaluate(() => {
+      const links = globalThis.document.createElement('div');
+      links.innerHTML = `
+        <a id="pr" href="https://github.com/willherr72/Klaxon/pull/43" target="_blank" rel="noopener noreferrer"><span>PR 43</span></a>
+        <a id="plain" href="http://example.com/" target="_blank">Plain</a>
+        <a id="script" href="javascript:void 0" target="_BLANK">Script</a>
+        <a id="same-tab" href="https://example.com/same">Same tab</a>`;
+      globalThis.document.body.append(links);
+      globalThis.reachedPage = [];
+      // A page-level handler still sees each click; stop the browser's own handling of the ones left alone.
+      globalThis.document.addEventListener('click', event => {
+        globalThis.reachedPage.push([event.target.closest('a')?.id, event.defaultPrevented]);
+        event.preventDefault();
+      });
+    });
+    await page.locator('#pr span').click();
+    await t.waitFor(() => assert.deepEqual(opened(), ['https://github.com/willherr72/Klaxon/pull/43']));
+    for (const id of ['plain', 'script', 'same-tab']) await page.locator('#' + id).click();
+    assert.deepEqual(await page.evaluate(() => globalThis.reachedPage),
+      [['pr', true], ['plain', false], ['script', false], ['same-tab', false]]);
+    const handles = await page.evaluate(() => [
+      globalThis.open('https://linear.app/klaxon/issue/K-1', '_blank', 'noopener,noreferrer'),
+      globalThis.open(new URL('https://example.com/report?q=ü')),
+    ]);
+    assert.deepEqual(handles, [null, null]);
+    await t.waitFor(() => assert.deepEqual(opened(), ['https://github.com/willherr72/Klaxon/pull/43',
+      'https://linear.app/klaxon/issue/K-1', 'https://example.com/report?q=%C3%BC']));
+    // A link the native side declines leaves the page as it was, without an unhandled rejection.
+    slot.openFailure = 'invalid-link';
+    const errors = [];
+    page.on('pageerror', error => errors.push(error));
+    await page.locator('#pr').click();
+    await t.waitFor(() => assert.equal(opened().length, 4));
+    assert.deepEqual(errors, []);
+    assert.equal(new URL(page.url()).origin, 'http://tauri.localhost');
+    assert.deepEqual(popups, []);
+  });
+
   test(name + ' owner build resumes its pinned session, recovers offline Capture, refreshes and signs out',
     { timeout: 120_000 }, t => checkOwnerBridge(t, platform));
 }
@@ -411,23 +466,23 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(new URL(page.url()).hash, '#/inbox');
     await page.getByLabel('New task title').fill('');
     await activate();
-    const body = page.getByLabel('Capture text');
+    const body = page.getByLabel('New thought');
     await body.waitFor();
     await body.fill('Candidate tray draft');
     await activate();
     assert.equal(await body.inputValue(), 'Candidate tray draft');
     assert.equal(await body.evaluate(el => el.ownerDocument.activeElement === el), true);
-    await page.getByRole('button', { name: 'Save capture' }).click();
+    await page.getByRole('button', { name: 'Save thought' }).click();
     const write = await transport.captureWrites.next();
     assert.equal(write.args.command.body, 'Candidate tray draft');
     write.succeed();
-    await page.getByText('Capture saved.').waitFor();
+    await page.getByText('Thought saved.').waitFor();
     await openRoute(page, 'Inbox');
     requestStartupCapture();
     await page.reload();
     await body.waitFor();
     assert.equal(await body.inputValue(), '');
-    assert.equal(new URL(page.url()).hash, '#/capture');
+    assert.equal(new URL(page.url()).hash, '#/thoughts');
   }
   await checkOwnerOfflineCapture(owner);
   await checkOwnerNoteHandoff(t, owner, row);
@@ -490,8 +545,8 @@ async function checkOwnerNoteHandoff(t, { page, transport, openedNotes }, row) {
 
 async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
   const text = 'Synthetic capture across an owner-session restart';
-  const body = page.getByLabel('Capture text');
-  const sync = page.getByRole('button', { name: 'Sync pending capture' });
+  const body = page.getByLabel('New thought');
+  const sync = page.getByRole('button', { name: 'Sync pending thought' });
   const writesBefore = transport.captureWrites.count;
   await page.goto(entry + '#/capture');
   await body.waitFor();
@@ -522,7 +577,7 @@ async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
   // Consent was given against a visible entry. Ownership can still change before the device clear.
   const clears = () => commands.filter(command => command.endsWith('_pending_capture_clear')).length;
   const clearsBeforeDiscard = clears();
-  await page.getByRole('button', { name: 'Discard pending capture', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard pending thought', exact: true }).click();
   outbox.hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
   await page.getByRole('button', { name: 'Confirm discard', exact: true }).click();
   await outbox.hold.started.promise;
@@ -555,7 +610,7 @@ async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
   const retry = await transport.captureWrites.next();
   assert.deepEqual(retry.args, first.args);
   retry.succeed();
-  await page.getByText('Capture synced.').waitFor();
+  await page.getByText('Thought synced.').waitFor();
   assert.equal(outbox.entry, null);
   assert.ok(outbox.membershipReads >= 4);
 }
@@ -564,20 +619,20 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
   assert.equal(androidIntents.take_android_share, null, 'the signed-out share was discarded before sign-in');
   assert.equal(androidIntents.take_android_task_link, null, 'the signed-out link was discarded before sign-in');
-  const body = page.getByLabel('Capture text');
+  const body = page.getByLabel('New thought');
   await page.goto('about:blank');
   androidIntents.take_android_share = 'Cold share for the resumed workspace';
   await page.goto(entry + '#/inbox');
-  await page.waitForURL('**/#/capture');
+  await page.waitForURL('**/#/thoughts');
   assert.equal(await body.inputValue(), 'Cold share for the resumed workspace');
-  await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard thought draft', exact: true }).click();
   assert.equal(await body.inputValue(), '');
   assert.equal(transport.captureWrites.count, 0);
   await openRoute(page, 'Inbox');
   androidIntents.take_android_share = 'Share from Android';
   // A foregrounded Activity can recover an intent whose readiness signal was missed.
   await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
-  await page.waitForURL('**/#/capture');
+  await page.waitForURL('**/#/thoughts');
   assert.equal(await body.inputValue(), 'Share from Android');
   await body.fill('Edited before saving');
   androidIntents.take_android_share = 'Later share';
@@ -585,11 +640,11 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await page.getByText(/Shared text was discarded because another draft is open/).waitFor();
   assert.equal(await body.inputValue(), 'Edited before saving');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('button', { name: 'Save capture' }).click();
+  await page.getByRole('button', { name: 'Save thought' }).click();
   const write = await transport.captureWrites.next();
   assert.equal(write.args.command.body, 'Edited before saving');
   write.succeed();
-  await page.getByText('Capture saved.').waitFor();
+  await page.getByText('Thought saved.').waitFor();
   const link = 'klaxon-v2-offline-proof-v2://task/personal-public/owner-session';
   // The Activity has the link before the next document mounts.
   await page.goto('about:blank');
@@ -655,12 +710,12 @@ test('a queued Android share survives a transient bridge failure, with bounded r
     return text;
   };
   const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
-  const body = page.getByLabel('Capture text');
+  const body = page.getByLabel('New thought');
   await signal();
   await t.waitFor(() => assert.equal(attempts, 2, 'the bridge retries the queued share once'), { timeout: 5000 });
   assert.equal(await body.inputValue(), 'Shared during a transient outage');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard thought draft', exact: true }).click();
   await openRoute(page, 'Inbox');
 
   attempts = 0;
@@ -914,6 +969,36 @@ for (const platform of ['android', 'windows']) {
     assert.equal(slot.refreshFailures, 0);
     assert.equal(await page.getByRole('button', { name: 'Retry saved session', exact: true }).count(), 0);
     assert.equal(await page.getByLabel('Password', { exact: true }).count(), 0);
+    assert.equal(await page.getByRole('heading', { name: 'Sign in', exact: true }).count(), 0);
+  });
+
+  test(platform + ' waits for the network when a refresh never reached the server', { timeout: 60_000 }, async t => {
+    const { page, transport, slot } = await openPlanner(t, platform);
+    const row = task('offline-refresh', 'Still signed in after waking');
+    const visibleTask = page.getByRole('link', { name: row.title, exact: true });
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    transport.publish([row]);
+    await visibleTask.waitFor();
+    const resumes = slot.resumes;
+    // A phone that has just woken has no network yet. Nothing reached the server, so no token was spent:
+    // more failures than the two-retry budget allows must not expire the session.
+    slot.refreshFailures = 1;
+    slot.refreshFailure = 'offline';
+    slot.offlineResumes = 3;
+    slot.rotateOnResume = true;
+    const started = Date.now();
+    transport.expire();
+    await t.waitFor(() => assert.equal(slot.resumes, resumes + 2), { timeout: 10_000 });
+    // The network returns: each 'online' event ends the current wait at once.
+    await page.evaluate(() => { globalThis.onlineSignal = setInterval(() => globalThis.dispatchEvent(new Event('online')), 100); });
+    assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
+    await page.evaluate(() => clearInterval(globalThis.onlineSignal));
+    transport.publish([row]);
+    await visibleTask.waitFor();
+    assert.equal(slot.resumes, resumes + 4);
+    assert.equal(slot.offlineResumes, 0);
+    assert.ok(Date.now() - started < 7_000, 'online ends the backoff early');
+    assert.equal(await page.getByRole('button', { name: 'Retry saved session', exact: true }).count(), 0);
     assert.equal(await page.getByRole('heading', { name: 'Sign in', exact: true }).count(), 0);
   });
 

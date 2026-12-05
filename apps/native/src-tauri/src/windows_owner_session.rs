@@ -208,6 +208,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             crate::windows_alerts::windows_alerts,
             crate::windows_alerts::windows_alert,
             crate::windows_note::windows_open_obsidian_note,
+            crate::windows_note::open_external,
             crate::windows_pending_capture::windows_pending_capture_read,
             crate::windows_pending_capture::windows_pending_capture_save,
             crate::windows_pending_capture::windows_pending_capture_clear,

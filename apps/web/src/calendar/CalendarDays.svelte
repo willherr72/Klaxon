@@ -1,4 +1,7 @@
 <script lang="ts">
+  /** The calendar an imported event came from, as people know it. */
+  const sourceNames: Record<string, string> = { outlook: 'Outlook', ical: 'Google Calendar' };
+  const sourceName = (provider: string) => sourceNames[provider] ?? provider;
   import { tick } from 'svelte';
   import { bareClock } from '../board/board-contract';
   import { taskHref } from '../planner-route';
@@ -166,8 +169,8 @@
               {#each column.allDay as event (event.publicId)}
                 {@const display = calendarEventLabels(event)}
                 <li data-quiet={event.availability === 'free' || event.availability === 'working_elsewhere' || undefined}
-                  title={`${display.label} · All day · ${event.provider === 'outlook' ? 'Outlook' : event.provider}${display.statusLabel ? ' · ' + display.statusLabel : ''}`}>
-                  {display.label}<span class="kp-sr">, all day, {event.provider === 'outlook' ? 'Outlook' : event.provider}{display.statusLabel ? ', ' + display.statusLabel : ''}</span>
+                  title={`${display.label} · All day · ${sourceName(event.provider)}${display.statusLabel ? ' · ' + display.statusLabel : ''}`}>
+                  {display.label}<span class="kp-sr">, all day, {sourceName(event.provider)}{display.statusLabel ? ', ' + display.statusLabel : ''}</span>
                 </li>
               {/each}
             </ul>
@@ -232,7 +235,7 @@
                   {@const event = item.value}
                   {@const display = calendarEventLabels(event)}
                   {@const anonymous = event.availability === 'busy' && !event.title}
-                  {@const source = [event.provider === 'outlook' ? 'Outlook' : event.provider, anonymous ? 'Private meeting' : display.statusLabel ?? ''].filter(Boolean).join(' · ')}
+                  {@const source = [sourceName(event.provider), anonymous ? 'Private meeting' : display.statusLabel ?? ''].filter(Boolean).join(' · ')}
                   <li class="cald-item" data-kind={anonymous ? 'busy' : 'event'} style={place(item)}
                     data-quiet={event.availability === 'free' || event.availability === 'working_elsewhere' || undefined}
                     title={`${display.label} · ${between(event)}`}>

@@ -79,7 +79,13 @@ public final class OwnerCommands extends OwnerWebViewProbe {
                         ['take_android_share', {accept:false}, true, null],
                         ['take_android_task_link', {accept:false}, true, null],
                         ['take_android_share', {accept:true,scope:JSON.stringify(['synthetic-user','row-a','workspace-a'])}, true, null],
-                        ['take_android_task_link', {accept:true}, true, null]
+                        ['take_android_task_link', {accept:true}, true, null],
+                        // Only https:// links reach the system browser.
+                        ['open_external', {url:'http://example.com/'}, false, 'invalid-link'],
+                        ['open_external', {url:'javascript:alert(1)'}, false, 'invalid-link'],
+                        ['open_external', {url:'intent://scan/#Intent;scheme=https;end'}, false, 'invalid-link'],
+                        ['open_external', {url:'file:///sdcard/Download/x.html'}, false, 'invalid-link'],
+                        ['open_external', {url:'https://tauri.localhost/'}, false, 'invalid-link']
                     ];
                     for (const [name, args, success, expected] of cases) {
                         let matched;
@@ -92,6 +98,7 @@ public final class OwnerCommands extends OwnerWebViewProbe {
                         ['plugin:android-owner-session|pendingCapture', {action:'read',scope:JSON.stringify(scope)}],
                         ['plugin:android-owner-intents|take', {accept:false}],
                         ['plugin:android-owner-intents|takeTaskLink', {accept:false}],
+                        ['plugin:android-owner-note|openExternal', {address:'https://example.com/'}],
                     ]) {
                         try {
                             await invoke(command, args);

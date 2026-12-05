@@ -68,6 +68,8 @@ export const provider = v.union(
   v.literal("github"),
   v.literal("obsidian"),
   v.literal("t3"),
+  // A calendar's private iCal feed, such as Google Calendar's secret address. Read only.
+  v.literal("ical"),
 );
 
 export const source = v.union(

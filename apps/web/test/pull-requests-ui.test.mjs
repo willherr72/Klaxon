@@ -54,6 +54,10 @@ before(async () => {
         const client = {
           mutation(_ref, args) {
             globalThis.refreshCalls.push(args);
+            // GitHub is slow to answer: each ask waits until the test lets it finish.
+            if (scenario === 'slow-refresh') return new Promise(resolve => {
+              globalThis.finishRefresh = () => resolve({ queued: 3, repositories: 1, recent: 0, off: 0 });
+            });
             return Promise.resolve(scenario === 'refresh-off' ? { queued: 0, repositories: 0, recent: 0, off: 2 }
               : { queued: 3, repositories: 1, recent: 0, off: 0 });
           },
@@ -90,7 +94,7 @@ before(async () => {
 
 after(() => browser?.close());
 
-async function open(t, { width = 1200, colorScheme = 'light', scenario = 'data' } = {}) {
+async function open(t, { width = 1200, colorScheme = 'light', scenario = 'data', clock = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme });
   t.after(() => context.close());
   await context.route('**/*', async route => {
@@ -102,6 +106,7 @@ async function open(t, { width = 1200, colorScheme = 'light', scenario = 'data' 
     await route.fulfill({ body, contentType });
   });
   const page = await context.newPage();
+  if (clock) await page.clock.install({ time: new Date('2026-12-04T15:04:00') });
   await page.goto(`${origin}${appPath}?scenario=${scenario}`);
   await page.getByRole('heading', { name: 'Pull requests', level: 1 }).waitFor();
   return page;
@@ -231,4 +236,44 @@ test('opening the page asks GitHub for updates, and Refresh asks again or says h
   const offline = await open(t, { scenario: 'offline' });
   assert.equal(await offline.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(), true);
   assert.deepEqual(await offline.evaluate(() => globalThis.refreshCalls), []);
+});
+
+test('the automatic check says it is asking GitHub, then when it last asked, beside Refresh', async t => {
+  const page = await open(t, { width: 390, colorScheme: 'dark', scenario: 'slow-refresh', clock: true });
+  const line = page.locator('.prs .head').getByRole('status');
+  await panel(page, 'In progress').waitFor();
+  // Opening the page asks GitHub quietly; a small line says so while the answer is on its way.
+  await line.filter({ hasText: 'Checking GitHub…' }).waitFor();
+  const refresh = page.getByRole('button', { name: 'Refreshing…', exact: true });
+  assert.equal(await refresh.isDisabled(), true);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'prs-checking-phone.png') });
+  await page.evaluate(() => globalThis.finishRefresh());
+  await line.filter({ hasText: 'Checked just now' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Refresh', exact: true }).isEnabled(), true);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'prs-checked-phone.png') });
+  // A while later the line gives the time of the last check.
+  await page.clock.fastForward('02:00');
+  await line.filter({ hasText: /^Updated 3:04\sPM$/ }).waitFor();
+  assert.match(await line.locator('time').getAttribute('datetime'), /^2026-12-0[45]T\d\d:04:00\.\d{3}Z$/);
+
+  // Coming back to the app checks again, and says so again.
+  await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+  await line.filter({ hasText: 'Checking GitHub…' }).waitFor();
+  await page.evaluate(() => globalThis.finishRefresh());
+  await line.filter({ hasText: 'Checked just now' }).waitFor();
+  assert.equal((await page.evaluate(() => globalThis.refreshCalls)).length, 2);
+  // Refresh still asks, and reports in its own words.
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await page.evaluate(() => globalThis.finishRefresh());
+  await page.getByRole('status').filter({ hasText: 'Asked GitHub for updates. Changes appear here as they arrive.' }).waitFor();
+  assert.equal(await line.textContent(), 'Checked just now');
+});
+
+test('with no repository to check the line stays empty', async t => {
+  const page = await open(t, { scenario: 'refresh-off' });
+  await page.waitForFunction(() => globalThis.refreshCalls.length === 1);
+  await panel(page, 'In progress').waitFor();
+  assert.equal(await page.locator('.prs .head .checked').textContent(), '');
+  assert.equal(await page.locator('.prs .head .checked').isVisible(), false);
 });

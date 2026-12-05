@@ -8,9 +8,13 @@
   import { errorCode, taskStatuses, titleLimit } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { addDays, localDate, queries } from '../overview/queries';
+  import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
+  import BottomComposer from '../ui/BottomComposer.svelte';
   import Icon from '../ui/Icon.svelte';
+  import { swipeViews } from '../ui/swipe-views';
   import Toast from '../ui/Toast.svelte';
+  import ViewTabs, { viewTabId } from '../ui/ViewTabs.svelte';
   import { watchQuery } from '../watch-query';
   import { projectsApi, type LanePage, type Page, type Project, type ProjectArea, type ProjectTask } from './contracts';
   import '../ui/phone-pages.css';
@@ -29,7 +33,8 @@
     onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
-  type Filter = 'all' | ProjectArea;
+  /** The view of the list: every area, Work, Personal, or an area of the owner's own as `area:<name in lower case>`. */
+  type Filter = 'all' | ProjectArea | `area:${string}`;
   /** Where a new project goes: one of the two named areas, or an area of the owner's own (or none). */
   type AreaChoice = ProjectArea | 'other';
   /** A task as tasks:list returns it; the shared type names only the fields every page reads. */
@@ -61,13 +66,12 @@
     then?: { close?: true; leave?: true; showArea?: Filter; clearTask?: { projectId: string; title: string }; clearLane?: true;
       focusMove?: string };
   };
-  const filters = [['all', 'All'], ['work', 'Work'], ['personal', 'Personal']] as const;
   const areas = [['work', 'Work'], ['personal', 'Personal']] as const;
   const statusGroups = [['in_progress', 'In progress'], ['ready', 'Ready'], ['waiting', 'Waiting'], ['inbox', 'Inbox']] as const;
   const desktopQuery = '(min-width: 50.01rem)';
 
   let filter = $state<Filter>('all');
-  /** One cursor per loaded page of projects; Show more adds the next. */
+  /** One cursor per loaded page of projects; scrolling to the end of the list adds the next. */
   let projectCursors = $state<(string | null)[]>([null]);
   const projectPages = new SvelteMap<number, Page<Project>>();
   /** Pages of tasks by `projectId/page`. Every listed project has page 0, for its counts and its cards. */
@@ -113,6 +117,7 @@
   let access = 0;
   let alive = true;
   let root = $state<HTMLElement>();
+  let listPanel = $state<HTMLElement>();
   let heading = $state<HTMLHeadingElement>();
   let sheet = $state<HTMLDialogElement>();
   let nameInput = $state<HTMLInputElement>();
@@ -251,15 +256,40 @@
     return area === 'work' || area === 'personal' ? area : 'all';
   }
 
-  /** Work, then Personal, then projects in neither area under Other. */
+  /** The view a project belongs to besides All: Work, Personal, its own area, or none ('all') when it has no area. */
+  function filterOf(project: Project): Filter {
+    const area = areaOf(project);
+    if (area !== 'all') return area;
+    const own = project.area?.trim().toLowerCase();
+    return own ? `area:${own}` : 'all';
+  }
+
+  /** The views: All, Work and Personal, then each area of the owner's own that a loaded project is in. */
+  const tabs = $derived.by(() => {
+    // Each area once, named as its first project writes it.
+    const own: Record<string, string> = {};
+    for (const project of everyProject) {
+      const key = filterOf(project);
+      if (key.startsWith('area:') && !(key in own)) own[key] = project.area?.trim() ?? '';
+    }
+    return [{ value: 'all' as Filter, label: 'All' }, { value: 'work' as Filter, label: 'Work' }, { value: 'personal' as Filter, label: 'Personal' },
+      ...Object.entries(own).sort((a, b) => a[1].localeCompare(b[1])).map(([value, label]) => ({ value: value as Filter, label }))];
+  });
+  /** The chosen view, or All while the area it names has no loaded project. */
+  const shown = $derived<Filter>(tabs.some(tab => tab.value === filter) ? filter : 'all');
+  const shownLabel = $derived(tabs.find(tab => tab.value === shown)?.label ?? '');
+  const matches = (project: Project) => shown === 'all' || filterOf(project) === shown;
+
+  /** Work, then Personal, then projects in neither area under Other. An area of the owner's own is one group. */
   function byArea(list: Project[]) {
+    if (shown.startsWith('area:')) return [{ label: shownLabel, items: list.filter(matches) }].filter(group => group.items.length);
     return ([['work', 'Work'], ['personal', 'Personal'], ['all', 'Other']] as const)
-      .filter(([area]) => filter === 'all' || filter === area)
+      .filter(([area]) => shown === 'all' || shown === area)
       .map(([area, label]) => ({ label, items: list.filter(project => areaOf(project) === area) }))
       .filter(group => group.items.length);
   }
   const groups = $derived(byArea(projects));
-  const archivedShown = $derived(archivedProjects.filter(project => filter === 'all' || areaOf(project) === filter));
+  const archivedShown = $derived(archivedProjects.filter(matches));
   /** The open project. An archived one stays open, to be read and restored. */
   const selected = $derived(everyProject.find(project => project._id === openId));
   const selectedId = $derived(selected?._id);
@@ -509,7 +539,7 @@
       void tick().then(() => laneInput?.focus());
     }
     // Show a project even when the list was filtered to another area.
-    if (then?.showArea && filter !== 'all' && filter !== then.showArea) filter = 'all';
+    if (then?.showArea && shown !== 'all' && shown !== then.showArea) filter = 'all';
     if (then?.leave) {
       openId = undefined;
       taskCursors = [];
@@ -583,8 +613,10 @@
     const name = newName.trim();
     if (!name) return;
     const area = newArea === 'work' ? 'Work' : newArea === 'personal' ? 'Personal' : newAreaName.trim();
+    const typed = area.toLowerCase();
+    const showArea: Filter = newArea !== 'other' ? newArea : typed === 'work' || typed === 'personal' ? typed : typed ? `area:${typed}` : 'all';
     void perform({ what: 'project', done: `Created “${name}”`, failed: 'Could not create the project.',
-      then: { close: true, showArea: newArea === 'other' ? 'all' : newArea },
+      then: { close: true, showArea },
       write: { fn: 'change', args: { ...operation(), command: { kind: 'project.create', publicId: crypto.randomUUID(), name, ...(area ? { area } : {}) } } } });
   }
 
@@ -651,8 +683,9 @@
   function showSheet(mode: 'create' | 'options', focus: 'name' | 'lane' | undefined = mode === 'create' ? 'name' : undefined) {
     opener = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     newName = '';
-    newArea = filter === 'personal' ? 'personal' : 'work';
-    newAreaName = '';
+    // A new project starts in the area on screen.
+    newArea = shown === 'personal' ? 'personal' : shown.startsWith('area:') ? 'other' : 'work';
+    newAreaName = shown.startsWith('area:') ? shownLabel : '';
     editName = selected?.name ?? '';
     editOther = selected !== undefined && areaOf(selected) === 'all';
     editAreaName = selected && areaOf(selected) === 'all' ? selected.area?.trim() ?? '' : '';
@@ -765,7 +798,9 @@
   </li>
 {/snippet}
 
-<section class="kp projects" class:projects-board={board} aria-labelledby="projects-heading" bind:this={root}>
+<section class="kp projects" class:projects-board={board} aria-labelledby="projects-heading" bind:this={root}
+  {@attach swipeViews({ index: () => tabs.findIndex(tab => tab.value === shown), count: () => tabs.length,
+    onSwipe: index => { filter = tabs[index].value; }, panel: () => listPanel, enabled: () => !selected && !sheetMode })}>
   {#if selected}
     {@const project = selected}
     {@const summary = [areaLabel(project), archived ? 'Archived' : '', countLine(project._id)].filter(Boolean).join(' · ')}
@@ -800,11 +835,13 @@
         <button class="kp-sm" disabled={locked || Boolean(busy)} onclick={restore}>Restore project</button>
       </div>
     {:else}
-      <form class="kp-add" onsubmit={event => { event.preventDefault(); addTask(); }}>
-        <Icon name="plus" />
-        <input aria-label={`Add a task to ${project.name}`} placeholder="Add task" maxlength={titleLimit} autocomplete="off" enterkeyhint="done"
-          bind:value={drafts[project._id]} disabled={locked} />
-      </form>
+      <BottomComposer>
+        <form class="kp-add" onsubmit={event => { event.preventDefault(); addTask(); }}>
+          <Icon name="plus" />
+          <input aria-label={`Add a task to ${project.name}`} placeholder="Add task" maxlength={titleLimit} autocomplete="off" enterkeyhint="done"
+            bind:value={drafts[project._id]} disabled={locked} />
+        </form>
+      </BottomComposer>
     {/if}
 
     {@render readFailure(`tasks/${project._id}`)}
@@ -840,17 +877,14 @@
           {#each openTasks.finished as task (task.publicId)}{@render taskCard(task, true)}{/each}
         </ul>
       {/if}
-      {#if openTasks.more || openTasks.finished.length}
+      <!-- A long project lists its finished tasks too, so open ones can sit past the first page. -->
+      <AutoLoadMore more={openTasks.more} loading={loadingTasks} cursor={loadingTasks ? undefined : openTasks.next}
+        failed={Boolean(errors[`tasks/${project._id}`])} disabled={offline}
+        onLoad={() => { if (openTasks.more && !loadingTasks) taskCursors.push(openTasks.next); }} onRetry={reload} />
+      {#if openTasks.finished.length}
         <div class="projects-foot">
-          {#if openTasks.more}
-            <!-- A long project lists its finished tasks too, so open ones can sit past the first page. -->
-            <button class="kp-sm kp-more" disabled={offline || loadingTasks} onclick={() => { taskCursors.push(openTasks.next); }}>
-              {loadingTasks ? 'Loading…' : 'Show more'}</button>
-          {/if}
-          {#if openTasks.finished.length}
-            <button class="kp-sm kp-more" aria-pressed={showFinished} onclick={() => { showFinished = !showFinished; }}>
-              {showFinished ? 'Hide finished tasks' : 'Show finished tasks'}</button>
-          {/if}
+          <button class="kp-sm kp-more" aria-pressed={showFinished} onclick={() => { showFinished = !showFinished; }}>
+            {showFinished ? 'Hide finished tasks' : 'Show finished tasks'}</button>
         </div>
       {/if}
     {/if}
@@ -863,11 +897,10 @@
       <button class="kp-iconbtn" aria-label="New project" aria-haspopup="dialog" disabled={locked || !loaded}
         onclick={() => showSheet('create')}><Icon name="plus" /></button>
     </header>
-    <div class="kp-chips" role="group" aria-label="Area">
-      {#each filters as [value, label] (value)}
-        <button class="kp-chip" aria-pressed={filter === value} onclick={() => { filter = value; }}>{label}</button>
-      {/each}
-    </div>
+    <ViewTabs {tabs} selected={shown} label="Areas" id="projects" panel="projects-panel" onSelect={value => { filter = value; }} />
+
+    <div class="kp projects-panel" role="tabpanel" id="projects-panel" aria-labelledby={viewTabId('projects', tabs.findIndex(tab => tab.value === shown))}
+      bind:this={listPanel}>
 
     {#if staleAt !== undefined}
       <p class="kp-note" role="status">{offline ? 'Offline.' : 'Checking for updates…'} Last confirmed
@@ -881,7 +914,7 @@
       {#if !projects.length}
         <p class="kp-empty">No projects yet.</p>
       {:else if !groups.length}
-        <p class="kp-empty">No {filter === 'work' ? 'Work' : 'Personal'} projects.</p>
+        <p class="kp-empty">No {shownLabel} projects.</p>
       {/if}
       {#each groups as group (group.label)}
         <h2 class="kp-group">{group.label}</h2>
@@ -895,19 +928,17 @@
           {#each archivedShown as project (project._id)}{@render projectRow(project)}{/each}
         </ul>
       {/if}
-      {#if moreProjects || archivedShown.length}
+      <AutoLoadMore more={moreProjects} loading={loadingProjects} cursor={lastProjectPage?.continueCursor}
+        failed={Boolean(errors.projects)} disabled={offline}
+        onLoad={() => { if (lastProjectPage && !lastProjectPage.isDone) projectCursors.push(lastProjectPage.continueCursor); }} onRetry={reload} />
+      {#if archivedShown.length}
         <div class="projects-foot">
-          {#if moreProjects}
-            <button class="kp-sm kp-more" disabled={offline || loadingProjects}
-              onclick={() => { if (lastProjectPage) projectCursors.push(lastProjectPage.continueCursor); }}>{loadingProjects ? 'Loading…' : 'Show more'}</button>
-          {/if}
-          {#if archivedShown.length}
-            <button class="kp-sm kp-more" aria-pressed={showArchived} onclick={() => { showArchived = !showArchived; }}>
-              {showArchived ? 'Hide archived' : 'Show archived'}</button>
-          {/if}
+          <button class="kp-sm kp-more" aria-pressed={showArchived} onclick={() => { showArchived = !showArchived; }}>
+            {showArchived ? 'Hide archived' : 'Show archived'}</button>
         </div>
       {/if}
     {/if}
+    </div>
   {/if}
 
   <!-- One sheet for both forms. A backdrop tap, Escape or Close dismisses it. -->
@@ -1044,6 +1075,10 @@
   .projects-groups, .projects-group { display: contents; }
   .projects-none { margin: 0; color: var(--planner-text-muted); font-size: 13px; }
   .projects-foot { display: flex; flex-wrap: wrap; gap: 8px; }
+  /* On a phone the areas swipe; the list fills the screen below the tabs, so a swipe can start anywhere under them. */
+  @media (max-width: 50rem) {
+    .projects-panel { min-block-size: calc(100dvh - 240px); }
+  }
   .projects-notice, .projects-retry, .projects-failure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
   .projects-notice, .projects-retry { padding: 10px 12px; border-radius: 10px; background: var(--kp-card); box-shadow: var(--kp-shadow); }
   .projects-notice p, .projects-retry p { flex: 1 1 14rem; margin: 0; color: var(--planner-text-secondary); font-size: 13px; }
@@ -1090,7 +1125,7 @@
 
     /* Lanes side by side fill the window instead of the centred column; the title and Add task keep the column's width. */
     .projects.projects.projects-board { max-inline-size: none; }
-    .projects-board > :is(.kp-add, .projects-notice, .projects-retry) { max-inline-size: 760px; }
+    .projects-board > :is(:global(.bc), .projects-notice, .projects-retry) { max-inline-size: 760px; }
     .projects-board .projects-groups { display: flex; align-items: flex-start; gap: 20px; margin: 0 -4px; padding: 2px 4px 8px; overflow-x: auto; }
     .projects-board .projects-group { display: flex; flex: 1 0 260px; flex-direction: column; gap: 6px; min-inline-size: 0; max-inline-size: 340px; }
     .projects-board .projects-group:has(.projects-newlane) { flex: none; }

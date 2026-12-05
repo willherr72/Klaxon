@@ -327,7 +327,7 @@ test('a controlled planner tab confirms its signed-in workspace and protects dra
   await page.getByLabel('Username').fill('test-owner');
   await page.getByLabel('Password').fill('inert-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  const draft = page.getByLabel('Capture text');
+  const draft = page.getByLabel('New thought');
   await draft.waitFor();
   const workspacePublicId = await workspaceAfter();
   assert.equal(workspacePublicId, 'personal-public');
@@ -340,12 +340,12 @@ test('a controlled planner tab confirms its signed-in workspace and protects dra
   await workspaceAfter({ ...linked, workspacePublicId: 'another-workspace' });
   await workspaceAfter({ ...open, reminderPublicId: null });
   await workspaceAfter({ ...open, reminderPublicId: '\ud800' });
-  assert.equal(new URL(page.url()).hash, '#/capture');
+  assert.equal(new URL(page.url()).hash, '#/thoughts');
   await draft.fill('Keep this capture');
   await workspaceAfter(linked);
   await page.getByRole('alert').filter({ hasText: 'Save or discard your draft' }).waitFor();
   assert.equal(await draft.inputValue(), 'Keep this capture');
-  await page.getByRole('button', { name: 'Discard capture draft' }).click();
+  await page.getByRole('button', { name: 'Discard thought draft' }).click();
   await workspaceAfter(open);
   await page.waitForURL('**/#/reminders');
   await workspaceAfter(linked);

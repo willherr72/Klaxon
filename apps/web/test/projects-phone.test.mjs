@@ -48,6 +48,8 @@ before(async () => {
           ...(scenario === 'paged' ? [project('Reading list', undefined)] : []),
           // An area of the owner's own, and a project with no area at all.
           ...(scenario === 'areas' ? [project('Bike rebuild', 'Hobby'), project('Reading list', undefined)] : []),
+          // Enough areas of the owner's own that the tabs no longer fit across a phone.
+          ...(scenario === 'areas' && params.has('more-areas') ? [project('Food bank shifts', 'Volunteering'), project('Workbench', 'Woodworking')] : []),
         ];
         let sequence = 0;
         const task = (projectId, title, fields = {}) => ({ _id: 't' + ++sequence, publicId: 't' + sequence, projectId, title, status: 'ready',
@@ -257,8 +259,8 @@ after(async () => {
 
 const desktop = { width: 1440, height: 900 };
 
-async function open(t, scenario = 'data', viewport = { width: 390, height: 844 }, query = '') {
-  const context = await browser.newContext({ viewport });
+async function open(t, scenario = 'data', viewport = { width: 390, height: 844 }, query = '', options = {}) {
+  const context = await browser.newContext({ viewport, ...options });
   t.after(() => context.close());
   await context.route(`${origin}/**`, async route => {
     const { pathname } = new URL(route.request().url());
@@ -294,6 +296,18 @@ const settled = (page, name, value) => page.waitForFunction(([label, text]) =>
   globalThis.document.querySelector(`[aria-label="${label}"]`).textContent === text, [name, value]);
 const focused = locator => locator.evaluate(element => globalThis.document.activeElement === element);
 const card = (page, id) => page.locator(`[data-project="${id}"]`);
+const areaTabs = page => page.getByRole('tablist', { name: 'Areas' });
+
+/** A finger on a touch screen, moved from one point to another in even steps, through the browser's own touch input. */
+async function touchDrag(page, from, to, steps = 10) {
+  const cdp = await page.context().newCDPSession(page);
+  const point = step => ({ x: from.x + (to.x - from.x) * step / steps, y: from.y + (to.y - from.y) * step / steps });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(0)] });
+  for (let step = 1; step <= steps; step++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(step)] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+  await page.waitForTimeout(450);
+}
 
 /** Every `.kp-group` label with the titles under it, in page order. */
 async function groups(page, item) {
@@ -308,7 +322,7 @@ async function openKlaxon(page) {
   await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
 }
 
-test('projects are listed by area with their open counts, and the chips filter them', async t => {
+test('projects are listed by area with their open counts, and the same tabs as Tasks filter them', async t => {
   const page = await open(t);
   await page.getByRole('heading', { level: 1, name: 'Projects' }).waitFor();
   await card(page, 'p-taxes').getByText('Nothing open').waitFor();
@@ -320,22 +334,31 @@ test('projects are listed by area with their open counts, and the chips filter t
   ]);
   assert.equal(await page.getByRole('button', { name: 'Klaxon 6 open · 1 waiting' }).count(), 1);
   const header = await page.locator('.kp-title').boundingBox();
-  const chips = page.getByRole('group', { name: 'Area' });
-  // The artboard's rhythm: title at 16px, chips at 76px, the first label at 124px and its first card at 152px, 56px tall.
+  const tabs = areaTabs(page);
+  // No chips any more: the areas are the segmented tabs the Tasks page uses, with the same size and shape.
+  assert.equal(await page.locator('.kp-chips, .kp-chip').count(), 0);
+  assert.equal(await tabs.evaluate(element => element.classList.contains('kp-seg')), true);
+  // The artboard's rhythm: title at 16px, the tabs at 76px, the first label at 134px and its first card at 162px, 56px tall.
   assert.deepEqual([header.x, header.y], [16, 16]);
-  assert.deepEqual(await chips.boundingBox().then(box => [box.y, box.height]), [76, 32]);
-  assert.deepEqual(await page.locator('.kp-group').first().boundingBox().then(box => [box.y, box.height]), [124, 20]);
-  assert.deepEqual(await card(page, 'p-klaxon').boundingBox(), { x: 16, y: 152, width: 358, height: 56 });
+  assert.deepEqual(await tabs.boundingBox().then(box => [box.x, box.y, box.width, box.height]), [16, 76, 358, 42]);
+  assert.deepEqual(await page.locator('.kp-group').first().boundingBox().then(box => [box.y, box.height]), [134, 20]);
+  assert.deepEqual(await card(page, 'p-klaxon').boundingBox(), { x: 16, y: 162, width: 358, height: 56 });
   assert.deepEqual(await page.getByRole('button', { name: 'New project' }).boundingBox(), { x: 334, y: 18, width: 44, height: 44 });
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'projects-phone.png') });
 
-  assert.deepEqual(await chips.getByRole('button').evaluateAll(buttons => buttons.map(button => [button.textContent, button.ariaPressed])),
+  assert.deepEqual(await tabs.getByRole('tab').evaluateAll(items => items.map(item => [item.textContent, item.ariaSelected])),
     [['All', 'true'], ['Work', 'false'], ['Personal', 'false']]);
-  await chips.getByRole('button', { name: 'Personal' }).click();
+  assert.equal(await page.getByRole('tabpanel').getAttribute('aria-labelledby'), await tabs.getByRole('tab', { name: 'All' }).getAttribute('id'));
+  await tabs.getByRole('tab', { name: 'Personal' }).click();
   assert.deepEqual((await groups(page, '.kp-nav')).map(([label, items]) => [label, items.length]), [['Personal', 2]]);
-  assert.equal(await chips.getByRole('button', { name: 'Personal' }).getAttribute('aria-pressed'), 'true');
-  await chips.getByRole('button', { name: 'Work' }).click();
+  assert.equal(await tabs.getByRole('tab', { name: 'Personal' }).getAttribute('aria-selected'), 'true');
+  await tabs.getByRole('tab', { name: 'Work' }).click();
   assert.deepEqual((await groups(page, '.kp-nav')).map(([label, items]) => [label, items.length]), [['Work', 3]]);
+  // The arrow keys move between them, as on Tasks.
+  await page.keyboard.press('ArrowRight');
+  assert.deepEqual((await groups(page, '.kp-nav')).map(([label, items]) => [label, items.length]), [['Personal', 2]]);
+  assert.equal(await focused(tabs.getByRole('tab', { name: 'Personal' })), true);
+  await page.keyboard.press('ArrowLeft');
   // The filter is applied here, not by asking the server again: the count of all projects stays.
   assert.equal(await page.locator('.kp-title p').textContent(), '5 projects');
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
@@ -360,12 +383,14 @@ test('a project opens to its open tasks by status, and Back returns to its card'
   assert.deepEqual(await meta('Document the busy-only'), [['Dec 9', '']]);
   assert.deepEqual(await meta('IT approval'), [['Waiting on IT', 'warning']]);
   assert.equal(await page.locator('.kp-card', { hasText: 'Write MergeLane' }).locator('.kp-meta').count(), 0);
-  // The artboard's rhythm: a 44px back row 8px from the top, the title at 56px, Add task at 116px.
+  // The artboard's rhythm: a 44px back row 8px from the top, the title at 56px. Add task waits at the bottom of the screen.
   const back = page.getByRole('button', { name: 'Back to Projects' });
   assert.deepEqual(await back.boundingBox(), { x: 4, y: 8, width: 44, height: 44 });
   assert.deepEqual(await page.getByRole('button', { name: 'Project options' }).boundingBox(), { x: 342, y: 8, width: 44, height: 44 });
   assert.deepEqual(await page.locator('.kp-title').boundingBox().then(box => [box.x, box.y, box.height]), [16, 56, 48]);
-  assert.deepEqual(await page.locator('.kp-add').boundingBox(), { x: 16, y: 116, width: 358, height: 44 });
+  assert.deepEqual(await page.locator('.kp-add').boundingBox(), { x: 16, y: 844 - 8 - 44, width: 358, height: 44 });
+  // The first group follows the title, 8px below where Add task used to start.
+  assert.equal(await page.locator('.kp-group').first().boundingBox().then(box => box.y), 124);
   // The round check is drawn at 22px and answers taps well outside it, as the shared class extends it.
   const check = page.getByRole('button', { name: 'Mark “Ship Klaxon 2.0.7 release” done' });
   const box = await check.boundingBox();
@@ -502,7 +527,7 @@ test('New project opens a sheet that creates a project in the chosen area', asyn
   const add = page.getByRole('button', { name: 'New project' });
   await card(page, 'p-klaxon').waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
-  await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'Work' }).click();
+  await areaTabs(page).getByRole('tab', { name: 'Work' }).click();
   await add.click();
   const sheet = page.getByRole('dialog', { name: 'New project' });
   const name = sheet.getByRole('textbox', { name: 'Name' });
@@ -546,7 +571,7 @@ test('New project opens a sheet that creates a project in the chosen area', asyn
   assert.match(sent[0].command.publicId, /^[0-9a-f-]{36}$/);
   assert.deepEqual({ ...sent[0].command, publicId: '' }, { kind: 'project.create', publicId: '', name: 'Garden', area: 'Personal' });
   // The Work filter would hide the new Personal project, so the list shows every area again.
-  assert.equal(await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await areaTabs(page).getByRole('tab', { name: 'All' }).getAttribute('aria-selected'), 'true');
   await card(page, 'p-created').getByText('Nothing open').waitFor();
   assert.equal(await page.locator('.kp-title p').textContent(), '6 projects');
 });
@@ -617,38 +642,22 @@ test('a rejected change is explained where it was made', async t => {
   assert.equal(await sheet.getByRole('textbox', { name: 'Name' }).inputValue(), 'Renamed');
 });
 
-test('more projects and more of a project’s tasks load a page at a time', async t => {
+test('more projects and more of a project’s tasks load by themselves at the end of the list', async t => {
   const page = await open(t, 'paged');
-  await card(page, 'p-maintenance').waitFor();
-  assert.equal(await page.locator('[data-project]').count(), 2);
-  assert.equal(await page.locator('.kp-title p').textContent(), '2+ projects');
-  // The first page of Klaxon's tasks holds a finished one, so its count is a lower bound.
-  await card(page, 'p-klaxon').getByText('1+ open').waitFor();
-  const more = page.getByRole('button', { name: 'Show more' });
-  await more.click();
-  await card(page, 'p-house').waitFor();
-  await more.click();
-  await card(page, 'p-taxes').waitFor();
-  await more.click();
-  // Past the archived project, the last page holds the one without an area.
+  // Two to a page, and the list fits on the screen: each next page loads by itself until there are no more.
   await card(page, 'p-reading').getByText('Nothing open').waitFor();
-  assert.equal(await more.count(), 0);
+  assert.equal(await page.locator('[data-project]').count(), 6);
   assert.equal(await page.locator('.kp-title p').textContent(), '6 projects');
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
+  assert.equal(await page.getByRole('status').filter({ hasText: 'Loading…' }).count(), 0);
   assert.deepEqual((await groups(page, '.kp-nav')).map(([label, items]) => [label, items.length]), [['Work', 3], ['Personal', 2], ['Other', 1]]);
-  await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'Work' }).click();
+  await areaTabs(page).getByRole('tab', { name: 'Work' }).click();
   assert.equal(await card(page, 'p-reading').count(), 0);
 
   await card(page, 'p-klaxon').click();
-  await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
-  assert.equal(await page.locator('.kp-card').count(), 1);
-  await more.click();
-  await page.getByRole('button', { name: 'Write MergeLane migration notes', exact: true }).waitFor();
-  assert.equal(await page.locator('.kp-title p').textContent(), 'Work · 3+ open');
-  await more.click();
-  await more.click();
   await page.getByRole('button', { name: 'Reply to beta feedback', exact: true }).waitFor();
   await page.locator('.kp-title p', { hasText: 'Work · 6 open · 1 waiting' }).waitFor();
-  assert.equal(await more.count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 0);
 });
 
 test('loading, offline, empty, read-only and failed states say what is happening', async t => {
@@ -690,10 +699,10 @@ test('archived projects are listed on request, open read-only and can be restore
   // Archived projects have their own group at the end, and are counted only once they are shown.
   assert.deepEqual((await groups(page, '.kp-nav')).at(-1), ['Archived', ['O Old site Archived · 1 open']]);
   assert.equal(await page.locator('.kp-title p').textContent(), '5 projects');
-  // The area chips filter them too.
-  await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'Personal' }).click();
+  // The area tabs filter them too.
+  await areaTabs(page).getByRole('tab', { name: 'Personal' }).click();
   assert.equal(await card(page, 'p-old').count(), 0);
-  await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All' }).click();
+  await areaTabs(page).getByRole('tab', { name: 'All' }).click();
 
   await card(page, 'p-old').click();
   await page.getByRole('heading', { level: 1, name: 'Old site' }).waitFor();
@@ -726,6 +735,12 @@ test('a project can sit in an area of its own, or in none', async t => {
   await card(page, 'p-bike').waitFor();
   // Outside Work and Personal a project is listed under Other, with its own area before its counts.
   assert.deepEqual((await groups(page, '.kp-nav')).at(-1), ['Other', ['B Bike rebuild Hobby · Nothing open', 'R Reading list Nothing open']]);
+  // An area of the owner's own is a tab of its own, after Work and Personal.
+  const tabs = areaTabs(page);
+  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['All', 'Work', 'Personal', 'Hobby']);
+  await tabs.getByRole('tab', { name: 'Hobby' }).click();
+  assert.deepEqual(await groups(page, '.kp-nav'), [['Hobby', ['B Bike rebuild Hobby · Nothing open']]]);
+  await tabs.getByRole('tab', { name: 'All' }).click();
 
   // A new project takes Work, Personal or an area that is typed.
   await page.getByRole('button', { name: 'New project' }).click();
@@ -850,7 +865,7 @@ test('on a computer Projects is a centred column with pointer-sized controls and
   assert.equal(Math.round(column.x), Math.round((await page.locator('.planner-main').boundingBox()).x + ((await page.locator('.planner-main').boundingBox()).width - 760) / 2));
   assert.deepEqual(await page.getByRole('button', { name: 'New project' }).boundingBox().then(box => [box.width, box.height]), [28, 28]);
   assert.equal((await card(page, 'p-klaxon').boundingBox()).height, 48);
-  assert.equal((await page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All' }).boundingBox()).height, 28);
+  assert.equal((await areaTabs(page).getByRole('tab', { name: 'All' }).boundingBox()).height, 26);
   // The window is the frame: the document has nowhere to scroll.
   assert.deepEqual(await page.evaluate(() => [globalThis.document.documentElement.scrollHeight, globalThis.document.documentElement.scrollWidth]), [900, 1440]);
   await shot(page, 'projects-desktop.png');
@@ -1103,4 +1118,72 @@ test('a read that fails offers another try', async t => {
   assert.equal(await page.getByRole('alert').count(), 0);
   assert.deepEqual(await control(page, 'activeReads'),
     ['organization:lanes', 'planning:getPreferences', 'projects:list', ...Array(5).fill('tasks:list')]);
+});
+
+test('with many areas the tabs scroll sideways, and a swipe moves between them in order', async t => {
+  const page = await open(t, 'areas', { width: 390, height: 844 }, '&more-areas', { hasTouch: true });
+  await card(page, 'p-bike').waitFor();
+  const tabs = areaTabs(page);
+  const selected = () => tabs.getByRole('tab', { selected: true }).textContent();
+  await tabs.getByRole('tab', { name: 'Woodworking' }).waitFor();
+  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), ['All', 'Work', 'Personal', 'Hobby', 'Volunteering', 'Woodworking']);
+  // The row scrolls inside itself; the page does not widen, and no label is squeezed.
+  assert.ok(await tabs.evaluate(element => element.scrollWidth > element.clientWidth));
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+  assert.ok(await tabs.getByRole('tab').evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth)));
+  await shot(page, 'projects-many-areas-phone.png');
+
+  // A swipe on the list moves one area along, in tab order; the chosen tab scrolls into view.
+  await touchDrag(page, { x: 330, y: 400 }, { x: 60, y: 410 });
+  assert.equal(await selected(), 'Work');
+  assert.deepEqual((await groups(page, '.kp-nav')).map(([label]) => label), ['Work']);
+  for (const name of ['Personal', 'Hobby', 'Volunteering', 'Woodworking']) {
+    await touchDrag(page, { x: 330, y: 400 }, { x: 60, y: 410 });
+    assert.equal(await selected(), name);
+  }
+  const last = await tabs.getByRole('tab', { name: 'Woodworking' }).boundingBox();
+  assert.ok(last.x + last.width <= 374 + 1, `last tab at ${JSON.stringify(last)}`);
+  assert.deepEqual(await groups(page, '.kp-nav'), [['Woodworking', ['W Workbench Woodworking · Nothing open']]]);
+  // The last area goes no further; swiping back returns.
+  await touchDrag(page, { x: 330, y: 400 }, { x: 60, y: 410 });
+  assert.equal(await selected(), 'Woodworking');
+  await touchDrag(page, { x: 60, y: 400 }, { x: 330, y: 410 });
+  assert.equal(await selected(), 'Volunteering');
+  // A sideways drag on the tab row scrolls the row instead of changing the area.
+  const before = await tabs.evaluate(element => element.scrollLeft);
+  const row = await tabs.boundingBox();
+  await touchDrag(page, { x: 100, y: row.y + row.height / 2 }, { x: 330, y: row.y + row.height / 2 });
+  assert.equal(await selected(), 'Volunteering');
+  assert.ok(await tabs.evaluate(element => element.scrollLeft) < before);
+  // An open project does not swipe.
+  await card(page, 'p-food').click();
+  await page.getByRole('heading', { level: 1, name: 'Food bank shifts' }).waitFor();
+  await touchDrag(page, { x: 330, y: 300 }, { x: 60, y: 310 });
+  await page.getByRole('heading', { level: 1, name: 'Food bank shifts' }).waitFor();
+});
+
+test('Add task is a composer at the bottom of the screen that adds to the open project, and the list clears it', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  const composer = page.locator('.bc');
+  const field = page.getByRole('textbox', { name: 'Add a task to Klaxon' });
+  // Fixed to the bottom edge (there is no bottom bar in this frame), full width, on the page background.
+  assert.deepEqual(await composer.boundingBox(), { x: 0, y: 844 - 61, width: 390, height: 61 });
+  assert.equal(await composer.evaluate(element => globalThis.getComputedStyle(element).position), 'fixed');
+  // The page keeps room for it: scrolled to the end, the last card ends above it.
+  await page.evaluate(() => globalThis.scrollTo(0, globalThis.document.documentElement.scrollHeight));
+  const lastCard = await page.locator('.kp-card').last().boundingBox();
+  assert.ok(lastCard.y + lastCard.height <= 844 - 61, `last card ends at ${lastCard.y + lastCard.height}`);
+  await field.fill('Tag the 2.0.8 release');
+  await field.press('Enter');
+  await page.getByRole('button', { name: 'Tag the 2.0.8 release', exact: true }).waitFor();
+  assert.equal(await field.inputValue(), '');
+  const [sent] = await mutations(page);
+  assert.deepEqual({ ...sent.command, publicId: '' }, { kind: 'task.create', publicId: '', title: 'Tag the 2.0.8 release', status: 'ready', projectId: 'p-klaxon' });
+  await shot(page, 'project-composer-phone.png');
+  // Back on the list there is no composer, and the list has no extra room at its end.
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await page.getByRole('heading', { level: 1, name: 'Projects' }).waitFor();
+  assert.equal(await composer.count(), 0);
+  assert.equal(await page.locator('section.projects').evaluate(element => element.style.paddingBlockEnd), '');
 });

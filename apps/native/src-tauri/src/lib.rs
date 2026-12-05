@@ -27,6 +27,13 @@ mod android_owner_session;
 mod android_document;
 #[cfg(any(test, all(target_os = "android", feature = "android-owner-session")))]
 mod android_owner_contract;
+// Outside https:// links from the planner open in the system browser.
+#[cfg(any(
+    test,
+    all(windows, feature = "windows-owner-session"),
+    all(target_os = "android", feature = "android-owner-session")
+))]
+mod external_link;
 
 #[cfg(any(
     all(windows, any(feature = "windows-owner-session", feature = "p0-local-provider")),

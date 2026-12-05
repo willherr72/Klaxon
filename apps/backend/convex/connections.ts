@@ -1,3 +1,4 @@
+import { scheduleFeedRead, stopFeedReads } from "./model/calendarFeedStore";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { makeFunctionReference, paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -392,9 +393,12 @@ function transition(action: "pause" | "resume" | "disconnect" | "purgePage") {
         if (action === "pause" || action === "disconnect") {
           if (connection.provider === "linear") await stopLinearCadences(ctx, connection);
           else if (connection.provider === "github") await stopGithubCadences(ctx, connection);
+          else if (connection.provider === "ical") await stopFeedReads(ctx, connection);
           else await stopConnectionCadences(ctx, connection);
         }
         await db.patch(connection._id, { ...patch, updatedAt: now, revision });
+        // A resumed calendar feed is read now and then every 15 minutes again.
+        if (action === "resume" && connection.provider === "ical") await scheduleFeedRead(ctx, (await db.get(connection._id))!, now);
         return { target: { kind: "connection", id: connection._id }, targetPublicId: publicId, beforeRevision: expectedRevision, revision };
       });
     },

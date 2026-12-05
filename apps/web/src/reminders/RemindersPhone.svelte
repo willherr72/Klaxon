@@ -9,7 +9,9 @@
   import { errorCode } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { nativeDevelopment } from '../native-development';
+  import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
+  import BottomComposer from '../ui/BottomComposer.svelte';
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
@@ -239,6 +241,11 @@
       /** Every row read so far. A row can sit on two pages while the pages catch up with a change. */
       get rows() { return cursors.flatMap(cursor => pages[cursor ?? '']?.page ?? []); },
       next() { if (last && !last.isDone) cursors.push(last.continueCursor); },
+      /** Read every page again where it is, after a page failed. */
+      retry() {
+        round += 1;
+        delete errors[where];
+      },
       /** Forget what was read and read again from the first page. */
       restart() {
         cursors = [null];
@@ -779,9 +786,8 @@
     {:else}
       <p class="kp-empty">{history.more ? 'Nothing has come due among the latest reminders.' : 'No reminder has come due yet.'}</p>
     {/if}
-    {#if history.more}
-      <button class="kp-sm kp-more" disabled={!history.last || offline} onclick={history.next}>{history.last ? 'Show more' : 'Loading…'}</button>
-    {/if}
+    <AutoLoadMore more={history.more} loading={!history.last} cursor={history.last?.continueCursor} disabled={offline}
+      onLoad={history.next} />
   {/if}
 
   {@render message()}
@@ -796,20 +802,25 @@
     </div>
   </header>
 
-  <!-- Go on the phone keyboard puts the keyboard away and moves to the time choices. -->
-  <form class="kp-add rp-add" onsubmit={event => { event.preventDefault(); times?.querySelector('button')?.focus(); }}>
-    <Icon name="plus" />
-    <input aria-label="Remind me to" placeholder="Remind me to…" autocomplete="off" enterkeyhint="next" maxlength="256"
-      bind:value={title} disabled={locked} />
-  </form>
-  {#if title.trim()}
-    <div class="rp-actions" role="group" aria-label="When to remind you" bind:this={times}>
-      <button class="kp-sm" disabled={busy || !clock} onclick={() => quickAdd('hour')}>In 1 hour</button>
-      {#if beforeEvening}<button class="kp-sm" disabled={busy || !clock} onclick={() => quickAdd('evening')}>This evening</button>{/if}
-      <button class="kp-sm" disabled={busy || !clock} onclick={() => quickAdd('tomorrow')}>Tomorrow</button>
-      <button class="kp-sm" disabled={busy || !clock} onclick={startNew}>More options</button>
-    </div>
-  {/if}
+  <!-- On a phone the field sits at the bottom of the screen, over the bottom bar, with the time choices above it. -->
+  <BottomComposer>
+    <!-- Go on the phone keyboard puts the keyboard away and moves to the time choices. -->
+    <form class="kp-add rp-add" onsubmit={event => { event.preventDefault(); times?.querySelector('button')?.focus(); }}>
+      <Icon name="plus" />
+      <input aria-label="Remind me to" placeholder="Remind me to…" autocomplete="off" enterkeyhint="next" maxlength="256"
+        bind:value={title} disabled={locked} />
+    </form>
+    {#snippet extra()}
+      {#if title.trim()}
+        <div class="rp-actions" role="group" aria-label="When to remind you" bind:this={times}>
+          <button class="kp-sm" disabled={busy || !clock} onclick={() => quickAdd('hour')}>In 1 hour</button>
+          {#if beforeEvening}<button class="kp-sm" disabled={busy || !clock} onclick={() => quickAdd('evening')}>This evening</button>{/if}
+          <button class="kp-sm" disabled={busy || !clock} onclick={() => quickAdd('tomorrow')}>Tomorrow</button>
+          <button class="kp-sm" disabled={busy || !clock} onclick={startNew}>More options</button>
+        </div>
+      {/if}
+    {/snippet}
+  </BottomComposer>
 
   {#if readError}<p class="kp-error" role="alert">{readError}</p>{/if}
   {#if !dueRead || !first || !clock}
@@ -842,9 +853,8 @@
           </li>
         {/each}
       </ul>
-      {#if more}
-        <button class="kp-sm kp-more" disabled={!last || offline} onclick={list.next}>{last ? 'Show more' : 'Loading…'}</button>
-      {/if}
+      <AutoLoadMore {more} loading={!last} cursor={last?.continueCursor} failed={Boolean(errors.list) && list.count > 1} disabled={offline}
+        onLoad={list.next} onRetry={list.retry} />
     {:else if !due.length}
       <p class="kp-empty">{listed.length ? 'Nothing due or coming up.' : 'No reminders yet.'}</p>
     {/if}

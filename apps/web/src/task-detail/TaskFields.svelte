@@ -4,7 +4,7 @@
   import { taskHref } from '../planner-route';
   import Icon from '../ui/Icon.svelte';
   import { canEditRepeat, priorities, repeatOptions, type Project, type TaskDetail } from './detail-contract';
-  import { estimateLimit, rankLimit, type TaskDraft } from './draft';
+  import { estimateLimit, type TaskDraft } from './draft';
 
   let {
     part, task, draft = $bindable(), projects = [], projectError = '', projectsLoading = false, moreProjects = false, loadProjects,
@@ -68,7 +68,7 @@
   const dueLabel = $derived.by(() => {
     if (draft.deadlineType === 'date' && draft.deadlineDate) return `Due ${dayLabel(draft.deadlineDate).replace(/^T/, 't')}`;
     if (draft.deadlineType === 'instant' && draft.deadlineTime) {
-      const at = Date.parse(draft.deadlineTime + 'Z');
+      const at = Date.parse(draft.deadlineTime);
       return Number.isFinite(at) ? `Due ${instantFormat.format(at)}` : 'Due';
     }
     return 'Due date';
@@ -217,15 +217,13 @@
           <label class="task-detail-row"><span class="task-detail-label">Deadline date</span>
             <input type="date" bind:value={draft.deadlineDate} required /></label>
         {:else if draft.deadlineType === 'instant'}
-          <label class="task-detail-row"><span class="task-detail-label">Deadline time (UTC)</span>
+          <!-- One field, in this device's time. The saved time zone follows the device when the time is changed. -->
+          <label class="task-detail-row"><span class="task-detail-label">Deadline time</span>
             {#if usesExtendedYear}
               <input value={draft.deadlineTime} onchange={event => { draft.deadlineTime = event.currentTarget.value; }} required />
             {:else}
-              <input type="datetime-local" step="0.001" bind:value={draft.deadlineTime} required />
+              <input type="datetime-local" bind:value={draft.deadlineTime} required />
             {/if}
-          </label>
-          <label class="task-detail-row"><span class="task-detail-label">Deadline time zone (optional)</span>
-            <input bind:value={draft.deadlineTimezone} maxlength="128" placeholder="America/Chicago" />
           </label>
         {/if}
         <label class="task-detail-row"><span class="task-detail-label">Waiting for</span>
@@ -236,14 +234,6 @@
           <label class="task-detail-row task-detail-row-wide"><span class="task-detail-label">Waiting reason</span>
             <textarea bind:value={draft.waitingReason} maxlength="2048" rows="2"></textarea></label>
         {/if}
-        <!-- The only control for the order of Inbox and Waiting, so it stays, last. -->
-        <div class="task-detail-row">
-          <label class="task-detail-label" for={fieldId + '-rank'}>Rank</label>
-          <input id={fieldId + '-rank'} type="number" step="any" min={-rankLimit} max={rankLimit} required
-            aria-describedby={fieldId + '-rank-hint'}
-            value={draft.rank} oninput={event => { draft.rank = event.currentTarget.value; }} />
-          <small class="task-detail-hint" id={fieldId + '-rank-hint'}>Lower numbers appear first in Inbox and Waiting.</small>
-        </div>
       </div>
     </fieldset>
   </form>

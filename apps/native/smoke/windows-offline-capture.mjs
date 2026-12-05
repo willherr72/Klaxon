@@ -18,9 +18,9 @@ const exe = fileURLToPath(new URL("../src-tauri/target/windows-development/cargo
 const upgrade = process.argv.includes("--upgrade");
 const body = "現場記録".repeat(8192); // Full editor length, 96 KiB before JSON framing.
 const button = (page, name) => page.getByRole("button", { name, exact: true });
-const pending = page => page.getByText("Pending capture on this device.", { exact: true });
-const sync = page => button(page, "Sync pending capture");
-const field = page => page.getByRole("textbox", { name: "Capture text", exact: true });
+const pending = page => page.getByText("Pending thought on this device.", { exact: true });
+const sync = page => button(page, "Sync pending thought");
+const field = page => page.getByRole("textbox", { name: "New thought", exact: true });
 
 async function inspectBinary(path) {
   const bytes = await readFile(path);
@@ -63,7 +63,7 @@ function readPending(page, scope) {
 }
 
 async function openCapture(page) {
-  await page.getByRole("link", { name: "Capture", exact: true }).click();
+  await page.getByRole("link", { name: "Thoughts", exact: true }).click();
   await field(page).waitFor();
 }
 
@@ -105,7 +105,7 @@ async function exercise({ control, scope, other, profile, host, env, credentials
     await button(page, "Sign in").click();
     await openCapture(page);
     await field(page).and(page.locator(":enabled:not([readonly])")).waitFor();
-    await button(page, "Save capture").waitFor();
+    await button(page, "Save thought").waitFor();
     relay.disconnect();
     assert.ok(relay.evidence().connectionsCut > 0);
     const save = button(page, "Save on this device");
@@ -113,12 +113,12 @@ async function exercise({ control, scope, other, profile, host, env, credentials
     await field(page).fill("Synthetic note to keep off the server");
     await save.click();
     await pending(page).waitFor();
-    await button(page, "Discard pending capture").click();
-    await button(page, "Keep pending capture").click();
+    await button(page, "Discard pending thought").click();
+    await button(page, "Keep pending thought").click();
     assert.equal((await readPending(page, scope)).body, "Synthetic note to keep off the server");
-    await button(page, "Discard pending capture").click();
+    await button(page, "Discard pending thought").click();
     await button(page, "Confirm discard").click();
-    await page.getByText("Pending capture discarded.", { exact: true }).waitFor();
+    await page.getByText("Pending thought discarded.", { exact: true }).waitFor();
     assert.equal(await readPending(page, scope), null);
     assert.deepEqual(await savedRows(control, scope.workspaceId), empty);
     await field(page).fill(body);
@@ -143,7 +143,7 @@ async function exercise({ control, scope, other, profile, host, env, credentials
     command: { kind: "capture.create", publicId: record.publicId, body } };
   await launch(async page => {
     // Opening an unknown link or a second owned workspace must not expose this device record.
-    await page.getByRole("link", { name: "Capture", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Thoughts", exact: true }).waitFor();
     const address = new URL(page.url());
     address.hash = "#/capture";
     address.searchParams.set("workspace", randomUUID());

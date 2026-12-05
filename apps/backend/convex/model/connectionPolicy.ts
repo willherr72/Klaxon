@@ -11,6 +11,7 @@ const scopePolicy = {
   linear: ["read"],
   outlook: ["Calendars.ReadBasic"],
   github: ["pull_requests:read", "checks:read"],
+  ical: ["calendar:read"],
 } as const;
 
 export function validRepository(repository: string) {
