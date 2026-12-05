@@ -92,7 +92,7 @@ test('an Android share offered to one open workspace cannot follow its owner int
   releaseOldDocument.resolve();
   assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
   await personalWorkspaceRead.promise;
-  assert.equal(new URL(page.url()).hash, '#/inbox', 'Old workspace share must not open Capture in Personal');
+  assert.equal(new URL(page.url()).hash, '#/inbox', 'Old workspace share must not open Thoughts in Personal');
   assert.equal(transport.captureWrites.count, 0);
   const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
   const idle = [shareReads, linkReads];
@@ -109,8 +109,13 @@ test('an Android share offered to one open workspace cannot follow its owner int
   assert.deepEqual([shareReads, linkReads], idle.map(count => count + 1), 'one drain at a time');
   holdPersonal = false;
   releasePersonalLink.resolve();
-  await page.waitForURL(url => url.searchParams.get('personal') === '1' && url.hash === '#/capture');
-  assert.equal(await page.getByLabel('Capture text').inputValue(), 'Only for Personal');
+  // A share lands in Notes, on its Thoughts tab, in the composer: the text is there to read and save.
+  await page.waitForURL(url => url.searchParams.get('personal') === '1' && url.hash === '#/thoughts');
+  await page.getByRole('tab', { name: 'Thoughts', exact: true, selected: true }).waitFor();
+  const composer = page.getByLabel('New thought');
+  assert.equal(await composer.inputValue(), 'Only for Personal');
+  await page.waitForFunction(() => globalThis.document.activeElement?.matches('textarea[data-quick-capture]'));
+  assert.ok(await composer.isVisible());
   assert.equal(transport.captureWrites.count, 0);
   await t.waitFor(() => assert.equal(linkReads, idle[1] + 2), { timeout: 5000 });
   await new Promise(resolve => setTimeout(resolve, 1000));

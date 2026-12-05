@@ -1,13 +1,12 @@
 <script lang="ts">
-  import { onDestroy, tick, untrack } from 'svelte';
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import { ConvexError } from 'convex/values';
   import { errorCode, pageSize, titleLimit } from '../contracts';
   import { taskHref } from '../planner-route';
   import { watchQuery } from '../watch-query';
   import Icon from '../ui/Icon.svelte';
-  import PageHeader from '../ui/PageHeader.svelte';
-  import Panel from '../ui/Panel.svelte';
+  import '../ui/phone-pages.css';
   import { nativeSession, nativeInvoke } from '../native-development';
   import { captureCreate, confirmsCapture, type CaptureScope, type PendingCapture } from './pending-capture';
   import {
@@ -15,8 +14,12 @@
     type Capture, type CaptureCommand, type CaptureDraft, type CaptureEditor, type CaptureOperation, type CapturePage,
   } from './capture-contract';
 
+  /**
+   * Thoughts: quick captures, shares from other apps and Klaxon 1 thoughts, on the Notes page's Thoughts tab. The list
+   * searches, edits, promotes to a task and archives; the composer saves a new thought, or keeps it on this device
+   * while offline. On a phone the composer sits at the bottom of the screen, above the tab bar and the keyboard.
+   */
   interface Props {
-    mode: 'inbox' | 'capture';
     client: ConvexClient;
     workspaceId: string;
     connected: boolean;
@@ -28,11 +31,13 @@
     onUnauthenticated: () => void;
     onWorkspaceUnavailable?: () => void;
     onOpenTask: (event: MouseEvent, publicId: string) => void;
+    /** The Notes and Thoughts tabs, shown in the header. */
+    tabs?: Snippet;
   }
 
   let {
-    mode, client, workspaceId, connected, connectionCount, disabled, offlineScope, confirmOfflineScope,
-    draft = $bindable(), onUnauthenticated, onWorkspaceUnavailable, onOpenTask,
+    client, workspaceId, connected, connectionCount, disabled, offlineScope, confirmOfflineScope,
+    draft = $bindable(), onUnauthenticated, onWorkspaceUnavailable, onOpenTask, tabs,
   }: Props = $props();
   const id = $props.id();
   const nativeSlot = nativeSession?.platform === 'android' ? 'android_pending_capture' : 'windows_pending_capture';
@@ -58,6 +63,10 @@
   let editorInput = $state<HTMLTextAreaElement | HTMLInputElement>();
   let createInput = $state<HTMLTextAreaElement>();
   let heading = $state<HTMLHeadingElement>();
+  /** The composer's height, so the end of the list can scroll clear of it on a phone. */
+  let composerHeight = $state(0);
+  /** How much of the window the on-screen keyboard covers, where the browser leaves the page its full height. */
+  let keyboard = $state(0);
   let list = $state<HTMLUListElement>();
   let destroyed = false;
   let slot = $state.raw<PendingCapture | null>();
@@ -74,9 +83,13 @@
   const slotFree = $derived(!offlineScope || (Boolean(scopeKey) && currentEntry === null && !slotAction));
 
   const editor = $derived(draft?.editor);
-  const canChange = $derived(connected && !denied && !disabled && !pending && !draft?.attempt && !slotAction
-    && (mode === 'capture' || pageCurrent));
-  const canCreate = $derived(canChange && slotFree && !editor);
+  /** Nothing is being written, so a new write can start. */
+  const canWrite = $derived(connected && !denied && !disabled && !pending && !draft?.attempt && !slotAction);
+  /** Changes to a listed thought also need the list to be current, so they are made over its latest revision. */
+  const canChange = $derived(canWrite && pageCurrent);
+  const canCreate = $derived(canWrite && slotFree && !editor);
+  /** The editor's thought is on the shown page, so the editor opens in its row. */
+  const editorInRow = $derived(Boolean(editor && page?.page.some(item => item.publicId === editor.capture.publicId)));
   const canSaveOffline = $derived(!connected && !denied && Boolean(scopeKey) && slotFree
     && !disabled && !pending && !editor && !draft?.attempt);
   const checkingSlot = $derived(Boolean(scopeKey) && !disabled && !slotReadError && !slotAction
@@ -90,6 +103,22 @@
     && reviewed.revision > editor.capture.revision && canTriage(reviewed) ? reviewed : undefined);
 
   onDestroy(() => { destroyed = true; });
+
+  // An on-screen keyboard that covers the page without resizing it would cover the composer too; lift it clear.
+  onMount(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const measure = () => {
+      keyboard = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+    };
+    measure();
+    viewport.addEventListener('resize', measure);
+    viewport.addEventListener('scroll', measure);
+    return () => {
+      viewport.removeEventListener('resize', measure);
+      viewport.removeEventListener('scroll', measure);
+    };
+  });
 
   // Invalidate both the displayed entry and any in-flight replay when its authenticated context changes.
   $effect.pre(() => {
@@ -144,7 +173,7 @@
     const entry = lastSave?.scopeKey === key && lastSave.entry.body === body ? lastSave.entry
       : { operationId: crypto.randomUUID(), publicId: crypto.randomUUID(), body };
     if (entry.body.length > captureBodyLimit) {
-      writeError = 'Shorten the capture and save again. Your draft is still here.';
+      writeError = 'Shorten the thought and save again. Your draft is still here.';
       return;
     }
     updateDraft({ localSave: { scopeKey: key, entry } });
@@ -156,11 +185,11 @@
       await nativeInvoke(nativeSlot + '_save', { scope: offlineScope, entry });
       if (!isCurrent(key)) return;
       slot = undefined;
-      draft = undefined;
+      settle({ body: undefined, localSave: undefined });
     } catch (reason) {
       if (isCurrent(key)) slotMessage = reason === 'pending-capture-exists'
-        ? 'This device already has a pending capture. Sync or discard it in its original workspace. Your draft is still here.'
-        : 'Could not confirm the save on this device. Check the pending capture and retry.';
+        ? 'This device already has a pending thought. Sync or discard it in its original workspace. Your draft is still here.'
+        : 'Could not confirm the save on this device. Check the pending thought and retry.';
     } finally {
       if (!destroyed) slotAction = undefined;
     }
@@ -193,16 +222,16 @@
       await nativeInvoke(nativeSlot + '_clear', { scope, operationId: entry.operationId });
       if (!isCurrent(key)) return;
       slot = null;
-      confirmation = discard ? 'Pending capture discarded.' : 'Capture synced.';
+      confirmation = discard ? 'Pending thought discarded.' : 'Thought synced.';
     } catch (reason) {
       if (!isCurrent(key)) return;
       const code = errorCode(reason);
       if (accessLost(code)) return;
       if (code === 'INVALID_ARGUMENT' || code === 'OPERATION_ID_CONFLICT' || code === 'ALREADY_EXISTS') {
-        slotMessage = 'The workspace rejected this capture. Copy its text before discarding it.';
+        slotMessage = 'The workspace rejected this thought. Copy its text before discarding it.';
       } else {
         slotMessage = received || discard ? 'Could not confirm removal of the local copy. Retry to check.'
-          : 'Could not confirm the sync. Retry with the same capture.';
+          : 'Could not confirm the sync. Retry with the same thought.';
       }
     } finally {
       if (!destroyed) slotAction = undefined;
@@ -254,7 +283,7 @@
   $effect(() => {
     void reload;
     const generation = connectionCount;
-    if (mode !== 'inbox' || !connected || generation === undefined || denied) return;
+    if (!connected || generation === undefined || denied) return;
     const search = searchText;
     const pageCursor = cursor;
     const args = { workspaceId, paginationOpts: { cursor: pageCursor, numItems: pageSize } };
@@ -283,6 +312,12 @@
 
   function updateDraft(patch: Partial<CaptureDraft>) {
     draft = { ...draft, ...patch };
+  }
+
+  /** Apply a change that clears part of the draft; a draft with nothing left in it is no draft. */
+  function settle(patch: Partial<CaptureDraft>) {
+    const next = { ...draft, ...patch };
+    draft = next.body || next.editor || next.attempt || next.localSave ? next : undefined;
   }
 
   function changeSearch(text: string) {
@@ -330,20 +365,32 @@
     const editButton = publicId && list?.querySelector<HTMLButtonElement>(
       `button[data-capture-edit="${CSS.escape(publicId)}"]:enabled`,
     );
-    (editButton || createInput || heading || document.getElementById(`${id}-heading`))?.focus();
+    (editButton || createInput || heading)?.focus();
   }
 
+  /** Give up the composer's text. */
+  function discardBody() {
+    if (disabled || pending || slotAction) return;
+    settle({ body: undefined, localSave: undefined });
+    writeError = '';
+    void tick().then(() => createInput?.focus());
+  }
+
+  /** Close the editor, or give up a change that could not be confirmed, keeping whatever the composer holds. */
   function discard() {
     if (disabled || pending || slotAction) return;
-    const publicId = editor?.capture.publicId ?? draft?.attempt?.command.publicId;
-    draft = undefined;
+    const attempt = draft?.attempt;
+    const publicId = editor?.capture.publicId ?? attempt?.command.publicId;
+    settle(attempt?.command.kind === 'capture.create'
+      ? { attempt: undefined, body: undefined, localSave: undefined } : { attempt: undefined, editor: undefined });
     writeError = '';
     conflict = false;
     void restoreFocus(publicId);
   }
 
   function startChange(command: CaptureCommand) {
-    if (!canChange) return;
+    // A new thought does not wait for the list; a change to a listed one does.
+    if (command.kind === 'capture.create' ? !canCreate : !canChange) return;
     void apply({ workspaceId, operationId: crypto.randomUUID(), command });
   }
 
@@ -358,15 +405,17 @@
     confirmation = '';
     promotedPublicId = undefined;
     const messages = {
-      'capture.create': 'Capture saved.',
-      'capture.update': 'Capture updated.',
+      'capture.create': 'Thought saved.',
+      'capture.update': 'Thought updated.',
       'capture.promote': 'Task created.',
-      'capture.archive': 'Capture archived.',
+      'capture.archive': 'Thought archived.',
     };
     try {
       await client.mutation(captureApi.apply, attempt);
       if (destroyed || denied) return;
-      draft = undefined;
+      // A new thought empties the composer; a change to a listed one closes its editor and leaves the composer be.
+      settle(attempt.command.kind === 'capture.create' ? { attempt: undefined, body: undefined, localSave: undefined }
+        : { attempt: undefined, editor: undefined });
       confirmation = messages[attempt.command.kind];
       if (attempt.command.kind === 'capture.promote') promotedPublicId = attempt.command.taskPublicId;
     } catch (error) {
@@ -378,9 +427,9 @@
         conflict = code === 'REVISION_CONFLICT' || code === 'NOT_FOUND' || code === 'INVALID_STATE';
         if (code === 'INVALID_ARGUMENT' && error instanceof ConvexError
           && (error.data?.message === 'Operation input is too large' || error.data?.field === 'body')) {
-          writeError = 'Shorten the capture and save again. Your draft is still here.';
+          writeError = 'Shorten the thought and save again. Your draft is still here.';
         } else {
-          writeError = conflict ? 'This capture changed elsewhere.' : 'The workspace rejected this capture change.';
+          writeError = conflict ? 'This thought changed elsewhere.' : 'The workspace rejected this thought change.';
         }
       }
     } finally {
@@ -437,83 +486,85 @@
   }
 </script>
 
-{#snippet notices()}
+{#snippet changeNotices()}
   {#if draft?.attempt && !pending}
     {@const attempt = draft.attempt}
-    <div class="notice error">
+    <div class="thought-notice error">
       <Icon name="alert" />
       <div>
-        <p role="alert">Could not confirm the capture change. You can safely retry it.</p>
-        <div class="controls">
-          <button class="strong" onclick={() => apply(attempt)} disabled={!connected || disabled || Boolean(slotAction)
-            || (attempt.command.kind === 'capture.create' ? !slotFree : !pageCurrent)}>Retry capture change</button>
-          <button onclick={discard} {disabled}>Discard capture draft</button>
+        <p role="alert">Could not confirm the thought change. You can safely retry it.</p>
+        <div class="thought-controls">
+          <button type="button" class="kp-sm kp-sm-primary" onclick={() => apply(attempt)} disabled={!connected || disabled || Boolean(slotAction)
+            || (attempt.command.kind === 'capture.create' ? !slotFree : !pageCurrent)}>Retry thought change</button>
+          <button type="button" class="kp-sm" onclick={discard} {disabled}>{attempt.command.kind === 'capture.create' ? 'Discard thought draft' : 'Discard change'}</button>
         </div>
       </div>
     </div>
   {:else if writeError}
-    <div class="notice error">
+    <div class="thought-notice error">
       <Icon name="alert" />
       <div>
         <p role="alert">{writeError}</p>
         {#if conflict && latestCapture}
           <dl>
             <dt>Latest saved text</dt>
-            <dd class="capture-body">{latestCapture.body}</dd>
+            <dd class="thought-body">{latestCapture.body}</dd>
             <dt>Latest saved tags</dt>
-            <dd class="capture-body">{tagsText(latestCapture) || 'None'}</dd>
+            <dd class="thought-body">{tagsText(latestCapture) || 'None'}</dd>
           </dl>
-          <div class="controls"><button class="strong" onclick={useLatest} disabled={!canChange}>Use latest revision</button></div>
+          <div class="thought-controls"><button type="button" class="kp-sm kp-sm-primary" onclick={useLatest} disabled={!canChange}>Use latest revision</button></div>
         {:else if conflict && editor}
-          {#if conflictReadFailed}<p>Could not load the latest capture.</p>
-          {:else if reviewed === null || (reviewed && !canTriage(reviewed))}<p>This capture is no longer available to edit.</p>
-          {:else if lookupId && reviewed === undefined}<p role="status">Loading the latest capture…</p>{/if}
+          {#if conflictReadFailed}<p>Could not load the latest thought.</p>
+          {:else if reviewed === null || (reviewed && !canTriage(reviewed))}<p>This thought is no longer available to edit.</p>
+          {:else if lookupId && reviewed === undefined}<p role="status">Loading the latest thought…</p>{/if}
         {/if}
       </div>
     </div>
   {/if}
+{/snippet}
 
+{#snippet deviceNotices()}
   {#if scopeKey && !disabled}
     {#if slotReadError}
-      <div class="notice error">
+      <div class="thought-notice error">
         <Icon name="alert" />
         <div>
-          <p role="alert">Could not check this device for a pending capture.</p>
-          <div class="controls"><button onclick={() => slotRefresh++}>Retry loading pending capture</button></div>
+          <p role="alert">Could not check this device for a pending thought.</p>
+          <div class="thought-controls"><button class="kp-sm" onclick={() => slotRefresh++}>Retry loading pending thought</button></div>
         </div>
       </div>
     {:else if currentEntry}
       {@const entry = currentEntry}
-      <div class="notice pending">
+      <div class="thought-notice pending">
         <Icon name="clock" />
         <div>
-          <p role="status">Pending capture on this device.</p>
-          <p class="capture-body">{entry.body}</p>
-          <div class="controls">
-            <button class="strong" onclick={() => resolvePending()} disabled={!connected || Boolean(slotAction || draft?.attempt)}>
-              Sync pending capture
+          <p role="status">Pending thought on this device.</p>
+          <p class="thought-body">{entry.body}</p>
+          <div class="thought-controls">
+            <button class="kp-sm kp-sm-primary" onclick={() => resolvePending()} disabled={!connected || Boolean(slotAction || draft?.attempt)}>
+              Sync pending thought
             </button>
             {#if discardId !== entry.operationId}
-              <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => discardId = entry.operationId}>Discard pending capture</button>
+              <button class="kp-sm" disabled={Boolean(slotAction || draft?.attempt)} onclick={() => discardId = entry.operationId}>Discard pending thought</button>
             {/if}
           </div>
           {#if discardId === entry.operationId}
             <p>Remove the local copy? An earlier sync may have already saved a copy in the workspace.</p>
-            <div class="controls">
-              <button onclick={() => discardId = ''}>Keep pending capture</button>
-              <button disabled={Boolean(slotAction || draft?.attempt)} onclick={() => resolvePending(true)}>Confirm discard</button>
+            <div class="thought-controls">
+              <button class="kp-sm" onclick={() => discardId = ''}>Keep pending thought</button>
+              <button class="kp-sm" disabled={Boolean(slotAction || draft?.attempt)} onclick={() => resolvePending(true)}>Confirm discard</button>
             </div>
           {/if}
         </div>
       </div>
     {/if}
-    {#if slotAction}<p class="status-line" role="status">{slotAction === 'save' ? 'Saving on this device…' : slotAction === 'sync' ? 'Syncing capture…' : 'Discarding capture…'}</p>{/if}
-    {#if slotMessage}<p class="status-line problem" role="alert">{slotMessage}</p>{/if}
+    {#if slotAction}<p class="thought-status" role="status">{slotAction === 'save' ? 'Saving on this device…' : slotAction === 'sync' ? 'Syncing thought…' : 'Discarding thought…'}</p>{/if}
+    {#if slotMessage}<p class="thought-status problem" role="alert">{slotMessage}</p>{/if}
   {/if}
 
   {#if pending || confirmation}
-    <p class="status-line" role="status">
-      {#if !pending}<Icon name="check" />{/if}<span>{pending ? 'Saving capture…' : confirmation}</span>
+    <p class="thought-status" role="status">
+      {#if !pending}<Icon name="check" />{/if}<span>{pending ? 'Saving thought…' : confirmation}</span>
       {#if promotedPublicId}
         {@const publicId = promotedPublicId}
         <a href={taskHref(publicId)} onclick={event => onOpenTask(event, publicId)}>Open created task</a>
@@ -522,105 +573,121 @@
   {/if}
 {/snippet}
 
-{#if mode === 'capture'}
-  <section class="captures capture-mode" aria-labelledby={`${id}-heading`}>
-    <PageHeader eyebrow="Workspace" title="Capture" subtitle="Get it out of your head. Sort it later from the Inbox."
-      headingId={`${id}-heading`} bind:heading />
-    <Panel title="Quick capture" subtitle="Free text only. No project, date or time block needed.">
-      {@render notices()}
-      <form class="editor" onsubmit={event => { event.preventDefault(); submitCreate(); }}>
-        <label for={`${id}-body`}>Capture text</label>
-        <textarea id={`${id}-body`} data-quick-capture bind:this={createInput} rows="6" maxlength={captureBodyLimit} required
-          placeholder="What’s on your mind?" aria-describedby={`${id}-shortcut`}
-          value={draft?.body ?? ''} readonly={checkingSlot} disabled={!canCreate && !canSaveOffline && !checkingSlot}
-          oninput={event => updateDraft({ body: event.currentTarget.value })}
-          onkeydown={event => {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
-              event.preventDefault();
-              submitCreate();
-            }
-          }}></textarea>
-        <div class="editor-foot">
-          <small id={`${id}-shortcut`}>{scopeKey && !connected ? 'Offline: saves on this device and syncs later.' : 'Ctrl+Enter saves.'}</small>
-          <div class="controls">
-            {#if draft?.body && !draft.attempt}
-              <button type="button" disabled={disabled || pending || Boolean(slotAction)} onclick={discard}>Discard capture draft</button>
-            {/if}
-            <button class="primary" disabled={(!canCreate && !canSaveOffline) || !draft?.body?.trim()}>
-              <Icon name="capture" />{scopeKey && !connected ? 'Save on this device' : 'Save capture'}
-            </button>
-          </div>
-        </div>
-      </form>
-    </Panel>
-  </section>
-{:else}
-  <Panel title="Captures" subtitle="Thoughts and shares waiting to become tasks" headingId={`${id}-heading`} class="captures">
-    <form class="search" role="search" onsubmit={event => { event.preventDefault(); changeSearch(searchInput); }}>
-      <label class="sr-only" for={`${id}-search`}>Search captures</label>
-      <div class="search-field">
-        <Icon name="search" />
-        <input id={`${id}-search`} type="search" placeholder="Search captures" bind:value={searchInput} maxlength={captureSearchLimit} disabled={lockPages} />
-      </div>
-      <button disabled={lockPages}>Search</button>
-      {#if searchText}
-        <button type="button" disabled={lockPages} onclick={() => { searchInput = ''; changeSearch(''); }}>Clear search</button>
+{#snippet editorForm()}
+  {#if editor}
+    <form class="thought-editor" onsubmit={submitEditor}>
+      {@render changeNotices()}
+      {#if editor.kind === 'edit'}
+        <label for={`${id}-body`}>Thought text</label>
+        <textarea id={`${id}-body`} bind:this={editorInput} rows="4" maxlength={captureBodyLimit} required
+          value={editor.body} disabled={!canChange}
+          oninput={event => updateDraft({ editor: { ...editor, body: event.currentTarget.value } })}></textarea>
+        <label for={`${id}-tags`}>Tags</label>
+        <textarea id={`${id}-tags`} rows="2" placeholder="One tag per line" value={editor.tags} disabled={!canChange}
+          oninput={event => updateDraft({ editor: { ...editor, tags: event.currentTarget.value } })}></textarea>
+      {:else}
+        <label for={`${id}-title`}>Promoted task title</label>
+        <input id={`${id}-title`} bind:this={editorInput} maxlength={titleLimit} required value={editor.title}
+          disabled={!canChange} oninput={event => updateDraft({ editor: { ...editor, title: event.currentTarget.value } })} />
       {/if}
-    </form>
-
-    {@render notices()}
-
-    {#if editor}
-      <form class="editor inline" onsubmit={submitEditor}>
-        {#if editor.kind === 'edit'}
-          <label for={`${id}-body`}>Capture text</label>
-          <textarea id={`${id}-body`} bind:this={editorInput} rows="4" maxlength={captureBodyLimit} required
-            value={editor.body} disabled={!canChange}
-            oninput={event => updateDraft({ editor: { ...editor, body: event.currentTarget.value } })}></textarea>
-          <label for={`${id}-tags`}>Tags</label>
-          <textarea id={`${id}-tags`} rows="2" placeholder="One tag per line" value={editor.tags} disabled={!canChange}
-            oninput={event => updateDraft({ editor: { ...editor, tags: event.currentTarget.value } })}></textarea>
-        {:else}
-          <label for={`${id}-title`}>Promoted task title</label>
-          <input id={`${id}-title`} bind:this={editorInput} maxlength={titleLimit} required value={editor.title}
-            disabled={!canChange} oninput={event => updateDraft({ editor: { ...editor, title: event.currentTarget.value } })} />
-        {/if}
-        <div class="controls end">
-          {#if !draft?.attempt}<button type="button" onclick={discard}>Cancel capture edit</button>{/if}
-          <button class="primary" disabled={!canChange || conflict || !hasCaptureDraft(draft)
-            || !(editor.kind === 'edit' ? editor.body.trim() : editor.title.trim())}>
-            {editor.kind === 'edit' ? 'Save changes' : 'Create task'}
-          </button>
-        </div>
-      </form>
-    {/if}
-
-    {#if page && snapshot && (!connected || !pageCurrent)}
-      <p class="stale">Captures last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
-        {#if !connected}Offline.{:else if !pageCurrent}Checking for updates…{/if}</p>
-    {/if}
-    {#if readError}
-      <div class="notice error">
-        <Icon name="alert" />
-        <div>
-          <p role="alert">Could not load captures.</p>
-          <div class="controls"><button onclick={() => reload++} disabled={!connected || denied}>Retry loading captures</button></div>
-        </div>
+      <div class="thought-controls end">
+        {#if !draft?.attempt}<button type="button" class="kp-sm" onclick={discard}>Cancel edit</button>{/if}
+        <button class="kp-sm kp-sm-primary" disabled={!canChange || conflict || !hasCaptureDraft(draft)
+          || !(editor.kind === 'edit' ? editor.body.trim() : editor.title.trim())}>
+          {editor.kind === 'edit' ? 'Save changes' : 'Create task'}
+        </button>
       </div>
-    {:else if !page}
-      {#if connected}<p class="empty" role="status">Loading captures…</p>
-      {:else}<p class="empty" role="status">Offline. Captures load when you reconnect.</p>{/if}
-    {:else if !page.page.length}
-      <p class="empty" role="status">{searchText ? 'No matching captures.' : 'No captures to triage.'}</p>
-    {:else}
-      <ul aria-label="Captures" bind:this={list}>
-        {#each page.page as capture, rowIndex (capture.publicId)}
-          <li>
-            <p class="capture-body" id={`${id}-result-${rowIndex}`}>{capture.body}</p>
-            <div class="metadata">
-              <!-- Manual is the common case; only unusual provenance earns a label on every row. -->
-              {#if capture.source?.kind !== 'manual'}<span class="origin">{sourceLabel(capture.source)}</span>{/if}
-              {#each capture.tags as tag, index (index)}<span class="tag">{tag}</span>{/each}
+    </form>
+  {/if}
+{/snippet}
+
+<section class="kp thoughts" aria-label="Thoughts" style:--thought-composer={composerHeight + 'px'} style:--thought-keyboard={keyboard + 'px'}>
+  <header class="kp-head thoughts-head">
+    <div class="kp-title">
+      <h1 id={`${id}-heading`} tabindex="-1" bind:this={heading}>Notes</h1>
+      <p>Thoughts and things you share</p>
+    </div>
+    {@render tabs?.()}
+  </header>
+
+  <!-- The composer. On a phone it is fixed above the tab bar, or above the keyboard while one is open. -->
+  <form class="thought-composer" data-no-swipe data-keyboard={keyboard > 0 || undefined} bind:offsetHeight={composerHeight}
+    onsubmit={event => { event.preventDefault(); submitCreate(); }}>
+    {#if !editor}{@render changeNotices()}{/if}
+    {#if scopeKey && !connected}<small class="thought-hint">Offline: saves on this device and syncs later.</small>{/if}
+    <div class="thought-composer-row">
+      <label class="kp-sr" for={`${id}-new`}>New thought</label>
+      <textarea id={`${id}-new`} data-quick-capture bind:this={createInput} rows="1" maxlength={captureBodyLimit} required
+        placeholder="What’s on your mind?" aria-describedby={`${id}-shortcut`}
+        value={draft?.body ?? ''} readonly={checkingSlot} disabled={!canCreate && !canSaveOffline && !checkingSlot}
+        oninput={event => updateDraft({ body: event.currentTarget.value })}
+        onkeydown={event => {
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+            event.preventDefault();
+            submitCreate();
+          }
+        }}></textarea>
+      <div class="thought-composer-actions">
+        {#if draft?.body && !draft.attempt}
+          <button type="button" class="kp-iconbtn thought-discard" aria-label="Discard thought draft"
+            disabled={disabled || pending || Boolean(slotAction)} onclick={discardBody}><Icon name="close" /></button>
+        {/if}
+        <!-- A phone shows the action as an arrow beside the field, which keeps the field wide; the name stays for every reader. -->
+        <button class="kp-sm kp-sm-primary thought-save" disabled={(!canCreate && !canSaveOffline) || !draft?.body?.trim()}>
+          <Icon name="right" /><span class="thought-save-label">{scopeKey && !connected ? 'Save on this device' : 'Save thought'}</span>
+        </button>
+      </div>
+    </div>
+    <small class="kp-sr" id={`${id}-shortcut`}>Ctrl+Enter saves.</small>
+  </form>
+
+  <form class="thought-search" role="search" onsubmit={event => { event.preventDefault(); changeSearch(searchInput); }}>
+    <div class="kp-add thought-search-field">
+      <Icon name="search" />
+      <label class="kp-sr" for={`${id}-search`}>Search thoughts</label>
+      <input id={`${id}-search`} type="search" placeholder="Search thoughts" bind:value={searchInput} maxlength={captureSearchLimit} disabled={lockPages} />
+    </div>
+    <button class="kp-sm" disabled={lockPages}>Search</button>
+    {#if searchText}
+      <button type="button" class="kp-sm" disabled={lockPages} onclick={() => { searchInput = ''; changeSearch(''); }}>Clear search</button>
+    {/if}
+  </form>
+
+  {@render deviceNotices()}
+  {#if editor && !editorInRow}{@render editorForm()}{/if}
+
+  {#if page && snapshot && (!connected || !pageCurrent)}
+    <p class="thought-stale">Thoughts last confirmed <time datetime={snapshot.at.toISOString()}>{snapshot.at.toLocaleString()}</time>.
+      {#if !connected}Offline.{:else if !pageCurrent}Checking for updates…{/if}</p>
+  {/if}
+  {#if readError}
+    <div class="thought-notice error">
+      <Icon name="alert" />
+      <div>
+        <p role="alert">Could not load thoughts.</p>
+        <div class="thought-controls"><button class="kp-sm" onclick={() => reload++} disabled={!connected || denied}>Retry loading thoughts</button></div>
+      </div>
+    </div>
+  {:else if !page}
+    {#if connected}<p class="kp-empty" role="status">Loading thoughts…</p>
+    {:else}<p class="kp-empty" role="status">Offline. Thoughts load when you reconnect.</p>{/if}
+  {:else if !page.page.length}
+    <p class="kp-empty" role="status">{searchText ? 'No matching thoughts.' : 'No thoughts yet.'}</p>
+  {:else}
+    <ul class="kp-list thought-list" aria-label="Thoughts" bind:this={list}>
+      {#each page.page as capture, rowIndex (capture.publicId)}
+        {@const editing = editor?.capture.publicId === capture.publicId}
+        <li class="kp-card thought" data-editing={editing || undefined}>
+          {#if !editing || editor?.kind === 'promote'}
+            <p class="thought-body" id={`${id}-result-${rowIndex}`}>{capture.body}</p>
+          {/if}
+          {#if editing}
+            {@render editorForm()}
+          {:else}
+            <div class="kp-meta kp-meta-flush thought-meta">
+              <!-- Typed here is the common case; only other provenance earns a label on every row. -->
+              {#if capture.source?.kind !== 'manual'}<span class="thought-origin">{sourceLabel(capture.source)}</span>{/if}
+              {#each capture.tags as tag, index (index)}<span class="kp-badge">{tag}</span>{/each}
               {#if capture.promotedTaskPublicId}
                 {@const publicId = capture.promotedTaskPublicId}
                 <a href={taskHref(publicId)} aria-describedby={`${id}-result-${rowIndex}`}
@@ -629,183 +696,174 @@
               {#if capture.archivedAt !== undefined}<span>Archived</span>{/if}
             </div>
             {#if canTriage(capture)}
-              <div class="controls row-actions">
-                <button data-capture-edit={capture.publicId} onclick={() => openEditor(capture, 'edit')} disabled={!canChange || Boolean(editor)}>Edit capture</button>
-                <button onclick={() => openEditor(capture, 'promote')} disabled={!canChange || Boolean(editor)}>Promote to task</button>
-                <button onclick={() => startChange({ kind: 'capture.archive', publicId: capture.publicId, expectedRevision: capture.revision })}
-                  disabled={!canChange || Boolean(editor)}>Archive capture</button>
+              <div class="row-actions">
+                <button class="kp-sm" data-capture-edit={capture.publicId} aria-describedby={`${id}-result-${rowIndex}`}
+                  onclick={() => openEditor(capture, 'edit')} disabled={!canChange || Boolean(editor)}>Edit</button>
+                <button class="kp-sm" aria-describedby={`${id}-result-${rowIndex}`}
+                  onclick={() => openEditor(capture, 'promote')} disabled={!canChange || Boolean(editor)}>Promote to task</button>
+                <button class="kp-sm" aria-describedby={`${id}-result-${rowIndex}`}
+                  onclick={() => startChange({ kind: 'capture.archive', publicId: capture.publicId, expectedRevision: capture.revision })}
+                  disabled={!canChange || Boolean(editor)}>Archive</button>
               </div>
             {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
+          {/if}
+        </li>
+      {/each}
+    </ul>
+  {/if}
 
-    {#if pageIndex > 0 || (page && !page.isDone)}
-      <nav class="pager" aria-label="Capture pages">
-        <button onclick={() => goToPage(-1)} disabled={lockPages || pageIndex === 0}>Previous capture page</button>
-        <button onclick={() => goToPage(1)} disabled={lockPages || !page || page.isDone}>Next capture page</button>
-      </nav>
-    {/if}
-  </Panel>
-{/if}
+  {#if pageIndex > 0 || (page && !page.isDone)}
+    <nav class="thought-pager" aria-label="Thought pages">
+      <button class="kp-sm" onclick={() => goToPage(-1)} disabled={lockPages || pageIndex === 0}>Previous page</button>
+      <button class="kp-sm" onclick={() => goToPage(1)} disabled={lockPages || !page || page.isDone}>Next page</button>
+    </nav>
+  {/if}
+</section>
 
 <style>
-  .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .capture-mode { max-inline-size: 900px; }
+  .thoughts { --thought-composer: 0px; --thought-keyboard: 0px; }
+  .thoughts-head { flex-wrap: wrap; row-gap: 8px; }
+  .thoughts :is(textarea, input) { box-sizing: border-box; min-inline-size: 0; }
   label { color: var(--planner-text-secondary); font-size: 12px; font-weight: 550; }
-  input, textarea, button {
-    box-sizing: border-box;
-    min-inline-size: 0;
-    font: inherit;
-  }
-  textarea {
-    inline-size: 100%;
-    max-inline-size: 100%;
-    padding: 10px 12px;
-    border: 1px solid var(--planner-border);
-    border-radius: 8px;
-    background: var(--planner-surface-sunken);
-    color: var(--planner-text);
-    font-size: 13.5px;
-    line-height: 1.5;
-    resize: vertical;
-  }
-  textarea:focus-visible, input:focus-visible { border-color: var(--planner-accent); }
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .controls.end { justify-content: flex-end; }
-  .controls button, .pager button, .search button {
-    min-block-size: 32px;
-    padding: 5px 11px;
-    border: 1px solid var(--planner-border);
-    border-radius: 6px;
-    background: transparent;
-    color: var(--planner-text-secondary);
-    font-size: 12.5px;
-    font-weight: 550;
-  }
-  .controls button.strong:enabled { border-color: transparent; background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 650; }
-  .controls .primary {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border-color: transparent;
-    background: var(--planner-accent);
-    color: var(--planner-on-accent);
-    font-weight: 650;
-  }
-  .controls .primary :global(.k-icon) { inline-size: 15px; block-size: 15px; }
-  @media (hover: hover) {
-    .controls :is(.primary, .strong):not(:disabled):hover { background: var(--planner-accent-strong); color: var(--planner-on-accent); }
-  }
   a { color: var(--planner-accent); font-weight: 550; }
 
-  /* Capture page: one roomy field, the save action under it. */
-  .editor { display: grid; gap: 6px; padding: 14px 16px 16px; }
-  .editor.inline {
-    border-block-end: 1px solid var(--planner-border);
-    background: color-mix(in srgb, var(--planner-surface-active) 35%, var(--planner-surface));
-  }
-  .editor input {
-    min-block-size: 36px;
-    padding: 6px 10px;
+  /* The composer: a field that grows with what is typed, and its Save beside it. */
+  .thought-composer { display: flex; flex-direction: column; gap: 8px; }
+  .thought-composer-row { display: flex; align-items: flex-end; gap: 8px; }
+  .thought-composer textarea {
+    flex: 1 1 auto;
+    /* Only the height follows the text; the width is the row's. */
+    inline-size: 100%;
+    field-sizing: content;
+    min-block-size: 44px;
+    max-block-size: 40dvh;
+    padding: 11px 14px;
     border: 1px solid var(--planner-border);
-    border-radius: 7px;
-    background: var(--planner-surface-sunken);
+    border-radius: 22px;
+    background: var(--planner-surface-sunken, var(--kp-card));
     color: var(--planner-text);
-    font-size: 13.5px;
+    font-size: 16px;
+    line-height: 20px;
+    resize: none;
   }
-  .editor-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-block-start: 4px; }
-  .editor-foot small { color: var(--planner-text-muted); font-size: 11.5px; }
+  .thought-composer textarea:focus-visible { border-color: var(--planner-accent); outline: none; }
+  .thought-composer-actions { display: flex; align-items: center; gap: 4px; flex: none; min-block-size: 44px; }
+  .thought-composer-actions .kp-sm { border-radius: 22px; }
+  .thought-save :global(.k-icon) { display: none; }
+  .thought-hint { color: var(--planner-text-muted); font-size: 12px; }
 
-  /* Inbox search: a toolbar under the panel head. */
-  .search { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-block-end: 1px solid var(--planner-border); }
-  .search-field { display: flex; flex: 1 1 9rem; align-items: center; gap: 6px; min-inline-size: 0; padding-inline: 9px;
-    border: 1px solid var(--planner-border); border-radius: 7px; background: var(--planner-surface-sunken); color: var(--planner-text-muted); }
-  .search-field:focus-within { border-color: var(--planner-accent); }
-  .search-field :global(.k-icon) { inline-size: 14px; block-size: 14px; }
-  .search-field input { flex: 1; min-block-size: 32px; padding: 4px 0; border: 0; background: transparent; color: var(--planner-text); font-size: 12.5px; outline: none; }
-  .search-field input:disabled { border: 0; background: transparent; }
-  .search button { border-color: transparent; }
+  /* Search: a field with its button, like the Add rows. */
+  .thought-search { display: flex; align-items: center; gap: 8px; }
+  .thought-search-field { flex: 1; min-inline-size: 0; }
+  .thoughts .thought-search-field input { font-size: 16px; }
 
-  /* Notices: recovery and device-pending states stay next to the list they affect. */
-  .notice {
-    display: flex;
-    align-items: flex-start;
-    gap: 9px;
-    margin: 12px 16px 0;
+  /* Rows: the text carries the row; where it came from and its tags are a quiet line under it. */
+  .thought-list { container-type: inline-size; }
+  .thought { gap: 6px; }
+  .thought-body { margin: 0; color: var(--planner-text); font-size: 15px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .thought-meta:empty { display: none; }
+  .thought-origin { color: var(--planner-text-secondary); }
+  .row-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-inline-start: -12px; }
+  /* Quiet text buttons, also while another thought is being edited (the shell would frame a disabled button). */
+  .thoughts .row-actions .kp-sm, .thoughts .row-actions .kp-sm:disabled { border-color: transparent; color: var(--planner-text-secondary); }
+
+  /* Editing happens in the thought's row. */
+  .thought-editor { display: grid; gap: 6px; }
+  .thought-editor textarea, .thought-editor input {
+    inline-size: 100%;
     padding: 10px 12px;
     border: 1px solid var(--planner-border);
     border-radius: 8px;
+    background: var(--planner-surface-sunken, var(--kp-card));
     color: var(--planner-text);
-    font-size: 12.5px;
+    font-size: 16px;
+    line-height: 22px;
+    resize: vertical;
   }
-  .notice > :global(.k-icon) { inline-size: 16px; block-size: 16px; margin-block-start: 1px; color: var(--planner-warning); }
-  .notice.error { border-color: color-mix(in srgb, var(--planner-error) 40%, var(--planner-border)); }
-  .notice.error > :global(.k-icon) { color: var(--planner-error); }
-  .notice > div { display: grid; gap: 8px; min-inline-size: 0; }
-  .notice p, .notice dl { margin: 0; }
-  .notice dt { color: var(--planner-text-muted); }
-  .notice dd { margin: 0 0 4px; }
-  .status-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 10px 16px 0; color: var(--planner-text-muted); font-size: 12.5px; }
-  .status-line :global(.k-icon) { inline-size: 14px; block-size: 14px; color: var(--planner-success); }
-  .status-line.problem { color: var(--planner-error); }
-  .stale { margin: 10px 16px 0; color: var(--planner-warning); font-size: 12px; }
-  .empty { margin: 0; padding: 25px 16px; color: var(--planner-text-muted); font-size: 13px; text-align: center; }
+  .thought-editor input { min-block-size: 44px; }
+  .thought-editor :is(textarea, input):focus-visible { border-color: var(--planner-accent); outline: none; }
+  .thoughts > .thought-editor { padding: 10px 12px; border-radius: 10px; background: var(--kp-card); box-shadow: var(--kp-shadow); }
 
-  /* Capture rows: the body carries the row; provenance and tags are a quiet metadata line. */
-  ul { margin: 0; padding: 0; list-style: none; }
-  li {
-    --row-background: var(--planner-surface);
-    display: grid;
-    gap: 6px;
-    padding: 10px 16px;
-    border-block-end: 1px solid var(--planner-border);
-    background: var(--row-background);
+  .thought-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .thought-controls.end { justify-content: flex-end; margin-block-start: 4px; }
+
+  /* Notices: what could not be saved, and a thought waiting on this device, next to what they concern. */
+  .thought-notice { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid var(--planner-border);
+    border-radius: 10px; background: var(--kp-card); color: var(--planner-text); font-size: 13px; }
+  .thought-notice > :global(.k-icon) { flex: none; inline-size: 16px; block-size: 16px; margin-block-start: 2px; color: var(--planner-warning); }
+  .thought-notice.error { border-color: color-mix(in srgb, var(--planner-error) 40%, var(--planner-border)); }
+  .thought-notice.error > :global(.k-icon) { color: var(--planner-error); }
+  .thought-notice > div { display: grid; gap: 8px; min-inline-size: 0; }
+  .thought-notice p, .thought-notice dl { margin: 0; }
+  .thought-notice dt { color: var(--planner-text-muted); }
+  .thought-notice dd { margin: 0 0 4px; }
+  .thought-notice .thought-body { font-size: 13px; line-height: 18px; }
+  .thought-status { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; color: var(--planner-text-muted); font-size: 13px; }
+  .thought-status :global(.k-icon) { inline-size: 14px; block-size: 14px; color: var(--planner-success); }
+  .thought-status.problem { color: var(--planner-error); }
+  .thought-stale { margin: 0; color: var(--planner-warning); font-size: 12px; }
+  .thought-pager { display: flex; justify-content: space-between; gap: 8px; }
+
+  /*
+   * A phone keeps every input at the bottom: the composer is fixed above the tab bar, and above the keyboard while
+   * one covers the page. The page leaves room under its last thought, so nothing hides behind the composer.
+   */
+  @media (max-width: 50rem) {
+    .thoughts { padding-block-end: calc(var(--thought-composer) + 8px); }
+    .thought-composer {
+      position: fixed;
+      z-index: 14;
+      inset-inline: 0;
+      inset-block-end: calc(var(--planner-mobile-bar, 57px) + env(safe-area-inset-bottom, 0px));
+      box-sizing: border-box;
+      padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+      border-block-start: 1px solid color-mix(in srgb, var(--planner-border) 70%, transparent);
+      background: var(--planner-surface);
+    }
+    .thought-composer[data-keyboard] { inset-block-end: var(--thought-keyboard); }
+    .thought-composer-actions .thought-save { inline-size: 44px; block-size: 44px; min-block-size: 44px; padding: 0; }
+    .thought-save :global(.k-icon) { display: block; inline-size: 20px; block-size: 20px; stroke-width: 2.2; }
+    .thought-save-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    .thought-composer .thought-notice { max-block-size: 30dvh; overflow: auto; }
   }
-  li:last-child { border-block-end: 0; }
-  .capture-body { margin: 0; color: var(--planner-text); font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .metadata { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--planner-text-muted); font-size: 11.5px; overflow-wrap: anywhere; }
-  .metadata:empty { display: none; }
-  .metadata .tag { padding: 0 6px; border: 1px solid var(--planner-border); border-radius: 5px; background: var(--planner-hover); }
-  .row-actions { gap: 2px; margin-inline-start: -8px; }
-  .row-actions button { border-color: transparent; color: var(--planner-text-muted); }
-  :global(.k-panel.captures) { container-type: inline-size; }
+
+  /* On a computer the composer leads the list as a card of its own, the size of the desktop controls. */
+  @media (min-width: 50.01rem) {
+    .thought-composer { padding: 8px; border-radius: 8px; background: var(--kp-card); box-shadow: var(--kp-shadow); }
+    .thought-composer textarea { min-block-size: 64px; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 14px; }
+    .thought-composer-actions { min-block-size: 28px; }
+    .thought-composer-actions .kp-sm { border-radius: 6px; }
+    .thought-composer:focus-within { box-shadow: 0 0 0 1px var(--planner-accent), var(--kp-shadow); }
+    .thoughts .thought-search-field input { font-size: 14px; }
+    .thought-body { font-size: 14px; line-height: 20px; }
+    .thought-editor :is(textarea, input) { font-size: 14px; line-height: 20px; }
+    .thought-editor input { min-block-size: 32px; }
+    .row-actions { margin-inline-start: -10px; }
+  }
+
+  /* As wide as the Notes tab, so the tabs stay put when switching. */
+  @media (min-width: 64rem) {
+    .thoughts { max-inline-size: 1040px; }
+  }
+
   @media (hover: hover) and (pointer: fine) {
-    li:hover { --row-background: var(--planner-hover); }
+    .thought:not([data-editing]):hover { --kp-card: var(--kp-card-hover, var(--planner-hover)); }
+    .row-actions .kp-sm:not(:disabled):hover { border-color: var(--planner-border); }
   }
-  /* In a wide panel a fine pointer floats the actions over the row's end on hover or keyboard focus,
-     so they reserve no space beneath each capture. Touch and the narrow Inbox column keep a visible row. */
+  /* In a wide list a fine pointer floats the actions over the row's end on hover or keyboard focus, so they reserve no
+     space beneath each thought. Touch, and a narrow window, keep them as a visible row. */
   @container (min-width: 36rem) {
     @media (hover: hover) and (pointer: fine) {
-      li { position: relative; }
-      li .row-actions {
+      .thought .row-actions {
         position: absolute;
-        inset-block-start: 5px;
+        inset-block-start: 4px;
         inset-inline-end: 8px;
         flex-wrap: nowrap;
         margin: 0;
         padding-inline-start: 24px;
-        background: linear-gradient(to right, transparent, var(--row-background) 24px);
+        background: linear-gradient(to right, transparent, var(--kp-card) 24px);
       }
-      li:not(:hover, :focus-within) .row-actions { opacity: 0; }
+      .thought:not(:hover, :focus-within) .row-actions { opacity: 0; }
     }
-  }
-  @media (hover: hover) {
-    .controls button:not(:disabled, .primary, .strong):hover, .search button:not(:disabled):hover {
-      background: var(--planner-hover); color: var(--planner-text);
-    }
-    li:hover .row-actions button:not(:disabled):hover { background: var(--planner-surface); border-color: var(--planner-border); }
-  }
-  .pager { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; border-block-start: 1px solid var(--planner-border); }
-
-  @media (max-width: 50rem) {
-    .controls button, .pager button, .search button { min-block-size: var(--planner-target); }
-    .search-field input, .editor input { min-block-size: var(--planner-target); font-size: 16px; }
-    textarea { font-size: 16px; }
-    .editor { padding: 12px 13px 14px; }
-    .editor-foot .controls { flex: 1; justify-content: flex-end; }
-    li { padding: 11px 13px; }
-    .notice, .status-line, .stale { margin-inline: 13px; }
   }
 </style>

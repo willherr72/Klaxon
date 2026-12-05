@@ -466,23 +466,23 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(new URL(page.url()).hash, '#/inbox');
     await page.getByLabel('New task title').fill('');
     await activate();
-    const body = page.getByLabel('Capture text');
+    const body = page.getByLabel('New thought');
     await body.waitFor();
     await body.fill('Candidate tray draft');
     await activate();
     assert.equal(await body.inputValue(), 'Candidate tray draft');
     assert.equal(await body.evaluate(el => el.ownerDocument.activeElement === el), true);
-    await page.getByRole('button', { name: 'Save capture' }).click();
+    await page.getByRole('button', { name: 'Save thought' }).click();
     const write = await transport.captureWrites.next();
     assert.equal(write.args.command.body, 'Candidate tray draft');
     write.succeed();
-    await page.getByText('Capture saved.').waitFor();
+    await page.getByText('Thought saved.').waitFor();
     await openRoute(page, 'Inbox');
     requestStartupCapture();
     await page.reload();
     await body.waitFor();
     assert.equal(await body.inputValue(), '');
-    assert.equal(new URL(page.url()).hash, '#/capture');
+    assert.equal(new URL(page.url()).hash, '#/thoughts');
   }
   await checkOwnerOfflineCapture(owner);
   await checkOwnerNoteHandoff(t, owner, row);
@@ -545,8 +545,8 @@ async function checkOwnerNoteHandoff(t, { page, transport, openedNotes }, row) {
 
 async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
   const text = 'Synthetic capture across an owner-session restart';
-  const body = page.getByLabel('Capture text');
-  const sync = page.getByRole('button', { name: 'Sync pending capture' });
+  const body = page.getByLabel('New thought');
+  const sync = page.getByRole('button', { name: 'Sync pending thought' });
   const writesBefore = transport.captureWrites.count;
   await page.goto(entry + '#/capture');
   await body.waitFor();
@@ -577,7 +577,7 @@ async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
   // Consent was given against a visible entry. Ownership can still change before the device clear.
   const clears = () => commands.filter(command => command.endsWith('_pending_capture_clear')).length;
   const clearsBeforeDiscard = clears();
-  await page.getByRole('button', { name: 'Discard pending capture', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard pending thought', exact: true }).click();
   outbox.hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
   await page.getByRole('button', { name: 'Confirm discard', exact: true }).click();
   await outbox.hold.started.promise;
@@ -610,7 +610,7 @@ async function checkOwnerOfflineCapture({ page, transport, outbox, commands }) {
   const retry = await transport.captureWrites.next();
   assert.deepEqual(retry.args, first.args);
   retry.succeed();
-  await page.getByText('Capture synced.').waitFor();
+  await page.getByText('Thought synced.').waitFor();
   assert.equal(outbox.entry, null);
   assert.ok(outbox.membershipReads >= 4);
 }
@@ -619,20 +619,20 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
   assert.equal(androidIntents.take_android_share, null, 'the signed-out share was discarded before sign-in');
   assert.equal(androidIntents.take_android_task_link, null, 'the signed-out link was discarded before sign-in');
-  const body = page.getByLabel('Capture text');
+  const body = page.getByLabel('New thought');
   await page.goto('about:blank');
   androidIntents.take_android_share = 'Cold share for the resumed workspace';
   await page.goto(entry + '#/inbox');
-  await page.waitForURL('**/#/capture');
+  await page.waitForURL('**/#/thoughts');
   assert.equal(await body.inputValue(), 'Cold share for the resumed workspace');
-  await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard thought draft', exact: true }).click();
   assert.equal(await body.inputValue(), '');
   assert.equal(transport.captureWrites.count, 0);
   await openRoute(page, 'Inbox');
   androidIntents.take_android_share = 'Share from Android';
   // A foregrounded Activity can recover an intent whose readiness signal was missed.
   await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
-  await page.waitForURL('**/#/capture');
+  await page.waitForURL('**/#/thoughts');
   assert.equal(await body.inputValue(), 'Share from Android');
   await body.fill('Edited before saving');
   androidIntents.take_android_share = 'Later share';
@@ -640,11 +640,11 @@ async function checkAndroidIntents(t, { page, transport, commands, androidIntent
   await page.getByText(/Shared text was discarded because another draft is open/).waitFor();
   assert.equal(await body.inputValue(), 'Edited before saving');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('button', { name: 'Save capture' }).click();
+  await page.getByRole('button', { name: 'Save thought' }).click();
   const write = await transport.captureWrites.next();
   assert.equal(write.args.command.body, 'Edited before saving');
   write.succeed();
-  await page.getByText('Capture saved.').waitFor();
+  await page.getByText('Thought saved.').waitFor();
   const link = 'klaxon-v2-offline-proof-v2://task/personal-public/owner-session';
   // The Activity has the link before the next document mounts.
   await page.goto('about:blank');
@@ -710,12 +710,12 @@ test('a queued Android share survives a transient bridge failure, with bounded r
     return text;
   };
   const signal = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-android-intent-ready')));
-  const body = page.getByLabel('Capture text');
+  const body = page.getByLabel('New thought');
   await signal();
   await t.waitFor(() => assert.equal(attempts, 2, 'the bridge retries the queued share once'), { timeout: 5000 });
   assert.equal(await body.inputValue(), 'Shared during a transient outage');
   assert.equal(transport.captureWrites.count, 0);
-  await page.getByRole('button', { name: 'Discard capture draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard thought draft', exact: true }).click();
   await openRoute(page, 'Inbox');
 
   attempts = 0;

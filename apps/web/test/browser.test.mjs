@@ -1524,7 +1524,7 @@ test('keyboard command search opens the matching task and quick capture from the
   await page.getByRole('button',{name:'Close task'}).click();
   await page.getByRole('button',{name:'Search and commands'}).click();
   await dialog.getByRole('button',{name:'Quick capture',exact:true}).click();
-  await page.waitForURL('**/#/capture');
+  await page.waitForURL('**/#/thoughts');
   await page.waitForFunction(() => globalThis.document.activeElement?.tagName === 'TEXTAREA');
 });
 
@@ -2050,47 +2050,47 @@ test('Windows capture activation is ignored by the browser planner', { timeout: 
   await page.getByRole('heading', { name: 'Board', exact: true }).waitFor();
   await page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-windows-quick-capture')));
   assert.equal(new URL(page.url()).hash, '#/board');
-  assert.equal(await page.getByLabel('Capture text').count(), 0);
+  assert.equal(await page.getByLabel('New thought').count(), 0);
 });
 
-test('Capture saves a free-text thought and Inbox searches, edits, and promotes it with one operation', { timeout: 120_000 }, async t => {
+test('Thoughts saves a free-text thought, then searches, edits, promotes and archives with one operation each', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/capture', viewport: { width: 390, height: 760 } });
   await signIn(page);
-  const body = page.getByLabel('Capture text');
+  const { args: list } = await transport.captureQueries.next();
+  assert.deepEqual(list, { workspaceId: 'personal-workspace', paginationOpts: { cursor: null, numItems: 25 } });
+  transport.publishCaptures([]);
+  await page.getByText('No thoughts yet.', { exact: true }).waitFor();
+  const body = page.getByLabel('New thought');
   await body.fill('Follow up with the crew');
-  assert.equal(transport.activeQueries(), 0);
-  await page.getByRole('button', { name: 'Save capture' }).click();
+  await page.getByRole('button', { name: 'Save thought' }).click();
   const creation = await transport.captureWrites.next();
   assert.deepEqual(creation.args.command, {
     kind: 'capture.create', publicId: creation.args.command.publicId, body: 'Follow up with the crew',
   });
   creation.succeed();
-  await page.getByText('Capture saved.').waitFor();
+  await page.getByText('Thought saved.').waitFor();
   assert.equal(await body.inputValue(), '');
-  await openRoute(page, 'Inbox');
-  const { args: list } = await transport.captureQueries.next();
-  assert.deepEqual(list, { workspaceId: 'personal-workspace', paginationOpts: { cursor: null, numItems: 25 } });
   const created = capture(creation.args.command.publicId, creation.args.command.body);
   const thought = capture('old-thought', 'A thought from the old app', { kind: 'legacy', source: 'thoughts' });
   transport.publishCaptures([created, thought]);
   await page.getByText(thought.body, { exact: true }).waitFor();
-  await page.getByText('Legacy thought', { exact: true }).waitFor();
-  await page.getByLabel('Search captures').fill('follow up');
+  await page.getByText('Klaxon 1', { exact: true }).waitFor();
+  await page.getByLabel('Search thoughts').fill('follow up');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   assert.deepEqual((await transport.captureQueries.next()).args, { ...list, text: 'follow up' });
   transport.publishCaptures([created], 'search-next');
-  await page.getByRole('button', { name: 'Next capture page' }).click();
+  await page.getByRole('button', { name: 'Next page' }).click();
   assert.deepEqual((await transport.captureQueries.next()).args, {
     ...list, paginationOpts: { cursor: 'search-next', numItems: 25 }, text: 'follow up',
   });
   transport.publishCaptures([]);
-  await page.getByText('No matching captures.').waitFor();
-  await page.getByRole('button', { name: 'Previous capture page' }).click();
+  await page.getByText('No matching thoughts.').waitFor();
+  await page.getByRole('button', { name: 'Previous page' }).click();
   await transport.captureQueries.next();
   transport.publishCaptures([created]);
 
-  await page.getByRole('button', { name: 'Edit capture' }).click();
-  await page.getByLabel('Capture text').fill('Follow up with the west crew');
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await page.getByLabel('Thought text').fill('Follow up with the west crew');
   await page.getByLabel('Tags').fill('crew\nfollow-up');
   await page.getByRole('button', { name: 'Save changes' }).click();
   const edit = await transport.captureWrites.next();
@@ -2109,7 +2109,7 @@ test('Capture saves a free-text thought and Inbox searches, edits, and promotes 
   assert.equal(promotion.args.command.expectedRevision, 2);
   assert.equal(promotion.args.command.title, 'Confirm crew schedule');
   promotion.fail();
-  await page.getByRole('button', { name: 'Retry capture change' }).click();
+  await page.getByRole('button', { name: 'Retry thought change' }).click();
   const retry = await transport.captureWrites.next();
   assert.deepEqual(retry.args, promotion.args);
   retry.succeed([{ ...edited, revision: 3, promotedTaskId: 'internal-task-id' }]);
@@ -2118,23 +2118,23 @@ test('Capture saves a free-text thought and Inbox searches, edits, and promotes 
   await page.getByText('Promoted to task', { exact: true }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Open promoted task' }).count(), 0);
   transport.publishCaptures([thought]);
-  await page.getByRole('button', { name: 'Archive capture' }).click();
+  await page.getByRole('button', { name: 'Archive', exact: true }).click();
   const archive = await transport.captureWrites.next();
   assert.deepEqual(archive.args.command, { kind: 'capture.archive', publicId: thought.publicId, expectedRevision: 1 });
   archive.succeed([{ ...thought, archivedAt: 2, revision: 2 }]);
-  await page.getByText('Capture archived.').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Archive capture' }).count(), 0);
+  await page.getByText('Thought archived.').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Archive', exact: true }).count(), 0);
 });
 
-test('Inbox capture triage waits for its search page on reconnect and fences retries', { timeout: 60_000 }, async t => {
-  const { page, transport } = await openDevelopment(t);
+test('thought triage waits for its search page on reconnect and fences retries', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/thoughts' });
   await signIn(page);
   await transport.captureQueries.next();
   const original = capture('capture-reconnect', 'Searchable saved capture');
   transport.publishCaptures([original]);
-  const region = page.getByRole('region', { name: 'Captures', exact: true });
+  const region = page.getByRole('region', { name: 'Thoughts', exact: true });
   const button = name => region.getByRole('button', { name, exact: true });
-  await region.getByLabel('Search captures').fill('Searchable');
+  await region.getByLabel('Search thoughts').fill('Searchable');
   await button('Search').click();
   const { args } = await transport.captureQueries.next();
   transport.publishCaptures([original]);
@@ -2149,7 +2149,7 @@ test('Inbox capture triage waits for its search page on reconnect and fences ret
     await page.getByText('Offline. Task changes are paused.').waitFor({ state: 'hidden' });
   }
   await reconnect();
-  for (const name of ['Edit capture', 'Promote to task', 'Archive capture']) {
+  for (const name of ['Edit', 'Promote to task', 'Archive']) {
     assert.ok(await button(name).isDisabled(), name + ' must wait for the capture search response');
   }
   const time = region.locator('time');
@@ -2157,15 +2157,15 @@ test('Inbox capture triage waits for its search page on reconnect and fences ret
   assert.ok(await region.getByText(original.body, { exact: true }).isVisible());
   assert.equal(transport.captureWrites.count, 0);
   transport.publishCaptures([original]);
-  await button('Edit capture').click();
+  await button('Edit').click();
   // The confirmed page no longer needs its stale stamp.
   assert.ok(firstConfirmation);
   assert.equal(await time.count(), 0);
-  await region.getByLabel('Capture text').fill('My reviewed edit');
+  await region.getByLabel('Thought text').fill('My reviewed edit');
   await button('Save changes').click();
   const write = await transport.captureWrites.next();
   write.fail();
-  const retry = button('Retry capture change');
+  const retry = button('Retry thought change');
   await retry.waitFor();
   await reconnect();
   assert.ok(await retry.isDisabled(), 'retry waits for current workspace confirmation');
@@ -2176,29 +2176,32 @@ test('Inbox capture triage waits for its search page on reconnect and fences ret
   replay.fail({ code: 'FORBIDDEN' });
   await page.getByText('This workspace is no longer available.').waitFor();
   assert.equal(await region.count(), 0);
-  assert.equal(await page.getByLabel('Capture text').count(), 0);
+  assert.equal(await page.getByLabel('New thought').count(), 0);
 });
 
 for (const touch of [false, true]) {
-  test(`capture actions ${touch ? 'stay visible on touch' : 'reserve no row space for a mouse'} at a narrow window`, { timeout: 60_000 }, async t => {
-    const { page, transport } = await openDevelopment(t, { touch, viewport: { width: 720, height: 640 } });
+  test(`thought actions ${touch ? 'stay visible on touch' : 'reserve no row space for a mouse'} at a narrow window`, { timeout: 60_000 }, async t => {
+    const { page, transport } = await openDevelopment(t, { hash: '#/thoughts', touch, viewport: { width: 720, height: 640 } });
     await signIn(page);
     await transport.captureQueries.next();
     transport.publishCaptures([capture('layout', 'Idea: label the breaker panel')]);
-    const region = page.getByRole('region', { name: 'Captures', exact: true });
+    const region = page.getByRole('region', { name: 'Thoughts', exact: true });
     const row = region.getByRole('listitem').filter({ hasText: 'Idea: label the breaker panel' });
-    const edit = row.getByRole('button', { name: 'Edit capture' });
+    const edit = row.getByRole('button', { name: 'Edit', exact: true });
     await edit.waitFor();
     // Sign-in leaves the pointer where its button was; park it so a row under that spot is not hovered.
     if (!touch) await page.mouse.move(0, 0);
-    const body = await row.locator('.capture-body').boundingBox();
+    const body = await row.locator('.thought-body').boundingBox();
     const actions = await row.locator('.row-actions').boundingBox();
     const opacity = () => row.locator('.row-actions').evaluate(element => globalThis.getComputedStyle(element).opacity);
     if (touch) {
       // Touch has no hover: the actions are a visible row below the text with full targets.
       assert.equal(await opacity(), '1');
-      assert.ok(actions.y >= body.y + body.height - 1, 'touch actions sit below the capture text');
-      assert.ok((await edit.boundingBox()).height >= 44, 'touch actions keep a full target');
+      assert.ok(actions.y >= body.y + body.height - 1, 'touch actions sit below the thought text');
+      // Drawn 36px tall, as the phone pages' small buttons are; their shared hit area reaches 44px.
+      assert.ok((await edit.boundingBox()).height >= 36, 'touch actions keep a full target');
+      assert.ok(await edit.evaluate(element => element.getBoundingClientRect().height
+        + 2 * Math.max(0, -parseFloat(globalThis.getComputedStyle(element, '::before').top)) >= 44), 'touch actions keep a 44px hit area');
       await edit.tap();
     } else {
       // A mouse sees the actions only on hover or keyboard focus, floated over the row end.
@@ -2206,23 +2209,23 @@ for (const touch of [false, true]) {
       assert.ok((await row.boundingBox()).height < body.height + 32, 'hidden actions leave no gap beneath the text');
       await edit.focus();
       assert.equal(await opacity(), '1');
-      await region.getByLabel('Search captures').hover();
+      await region.getByLabel('Search thoughts').hover();
       await row.hover();
       assert.equal(await opacity(), '1');
       await edit.click();
     }
-    await region.getByLabel('Capture text').waitFor();
+    await region.getByLabel('Thought text').waitFor();
   });
 }
 
-test('a capture moved off the page needs a fresh conflict read after reconnect', { timeout: 60_000 }, async t => {
-  const { page, transport } = await openDevelopment(t);
+test('a thought moved off the page needs a fresh conflict read after reconnect', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/thoughts' });
   await signIn(page);
   await transport.captureQueries.next();
   const original = capture('moved', 'Inspection before reconnect');
   transport.publishCaptures([original]);
-  const region = page.getByRole('region', { name: 'Captures', exact: true });
-  await region.getByRole('button', { name: 'Edit capture' }).click();
+  const region = page.getByRole('region', { name: 'Thoughts', exact: true });
+  await region.getByRole('button', { name: 'Edit', exact: true }).click();
   await region.getByLabel('Tags', { exact: true }).fill('verified');
   await region.getByRole('button', { name: 'Save changes' }).click();
   const write = await transport.captureWrites.next();
@@ -2250,25 +2253,25 @@ test('a capture moved off the page needs a fresh conflict read after reconnect',
   assert.equal(transport.captureWrites.count, 1);
 });
 
-test('capture conflict review keeps a newer body when the local edit only changed tags', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t);
+test('thought conflict review keeps a newer body when the local edit only changed tags', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/thoughts' });
   await signIn(page);
   await transport.captureQueries.next();
   const original = capture('crew', 'Meet at the east entrance');
   transport.publishCaptures([original]);
-  await page.getByRole('button', { name: 'Edit capture' }).click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await page.getByLabel('Tags', { exact: true }).fill('handover');
   await page.getByRole('button', { name: 'Save changes' }).click();
   const first = await transport.captureWrites.next();
   const latest = { ...original, revision: 2, body: 'Meet at the west entrance', tags: ['site'] };
   transport.publishCaptures([latest]);
   first.fail({ code: 'REVISION_CONFLICT', currentRevision: 2 });
-  const conflict = page.getByText('This capture changed elsewhere.', { exact: true }).locator('..');
+  const conflict = page.getByText('This thought changed elsewhere.', { exact: true }).locator('..');
   await conflict.getByText(latest.body, { exact: true }).waitFor();
   await conflict.getByText('site', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Use latest revision' }).click();
-  assert.equal(await page.getByLabel('Capture text').evaluate(element => element.matches(':focus')), true);
-  assert.equal(await page.getByLabel('Capture text').inputValue(), latest.body);
+  assert.equal(await page.getByLabel('Thought text').evaluate(element => element.matches(':focus')), true);
+  assert.equal(await page.getByLabel('Thought text').inputValue(), latest.body);
   assert.equal(await page.getByLabel('Tags', { exact: true }).inputValue(), 'handover');
   await page.getByRole('button', { name: 'Save changes' }).click();
   const revised = await transport.captureWrites.next();
@@ -2276,11 +2279,11 @@ test('capture conflict review keeps a newer body when the local edit only change
     expectedRevision: 2, body: latest.body, tags: ['handover'] });
   assert.notEqual(first.args.operationId, revised.args.operationId);
   revised.succeed([{ ...latest, revision: 3, tags: ['handover'] }]);
-  await page.getByText('Capture updated.', { exact: true }).waitFor();
+  await page.getByText('Thought updated.', { exact: true }).waitFor();
 });
 
-test('capture promotion keeps a whole character at the title limit and refreshes a suggested title after conflict', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t);
+test('thought promotion keeps a whole character at the title limit and refreshes a suggested title after conflict', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/thoughts' });
   await signIn(page);
   await transport.captureQueries.next();
   const prefix = 'a'.repeat(511);
@@ -2305,11 +2308,11 @@ test('capture promotion keeps a whole character at the title limit and refreshes
   assert.equal(await title.inputValue(), 'My chosen title');
 });
 
-test('Capture pauses writes offline and resumes an unconfirmed write only for its signed-in owner', { timeout: 120_000 }, async t => {
+test('Thoughts pauses writes offline and resumes an unconfirmed write only for its signed-in owner', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/capture' });
   await signIn(page);
-  const body = page.getByLabel('Capture text');
-  const save = page.getByRole('button', { name: 'Save capture' });
+  const body = page.getByLabel('New thought');
+  const save = page.getByRole('button', { name: 'Save thought' });
   await body.fill('Keep this in the owner’s session');
   await page.context().setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
@@ -2323,7 +2326,7 @@ test('Capture pauses writes offline and resumes an unconfirmed write only for it
 
   await signIn(page, 'inert-password', 'test-other');
   assert.equal(await body.inputValue(), '');
-  const retry = page.getByRole('button', { name: 'Retry capture change' });
+  const retry = page.getByRole('button', { name: 'Retry thought change' });
   assert.equal(await retry.count(), 0);
   await signOut(page);
 
@@ -2332,8 +2335,192 @@ test('Capture pauses writes offline and resumes an unconfirmed write only for it
   const resumed = await transport.captureWrites.next();
   assert.deepEqual(resumed.args, write.args);
   resumed.succeed();
-  await page.getByText('Capture saved.').waitFor();
+  await page.getByText('Thought saved.').waitFor();
   assert.equal(await body.inputValue(), '');
+});
+
+// Notes has two tabs: the day notes, and Thoughts (captures, shares and Klaxon 1 thoughts). Each tab has its own address.
+const notesTabs = page => page.getByRole('tablist', { name: 'Notes views', exact: true });
+const selectedNotesTab = page => notesTabs(page).getByRole('tab', { selected: true }).textContent();
+const notesSnap = (page, name) => process.env.KLAXON_SCREENSHOT_DIR
+  ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `notes-${name}.png`) }) : undefined;
+
+/** A finger drag through the browser's touch input, so touch-action and pointer events behave as on a phone. */
+async function drag(page, from, to, steps = 8) {
+  const cdp = await page.context().newCDPSession(page);
+  const point = (x, y) => [{ x: Math.round(x), y: Math.round(y), id: 1 }];
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(from.x, from.y) });
+  for (let step = 1; step <= steps; step++) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove',
+      touchPoints: point(from.x + (to.x - from.x) * step / steps, from.y + (to.y - from.y) * step / steps) });
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+test('Notes switches between its Notes and Thoughts tabs by tap and by swipe, each at its own address', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/day-notes', touch: true, viewport: { width: 390, height: 844 } });
+  await signIn(page);
+  await page.getByRole('heading', { level: 1, name: 'Notes', exact: true }).waitFor();
+  assert.equal(await selectedNotesTab(page), 'Notes');
+  await page.getByRole('textbox', { name: /^Note for / }).waitFor();
+  // The tabs take their own row across the page, under the title, as on Tasks.
+  const tabs = await notesTabs(page).boundingBox();
+  assert.ok(tabs.width > 340, 'the tabs span the page');
+  assert.ok(tabs.y > (await page.getByRole('heading', { level: 1, name: 'Notes' }).boundingBox()).y + 20, 'the tabs sit under the title');
+  await notesSnap(page, 'phone-notes');
+
+  await notesTabs(page).getByRole('tab', { name: 'Thoughts', exact: true }).tap();
+  await page.waitForURL('**/#/thoughts');
+  assert.equal(await selectedNotesTab(page), 'Thoughts');
+  await transport.captureQueries.next();
+  transport.publishCaptures([capture('crew', 'Ask the crew about Friday'),
+    capture('legacy', 'Label the breaker panel', { kind: 'legacy', source: 'thoughts' })]);
+  const thoughts = page.getByRole('region', { name: 'Thoughts', exact: true });
+  await thoughts.getByText('Label the breaker panel', { exact: true }).waitFor();
+  await thoughts.getByText('Klaxon 1', { exact: true }).waitFor();
+  // Notes stays the current page in the More sheet, whichever tab shows.
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  assert.equal(await page.getByRole('region', { name: 'More' }).getByRole('link', { name: 'Notes', exact: true }).getAttribute('aria-current'), 'page');
+  await page.keyboard.press('Escape');
+  await page.getByRole('region', { name: 'More' }).waitFor({ state: 'hidden' });
+  await notesSnap(page, 'phone-thoughts');
+
+  // A swipe to the right goes back to Notes; one to the left comes back to Thoughts.
+  const list = await thoughts.getByRole('list', { name: 'Thoughts' }).boundingBox();
+  const middle = { x: 195, y: list.y + 20 };
+  await drag(page, { x: 60, y: middle.y }, { x: 320, y: middle.y + 12 });
+  await page.waitForURL('**/#/day-notes');
+  assert.equal(await selectedNotesTab(page), 'Notes');
+  const notesArea = await page.getByRole('group', { name: 'Days of this week' }).boundingBox();
+  await drag(page, { x: 330, y: notesArea.y + 20 }, { x: 70, y: notesArea.y + 30 });
+  await page.waitForURL('**/#/thoughts');
+  assert.equal(await selectedNotesTab(page), 'Thoughts');
+  await transport.captureQueries.next();
+  transport.publishCaptures([capture('crew', 'Ask the crew about Friday')]);
+  await thoughts.getByText('Ask the crew about Friday', { exact: true }).waitFor();
+
+  // A mostly upright drag is the page scrolling, and a short sideways one is not a swipe: neither changes the tab.
+  await drag(page, { x: 200, y: middle.y + 40 }, { x: 260, y: middle.y + 160 });
+  await drag(page, { x: 200, y: middle.y }, { x: 230, y: middle.y });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(new URL(page.url()).hash, '#/thoughts');
+  // A drag that starts in the composer belongs to the field.
+  const composer = await page.getByLabel('New thought').boundingBox();
+  await drag(page, { x: composer.x + 10, y: composer.y + composer.height / 2 }, { x: composer.x + 300, y: composer.y + composer.height / 2 });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(new URL(page.url()).hash, '#/thoughts');
+
+  // The arrow keys move between the tabs too, and the keyboard stays on the tabs.
+  await notesTabs(page).getByRole('tab', { name: 'Thoughts' }).focus();
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForURL('**/#/day-notes');
+  await notesTabs(page).getByRole('tab', { name: 'Notes', selected: true }).and(page.locator(':focus')).waitFor();
+});
+
+test('the old Capture address and Notes links open Thoughts, and the Inbox no longer lists thoughts', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/inbox', viewport: { width: 1440, height: 900 } });
+  await signIn(page);
+  await page.getByRole('heading', { level: 1, name: 'Inbox', exact: true }).waitFor();
+  await transport.queryAdded.next();
+  transport.publish([task('inbox-task', 'Sort the inbox')]);
+  await page.getByRole('link', { name: 'Sort the inbox', exact: true }).waitFor();
+  // The Inbox keeps its tasks; thoughts have moved to Notes.
+  assert.equal(await page.getByRole('region', { name: 'Thoughts', exact: true }).count(), 0);
+  assert.equal(await page.getByRole('region', { name: 'Captures', exact: true }).count(), 0);
+  assert.equal(transport.captureQueries.count, 0);
+
+  // #/capture, as the Board's "Capture a thought" link and older bookmarks use it, opens Thoughts ready to type.
+  await page.evaluate(() => { globalThis.location.hash = '#/capture'; });
+  await page.waitForURL('**/#/thoughts');
+  assert.equal(await selectedNotesTab(page), 'Thoughts');
+  await page.waitForFunction(() => globalThis.document.activeElement?.matches('textarea[data-quick-capture]'));
+  const banner = page.getByRole('banner');
+  assert.equal(await banner.getByRole('link', { name: 'Notes', exact: true }).getAttribute('aria-current'), 'page');
+  await transport.captureQueries.next();
+  transport.publishCaptures([capture('crew', 'Ask the crew about Friday'), capture('panel', 'Label the breaker panel')]);
+  await page.getByText('Label the breaker panel', { exact: true }).waitFor();
+  // On a computer the composer leads the list.
+  const composer = await page.getByLabel('New thought').boundingBox();
+  const firstRow = await page.getByRole('list', { name: 'Thoughts' }).getByRole('listitem').first().boundingBox();
+  assert.ok(composer.y < firstRow.y, 'the composer sits above the thoughts');
+  await page.mouse.move(0, 0);
+  await notesSnap(page, 'desktop-thoughts');
+
+  // The Notes tab returns to the day it last showed; Thoughts is a tab away.
+  await notesTabs(page).getByRole('tab', { name: 'Notes', exact: true }).click();
+  await page.waitForURL('**/#/day-notes');
+  await page.getByRole('textbox', { name: /^Note for / }).waitFor();
+  assert.equal(await banner.getByRole('link', { name: 'Notes', exact: true }).getAttribute('aria-current'), 'page');
+  await notesSnap(page, 'desktop-notes');
+  await page.getByRole('group', { name: 'Days of this week' }).getByRole('button').first().click();
+  await page.waitForURL(/#\/day-notes\/\d{4}-\d{2}-\d{2}$/);
+  const day = new URL(page.url()).hash;
+  await notesTabs(page).getByRole('tab', { name: 'Thoughts', exact: true }).click();
+  await page.waitForURL('**/#/thoughts');
+  await notesTabs(page).getByRole('tab', { name: 'Notes', exact: true }).click();
+  await page.waitForFunction(hash => globalThis.location.hash === hash, day);
+
+  // Other ways to name a tab land on it, and the address settles on the tab's own.
+  for (const [hash, expected, tab] of [['#/notes?view=thoughts', '#/thoughts', 'Thoughts'], ['#/notes', '#/day-notes', 'Notes']]) {
+    await page.evaluate(next => { globalThis.location.hash = next; }, hash);
+    await page.waitForFunction(next => globalThis.location.hash === next, expected);
+    assert.equal(await selectedNotesTab(page), tab, hash);
+  }
+
+  // A typed thought is not lost to an older link to the same tab.
+  await page.evaluate(() => { globalThis.location.hash = '#/thoughts'; });
+  await page.getByLabel('New thought').fill('Half a thought');
+  await page.evaluate(() => { globalThis.location.hash = '#/capture'; });
+  await page.waitForURL('**/#/thoughts');
+  assert.equal(await page.getByLabel('New thought').inputValue(), 'Half a thought');
+  assert.equal(await page.getByRole('alert').filter({ hasText: /save or discard/i }).count(), 0);
+});
+
+test('on a phone the Thoughts composer sits at the bottom, above the tab bar, with the list clear of it', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/thoughts', touch: true, viewport: { width: 390, height: 844 } });
+  await signIn(page);
+  await transport.captureQueries.next();
+  transport.publishCaptures(Array.from({ length: 12 }, (_, index) => capture('row-' + index, `Thought number ${index + 1}\nwith a second line`)));
+  const rows = page.getByRole('list', { name: 'Thoughts' }).getByRole('listitem');
+  await rows.last().waitFor();
+  const form = page.locator('form.thought-composer');
+  const composer = await form.boundingBox();
+  const tabBar = await page.locator('.planner-bottom').boundingBox();
+  assert.ok(Math.abs(composer.y + composer.height - tabBar.y) <= 1, `the composer ends where the tab bar starts (${composer.y + composer.height} vs ${tabBar.y})`);
+  assert.ok(composer.y > 844 / 2, 'the composer is in the lower half of the screen');
+  assert.equal(composer.x, 0);
+  assert.equal(composer.width, 390);
+  // Scrolled to the end, the last thought is above the composer, not behind it.
+  await page.evaluate(() => { for (const element of globalThis.document.querySelectorAll('.planner-workspace, .planner-main')) element.scrollTop = element.scrollHeight; });
+  const last = await rows.last().boundingBox();
+  assert.ok(last.y + last.height <= composer.y, 'the last thought clears the composer');
+  // A keyboard that covers the page without resizing it lifts the composer above itself.
+  await page.evaluate(() => {
+    Object.defineProperty(globalThis.visualViewport, 'height', { configurable: true, get: () => 500 });
+    globalThis.visualViewport.dispatchEvent(new globalThis.Event('resize'));
+  });
+  await page.waitForFunction(() => Math.abs(globalThis.document.querySelector('form.thought-composer').getBoundingClientRect().bottom - 500) <= 1);
+  await page.evaluate(() => {
+    delete globalThis.visualViewport.height;
+    globalThis.visualViewport.dispatchEvent(new globalThis.Event('resize'));
+  });
+  await page.waitForFunction(bottom => Math.abs(globalThis.document.querySelector('form.thought-composer').getBoundingClientRect().bottom - bottom) <= 1,
+    composer.y + composer.height);
+  // The field grows with a longer thought, such as a shared link, and stays on the tab bar.
+  await page.getByLabel('New thought').fill('Shared from the browser\nhttps://example.com/a/long/link/to/an/article\nRead before Friday');
+  await page.waitForFunction(height => globalThis.document.querySelector('form.thought-composer').getBoundingClientRect().height > height,
+    composer.height);
+  const grown = await form.boundingBox();
+  assert.ok(Math.abs(grown.y + grown.height - tabBar.y) <= 1);
+  await notesSnap(page, 'phone-thoughts-composing');
+  // Editing happens in the thought's own row.
+  const row = rows.filter({ hasText: 'Thought number 12' });
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  assert.equal(await page.getByRole('list', { name: 'Thoughts' }).getByLabel('Thought text').inputValue(), 'Thought number 12\nwith a second line');
+  await notesSnap(page, 'phone-thoughts-editing');
+  // Nothing is wider than the screen.
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
 });
 
 test('hash navigation and browser Back keep drafts until resolved and restore task link focus', { timeout: 120_000 }, async t => {
@@ -2381,18 +2568,18 @@ test('hash navigation and browser Back keep drafts until resolved and restore ta
   await page.waitForFunction(() => globalThis.document.activeElement?.textContent === 'Crew brief');
 
   await openRoute(page, 'Capture');
-  await page.getByLabel('Capture text').fill('Keep this draft');
+  await page.getByLabel('New thought').fill('Keep this draft');
   await page.evaluate(() => globalThis.history.back());
   await page.getByRole('alert').getByText(/save or discard/i).waitFor();
-  await page.waitForURL('**/#/capture');
-  assert.equal(await page.getByLabel('Capture text').inputValue(), 'Keep this draft');
-  await page.getByRole('button', { name: 'Discard capture draft' }).click();
+  await page.waitForURL('**/#/thoughts');
+  assert.equal(await page.getByLabel('New thought').inputValue(), 'Keep this draft');
+  await page.getByRole('button', { name: 'Discard thought draft' }).click();
   await page.evaluate(() => globalThis.history.back());
   await page.waitForURL('**/#/inbox');
   await page.getByRole('heading', { name: 'Inbox', exact: true, level: 1 }).waitFor();
   await page.evaluate(() => globalThis.history.forward());
-  await page.waitForURL('**/#/capture');
-  assert.equal(await page.getByLabel('Capture text').inputValue(), '');
+  await page.waitForURL('**/#/thoughts');
+  assert.equal(await page.getByLabel('New thought').inputValue(), '');
 });
 
 test('a direct task permalink survives sign-in at mobile width', { timeout: 120_000 }, async t => {
