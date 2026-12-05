@@ -153,10 +153,10 @@ for (const width of [1280, 390]) {
       await detail.getByText('More options', { exact: true }).click();
       await check('More options hint', detail.getByText('Source', { exact: true }));
       await check('Status select', detail.getByRole('combobox', { name: /^Status\b/ }));
-      await detail.getByLabel('Deadline type').selectOption('instant');
-      const zone = detail.getByPlaceholder('America/Chicago');
-      assert.ok(await zone.evaluate(el => el.matches(':placeholder-shown')));
-      await check('Deadline timezone placeholder', zone, '::placeholder');
+      // An empty field's placeholder text: "Waiting for" shows Nobody until someone is named.
+      const waiting = detail.getByPlaceholder('Nobody');
+      assert.ok(await waiting.evaluate(el => el.matches(':placeholder-shown')));
+      await check('Waiting for placeholder', waiting, '::placeholder');
       if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/task-more-${width}-${theme}.png`, fullPage: true });
       assert.deepEqual(failures, []);
     });
