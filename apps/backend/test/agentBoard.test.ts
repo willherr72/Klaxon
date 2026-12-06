@@ -122,10 +122,12 @@ test("ERD-2834: Dot places the card on Tuesday and suggests the fix; the owner c
   // Placing works on its own, never touches the deadline, and says the card still shows in Today because of it.
   const placed = await f.place("erd-2834", 1, f.tuesday);
   expect(placed).toMatchObject({ publicId: "erd-2834", revision: 2, activityEventPublicId: expect.any(String),
-    board: { plannedDate: f.tuesday, showsInToday: true, todayBecause: "overdue_or_due_today",
-      conflicts: ["deadline_passed", "deadline_before_planned_date"], timeBlocks: [] } });
+    board: { plannedDate: f.tuesday, showsInToday: false, conflicts: ["deadline_passed", "deadline_before_planned_date"], timeBlocks: [] } });
+  expect(placed.board).not.toHaveProperty("todayBecause");
   expect((await f.task())!.deadline).toEqual(original.deadline);
-  expect(f.columnsOf("erd-2834", (await f.board()).columns)).toEqual([f.today, f.tuesday]);
+  // It shows once, on Tuesday, still flagged overdue there.
+  expect(f.columnsOf("erd-2834", (await f.board()).columns)).toEqual([f.tuesday]);
+  expect(await f.appColumnsOf("erd-2834")).toEqual([f.tuesday]);
 
   // The review cites the exact linked issue, which has no due date, and only suggests.
   expect(await f.preview("erd-2834")).toMatchObject({ publicId: "erd-2834", revision: 2, protected: true,
@@ -155,7 +157,7 @@ test("ERD-2834: Dot places the card on Tuesday and suggests the fix; the owner c
   await f.ownerUndo(3);
   expect((await f.task())!).toMatchObject({ deadline: original.deadline, plannedDate: f.tuesday, revision: 4 });
   await expect(f.undo(placed.activityEventPublicId, 4)).rejects.toThrow("REVISION_CONFLICT");
-  expect(await f.appColumnsOf("erd-2834")).toEqual([f.today, f.tuesday]);
+  expect(await f.appColumnsOf("erd-2834")).toEqual([f.tuesday]);
 });
 
 test("undoing a placement puts the card back where it was", async () => {

@@ -158,7 +158,8 @@ async function placement(db: DatabaseReader, task: Task, clock: Clock, now: numb
   const today = clock.date(now);
   const todayEnd = calendarRange(today, 1, clock).endAt;
   const open = task.status !== "done" && task.status !== "archived";
-  const due = open && !!task.deadline && (task.deadline.kind === "date" ? task.deadline.date <= today : task.deadline.at < todayEnd);
+  const due = open && !!task.deadline && !(task.plannedDate && task.plannedDate > today) &&
+    (task.deadline.kind === "date" ? task.deadline.date <= today : task.deadline.at < todayEnd);
   const earlier = open && !!task.plannedDate && task.plannedDate < today;
   const followUp = task.status === "waiting" && !!task.followUpDate && task.followUpDate <= today;
   const carry: Carry | undefined = task.plannedDate === today ? undefined : due ? "due" : earlier ? "earlier" : followUp ? "followUp" : undefined;
