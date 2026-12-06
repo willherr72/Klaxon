@@ -37,6 +37,7 @@ const target = v.union(
   v.object({ kind: v.literal("agent_credential"), id: v.id("agentCredentials") }),
   v.object({ kind: v.literal("push_subscription"), id: v.id("pushSubscriptions") }),
   v.object({ kind: v.literal("import_run"), id: v.id("importRuns") }),
+  v.object({ kind: v.literal("deadline_proposal"), id: v.id("deadlineProposals") }),
 );
 
 const patchValue = v.union(v.string(), v.number(), v.boolean(), v.null(), v.array(v.string()), deadline);

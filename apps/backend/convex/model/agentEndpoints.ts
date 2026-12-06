@@ -1,4 +1,5 @@
 import { agentBoardEndpoints } from "./agentBoard";
+import { deadlineProposalEndpoints } from "./deadlineProposals";
 import { agentReferenceEndpoints } from "./agentReferences";
 import { agentHistoryEndpoints } from "./agentHistory";
 import { agentReminderEndpoints } from "./agentReminders";
@@ -38,5 +39,5 @@ export const agentEndpoints = [
     schema: previewAgentPlanArgs, description: "Propose a day plan for selected tasks and review its placements, focus and unscheduled work." },
   { name: "apply_plan", path: "planning/apply", handler: "agentPlans:apply", kind: "mutation", scope: "planning:apply",
     schema: applyAgentPlanArgs, description: "Apply your unexpired preview at its exact revision when the workspace policy allows automatic application." },
-  ...agentBoardEndpoints, ...taskActionEndpoints, ...agentHistoryEndpoints, ...agentReminderEndpoints, ...agentLifecycleEndpoints, ...agentReferenceEndpoints,
+  ...agentBoardEndpoints, ...deadlineProposalEndpoints, ...taskActionEndpoints, ...agentHistoryEndpoints, ...agentReminderEndpoints, ...agentLifecycleEndpoints, ...agentReferenceEndpoints,
 ] as const satisfies readonly AgentEndpoint[];

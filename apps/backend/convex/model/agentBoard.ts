@@ -15,6 +15,9 @@ import { taskByPublicId } from "./reads";
 import { dayPlanRow } from "./scheduling";
 import { applyTaskDomainCommand, checkPublicId } from "./taskDomain";
 import { taskInverse } from "./taskUndo";
+import { deadlineSource } from "./deadlineSource";
+
+export { deadlineSource };
 
 /**
  * Direct Day Board control for agents: read the board exactly as the app draws it, put an existing card on a day
@@ -26,8 +29,6 @@ type Task = Doc<"tasks">;
 type Clock = ReturnType<typeof zonedClock>;
 const hourMs = 3_600_000;
 const dayMs = 24 * hourMs;
-/** An imported deadline this close to the task's Klaxon 1 creation time suggests a placeholder. It is a signal, never proof. */
-export const placeholderWindowMs = 60_000;
 
 const operation = { reason: v.string(), operationId: v.string() };
 export const getBoardArgs = v.object({ from: v.optional(v.string()), days: v.optional(v.number()) });
@@ -53,24 +54,6 @@ export const agentBoardEndpoints = [
       "when a Klaxon 1 import disagrees with the exact linked, currently synced Linear issue. Agents cannot change deadlines; " +
       "show the owner the suggestion and evidence, and the owner edits the deadline in the task's details in Klaxon." },
 ] as const satisfies readonly AgentEndpoint[];
-
-// Where a deadline most likely came from. Klaxon stores no deadline provenance, so this is read from the task.
-export type DeadlineSource = "klaxon" | "integration" | "legacy_import";
-
-/**
- * Deadlines Klaxon 1 imported carry no time zone, and ones entered in Klaxon always name the zone they were entered in,
- * so a time-zone-less instant on an imported task was never re-entered. Signals point the owner at deadlines to review.
- */
-export function deadlineSource(task: Pick<Task, "deadline" | "source" | "createdAt">) {
-  const { deadline, source } = task;
-  if (!deadline) return undefined;
-  if (source?.kind === "legacy" && deadline.kind === "instant" && deadline.timezone === undefined) {
-    const signals = ["imported_without_time_zone", ...(Math.abs(deadline.at - task.createdAt) <= placeholderWindowMs
-      ? ["equals_creation_time"] : [])];
-    return { source: "legacy_import" as DeadlineSource, signals };
-  }
-  return { source: (source?.kind === "integration" ? "integration" : "klaxon") as DeadlineSource, signals: [] as string[] };
-}
 
 /** The deadline as a local date in the owner's zone, for comparing with planned dates. */
 function deadlineDate(deadline: Task["deadline"], clock: Clock) {

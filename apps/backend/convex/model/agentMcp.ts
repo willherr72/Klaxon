@@ -18,6 +18,8 @@ const open = makeFunctionReference<"mutation", AgentAuthProof, {
 type MutationName = Extract<typeof agentEndpoints[number], { kind: "mutation" }>["name"];
 const additiveMutations = new Set<MutationName>([
   "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan",
+  // Records a proposal for the owner; nothing changes until they approve it in Klaxon.
+  "propose_deadline_changes",
 ]);
 
 function jsonSchema(validator: GenericValidator): JsonSchemaType {

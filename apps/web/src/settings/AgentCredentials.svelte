@@ -13,6 +13,7 @@
     'planning:preview': 'Preview plans',
     'planning:apply': 'Apply plans',
     'reminders:write': 'Write reminders',
+    'deadlines:write': 'Change deadlines directly',
     'captures:read': 'Read captures',
     'captures:write': 'Create captures',
     'activity:read': 'Read activity',

@@ -24,6 +24,7 @@ Owner, in Klaxon and then in Dot (ChatGPT):
 2. Add a custom MCP connector in ChatGPT with that URL (`https://<deployment>.convex.site/mcp`) and choose OAuth. Leave the client ID and secret empty, because ChatGPT registers itself.
 3. ChatGPT opens Klaxon's sign-in page. Check that it returns to `chatgpt.com` and was registered moments ago, then sign in with your Klaxon username and password.
 4. Pick the workspace, clear any permissions Dot should not have, and choose **Allow access**. This closes the connection window.
+   **Change deadlines directly** starts unticked. Tick it only if Dot should apply deadline changes you ask for without a second approval in Klaxon. Deadline changes Dot infers itself always wait for you on the Dot page. An existing connection gets the permission only after a new connection window.
 5. Ask Dot to list ready tasks. Each Dot connection appears in Klaxon Settings → Agent credentials as **OAuth sign-in**, with its last use. **Revoke** there disconnects Dot at its next call.
 
 Access lasts up to six months. To reconnect after that, or after a revocation, open a new connection window first. If ChatGPT calls Klaxon's revocation endpoint when you remove the connector, the grant ends there too. Otherwise revoke it in Settings.

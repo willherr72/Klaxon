@@ -342,6 +342,7 @@ test("the full flow signs the owner in, issues a scoped grant, serves MCP and ro
   expect(consentBody).toContain('value="owner-planner"');
   expect(consentBody).toContain('value="owner-side"');
   expect(consentBody).not.toContain("owner-foreign");
+
   const next = handleIn(consentBody)!;
   expect(next === page.handle).toBe(false);
 
