@@ -9,7 +9,7 @@ export type FeedRead =
 
 /**
  * GETs the feed. `headerOnly` stops after the first 64 KB, enough to confirm the calendar and read its name.
- * Redirects are refused: Google serves the feed from the address itself.
+ * Redirects are not followed: Google and Outlook serve the feed from the address itself.
  */
 export async function readFeed(url: string, { headerOnly = false, send = fetch }: { headerOnly?: boolean; send?: typeof fetch } = {}): Promise<FeedRead> {
   let response: Response | undefined;
@@ -18,6 +18,9 @@ export async function readFeed(url: string, { headerOnly = false, send = fetch }
       headers: { Accept: "text/calendar", "User-Agent": "Klaxon" }, signal: AbortSignal.timeout(30_000) });
     if (response.status === 404 || response.status === 410) return { kind: "not_found" };
     if (response.status === 401 || response.status === 403) return { kind: "rejected" };
+    // Outlook answers an unknown or unpublished calendar with a redirect to its error page.
+    const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") ?? "" : "";
+    if (/\/errorFE\.aspx/i.test(location)) return { kind: /httpCode=(?:404|410)\b/i.test(location) ? "not_found" : "rejected" };
     if (response.status !== 200 || !response.body) return { kind: "transient" };
     const limit = headerOnly ? headerBytes : maxFeedBytes;
     const length = Number(response.headers.get("content-length") ?? NaN);

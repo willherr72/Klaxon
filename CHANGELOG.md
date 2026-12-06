@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.14] — 2026-12-05
+
+### Klaxon Planner
+
+- **Outlook calendar from a link.** In Outlook on the web, publish your calendar (Settings → Calendar → Shared calendars → Publish a calendar, with **Can view all details**) and copy its ICS link. Paste it under Settings → Connections → **Connect Outlook calendar**; on a phone it sits on the Outlook calendar row. Klaxon reads it every 15 minutes like a Google Calendar link, uses Outlook's show-as (busy, tentative, free, away) and its time zones, and never changes your calendar. No Microsoft sign-in or app registration is needed.
+- Meetings on the Board's phone schedule now say whether they came from Google Calendar or Outlook, instead of "Meeting".
+
 ## [2.0.13] — 2026-12-04
 
 ### Klaxon Planner

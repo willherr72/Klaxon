@@ -21,7 +21,7 @@ function event(uid: string, start: string, end: string, summary: string, extra: 
   return ["BEGIN:VEVENT", "DTSTART:" + start, "DTEND:" + end, "UID:" + uid, "SUMMARY:" + summary, ...extra, "END:VEVENT"].join("\r\n");
 }
 
-const served = vi.hoisted(() => ({ text: "", status: 200, requests: [] as string[] }));
+const served = vi.hoisted(() => ({ text: "", status: 200, location: "", requests: [] as string[] }));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -29,13 +29,15 @@ beforeEach(() => {
   vi.stubEnv("KLAXON_PROVIDER_STORAGE_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
   served.requests = [];
   served.status = 200;
+  served.location = "";
   served.text = calendar([
     event("dentist@google.com", "20261207T150000Z", "20261207T160000Z", "Dentist"),
     event("standup@google.com", "20261207T150000Z", "20261207T153000Z", "Stand up", ["RRULE:FREQ=DAILY;COUNT=3"]),
   ]);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     served.requests.push(String(url));
-    return new Response(served.status === 200 ? served.text : null, { status: served.status, headers: { "content-type": "text/calendar" } });
+    return new Response(served.status === 200 ? served.text : null, { status: served.status,
+      headers: { "content-type": "text/calendar", ...(served.location && { location: served.location }) } });
   }));
 });
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -86,6 +88,37 @@ test("connecting a Google Calendar link reads it at once and stores its events",
   const stored = await h.t.run(async ({ db }) => JSON.stringify([await db.query("integrationConnections").collect(), await db.query("calendarEvents").collect()]));
   expect(stored).not.toContain("private-0123");
   expect(served.requests.every(url => url === address)).toBe(true);
+  expect((await h.owner.query(anyApi.connections.list, { workspaceId: h.workspaceId, paginationOpts: { cursor: null, numItems: 10 } }))
+    .page.map((row: { feed?: string }) => row.feed)).toEqual(["google"]);
+});
+
+const outlookAddress = "https://outlook.office365.com/owa/calendar/0f1e2d3c4b5a69788796a5b4c3d2e1f0@example.com/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678901234567/calendar.ics";
+
+test("an Outlook published calendar connects the same way and is labelled as Outlook", async () => {
+  const h = await setup();
+  served.text = served.text.replace("X-WR-CALNAME:Will Personal", "X-WR-CALNAME:Calendar");
+  expect(await h.connect(outlookAddress)).toEqual({ publicId: expect.any(String), name: "Outlook calendar" });
+  await h.run();
+  expect((await h.live()).map(row => row.title)).toEqual(["Dentist", "Stand up", "Stand up", "Stand up"]);
+  expect(await h.status()).toEqual([expect.objectContaining({ label: "Outlook calendar", source: "outlook", eventCount: 4 })]);
+  const list = await h.owner.query(anyApi.connections.list, { workspaceId: h.workspaceId, paginationOpts: { cursor: null, numItems: 10 } });
+  expect(list.page.map((row: { provider: string; feed?: string }) => [row.provider, row.feed])).toEqual([["ical", "outlook"]]);
+  const day = await h.owner.query(anyApi.calendar.list, { workspaceId: h.workspaceId, localDate: "2026-12-07", view: "day", timezone: "America/Chicago" });
+  expect(day.events.map((event: { feed?: string }) => event.feed)).toEqual(["outlook", "outlook"]);
+  // A Google calendar beside it stays its own connection.
+  served.text = served.text.replace("X-WR-CALNAME:Calendar", "X-WR-CALNAME:Will Personal");
+  await h.connect();
+  expect((await h.status()).map((row: { source: string }) => row.source).sort()).toEqual(["google", "outlook"]);
+});
+
+test("Outlook's error-page redirect for an unpublished calendar reads as not found", async () => {
+  const h = await setup();
+  served.status = 302;
+  served.location = "/owa/auth/errorFE.aspx?httpCode=404";
+  await expect(h.connect(outlookAddress)).rejects.toThrow(/CALENDAR_FEED_NOT_FOUND/);
+  served.location = "https://elsewhere.example/";
+  await expect(h.connect(outlookAddress)).rejects.toThrow(/CALENDAR_FEED_UNREACHABLE/);
+  expect(await h.status()).toEqual([]);
 });
 
 test("each read updates moved events, adds new ones, removes deleted ones and leaves the rest untouched", async () => {

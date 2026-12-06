@@ -50,7 +50,7 @@
   type Row = { key: string; title: string; href?: string };
   type Paging = { workspaceId: string; paginationOpts: { cursor: string | null; numItems: number } };
   type Connection = { provider: string; state: 'active' | 'paused' | 'reauthorization_required' | 'disconnected';
-    resourceCount: number; requestedScopes: string[]; grantedScopes: string[] };
+    resourceCount: number; requestedScopes: string[]; grantedScopes: string[]; feed?: 'google' | 'outlook' };
   type Credential = { expiresAt: number; revokedAt?: number };
   // The same reads, with the same arguments, as the sections behind the list: the client shares one subscription for each.
   const connectionList = makeFunctionReference<'query', Paging, { page: Connection[]; isDone: boolean }>('connections:list');
@@ -117,7 +117,9 @@
   function connectionStatus(key: Provider): Status | undefined {
     if (!connections) return undefined;
     const { scope, one, many } = providers[key];
-    const rows = connections.page.filter(row => row.provider === key && row.state !== 'disconnected');
+    // A published Outlook calendar is read as a calendar link but belongs on the Outlook row.
+    const rows = connections.page.filter(row => (row.provider === 'ical' && row.feed === 'outlook' ? 'outlook' : row.provider) === key &&
+      row.state !== 'disconnected');
     // Only the first connections are read here; a provider missing from them may be further down the list.
     if (!rows.length) return connections.isDone ? { text: 'Not connected' } : undefined;
     if (rows.some(row => row.state === 'reauthorization_required')) return { text: 'Sign in again to keep syncing', tone: 'warning' };

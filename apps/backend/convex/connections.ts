@@ -1,4 +1,5 @@
 import { scheduleFeedRead, stopFeedReads } from "./model/calendarFeedStore";
+import { accountSource } from "./model/calendarFeedParse";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { makeFunctionReference, paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -48,7 +49,8 @@ function summary(row: Connection) {
     resourceCount: row.scopeIds.length, metadataPolicy: row.metadataPolicy,
     requestedScopes: validGrantedScopes(row.provider, requested, requested) ? requested : [],
     grantedScopes: validGrantedScopes(row.provider, requested, row.grantedScopes) ? row.grantedScopes : [],
-    purgeComplete: row.purgeComplete === true, updatedAt: row.updatedAt };
+    purgeComplete: row.purgeComplete === true, updatedAt: row.updatedAt,
+    ...(row.provider === "ical" && row.state !== "disconnected" && { feed: accountSource(row.accountId) }) };
 }
 
 export const list = query({

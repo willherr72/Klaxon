@@ -4,7 +4,7 @@
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
   import { errorCode } from '../contracts';
   import { calendarClock } from '../calendar/calendar-clock';
-  import { calendarEventLabels } from '../calendar/calendar-contract';
+  import { calendarEventLabels, eventSource } from '../calendar/calendar-contract';
   import { queries, type Schedule } from '../overview/queries';
   import { pullRequestLane, pullRequestLanes, pullRequestQueries, type TrackedPullRequest } from '../pull-requests/contract';
   import { remindersApi, type Reminder } from '../reminders/reminder-contract';
@@ -256,7 +256,6 @@
     onPanel(boardPanels[next]);
     document.getElementById(`board-tab-${boardPanels[next]}`)?.focus();
   }
-  const providerLabels: Record<string, string> = { outlook: 'Outlook', google: 'Google Calendar' };
   const sheetDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' });
   /** The phone schedule: the day's meetings and time blocks as a plain list in time order, all-day entries first. */
   const agenda = $derived.by(() => {
@@ -270,7 +269,7 @@
         const { label, statusLabel } = calendarEventLabels(event);
         const anonymous = event.availability === 'busy' && !event.title;
         // Where it came from, then anything other than plain busy (tentative, free), then how long.
-        const source = anonymous ? 'Private meeting' : providerLabels[event.provider ?? ''] ?? 'Meeting';
+        const source = anonymous ? 'Private meeting' : eventSource(event) ?? 'Meeting';
         const parts = [source, event.availability === 'busy' ? undefined : statusLabel, event.allDay ? undefined : minutes(event)];
         return { key: 'event-' + event.publicId, startAt: event.startAt, allDay: event.allDay, kind: anonymous ? 'busy' as const : 'event' as const,
           label, sub: parts.filter(Boolean).join(' · '), taskPublicId: undefined };

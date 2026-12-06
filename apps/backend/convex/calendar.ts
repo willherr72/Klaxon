@@ -5,6 +5,7 @@ import { internalMutation, mutation, query, type DatabaseReader } from "./_gener
 import { authorize, requireSessionUser } from "./model/access";
 import { blocksInRange, blockTask, compareIds, eventsInRange, isBusy, outlookMayBeStale, preferenceRow, visibleEvent, visiblePreferences } from "./model/calendarStore";
 import { overlapFields } from "./model/calendarOverlap";
+import { accountSource } from "./model/calendarFeedParse";
 import { calendarError, calendarRange, validateInterval, zonedClock, type Interval } from "./model/calendarTime";
 import { requireExpectedRevision, runOperation } from "./model/operations";
 import { taskByPublicId } from "./model/reads";
@@ -48,7 +49,8 @@ export const list = query({
         return { publicId, revision, startAt, endAt, localDate, timezone, title, origin, locked,
           taskId: task?._id, taskPublicId: task?.publicId, taskTitle: task?.title, taskStatus: task?.status };
       }),
-      events: events.map(visibleEvent),
+      events: events.map(row => ({ ...visibleEvent(row),
+        ...(row.event.provider === "ical" && { feed: accountSource(row.connection.accountId) }) })),
     };
   },
 });

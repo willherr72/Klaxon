@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { feedAccountId, feedHeader, normalizeFeedUrl, parseFeed, prefilter } from "../convex/model/calendarFeedParse";
+import { accountSource, feedAccountId, feedHeader, feedSource, normalizeFeedUrl, parseFeed, prefilter } from "../convex/model/calendarFeedParse";
 
 const chicago = `BEGIN:VTIMEZONE
 TZID:America/Chicago
@@ -105,4 +105,74 @@ test("instance IDs are stable between syncs, so an unchanged calendar rewrites n
   const first = (await parseFeed(feed, window))!.instances.map(i => i.externalEventId);
   const second = (await parseFeed(feed, window))!.instances.map(i => i.externalEventId);
   expect(second).toEqual(first);
+});
+
+// Shaped like an Outlook / Exchange Online published calendar: Windows zone names, no X-WR-TIMEZONE,
+// Outlook's show-as in X-MICROSOFT-CDO-BUSYSTATUS and a calendar simply named "Calendar".
+const outlook = [
+  "BEGIN:VCALENDAR", "METHOD:PUBLISH", "PRODID:Microsoft Exchange Server 2010", "VERSION:2.0", "X-WR-CALNAME:Calendar",
+  "BEGIN:VTIMEZONE", "TZID:Central Standard Time",
+  "BEGIN:STANDARD", "DTSTART:16010101T020000", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0600",
+  "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=1SU;BYMONTH=11", "END:STANDARD",
+  "BEGIN:DAYLIGHT", "DTSTART:16010101T020000", "TZOFFSETFROM:-0600", "TZOFFSETTO:-0500",
+  "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=2SU;BYMONTH=3", "END:DAYLIGHT", "END:VTIMEZONE",
+  "BEGIN:VEVENT", "DESCRIPTION:\\n", "RRULE:FREQ=WEEKLY;UNTIL=20270101T150000Z;INTERVAL=1;BYDAY=MO;WKST=SU",
+  "UID:040000008200E00074C5B7101A82E00800000000A1B2C3D4E5F6A701000000000000000010000000",
+  "SUMMARY:Team sync", "DTSTART;TZID=Central Standard Time:20261026T090000", "DTEND;TZID=Central Standard Time:20261026T093000",
+  "CLASS:PUBLIC", "PRIORITY:5", "DTSTAMP:20261201T000000Z", "TRANSP:OPAQUE", "STATUS:CONFIRMED", "SEQUENCE:0",
+  "X-MICROSOFT-CDO-BUSYSTATUS:BUSY", "END:VEVENT",
+  "BEGIN:VEVENT", "UID:tentative-1", "SUMMARY:Vendor call", "DTSTART;TZID=Central Standard Time:20261028T130000",
+  "DTEND;TZID=Central Standard Time:20261028T140000", "TRANSP:OPAQUE", "STATUS:CONFIRMED",
+  "X-MICROSOFT-CDO-BUSYSTATUS:TENTATIVE", "END:VEVENT",
+  "BEGIN:VEVENT", "UID:remote-1", "SUMMARY:Working from home", "DTSTART;TZID=Central Standard Time:20261029T080000",
+  "DTEND;TZID=Central Standard Time:20261029T170000", "TRANSP:OPAQUE", "X-MICROSOFT-CDO-BUSYSTATUS:WORKINGELSEWHERE", "END:VEVENT",
+  "BEGIN:VEVENT", "UID:pto-1", "SUMMARY:PTO", "DTSTART;VALUE=DATE:20261030", "DTEND;VALUE=DATE:20261031",
+  "TRANSP:TRANSPARENT", "X-MICROSOFT-CDO-BUSYSTATUS:OOF", "END:VEVENT",
+  "END:VCALENDAR", "",
+].join("\r\n");
+const outlookAddress = "https://outlook.office365.com/owa/calendar/0f1e2d3c4b5a69788796a5b4c3d2e1f0@example.com/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678901234567/calendar.ics";
+
+test("an Outlook published calendar address is accepted in its ICS form only", () => {
+  expect(normalizeFeedUrl(" " + outlookAddress + " ")).toBe(outlookAddress);
+  expect(normalizeFeedUrl(outlookAddress.replace("https://", "webcal://"))).toBe(outlookAddress);
+  expect(normalizeFeedUrl(outlookAddress.replace("calendar.ics", "reachcalendar.ics"))).toBe(outlookAddress.replace("calendar.ics", "reachcalendar.ics"));
+  const live = "https://outlook.live.com/owa/calendar/00000000-0000-0000-0000-000000000000/0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9/cid-0123456789ABCDEF/calendar.ics";
+  expect(normalizeFeedUrl(live)).toBe(live);
+  for (const bad of [outlookAddress.replace("calendar.ics", "calendar.html"), outlookAddress + "?x=1",
+    outlookAddress.replace("outlook.office365.com", "outlook.office365.com.evil.example"), outlookAddress.replace("https:", "http:"),
+    "https://outlook.office365.com/owa/calendar/abc@example.com/short/calendar.ics",
+    "https://outlook.office365.com/owa/calendar/calendar.ics"]) expect(normalizeFeedUrl(bad)).toBeUndefined();
+  expect(feedSource(outlookAddress)).toBe("outlook");
+});
+
+test("an Outlook calendar keeps its account ID when its publishing key is reset, and is marked as Outlook", async () => {
+  const a = await feedAccountId(outlookAddress);
+  const b = await feedAccountId(outlookAddress.replace("a1b2c3d4e5f6", "ffffffffffff"));
+  const c = await feedAccountId(outlookAddress.replace("0f1e2d3c", "99999999"));
+  expect(a).toBe(b);
+  expect(a).not.toBe(c);
+  expect(a).toMatch(/^ical-outlook-[0-9a-f]{40}$/);
+  expect(accountSource(a)).toBe("outlook");
+  expect(accountSource(await feedAccountId("https://calendar.google.com/calendar/ical/x/private-0123456789abcdef/basic.ics"))).toBe("google");
+});
+
+test("an Outlook feed's Windows zone names and show-as are read", async () => {
+  expect(feedHeader(outlook)).toEqual({ name: "Calendar", timezone: "Central Standard Time" });
+  const parsed = (await parseFeed(outlook, { startAt: Date.parse("2026-10-26T00:00:00Z"), endAt: Date.parse("2026-11-10T00:00:00Z") }))!;
+  expect(parsed.timezone).toBe("America/Chicago");
+  expect(parsed.instances.map(i => [i.title, i.kind === "timed" ? new Date(i.startAt).toISOString() : i.startDate,
+    i.availability, i.timezone])).toEqual([
+    ["Team sync", "2026-10-26T14:00:00.000Z", "busy", "America/Chicago"], // CDT until Nov 1.
+    ["Vendor call", "2026-10-28T18:00:00.000Z", "tentative", "America/Chicago"],
+    ["Working from home", "2026-10-29T13:00:00.000Z", "free", "America/Chicago"],
+    ["PTO", "2026-10-30", "busy", "America/Chicago"],
+    ["Team sync", "2026-11-02T15:00:00.000Z", "busy", "America/Chicago"], // CST from Nov 1.
+    ["Team sync", "2026-11-09T15:00:00.000Z", "busy", "America/Chicago"],
+  ]);
+});
+
+test("a zone the Windows table does not list still resolves through the feed's own VTIMEZONE", async () => {
+  const renamed = outlook.replaceAll("Central Standard Time", "Custom Plant Time");
+  const parsed = (await parseFeed(renamed, { startAt: Date.parse("2026-10-26T00:00:00Z"), endAt: Date.parse("2026-10-27T00:00:00Z") }))!;
+  expect(parsed.instances.map(i => i.kind === "timed" && new Date(i.startAt).toISOString())).toEqual(["2026-10-26T14:00:00.000Z"]);
 });

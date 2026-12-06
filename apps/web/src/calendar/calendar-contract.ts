@@ -35,7 +35,14 @@ const availabilityLabels = {
 export type Event = Interval & {
   publicId: string; revision: number; localDate: string; timezone: string; title?: string;
   provider: string; allDay: boolean; availability: keyof typeof availabilityLabels; connectionState: string;
+  /** For a calendar read from a link: which service published it. */
+  feed?: 'google' | 'outlook';
 };
+/** The calendar an event came from, as people name it. */
+export function eventSource({ provider, feed }: { provider?: string; feed?: Event['feed'] }) {
+  if (provider === 'outlook' || (provider === 'ical' && feed === 'outlook')) return 'Outlook';
+  return provider === 'ical' ? 'Google Calendar' : undefined;
+}
 export function calendarEventLabels({ title, availability }: Pick<Event, 'title' | 'availability'>) {
   const status = availabilityLabels[availability] ?? availabilityLabels.unknown;
   return { label: title || status, statusLabel: title && title !== status ? status : undefined };

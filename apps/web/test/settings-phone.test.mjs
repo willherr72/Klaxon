@@ -36,7 +36,7 @@ before(async () => {
         const scenario = params.get('scenario') ?? 'data';
         const now = Date.now();
         const hour = 3_600_000;
-        const scopes = { linear: 'read', github: 'pull_requests:read', outlook: 'Calendars.ReadBasic' };
+        const scopes = { linear: 'read', github: 'pull_requests:read', outlook: 'Calendars.ReadBasic', ical: 'calendar:read' };
         const connection = (provider, state, fields = {}) => ({ publicId: provider + '-connection-0001', revision: 2, provider, state,
           resourceCount: 2, requestedScopes: [scopes[provider]], grantedScopes: state === 'active' ? [scopes[provider]] : [],
           metadataPolicy: provider === 'outlook' ? 'busy_only' : 'minimal', purgeComplete: false, ...fields });
@@ -45,6 +45,8 @@ before(async () => {
           // Consent is saved, but the provider sign-in has not happened yet.
           connection('github', 'active', { grantedScopes: [] }),
           connection('outlook', 'disconnected', { purgeComplete: true }),
+          // A published Outlook calendar is read as a calendar link but counts on the Outlook row.
+          connection('ical', 'active', { feed: 'outlook', resourceCount: 1 }),
         ] : [
           connection('linear', 'active'),
           connection('github', 'active'),
@@ -549,7 +551,7 @@ test('each row says only what is known: other states, nothing set up, failed rea
   assert.deepEqual((await rows(mixed)).slice(0, 7), [
     ['Linear', 'Paused', ''],
     ['GitHub', 'Sign in to finish connecting', 'warning'],
-    ['Outlook calendar', 'Not connected', ''],
+    ['Outlook calendar', 'Connected · 1 calendar', 'success'],
     ['Google Calendar', 'Not connected', ''],
     ['What Dot may do on its own', 'Applies plans on its own, in set hours', ''],
     ['Agent access', 'No active credentials', ''],
