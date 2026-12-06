@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Pull requests no longer scroll sideways on a phone.** With a larger system font, a hidden label on a long task chip reached past the screen's edge. It now stays inside the chip, and a task chip that wraps under its title keeps a full touch target.
+
 ## [2.0.16] — 2026-12-06
 
 ### Klaxon Planner
