@@ -20,7 +20,11 @@
   type Connection = {
     publicId: string; revision: number; provider: string; state: 'active'|'paused'|'reauthorization_required'|'disconnected';
     resourceCount: number; requestedScopes: string[]; grantedScopes: string[]; metadataPolicy?: 'busy_only'|'minimal'; purgeComplete: boolean;
+    /** A calendar link's service. */
+    feed?: 'google' | 'outlook';
   };
+  /** Where a connection is listed: a published Outlook calendar sits with Outlook, though it is read as a calendar link. */
+  const kind = (row: Connection) => row.provider === 'ical' && row.feed === 'outlook' ? 'outlook' : row.provider;
   type Checkpoint = { publicId: string; revision: number; state: 'ready'|'deferred'|'exhausted'|'resync_required'; retryAt: number|null;
     lastSuccessAt: number|null; lastErrorAt: number|null; hasError: boolean; retryExhausted?: boolean };
   type CalendarWindow = { startAt: number; endAt: number };
@@ -91,17 +95,20 @@
   let consentOpen = $state(false), consentDirty = $state(false);
   let consentOpener = $state<HTMLButtonElement>();
   /** Which one-step connect form is open. */
-  let quickOpen = $state<'linear' | 'github' | 'google'>();
-  /** The connection provider each one-step form creates. */
-  const quickRow = { linear: 'linear', github: 'github', google: 'ical' } as const;
+  let quickOpen = $state<'linear' | 'github' | 'google' | 'outlook'>();
+  /** The Settings page each one-step form belongs to. */
+  const quickRow = { linear: 'linear', github: 'github', google: 'ical', outlook: 'outlook' } as const;
+  /** The connection each one-step form creates: an Outlook calendar link is an ical row, not a Microsoft sign-in. */
+  const quickMade = (candidate: keyof typeof quickRow, row: Connection) => candidate === 'outlook'
+    ? row.provider === 'ical' && row.feed === 'outlook' : kind(row) === quickRow[candidate];
   /**
    * Providers that connect from one pasted key and have no connection yet (on a provider's own page, just that one).
    * A provider whose form is open stays listed: its connection appears in the list partway through connecting, and
    * the form must live to report how that ended.
    */
-  const quickProviders = $derived((['linear', 'github', 'google'] as const).filter(candidate =>
+  const quickProviders = $derived((['linear', 'github', 'google', 'outlook'] as const).filter(candidate =>
     (provider === undefined || provider === quickRow[candidate]) &&
-    (quickOpen === candidate || !page?.page.some(row => row.provider === quickRow[candidate] && row.state !== 'disconnected'))));
+    (quickOpen === candidate || !page?.page.some(row => quickMade(candidate, row) && row.state !== 'disconnected'))));
   let savedConsentId = $state<string>();
   let savedConsentOpener: HTMLButtonElement | undefined;
   let busy = $state(false), notice = $state(''), error = $state('');
@@ -424,10 +431,10 @@
         row.provider === 'github' && row.requestedScopes.includes('pull_requests:read') ? 'github' : undefined}
       {@const needsSignIn = signInProvider &&
         (row.state === 'reauthorization_required' || (row.state === 'active' && !row.grantedScopes.length))}
-      <article class="k-settings-item" hidden={provider !== undefined && row.provider !== provider}>
+      <article class="k-settings-item" hidden={provider !== undefined && kind(row) !== provider}>
         <div class="k-settings-item-head">
           <div>
-            <h3 class="k-settings-title"><span class="provider" aria-hidden="true"><Icon name={providerIcons[row.provider] ?? 'link'} /></span>{names[row.provider] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
+            <h3 class="k-settings-title"><span class="provider" aria-hidden="true"><Icon name={providerIcons[row.provider] ?? 'link'} /></span>{names[kind(row)] ?? 'Provider'} · {row.publicId.slice(-8)}</h3>
             {#if row.state !== 'disconnected' && row.provider !== 'ical'}
               <p class="k-settings-meta">{row.resourceCount} selected {row.resourceCount === 1 ? 'resource' : 'resources'} · {row.metadataPolicy === 'busy_only' ? 'Busy time only' : 'Minimal metadata'}</p>
               {#if row.grantedScopes.length}<p class="k-settings-meta">Granted scopes · {row.grantedScopes.join(', ')}</p>
@@ -639,7 +646,7 @@
         {/if}
       </article>
     {:else}<p class="k-settings-item empty">No connections on this page.</p>{/each}
-    {#if provider && page.page.length && !page.page.some(row => row.provider === provider)}
+    {#if provider && page.page.length && !page.page.some(row => kind(row) === provider)}
       <p class="k-settings-item empty">No {names[provider]} connections on this page.</p>
     {/if}
     {#if pages.length > 1 || !page.isDone}

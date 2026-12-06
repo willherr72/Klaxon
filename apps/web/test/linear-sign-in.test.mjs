@@ -542,3 +542,33 @@ test('Google Calendar connects from its secret iCal address and refuses any othe
   await field.waitFor({ state:'detached' });
   assert.deepEqual(outside, []);
 });
+
+test('an Outlook calendar connects from its published ICS link, beside Google Calendar', async t => {
+  const { page, outside } = await openEmpty(t);
+  const address = 'https://outlook.office365.com/owa/calendar/0f1e2d3c4b5a69788796a5b4c3d2e1f0@example.com/a1b2c3d4e5f60718293a4b5c6d7e8f9012345678901234567/calendar.ics';
+  await page.getByRole('button', { name:'Connect Google Calendar', exact:true }).waitFor();
+  await page.getByRole('button', { name:'Connect Outlook calendar', exact:true }).click();
+  await page.getByText('Publish a calendar', { exact:false }).first().waitFor();
+  const field = page.getByLabel('Published calendar ICS link', { exact:true });
+  // The HTML view of the same calendar and a Google address are refused here before anything is sent.
+  for (const wrong of [address.replace('calendar.ics', 'calendar.html'),
+    'https://calendar.google.com/calendar/ical/x/private-0123456789abcdef/basic.ics']) {
+    await field.fill(wrong);
+    await page.getByRole('button', { name:'Connect', exact:true }).click();
+    await page.getByRole('alert').filter({ hasText:'Paste the ICS link of a published Outlook calendar' }).waitFor();
+  }
+  assert.equal(await page.evaluate(() => globalThis.fixture.writes.length), 0);
+  await field.fill(address);
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  const write = await page.evaluate(() => { const { name, args } = globalThis.fixture.writes[0]; return { name, args }; });
+  assert.deepEqual(write, { name:'calendarFeed:connect', args:{ workspaceId:'workspace-a', operationId:write.args.operationId, url:address } });
+  await page.evaluate(() => globalThis.fixture.writes[0].fail('CALENDAR_FEED_NOT_FOUND'));
+  await page.getByRole('alert').filter({ hasText:'Outlook did not find a published calendar at this link' }).waitFor();
+  await page.getByRole('button', { name:'Connect', exact:true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  await page.evaluate(() => globalThis.fixture.writes[1].done({ publicId:'feed-outlook', name:'Outlook calendar' }));
+  await page.getByRole('status').filter({ hasText:'“Outlook calendar” connected. Its events appear on Calendar within a minute.' }).waitFor();
+  await field.waitFor({ state:'detached' });
+  assert.deepEqual(outside, []);
+});

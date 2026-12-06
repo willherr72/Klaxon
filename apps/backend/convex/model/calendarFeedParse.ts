@@ -1,8 +1,10 @@
 import ICAL from "ical.js";
 import { zonedClock, type Interval } from "./calendarTime";
+import { windowsZones } from "./windowsZones";
 
 /**
- * Reading a calendar's private iCal feed (Google Calendar's "Secret address in iCal format").
+ * Reading a calendar's private iCal feed: Google Calendar's "Secret address in iCal format", or an Outlook
+ * calendar published as an ICS link.
  *
  * A personal feed holds every event ever saved, so the text is first cut down to the events that
  * can touch the sync window: repeating ones and those dated near it. Only that remainder is parsed,
@@ -23,7 +25,15 @@ export const maxInstances = 3000;
 const maxSteps = 20_000;
 const dayMs = 86_400_000;
 
-/** Google Calendar's private feed address: https, calendar.google.com, /calendar/ical/<id>/private-<key>/basic.ics. */
+export type FeedSource = "google" | "outlook";
+const outlookHosts = new Set(["outlook.office365.com", "outlook.office.com", "outlook.live.com"]);
+const outlookPath = /^\/owa\/calendar\/((?:[A-Za-z0-9@._-]{1,256}\/){2,3})(?:reach)?calendar\.ics$/i;
+
+/**
+ * A feed address Klaxon reads, or undefined:
+ * Google's private address (https://calendar.google.com/calendar/ical/<id>/private-<key>/basic.ics), or an
+ * Outlook published calendar (https://outlook.office365.com/owa/calendar/<id>@<domain>/<key>/calendar.ics).
+ */
 export function normalizeFeedUrl(input: string): string | undefined {
   let url: URL;
   try {
@@ -31,11 +41,28 @@ export function normalizeFeedUrl(input: string): string | undefined {
   } catch {
     return;
   }
-  if (url.protocol !== "https:" || url.hostname !== "calendar.google.com" || url.port || url.username || url.password ||
-      url.search || url.hash) return;
-  const match = /^\/calendar\/ical\/([^/]{1,256})\/(private-[0-9a-f]{16,64})\/basic\.ics$/i.exec(url.pathname);
-  if (!match) return;
-  return "https://calendar.google.com" + url.pathname;
+  if (url.protocol !== "https:" || url.port || url.username || url.password || url.search || url.hash) return;
+  if (url.hostname === "calendar.google.com") {
+    if (!/^\/calendar\/ical\/([^/]{1,256})\/(private-[0-9a-f]{16,64})\/basic\.ics$/i.test(url.pathname)) return;
+    return "https://calendar.google.com" + url.pathname;
+  }
+  if (outlookHosts.has(url.hostname)) {
+    const match = outlookPath.exec(url.pathname);
+    // The last segment before the file is the publishing key: long enough not to be guessed.
+    const key = match?.[1].split("/").at(-2);
+    if (!key || key.length < 16) return;
+    return "https://" + url.hostname + url.pathname;
+  }
+}
+
+/** Which service a normalized feed address belongs to. */
+export function feedSource(url: string): FeedSource {
+  return new URL(url).hostname === "calendar.google.com" ? "google" : "outlook";
+}
+
+/** The source an account ID was made for: Outlook feeds carry it in the ID, so it survives without the address. */
+export function accountSource(accountId: string): FeedSource {
+  return accountId.startsWith("ical-outlook-") ? "outlook" : "google";
 }
 
 async function sha256(text: string) {
@@ -43,8 +70,16 @@ async function sha256(text: string) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** An opaque account ID for a feed: its address names the calendar, so the same calendar is never connected twice. */
+/**
+ * An opaque account ID for a feed: its address names the calendar, so the same calendar is never connected twice.
+ * The key is left out, so a reset address for the same calendar replaces the old one.
+ */
 export async function feedAccountId(url: string) {
+  if (feedSource(url) === "outlook") {
+    const parsed = new URL(url);
+    const calendar = parsed.pathname.split("/")[3].toLowerCase();
+    return "ical-outlook-" + (await sha256(parsed.hostname.replace(/^outlook\.office\.com$/, "outlook.office365.com") + "/" + calendar)).slice(0, 40);
+  }
   return "ical-" + (await sha256(url.replace(/\/private-[0-9a-f]+\//i, "/"))).slice(0, 40);
 }
 
@@ -63,7 +98,10 @@ export function feedHeader(text: string) {
   if (!header[0]?.trim().toUpperCase().startsWith("BEGIN:VCALENDAR")) return;
   const until = header.findIndex(line => /^BEGIN:(VEVENT|VTIMEZONE)/i.test(line));
   const lines = until < 0 ? header : header.slice(0, until);
-  return { name: unescapeText(headerValue(lines, "X-WR-CALNAME")), timezone: headerValue(lines, "X-WR-TIMEZONE") };
+  // Outlook names no zone in the header; its first VTIMEZONE is the calendar's own.
+  const zone = header.slice(until < 0 ? header.length : until).find(line => /^TZID[:;]/i.test(line));
+  return { name: unescapeText(headerValue(lines, "X-WR-CALNAME")), timezone: headerValue(lines, "X-WR-TIMEZONE") ??
+    zone?.slice(zone.indexOf(":") + 1).trim() };
 }
 
 function unescapeText(value: string | undefined) {
@@ -103,7 +141,8 @@ export function prefilter(text: string, window: Interval) {
   return kept.join("\r\n");
 }
 
-function iana(tzid: string | undefined) {
+function iana(name: string | undefined) {
+  const tzid = name && (Object.hasOwn(windowsZones, name.trim()) ? windowsZones[name.trim()] : name);
   if (!tzid || tzid.length > 100 || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(tzid)) return;
   try {
     return zonedClock(tzid);
@@ -139,6 +178,12 @@ function title(value: unknown) {
 }
 
 function availability(component: ICAL.Component): "free" | "tentative" | "busy" {
+  // Outlook's own show-as, which it also writes for events it exports as opaque.
+  switch (String(component.getFirstPropertyValue("x-microsoft-cdo-busystatus") ?? "").toUpperCase()) {
+    case "FREE": case "WORKINGELSEWHERE": return "free";
+    case "TENTATIVE": return "tentative";
+    case "BUSY": case "OOF": return "busy";
+  }
   if (String(component.getFirstPropertyValue("transp") ?? "").toUpperCase() === "TRANSPARENT") return "free";
   return String(component.getFirstPropertyValue("status") ?? "").toUpperCase() === "TENTATIVE" ? "tentative" : "busy";
 }

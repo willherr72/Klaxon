@@ -4,8 +4,8 @@
   import { errorCode } from '../contracts';
   import { watchQuery } from '../watch-query';
 
-  /** A connected Google Calendar's last read, with Refresh now. The calendar's address never reaches the app. */
-  type Feed = { publicId: string; state: string; label?: string; lastSuccessAt: number | null; lastErrorAt: number | null;
+  /** A connected Google or Outlook calendar's last read, with Refresh now. The calendar's address never reaches the app. */
+  type Feed = { publicId: string; state: string; label?: string; source?: 'google' | 'outlook'; lastSuccessAt: number | null; lastErrorAt: number | null;
     lastError: string | null; nextAt: number | null; eventCount: number | null; truncated: boolean };
   const status = makeFunctionReference<'query', { workspaceId: string }, Feed[]>('calendarFeed:status');
   const refreshNow = makeFunctionReference<'mutation', { workspaceId: string; publicId: string }, { queued: boolean }>('calendarFeed:refreshNow');
@@ -17,6 +17,13 @@
     unreadable: 'Klaxon could not read this calendar.',
     transient: 'Google could not be reached. Klaxon will try again.',
   };
+  const outlookProblems: Record<string, string> = {
+    not_found: 'Outlook no longer publishes this calendar. If you stopped or reset publishing, publish it again and connect the new ICS link.',
+    rejected: 'Outlook refused this link. Publish the calendar again and connect the new ICS link.',
+    transient: 'Outlook could not be reached. Klaxon will try again.',
+  };
+  const problem = (feed: Feed, code: string) =>
+    (feed.source === 'outlook' ? outlookProblems[code] : undefined) ?? problems[code] ?? problems.unreadable;
 
   let { client, workspaceId, publicId, disabled, onUnauthenticated }: {
     client: ConvexClient; workspaceId: string; publicId: string; disabled: boolean; onUnauthenticated: () => void;
@@ -58,7 +65,7 @@
       <p class="k-settings-meta" role="status">Reading the calendar…</p>
     {/if}
     {#if feed.truncated}<p class="k-settings-meta">Only the first 3,000 events in that range are shown.</p>{/if}
-    {#if feed.lastError}<p role="alert">{problems[feed.lastError] ?? problems.unreadable}</p>{/if}
+    {#if feed.lastError}<p role="alert">{problem(feed, feed.lastError)}</p>{/if}
     {#if feed.state === 'active'}
       <button disabled={disabled || busy} onclick={refresh}>{busy ? 'Refreshing…' : 'Refresh now'}</button>
     {/if}

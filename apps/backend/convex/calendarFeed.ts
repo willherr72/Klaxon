@@ -5,7 +5,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { action, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { storeProviderCredential } from "./integrationSecrets";
 import { authorize, requireSessionUser } from "./model/access";
-import { feedAccountId, normalizeFeedUrl, feedHeader } from "./model/calendarFeedParse";
+import { accountSource, feedAccountId, feedHeader, feedSource, normalizeFeedUrl } from "./model/calendarFeedParse";
 import { readFeed } from "./model/calendarFeedHttp";
 import {
   applyFeedInstances, feedCheckpoint, feedInstance, intervalMs, readableFeed, refreshNowSpacingMs, scheduleFeedRead,
@@ -17,8 +17,9 @@ import { sealProviderTokens } from "./model/providerTokens";
 import { workspaceId } from "./model/values";
 
 /**
- * Google Calendar through its private iCal address. The owner pastes the "Secret address in iCal format";
- * it is sealed like any provider token and read every 15 minutes into the shared calendar event store.
+ * Google or Outlook calendars through a private iCal address. The owner pastes Google's "Secret address in iCal
+ * format" or an Outlook calendar's published ICS link; it is sealed like any provider token and read every 15 minutes
+ * into the shared calendar event store.
  */
 
 type Connection = Doc<"integrationConnections">;
@@ -41,7 +42,7 @@ function binding(row: Connection) {
   return { _id, workspaceId, userId, provider, accountId, requestedScopes, scopeIds, metadataPolicy };
 }
 
-/** Refuses a caller who cannot manage the workspace before the feed address leaves for Google. */
+/** Refuses a caller who cannot manage the workspace before the feed address is fetched. */
 export const gate = internalQuery({
   args: { workspaceId },
   returns: v.null(),
@@ -98,7 +99,7 @@ export const finishConnection = internalMutation({
   },
 });
 
-/** Connects a Google Calendar by its private iCal address. Pasting a new address for the same calendar replaces the old one. */
+/** Connects a calendar by its private iCal address. Pasting a new address for the same calendar replaces the old one. */
 export const connect = action({
   args: { workspaceId, operationId: v.string(), url: v.string() },
   returns: v.object({ publicId: v.string(), name: v.optional(v.string()) }),
@@ -112,7 +113,9 @@ export const connect = action({
     if (read.kind === "not_found" || read.kind === "rejected") feedError("CALENDAR_FEED_NOT_FOUND");
     if (read.kind === "not_calendar") feedError("CALENDAR_FEED_NOT_CALENDAR");
     if (read.kind !== "text") feedError("CALENDAR_FEED_UNREACHABLE");
-    const name = feedHeader(read.text)?.name?.slice(0, 120);
+    const header = feedHeader(read.text)?.name?.slice(0, 120);
+    // Outlook calls every published calendar "Calendar", which says nothing about where it came from.
+    const name = feedSource(address) === "outlook" && (!header || /^calendar$/i.test(header)) ? "Outlook calendar" : header;
     const accountId = await feedAccountId(address);
     const prepared = await ctx.runMutation(internal.calendarFeed.prepareConnection, { workspaceId, operationId, accountId, label: name });
     const envelope = await sealProviderTokens(prepared.binding, prepared.secretRevision + 1, { accessToken: address });
@@ -132,7 +135,7 @@ export const status = query({
         .eq("provider", "ical").eq("state", state)).take(8)))).flat();
     return Promise.all(rows.map(async row => {
       const feed = (await feedCheckpoint(ctx.db, row))?.icalFeed;
-      return { publicId: row.publicId, revision: row.revision, state: row.state, label: row.label,
+      return { publicId: row.publicId, revision: row.revision, state: row.state, label: row.label, source: accountSource(row.accountId),
         lastSuccessAt: feed?.lastSuccessAt ?? null, lastErrorAt: feed?.lastErrorAt ?? null, lastError: feed?.lastError ?? null,
         nextAt: feed?.nextAt ?? null, eventCount: feed?.eventCount ?? null, truncated: feed?.truncated ?? false };
     }));

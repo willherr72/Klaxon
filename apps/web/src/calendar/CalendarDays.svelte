@@ -1,14 +1,13 @@
 <script lang="ts">
-  /** The calendar an imported event came from, as people know it. */
-  const sourceNames: Record<string, string> = { outlook: 'Outlook', ical: 'Google Calendar' };
-  const sourceName = (provider: string) => sourceNames[provider] ?? provider;
   import { tick } from 'svelte';
   import { bareClock } from '../board/board-contract';
   import { taskHref } from '../planner-route';
   import Icon from '../ui/Icon.svelte';
   import WeekStrip from '../ui/WeekStrip.svelte';
   import { addDays, height, hourHeight, hourMs, labelDate, minuteMs, overlaps, smallPeriod, type CalendarClock } from './calendar-clock';
-  import { calendarEventLabels, isClosedTaskBlock, isElapsedTaskBlock, type Block, type CalendarRange, type Event, type Interval } from './calendar-contract';
+  import { calendarEventLabels, eventSource, isClosedTaskBlock, isElapsedTaskBlock, type Block, type CalendarRange, type Event, type Interval } from './calendar-contract';
+  /** The calendar an imported event came from, as people know it. */
+  const sourceName = (event: Event) => eventSource(event) ?? event.provider;
 
   /**
    * The computer's calendar grid, in the look of the phone calendar: the week strip over one column per shown day,
@@ -169,8 +168,8 @@
               {#each column.allDay as event (event.publicId)}
                 {@const display = calendarEventLabels(event)}
                 <li data-quiet={event.availability === 'free' || event.availability === 'working_elsewhere' || undefined}
-                  title={`${display.label} · All day · ${sourceName(event.provider)}${display.statusLabel ? ' · ' + display.statusLabel : ''}`}>
-                  {display.label}<span class="kp-sr">, all day, {sourceName(event.provider)}{display.statusLabel ? ', ' + display.statusLabel : ''}</span>
+                  title={`${display.label} · All day · ${sourceName(event)}${display.statusLabel ? ' · ' + display.statusLabel : ''}`}>
+                  {display.label}<span class="kp-sr">, all day, {sourceName(event)}{display.statusLabel ? ', ' + display.statusLabel : ''}</span>
                 </li>
               {/each}
             </ul>
@@ -235,7 +234,7 @@
                   {@const event = item.value}
                   {@const display = calendarEventLabels(event)}
                   {@const anonymous = event.availability === 'busy' && !event.title}
-                  {@const source = [sourceName(event.provider), anonymous ? 'Private meeting' : display.statusLabel ?? ''].filter(Boolean).join(' · ')}
+                  {@const source = [sourceName(event), anonymous ? 'Private meeting' : display.statusLabel ?? ''].filter(Boolean).join(' · ')}
                   <li class="cald-item" data-kind={anonymous ? 'busy' : 'event'} style={place(item)}
                     data-quiet={event.availability === 'free' || event.availability === 'working_elsewhere' || undefined}
                     title={`${display.label} · ${between(event)}`}>
