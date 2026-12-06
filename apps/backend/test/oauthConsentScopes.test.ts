@@ -8,5 +8,5 @@ test("every permission starts ticked except changing deadlines directly, which t
   expect(html).toContain('name="scope" value="tasks:read" checked>');
   expect(html).toContain('name="scope" value="tasks:write" checked>');
   expect(html).toContain('name="scope" value="deadlines:write">');
-  expect(html).toContain("without asking again in Klaxon");
+  expect(html).toContain("with no approval in Klaxon. Klaxon cannot tell whether you asked for a change");
 });

@@ -15,7 +15,8 @@ export const scopeDescriptions: Record<AgentScope, string> = {
   "captures:write": "Add and process inbox captures",
   "activity:read": "See the workspace activity history",
   "activity:undo": "Undo task changes made by agents",
-  "deadlines:write": "Change deadlines exactly as you tell it, without asking again in Klaxon. Changes it suggests on its own still wait for you",
+  "deadlines:write": "Change any deadline it can reach directly, with no approval in Klaxon. Klaxon cannot tell whether you asked for " +
+    "a change: Dot is instructed to use it only for changes you ask for and to send its own suggestions to you for approval",
 };
 
 /** Permissions the owner must choose: off unless ticked. */
