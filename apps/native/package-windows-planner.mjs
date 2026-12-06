@@ -55,8 +55,10 @@ await writeFile(config, JSON.stringify({
     // No title bar: the planner's own top bar is the place to drag the window by and holds minimize, maximize and
     // close (apps/web/src/ui/WindowFrame.svelte). The window keeps its shadow and its resizable edges. It opens
     // centred and no larger than the screen, so those buttons are never off its edge.
+    // dragDropEnabled: Tauri's own file-drop handler swallows WebView2's HTML drag events on Windows, which would stop
+    // cards being dragged between days and onto the calendar. The planner accepts no dropped files.
     windows: [{ label: 'main', title: sideBySide ? 'Klaxon Planner' : 'Klaxon', width: 1280, height: 800,
-      minWidth: 360, minHeight: 480, decorations: false, center: true, preventOverflow: true, create: false,
+      minWidth: 360, minHeight: 480, decorations: false, center: true, preventOverflow: true, create: false, dragDropEnabled: false,
       ...(sideBySide && { dataDirectory: 'for-' + slug }) }],
     security: { csp: "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src "
       + hostedProviderConnections(origin) },
