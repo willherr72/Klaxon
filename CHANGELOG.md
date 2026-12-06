@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.15] — 2026-12-06
+
+### Klaxon Planner
+
+- **Drag cards between days on Windows.** The Windows app let its own file-drop handling take over every drag, so cards could not be dropped on another day or on the calendar. It no longer does; the browser and phone apps were not affected.
+
 ## [2.0.14] — 2026-12-05
 
 ### Klaxon Planner
