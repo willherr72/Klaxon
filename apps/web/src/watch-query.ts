@@ -4,6 +4,12 @@ import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex
 export function watchQuery<Query extends FunctionReference<'query'>>(
   client: ConvexClient, query: Query, args: FunctionArgs<Query>,
   receive: (value: FunctionReturnType<Query>) => void, fail: (error: Error) => void,
+  /**
+   * For reads that only display data. While the socket is up, a cached result is the live one another listener already
+   * receives, and the server sends nothing more for the same query and arguments: skipping it would leave the view
+   * loading until the data next changes. Reads whose results confirm a revision for a write keep waiting for the server.
+   */
+  { showCached = false }: { showCached?: boolean } = {},
 ) {
   let cachedAtSubscribe: FunctionReturnType<Query> | undefined;
   const stop = client.onUpdate(query, args, value => {
@@ -15,7 +21,7 @@ export function watchQuery<Query extends FunctionReference<'query'>>(
     receive(value);
   }, fail);
   try {
-    cachedAtSubscribe = stop.getCurrentValue();
+    if (!showCached || !client.connectionState?.().isWebSocketConnected) cachedAtSubscribe = stop.getCurrentValue();
   } catch {
     // onUpdate delivers cached errors to fail.
   }
