@@ -12,8 +12,18 @@ function sameDeadline(before: Deadline, after: Deadline) {
   return after.kind === "instant" && before.at === after.at && before.timezone === after.timezone;
 }
 
+/** Changes an agent made through the board tools; undoing one restores exactly what that tool changed. */
+export type AgentTaskAllowance = { plannedDate?: boolean; deadline?: boolean };
+
+/** What undoing an agent's own event may restore, by the action that recorded it. */
+export function undoAllowance(action: string): AgentTaskAllowance {
+  if (action === "planning.setPlannedDate" || action === "planning.carryForward") return { plannedDate: true };
+  if (action === "planning.correctDeadline") return { deadline: true };
+  return {};
+}
+
 export async function checkAgentTaskChange(db: DatabaseReader, before: Task | null, after: Task, now: number,
-  forceOrganizationCheck = false) {
+  forceOrganizationCheck = false, allow: AgentTaskAllowance = {}) {
   const { workspaceId } = after;
   const targets = before && before.projectId !== after.projectId ? [before, after] : [after];
   // Shared domain validation has already produced the actual resulting task.
@@ -27,6 +37,8 @@ export async function checkAgentTaskChange(db: DatabaseReader, before: Task | nu
     before?.estimateMinutes !== after.estimateMinutes || !sameDeadline(before?.deadline, after.deadline) ||
     previousTags.length !== nextTags.length || previousTags.some((tag, index) => tag !== nextTags[index]);
   await enforceAutonomy(db, workspaceId, targets, now, organizesWork ? "apply" : "preview");
-  if (before && before.plannedDate !== after.plannedDate) throw new ConvexError("TASK_PLAN_REQUIRED");
-  if (before?.deadline && !sameDeadline(before.deadline, after.deadline)) throw new ConvexError("TASK_DEADLINE_PROTECTED");
+  if (before && before.plannedDate !== after.plannedDate && !allow.plannedDate) throw new ConvexError("TASK_PLAN_REQUIRED");
+  if (before?.deadline && !sameDeadline(before.deadline, after.deadline) && !allow.deadline) {
+    throw new ConvexError("TASK_DEADLINE_PROTECTED");
+  }
 }
