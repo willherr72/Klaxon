@@ -7,6 +7,7 @@
   import { addDays, localDate as dateInZone, queries } from '../overview/queries';
   import { settingsPage } from '../settings/settings-page.svelte';
   import Icon from '../ui/Icon.svelte';
+  import DeadlineProposals from './DeadlineProposals.svelte';
   import { watchQuery } from '../watch-query';
   import '../ui/phone-pages.css';
 
@@ -460,6 +461,8 @@
       </ul>
     {/if}
   {/if}
+
+  {#if !signedOut}<DeadlineProposals {client} {workspaceId} disabled={locked} {onUnauthenticated} />{/if}
 
   <a class="kp-nav dot-autonomy" href="#/settings" onclick={openAutonomy}>
     <span class="kp-nav-text">What Dot may do on its own{#if autonomySummary}<span class="kp-sub">{autonomySummary}</span>{/if}</span>

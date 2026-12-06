@@ -64,6 +64,23 @@ before(async () => {
           unscheduled: [{ taskPublicId: 'permit', taskTitle: 'Renew parking permit', reason: 'missing_estimate', remainingMinutes: 30 }],
           carryForwards: [{ taskPublicId: 'login', taskTitle: 'Flaky Android login test', expectedRevision: 4, fromDate: '2026-12-01', toDate: '2026-12-04' }] };
         let plans = scenario === 'empty' ? [] : scenario === 'detailed' ? [detailed] : [plan, carry];
+        // Dot's own deadline suggestions: two imported placeholders, one imported date that may be real, one changed task.
+        const placeholder = { kind: 'instant', at: at('2026-11-18T21:23:00Z') };
+        let deadlines = scenario === 'deadlines' ? [{ publicId: 'deadlines-1', revision: 1, reason: 'Clear imported placeholders from Today',
+          createdAt: at('2026-12-04T15:00:00Z'), expiresAt: at('2026-12-05T15:00:00Z'), timezone, agentLabel: 'Dot', items: [
+            { taskPublicId: 'erd-393', title: 'ERD-393 — ToolHub Mobile Android foundation', status: 'ready', plannedDate: null,
+              before: placeholder, after: null, signals: ['source:legacy_import', 'imported_without_time_zone', 'equals_creation_time'],
+              recommended: true, stale: false },
+            { taskPublicId: 'erd-1590', title: 'ERD-1590 — Claim the target tool', status: 'ready', plannedDate: null,
+              before: placeholder, after: null, signals: ['source:legacy_import', 'imported_without_time_zone', 'equals_creation_time'],
+              recommended: true, stale: false },
+            { taskPublicId: 'stick', title: 'Rotation Stick (Roland)', status: 'ready', plannedDate: null,
+              before: { kind: 'instant', at: at('2026-06-01T17:00:00Z') }, after: null,
+              signals: ['source:legacy_import', 'imported_without_time_zone'], recommended: false, stale: false },
+            { taskPublicId: 'changed', title: 'Renamed since', status: 'ready', plannedDate: '2026-12-08', before: placeholder, after: null,
+              signals: ['source:legacy_import', 'imported_without_time_zone', 'equals_creation_time'], recommended: false, stale: true },
+          ] }] : [];
+        const deadlineListeners = new Set();
         let connection = $state(scenario === 'offline' ? undefined : 1);
         let writes = $state([]);
         let reads = $state([]);
@@ -83,6 +100,7 @@ before(async () => {
             let stopped = false;
             const deliver = value => { if (!stopped) receive(value); };
             if (name === 'agentPlans:pending') listeners.add(deliver);
+            if (name === 'deadlineProposals:pending') deadlineListeners.add(deliver);
             queueMicrotask(() => {
               if (stopped || scenario === 'offline') return;
               reads = [...reads, { name, args }];
@@ -96,12 +114,13 @@ before(async () => {
                   planApplication: scenario === 'detailed' || scenario === 'windows' ? 'automatic' : 'review',
                   schedule: scenario === 'windows' ? [{ weekday: 0, startMinute: 540, endMinute: 1020 }] : [],
                   scope: { kind: 'all' }, excludedTaskPublicIds: [], excludedProjectPublicIds: [] } });
-              } else if (name !== 'agentPlans:pending') fail(new Error('Unexpected query ' + name));
+              } else if (name === 'deadlineProposals:pending') deliver(deadlines);
+              else if (name !== 'agentPlans:pending') fail(new Error('Unexpected query ' + name));
               else if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
               else if (scenario === 'signed-out') fail(new ConvexError('UNAUTHENTICATED'));
               else deliver(plans);
             });
-            const stop = () => { stopped = true; listeners.delete(deliver); };
+            const stop = () => { stopped = true; listeners.delete(deliver); deadlineListeners.delete(deliver); };
             stop.getCurrentValue = () => undefined;
             return stop;
           },
@@ -111,6 +130,15 @@ before(async () => {
             if (scenario === 'slow') await new Promise(resolve => setTimeout(resolve, 600));
             // An operation sent again gets its first answer, as the server gives it.
             if (receipts.has(args.operationId)) return receipts.get(args.operationId);
+            if (name === 'deadlineProposals:approve' || name === 'deadlineProposals:reject') {
+              const row = deadlines.find(item => item.publicId === args.publicId);
+              const result = { state: name.endsWith('approve') ? 'approved' : 'rejected', results: row.items.map(item => ({ taskPublicId: item.taskPublicId,
+                outcome: !args.selected.includes(item.taskPublicId) ? 'not_selected' : item.stale ? 'stale' : 'applied' })) };
+              deadlines = deadlines.filter(item => item.publicId !== args.publicId);
+              for (const receive of [...deadlineListeners]) receive(deadlines);
+              receipts.set(args.operationId, result);
+              return result;
+            }
             if (scenario === 'stale' && name === 'agentPlans:approve') throw new ConvexError({ code: 'PLAN_CONTEXT_CHANGED' });
             if (scenario === 'gone') throw new ConvexError({ code: 'REVISION_CONFLICT' });
             if (scenario === 'limit') throw new ConvexError({ code: 'TASK_PLAN_REVIEW_LIMIT' });
@@ -234,7 +262,7 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual((await box(brief.locator('svg'))).slice(2), [16, 16]);
   // It is the planner's today that is read, not the device's.
   const reads = await output(page, 'Reads');
-  assert.deepEqual(reads.map(read => read.name).sort(), ['agenda:today', 'agentPlans:pending', 'autonomy:get', 'planning:getPreferences']);
+  assert.deepEqual(reads.map(read => read.name).sort(), ['agenda:today', 'agentPlans:pending', 'autonomy:get', 'deadlineProposals:pending', 'planning:getPreferences']);
   assert.deepEqual(reads.find(read => read.name === 'agenda:today').args,
     { workspaceId: 'w', localDate: '2026-12-02', timezone: 'America/Chicago', asOf: Date.parse(now) });
   assert.deepEqual(reads.find(read => read.name === 'agentPlans:pending').args, { workspaceId: 'w' });
@@ -325,6 +353,29 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual(await style(card(light, 'Plan for today').getByRole('button', { name: 'Approve' }), 'background-color', 'color'),
     ['rgb(14, 106, 115)', 'rgb(255, 255, 255)']);
   if (process.env.KLAXON_SCREENSHOT_DIR) await light.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone-light.png') });
+});
+
+test('Dot’s deadline suggestions pre-select only imported placeholders and apply exactly what is selected', async t => {
+  const page = await open(t, { scenario: 'deadlines' });
+  const card = page.getByRole('article', { name: 'Dot suggests 4 deadline changes' });
+  await card.waitFor();
+  const box = name => card.getByRole('checkbox', { name });
+  assert.equal(await box(/ERD-393/).isChecked(), true);
+  assert.equal(await box(/ERD-1590/).isChecked(), true);
+  // An imported date that may be real is left for the owner, and a task that changed cannot be selected.
+  assert.equal(await box(/Rotation Stick/).isChecked(), false);
+  assert.equal(await box(/Renamed since/).isDisabled(), true);
+  assert.match(await card.textContent(), /Imported from Klaxon 1, same as when the task was created/);
+  assert.match(await card.textContent(), /Planned for 2026-12-08; that stays as it is\./);
+  assert.match(await card.textContent(), /Only deadlines change\. Planned dates, calendar events and Linear stay as they are\./);
+  // The owner keeps one placeholder for now.
+  await box(/ERD-1590/).uncheck();
+  await card.getByRole('button', { name: 'Apply 1 selected' }).click();
+  await page.getByRole('status').filter({ hasText: '1 deadline changed. Undo any of them in Activity.' }).waitFor();
+  const writes = await output(page, 'Writes');
+  assert.deepEqual(writes.map(({ name, args }) => [name, args.publicId, args.expectedRevision, args.selected]),
+    [['deadlineProposals:approve', 'deadlines-1', 1, ['erd-393']]]);
+  assert.equal(await card.count(), 0);
 });
 
 test('one tap on Approve sends the decision once and the card leaves the list', async t => {

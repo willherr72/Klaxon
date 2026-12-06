@@ -72,7 +72,7 @@ test("the MCP resource accepts a signed access token only for the bound client a
     expect(unbound.headers.get("www-authenticate")).toContain("/.well-known/oauth-protected-resource/mcp");
     await t.run(({db}) => db.patch(credentialId, { oauthPrincipal: principal }));
     const list = await message(await post("tools/list", {}, headers));
-    expect(list.result.tools.map((tool: {name: string}) => tool.name)).toEqual(["list_tasks","get_task","preview_deadline_correction","list_steps","search_tasks","list_waiting","list_task_links"]);
+    expect(list.result.tools.map((tool: {name: string}) => tool.name)).toEqual(["list_tasks","get_task","preview_deadline_correction","get_deadline_proposal","list_steps","search_tasks","list_waiting","list_task_links"]);
     const result = await message(await post("tools/call", { name: "get_task", arguments: {publicId:"sample-task"} }, headers));
     expect(result.result.structuredContent.title).toBe("Review sample");
     expect((await post("tools/list", {}, {authorization: "Bearer " + await sign("other-client")})).status).toBe(401);
@@ -87,7 +87,7 @@ test("the MCP resource accepts a signed access token only for the bound client a
 test("lists only tools allowed by the current grant", async () => {
   const { post } = await fixture();
   const { result } = await message(await post("tools/list", {}));
-  expect(result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_tasks", "get_task", "preview_deadline_correction", "list_steps", "search_tasks", "list_waiting", "list_task_links"]);
+  expect(result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_tasks", "get_task", "preview_deadline_correction", "get_deadline_proposal", "list_steps", "search_tasks", "list_waiting", "list_task_links"]);
   expect(result.tools[1].inputSchema).toMatchObject({ properties: { publicId: { type: "string" } },
     required: ["publicId"], additionalProperties: false });
 });
@@ -106,18 +106,20 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
   const names = (readOnly: boolean, destructive: boolean) => tools.filter(({ annotations }) =>
     annotations.readOnlyHint === readOnly && annotations.destructiveHint === destructive).map(tool => tool.name).sort();
   expect(names(true, false)).toEqual([
-    "get_board", "get_day_plan", "get_planning_context", "get_task", "list_activity", "list_calendar", "list_earlier_planned_tasks",
+    "get_board", "get_day_plan", "get_deadline_proposal", "get_planning_context", "get_task", "list_activity", "list_calendar",
+    "list_earlier_planned_tasks",
     "list_steps", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction", "search_captures", "search_tasks",
   ]);
   expect(names(false, false)).toEqual([
-    "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan",
+    "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan", "propose_deadline_changes",
   ]);
   expect(names(false, true)).toEqual([
     "apply_plan", "carry_forward_task", "complete_step", "complete_task", "move_step", "move_task",
-    "publish_briefing", "reopen_task", "set_planned_date", "snooze_reminder", "undo_change", "update_reminder", "update_step",
+    "publish_briefing", "reopen_task", "set_deadlines", "set_planned_date", "snooze_reminder", "undo_change", "update_reminder",
+    "update_step",
     "update_task",
   ]);
-  expect(tools).toHaveLength(34);
+  expect(tools).toHaveLength(37);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {

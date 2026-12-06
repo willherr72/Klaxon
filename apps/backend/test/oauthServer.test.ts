@@ -318,6 +318,28 @@ test("registration is rate-limited", async () => {
   expect(await tableCount(t, "oauthClients")).toBe(20);
 });
 
+test("a client asking for every permission sees direct deadline changes unticked, and gets them only if the owner ticks it", async () => {
+  const t = backend();
+  await seed(t);
+  const clientId = await registerClient(t);
+  for (const ticked of [false, true]) {
+    const { verifier, challenge } = await pkce();
+    const consent = await signIn(t, authorizePath(clientId, challenge, { scope: null }));
+    expect(consent.body).toContain('name="scope" value="tasks:write" checked>');
+    expect(consent.body).toContain('name="scope" value="deadlines:write">');
+    // The browser sends the boxes that are ticked: the defaults, plus deadlines:write only when the owner ticks it.
+    const scope = ["tasks:read", "tasks:write", ...(ticked ? ["deadlines:write"] : [])];
+    const reply = await submit(t, consent.browser, { handle: consent.handle, action: "approve", workspace: "owner-planner", scope });
+    expect(reply.status).toBe(303);
+    const code = new URL(reply.headers.get("location")!).searchParams.get("code")!;
+    const tokens = await (await exchange(t, { client_id: clientId, code, code_verifier: verifier })).json() as Tokens;
+    expect(tokens.scope.split(" ").includes("deadlines:write")).toBe(ticked);
+    const tools = (await rpc(await mcp(t, tokens.access_token, "tools/list"))).result.tools.map(tool => tool.name);
+    expect(tools.includes("set_deadlines")).toBe(ticked);
+    expect(tools).toContain("propose_deadline_changes");
+  }
+});
+
 test("the full flow signs the owner in, issues a scoped grant, serves MCP and rotates refresh tokens", async () => {
   const t = backend();
   const { userId, workspaceId } = await seed(t);
@@ -342,6 +364,7 @@ test("the full flow signs the owner in, issues a scoped grant, serves MCP and ro
   expect(consentBody).toContain('value="owner-planner"');
   expect(consentBody).toContain('value="owner-side"');
   expect(consentBody).not.toContain("owner-foreign");
+
   const next = handleIn(consentBody)!;
   expect(next === page.handle).toBe(false);
 
@@ -406,6 +429,8 @@ test("the full flow signs the owner in, issues a scoped grant, serves MCP and ro
   expect(third.scope).toBe("tasks:read");
   expect((await rpc(await mcp(t, third.access_token, "tools/list"))).result.tools.map(tool => tool.name)).not.toContain("create_task");
   expect((await refresh(t, clientId, third.refresh_token, { scope: "tasks:read planning:read" })).status).toBe(400);
+  // A refresh can never add the owner-chosen deadline permission to a grant that lacks it.
+  expect((await refresh(t, clientId, third.refresh_token, { scope: "tasks:read deadlines:write" })).status).toBe(400);
   const reuse = await refresh(t, clientId, tokens.refresh_token);
   expect(reuse.status).toBe(400);
   expect(await reuse.json()).toEqual({ error: "invalid_grant" });

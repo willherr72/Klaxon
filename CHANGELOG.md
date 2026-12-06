@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Dot can change deadlines, two ways.**
+  - **Changes Dot suggests on its own** appear on the Dot page under **Deadline changes**, with each task's deadline before and after and why Dot suggests it. Only placeholders from the Klaxon 1 import start ticked, and a task that changed since Dot looked is skipped. **Apply selected** changes exactly what you ticked.
+  - **Exact changes you ask Dot for** apply straight away, once you grant **Change deadlines directly** when connecting Dot. It is off unless you tick it. Klaxon cannot tell whether you asked for a change, so with it ticked, Dot can change any deadline it can reach; Dot is instructed to send its own ideas to you for approval instead.
+  - Either way, only deadlines change. Planned dates, calendar events and Linear stay as they are, and every change can be undone in Activity.
+
 ## [2.0.17] — 2026-12-06
 
 ### Klaxon Planner

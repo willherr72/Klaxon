@@ -66,6 +66,12 @@ function actorKey(actor: ActivityEvent["actor"]): string {
   }
 }
 
+/** Whether this actor already completed an operation, so a retry can replay its receipts instead of re-validating. */
+export async function hasOperationReceipt(db: Writer, workspaceId: Workspace["_id"], actor: ActivityEvent["actor"], operationId: string) {
+  return (await db.query("operationReceipts").withIndex("by_workspace_actor_operation", q =>
+    q.eq("workspaceId", workspaceId).eq("actorKey", actorKey(actor)).eq("operationId", operationId)).unique()) !== null;
+}
+
 function canonicalBytes(input: OperationInput, maxInputBytes: number): Uint8Array<ArrayBuffer> {
   const segments: string[] = [];
   let length = 0;

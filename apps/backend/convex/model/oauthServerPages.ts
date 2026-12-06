@@ -15,7 +15,12 @@ export const scopeDescriptions: Record<AgentScope, string> = {
   "captures:write": "Add and process inbox captures",
   "activity:read": "See the workspace activity history",
   "activity:undo": "Undo task changes made by agents",
+  "deadlines:write": "Change any deadline it can reach directly, with no approval in Klaxon. Klaxon cannot tell whether you asked for " +
+    "a change: Dot is instructed to use it only for changes you ask for and to send its own suggestions to you for approval",
 };
+
+/** Permissions the owner must choose: off unless ticked. */
+const optInScopes: readonly string[] = ["deadlines:write"];
 
 export function escapeHtml(value: string) {
   return value.replace(/[&<>"']/gu, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));
@@ -91,7 +96,7 @@ export function consentPage(view: FormView & { workspaces: { publicId: string; n
     `<label class="choice"><input type="radio" name="workspace" value="${escapeHtml(workspace.publicId)}"${index === 0 ? " checked" : ""} required>` +
     `<span>${escapeHtml(workspace.name)}</span></label>`).join("");
   const scopes = view.scopes.map(scope =>
-    `<label class="choice"><input type="checkbox" name="scope" value="${escapeHtml(scope)}" checked>` +
+    `<label class="choice"><input type="checkbox" name="scope" value="${escapeHtml(scope)}"${optInScopes.includes(scope) ? "" : " checked"}>` +
     `<span>${escapeHtml(scopeDescriptions[scope as AgentScope] ?? scope)} <code class="muted">${escapeHtml(scope)}</code></span></label>`).join("");
   const body = view.workspaces.length
     ? `<fieldset><legend>Workspace</legend>${workspaces}</fieldset>` +
