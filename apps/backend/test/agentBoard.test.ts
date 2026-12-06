@@ -26,6 +26,9 @@ async function setup(mode: "automatic" | "review" = "automatic") {
     "../convex/agentBoard.ts": () => import("../convex/agentBoard"),
     "../convex/agentHistory.ts": () => import("../convex/agentHistory"),
     "../convex/agenda.ts": () => import("../convex/agenda"),
+    "../convex/agentTasks.ts": () => import("../convex/agentTasks"),
+    "../convex/tasks.ts": () => import("../convex/tasks"),
+    "../convex/activity.ts": () => import("../convex/activity"),
   } });
   const now = Date.now();
   const clock = zonedClock(timezone);
@@ -53,7 +56,8 @@ async function setup(mode: "automatic" | "review" = "automatic") {
       deadline: { kind: "instant", at: created } }));
     await db.insert("externalLinks", { workspaceId, publicId: "erd-link", taskId: erd, provider: "linear", connectionId,
       externalObjectId: "issue-0001", canonicalUrl: "https://linear.app/erd/issue/ERD-2834", label: "ERD-2834",
-      relationship: "managed_mirror", cached: { title: "Calibration export", status: "Todo", priority: "Medium" }, ...recordVersion });
+      relationship: "managed_mirror", cached: { title: "Calibration export", status: "Todo", priority: "Medium" },
+      refreshedAt: now - 3_600_000, ...recordVersion });
     await db.insert("tasks", taskRecord(workspaceId, "real-deadline", { plannedDate: today,
       deadline: { kind: "instant", at: now + 3 * day, timezone } }));
     await db.insert("tasks", taskRecord(workspaceId, "unlinked-import", { createdAt: created,
@@ -69,7 +73,18 @@ async function setup(mode: "automatic" | "review" = "automatic") {
   const place = (publicId: string, expectedRevision: number, plannedDate: string | null) =>
     t.mutation(anyApi.agentBoard.setPlannedDate, { ...auth, publicId, expectedRevision, plannedDate, ...op() });
   const preview = (publicId: string) => t.query(anyApi.agentBoard.previewDeadline, { ...auth, publicId });
-  const correct = (args: Record<string, unknown>) => t.mutation(anyApi.agentBoard.correctDeadline, { ...auth, ...op(), ...args });
+  /** Dot's only general task write: deadlines it did not set stay protected whatever the autonomy mode. */
+  const agentUpdate = (publicId: string, expectedRevision: number, patch: Record<string, unknown>) =>
+    t.mutation(anyApi.agentTasks.update, { ...auth, publicId, expectedRevision, patch, ...op() });
+  /** The owner's own edit in the app, as the task details page sends it. */
+  const ownerEdit = (publicId: string, expectedRevision: number, patch: Record<string, unknown>) =>
+    owner.mutation(anyApi.tasks.apply, { workspaceId: ids.workspaceId, operationId: crypto.randomUUID(),
+      command: { kind: "task.update", publicId, expectedRevision, patch } });
+  const ownerUndo = async (expectedRevision: number) => {
+    const event = await t.run(async ({ db }) => (await db.query("activityEvents").collect()).at(-1)!);
+    return owner.mutation(anyApi.activity.undo, { workspaceId: ids.workspaceId, eventId: event._id, expectedRevision,
+      operationId: crypto.randomUUID() });
+  };
   const undo = (eventPublicId: string, expectedRevision: number) => t.mutation(anyApi.agentHistory.undo,
     { ...auth, eventPublicId, expectedRevision, ...op("Owner asked to undo") });
   const appBoard = () => owner.query(anyApi.agenda.board, { workspaceId: ids.workspaceId, from: today, days: 7,
@@ -83,10 +98,10 @@ async function setup(mode: "automatic" | "review" = "automatic") {
   const appColumnsOf = async (publicId: string) => (await appBoard()).columns
     .filter((column: { tasks: { publicId: string }[] }) => column.tasks.some(row => row.publicId === publicId))
     .map((column: { localDate: string }) => column.localDate);
-  return { t, ids, now, today, tuesday, created, board, place, preview, correct, undo, appBoard, appColumnsOf, columnsOf, task, counts };
+  return { t, ids, now, today, tuesday, created, board, place, preview, agentUpdate, ownerEdit, ownerUndo, undo, appBoard, appColumnsOf, columnsOf, task, counts };
 }
 
-test("ERD-2834: place the card on Tuesday, correct its imported deadline with Linear's word, and both boards agree", async () => {
+test("ERD-2834: Dot places the card on Tuesday and suggests the fix; the owner clears the deadline; both boards agree", async () => {
   const f = await setup();
   const before = await f.counts();
   const original = (await f.task())!;
@@ -104,7 +119,7 @@ test("ERD-2834: place the card on Tuesday, correct its imported deadline with Li
   expect(f.columnsOf("erd-2834", first.columns)).toEqual([f.today]);
   expect(await f.appColumnsOf("erd-2834")).toEqual([f.today]);
 
-  // Placing works without touching the deadline, and reports that the card still shows in Today because of it.
+  // Placing works on its own, never touches the deadline, and says the card still shows in Today because of it.
   const placed = await f.place("erd-2834", 1, f.tuesday);
   expect(placed).toMatchObject({ publicId: "erd-2834", revision: 2, activityEventPublicId: expect.any(String),
     board: { plannedDate: f.tuesday, showsInToday: true, todayBecause: "overdue_or_due_today",
@@ -112,36 +127,34 @@ test("ERD-2834: place the card on Tuesday, correct its imported deadline with Li
   expect((await f.task())!.deadline).toEqual(original.deadline);
   expect(f.columnsOf("erd-2834", (await f.board()).columns)).toEqual([f.today, f.tuesday]);
 
-  // The correction rests on the exact linked issue, which has no due date.
-  const proposal = await f.preview("erd-2834");
-  expect(proposal).toMatchObject({ publicId: "erd-2834", revision: 2, correctable: true, basis: "LINEAR_HAS_NO_DUE_DATE",
-    proposedDeadline: null, deadlineSource: "legacy_import", deadline: original.deadline,
+  // The review cites the exact linked issue, which has no due date, and only suggests.
+  expect(await f.preview("erd-2834")).toMatchObject({ publicId: "erd-2834", revision: 2, protected: true,
+    review: "LINEAR_HAS_NO_DUE_DATE", suggestedDeadline: null, deadlineSource: "legacy_import", deadline: original.deadline,
+    ownerAction: expect.stringContaining("owner"),
     evidence: { createdAt: f.created, importedFrom: "linear", importedExternalId: "ERD-2834",
-      linear: { issue: "ERD-2834", issueId: "issue-0001", confirmed: true, dueDate: null } } });
-  const exact = { publicId: "erd-2834", expectedDeadline: original.deadline, deadline: null };
-  await expect(f.correct({ ...exact, expectedRevision: 1 })).rejects.toThrow("REVISION_CONFLICT");
-  await expect(f.correct({ ...exact, expectedRevision: 2, deadline: { kind: "date", date: f.tuesday } }))
-    .rejects.toThrow("DEADLINE_CORRECTION_MISMATCH");
-  await expect(f.correct({ ...exact, expectedRevision: 2, expectedDeadline: { kind: "instant", at: f.created + 1 } }))
-    .rejects.toThrow("DEADLINE_CHANGED");
-  const corrected = await f.correct({ ...exact, expectedRevision: 2 });
-  expect(corrected).toMatchObject({ revision: 3, board: { plannedDate: f.tuesday, showsInToday: false, conflicts: [] } });
-  expect(corrected.board).not.toHaveProperty("todayBecause");
+      linear: { issue: "ERD-2834", issueId: "issue-0001", current: true, connectionState: "active", dueDate: null } } });
+  // In automatic mode, without any owner decision, Dot still cannot clear it.
+  await expect(f.agentUpdate("erd-2834", 2, { deadline: null })).rejects.toThrow("TASK_DEADLINE_PROTECTED");
+  expect((await f.task())!).toMatchObject({ deadline: original.deadline, revision: 2 });
+
+  // The owner clears it in the app; a stale revision is refused first.
+  await expect(f.ownerEdit("erd-2834", 1, { deadline: null })).rejects.toThrow("REVISION_CONFLICT");
+  await f.ownerEdit("erd-2834", 2, { deadline: null });
 
   // Agent and app read the same column: Tuesday, not Today.
   const after = await f.board();
   expect(f.columnsOf("erd-2834", after.columns)).toEqual([f.tuesday]);
   const card = after.columns[2].cards.find((row: { publicId: string }) => row.publicId === "erd-2834");
-  expect(card).toMatchObject({ inColumnBecause: "planned", plannedDate: f.tuesday, conflicts: [] });
+  expect(card).toMatchObject({ inColumnBecause: "planned", plannedDate: f.tuesday, conflicts: [], revision: 3 });
   expect(card).not.toHaveProperty("deadline");
   expect(await f.appColumnsOf("erd-2834")).toEqual([f.tuesday]);
   // Nothing was duplicated and no calendar event or block was made.
   expect(await f.counts()).toEqual(before);
 
-  // Undo is for the latest change at its revision: the correction comes back off and the deadline returns.
-  await expect(f.undo(placed.activityEventPublicId, 3)).rejects.toThrow("REVISION_CONFLICT");
-  await f.undo(corrected.activityEventPublicId, 3);
+  // The owner's undo brings the deadline back; Dot's placement, now older, can no longer be undone by Dot.
+  await f.ownerUndo(3);
   expect((await f.task())!).toMatchObject({ deadline: original.deadline, plannedDate: f.tuesday, revision: 4 });
+  await expect(f.undo(placed.activityEventPublicId, 4)).rejects.toThrow("REVISION_CONFLICT");
   expect(await f.appColumnsOf("erd-2834")).toEqual([f.today, f.tuesday]);
 });
 
@@ -156,30 +169,39 @@ test("undoing a placement puts the card back where it was", async () => {
   expect(await f.appColumnsOf("erd-2834")).toEqual([f.today]);
 });
 
-test("deadlines set in Klaxon and imports without a source's word stay protected", async () => {
+test("deadline reviews never suggest a change without current word from the source", async () => {
   const f = await setup();
-  const real = await f.preview("real-deadline");
-  expect(real).toMatchObject({ correctable: false, protection: "SET_IN_KLAXON", deadlineSource: "klaxon", signals: [] });
-  await expect(f.correct({ publicId: "real-deadline", expectedRevision: 1, expectedDeadline: real.deadline, deadline: null }))
-    .rejects.toThrow("TASK_DEADLINE_PROTECTED");
-  // Equal to its creation time, but nothing authoritative says it has no due date: the owner reviews it in the app.
+  expect(await f.preview("real-deadline")).toMatchObject({ protected: true, review: "SET_IN_KLAXON", deadlineSource: "klaxon",
+    signals: [] });
+  await expect(f.agentUpdate("real-deadline", 1, { deadline: null })).rejects.toThrow("TASK_DEADLINE_PROTECTED");
+  // Equal to its creation time, but nothing authoritative says it has no due date.
   const unlinked = await f.preview("unlinked-import");
-  expect(unlinked).toMatchObject({ correctable: false, protection: "OWNER_REVIEW_REQUIRED",
-    signals: ["imported_without_time_zone", "equals_creation_time"] });
-  await expect(f.correct({ publicId: "unlinked-import", expectedRevision: 1, expectedDeadline: unlinked.deadline, deadline: null }))
-    .rejects.toThrow("TASK_DEADLINE_PROTECTED");
-  // A Linear mirror that no longer speaks for the issue is not evidence either.
-  await f.t.run(async ({ db }) => {
-    const link = (await db.query("externalLinks").collect())[0];
-    await db.patch(link._id, { cached: { ...link.cached, status: "Unassigned" } });
-  });
-  expect(await f.preview("erd-2834")).toMatchObject({ correctable: false, protection: "LINEAR_UNCONFIRMED" });
+  expect(unlinked).toMatchObject({ review: "OWNER_REVIEW", signals: ["imported_without_time_zone", "equals_creation_time"] });
+  expect(unlinked).not.toHaveProperty("suggestedDeadline");
+  // A mirror that is withdrawn, never refreshed, or behind a paused connection does not speak for Linear.
+  const link = await f.t.run(async ({ db }) => (await db.query("externalLinks").collect())[0]);
+  const connection = link.connectionId!;
+  for (const degrade of [
+    () => f.t.run(({ db }) => db.patch(link._id, { cached: { ...link.cached, status: "Unassigned" } })),
+    () => f.t.run(({ db }) => db.patch(link._id, { cached: { status: "Todo" } })),
+    () => f.t.run(({ db }) => db.patch(connection, { state: "paused" })),
+  ]) {
+    await degrade();
+    const review = await f.preview("erd-2834");
+    expect(review).toMatchObject({ review: "LINEAR_NOT_CURRENT", evidence: { linear: { current: false } } });
+    expect(review).not.toHaveProperty("suggestedDeadline");
+    await f.t.run(async ({ db }) => { await db.replace(link._id, (({ _id, _creationTime, ...rest }) => rest)(link));
+      await db.patch(connection, { state: "active" }); });
+  }
+  await f.t.run(({ db }) => db.patch(link._id, { refreshedAt: undefined }));
+  expect(await f.preview("erd-2834")).toMatchObject({ review: "LINEAR_NOT_CURRENT" });
 
   // Moving a card with a real deadline reports the conflict and leaves the deadline alone.
+  const real = (await f.preview("real-deadline")).deadline;
   const moved = await f.place("real-deadline", 1, addLocalDays(f.today, 5));
   expect(moved.board.conflicts).toEqual(["deadline_before_planned_date"]);
   const kept = await f.t.run(async ({ db }) => (await db.query("tasks").collect()).find(row => row.publicId === "real-deadline"));
-  expect(kept).toMatchObject({ deadline: real.deadline, plannedDate: addLocalDays(f.today, 5) });
+  expect(kept).toMatchObject({ deadline: real, plannedDate: addLocalDays(f.today, 5) });
 });
 
 test("placing refuses stale revisions, locked blocks, finished cards and past days", async () => {

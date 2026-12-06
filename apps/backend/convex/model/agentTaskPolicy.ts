@@ -12,14 +12,12 @@ function sameDeadline(before: Deadline, after: Deadline) {
   return after.kind === "instant" && before.at === after.at && before.timezone === after.timezone;
 }
 
-/** Changes an agent made through the board tools; undoing one restores exactly what that tool changed. */
-export type AgentTaskAllowance = { plannedDate?: boolean; deadline?: boolean };
+/** A planned-date change an agent made through a planning tool; undoing it restores exactly that date. */
+export type AgentTaskAllowance = { plannedDate?: boolean };
 
 /** What undoing an agent's own event may restore, by the action that recorded it. */
 export function undoAllowance(action: string): AgentTaskAllowance {
-  if (action === "planning.setPlannedDate" || action === "planning.carryForward") return { plannedDate: true };
-  if (action === "planning.correctDeadline") return { deadline: true };
-  return {};
+  return action === "planning.setPlannedDate" || action === "planning.carryForward" ? { plannedDate: true } : {};
 }
 
 export async function checkAgentTaskChange(db: DatabaseReader, before: Task | null, after: Task, now: number,
@@ -38,7 +36,5 @@ export async function checkAgentTaskChange(db: DatabaseReader, before: Task | nu
     previousTags.length !== nextTags.length || previousTags.some((tag, index) => tag !== nextTags[index]);
   await enforceAutonomy(db, workspaceId, targets, now, organizesWork ? "apply" : "preview");
   if (before && before.plannedDate !== after.plannedDate && !allow.plannedDate) throw new ConvexError("TASK_PLAN_REQUIRED");
-  if (before?.deadline && !sameDeadline(before.deadline, after.deadline) && !allow.deadline) {
-    throw new ConvexError("TASK_DEADLINE_PROTECTED");
-  }
+  if (before?.deadline && !sameDeadline(before.deadline, after.deadline)) throw new ConvexError("TASK_DEADLINE_PROTECTED");
 }

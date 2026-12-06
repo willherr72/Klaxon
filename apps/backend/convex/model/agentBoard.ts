@@ -15,12 +15,11 @@ import { taskByPublicId } from "./reads";
 import { dayPlanRow } from "./scheduling";
 import { applyTaskDomainCommand, checkPublicId } from "./taskDomain";
 import { taskInverse } from "./taskUndo";
-import { deadline as deadlineValue, localDate } from "./values";
 
 /**
  * Direct Day Board control for agents: read the board exactly as the app draws it, put an existing card on a day
- * without a time block, and correct a deadline that an import invented. A planned date, a deadline and a time
- * block stay separate: placing a card never changes its deadline or its blocks.
+ * without a time block, and review where a deadline came from. A planned date, a deadline and a time block stay
+ * separate: placing a card never changes its deadline or its blocks, and agents never change deadlines.
  */
 
 type Task = Doc<"tasks">;
@@ -36,10 +35,6 @@ export const setPlannedDateArgs = v.object({
   ...operation, publicId: v.string(), expectedRevision: v.number(), plannedDate: v.union(v.string(), v.null()),
 });
 export const deadlineCorrectionArgs = v.object({ publicId: v.string() });
-const correctedDeadline = v.union(v.null(), v.object({ kind: v.literal("date"), date: localDate }));
-export const correctDeadlineArgs = v.object({
-  ...operation, publicId: v.string(), expectedRevision: v.number(), expectedDeadline: deadlineValue, deadline: correctedDeadline,
-});
 
 export const agentBoardEndpoints = [
   { name: "get_board", path: "board/get", handler: "agentBoard:get", kind: "query", schema: getBoardArgs, scope: "planning:read",
@@ -54,15 +49,9 @@ export const agentBoardEndpoints = [
       "reported as a conflict. Returns the receipt and the card as the board now shows it. Undo with undo_change." },
   { name: "preview_deadline_correction", path: "tasks/deadline-correction", handler: "agentBoard:previewDeadline", kind: "query",
     schema: deadlineCorrectionArgs, scope: "tasks:read",
-    description: "Show where a task's deadline came from, whether it is protected, and the evidence for correcting it. Only a " +
-      "deadline imported from Klaxon 1 can be corrected, and only when the exact linked Linear issue confirms a different due " +
-      "date or none. Other signals, such as a deadline equal to the creation time, only suggest the owner review it in the " +
-      "app. Ask the owner before applying a proposal." },
-  { name: "correct_imported_deadline", path: "tasks/correct-deadline", handler: "agentBoard:correctDeadline", kind: "mutation",
-    schema: correctDeadlineArgs, scope: "tasks:write",
-    description: "After the owner approves, apply the exact proposal from preview_deadline_correction: pass the current deadline " +
-      "as expectedDeadline and the proposed deadline (null clears it). Deadlines set in Klaxon or by an integration are " +
-      "never changed. Undo with undo_change." },
+    description: "Read-only review of a task's deadline: where it likely came from, the evidence, and a suggested correction " +
+      "when a Klaxon 1 import disagrees with the exact linked, currently synced Linear issue. Agents cannot change deadlines; " +
+      "show the owner the suggestion and evidence, and the owner edits the deadline in the task's details in Klaxon." },
 ] as const satisfies readonly AgentEndpoint[];
 
 // Where a deadline most likely came from. Klaxon stores no deadline provenance, so this is read from the task.
@@ -230,36 +219,40 @@ async function linearEvidence(db: DatabaseReader, task: Task, ownerId: Id<"users
   for (const link of links) {
     if (link.provider !== "linear" || link.relationship !== "managed_mirror" || !link.connectionId) continue;
     const connection = await db.get("integrationConnections", link.connectionId);
-    if (!await canReadLinearMirror(db, connection, task.workspaceId, ownerId)) continue;
-    // Only a mirror the sync filled while the issue was assigned speaks for Linear; a withdrawn one keeps stale fields.
-    const confirmed = !!link.cached?.title && link.cached.status !== "Deleted" && link.cached.status !== "Unassigned";
+    if (!connection || !await canReadLinearMirror(db, connection, task.workspaceId, ownerId)) continue;
+    // Only a mirror an active sync filled while the issue was assigned speaks for Linear. A paused or signed-out
+    // connection, a withdrawn issue or a mirror never refreshed keeps stale fields, so it suggests nothing.
+    const current = connection.state === "active" && !!link.cached?.title && link.refreshedAt !== undefined &&
+      link.cached.status !== "Deleted" && link.cached.status !== "Unassigned";
     return { issue: link.label ?? null, issueId: link.externalObjectId ?? null, url: link.canonicalUrl ?? null,
-      confirmed, dueDate: link.cached?.deadlineDate ?? null, refreshedAt: link.refreshedAt ?? null };
+      connectionState: connection.state, current, dueDate: link.cached?.deadlineDate ?? null, refreshedAt: link.refreshedAt ?? null };
   }
   return undefined;
 }
 
-/** The evidence for correcting a task's deadline, and the correction it supports. */
-export async function deadlineCorrection(db: DatabaseReader, task: Task, ownerId: Id<"users">) {
+const ownerAction = "The owner edits or clears the deadline in the task's details in Klaxon.";
+
+/**
+ * Evidence about a task's deadline and, when the exact linked Linear issue disagrees with a Klaxon 1 import, the
+ * correction it suggests. Nothing here writes: provenance is inferred, so the owner makes any change.
+ */
+export async function deadlineReview(db: DatabaseReader, task: Task, ownerId: Id<"users">) {
   const source = deadlineSource(task);
   const linear = await linearEvidence(db, task, ownerId);
   const legacy = task.source?.kind === "legacy" ? task.source : undefined;
   const evidence = { createdAt: task.createdAt, ...(legacy && { importedFrom: legacy.source, ...(legacy.externalId && {
     importedExternalId: legacy.externalId }) }), ...(linear && { linear }) };
   const base = { publicId: task.publicId, revision: task.revision, deadline: task.deadline ?? null,
-    deadlineSource: source?.source ?? null, signals: source?.signals ?? [], evidence };
-  if (!task.deadline) return { ...base, correctable: false as const, protection: "NO_DEADLINE" };
+    deadlineSource: source?.source ?? null, signals: source?.signals ?? [], evidence, protected: true as const, ownerAction };
+  if (!task.deadline) return { ...base, review: "NO_DEADLINE" };
   if (source?.source !== "legacy_import") {
-    return { ...base, correctable: false as const,
-      protection: source?.source === "integration" ? "SET_BY_INTEGRATION" : "SET_IN_KLAXON" };
+    return { ...base, review: source?.source === "integration" ? "SET_BY_INTEGRATION" : "SET_IN_KLAXON" };
   }
-  if (linear?.confirmed) {
-    const proposed = linear.dueDate === null ? null : { kind: "date" as const, date: linear.dueDate };
-    return { ...base, correctable: true as const, basis: linear.dueDate === null ? "LINEAR_HAS_NO_DUE_DATE" : "LINEAR_DUE_DATE_DIFFERS",
-      proposedDeadline: proposed };
+  if (linear?.current) {
+    return { ...base, review: linear.dueDate === null ? "LINEAR_HAS_NO_DUE_DATE" : "LINEAR_DUE_DATE_DIFFERS",
+      suggestedDeadline: linear.dueDate === null ? null : { kind: "date" as const, date: linear.dueDate } };
   }
-  // Without the source's word, signals only suggest a review: the owner decides in the app.
-  return { ...base, correctable: false as const, protection: linear ? "LINEAR_UNCONFIRMED" : "OWNER_REVIEW_REQUIRED" };
+  return { ...base, review: linear ? "LINEAR_NOT_CURRENT" : "OWNER_REVIEW" };
 }
 
 export async function previewAgentDeadline(db: DatabaseReader, grant: AgentGrant, { publicId }: Infer<typeof deadlineCorrectionArgs>) {
@@ -267,40 +260,5 @@ export async function previewAgentDeadline(db: DatabaseReader, grant: AgentGrant
   checkPublicId(publicId);
   const task = await taskByPublicId(db, grant.workspaceId, publicId);
   if (!task) throw new ConvexError("NOT_FOUND");
-  return deadlineCorrection(db, task, grant.workspace.ownerId);
+  return deadlineReview(db, task, grant.workspace.ownerId);
 }
-
-function sameDeadline(a: Task["deadline"] | null, b: Task["deadline"] | null) {
-  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-}
-
-export async function correctAgentDeadline(db: DatabaseWriter, grant: AgentGrant,
-  { publicId, expectedRevision, expectedDeadline, deadline, operationId, reason }: Infer<typeof correctDeadlineArgs>, origin: AgentOrigin) {
-  requirePlanningOwner(grant);
-  checkPublicId(publicId);
-  const { workspace, workspaceId, actor } = grant;
-  const checkedReason = agentReason(reason);
-  const receipt = await runOperation(db, { workspace, actor, origin, operationId, action: "planning.correctDeadline",
-    targetPublicId: publicId, expectedRevision, input: { expectedDeadline, deadline, reason: checkedReason },
-  }, async ({ db, now }) => {
-    const task = await taskByPublicId(db, workspaceId, publicId);
-    if (!task) throw new ConvexError("NOT_FOUND");
-    requireExpectedRevision(expectedRevision, task.revision);
-    if (!sameDeadline(task.deadline, expectedDeadline)) throw new ConvexError({ code: "DEADLINE_CHANGED", deadline: task.deadline ?? null });
-    const proposal = await deadlineCorrection(db, task, workspace.ownerId);
-    if (!proposal.correctable) throw new ConvexError({ code: "TASK_DEADLINE_PROTECTED", protection: proposal.protection });
-    if (!sameDeadline(proposal.proposedDeadline, deadline)) {
-      throw new ConvexError({ code: "DEADLINE_CORRECTION_MISMATCH", proposedDeadline: proposal.proposedDeadline });
-    }
-    await enforceAutonomy(db, workspaceId, [task], now, "apply");
-    const command = { kind: "task.update" as const, publicId, expectedRevision, patch: { deadline } };
-    const change = await applyTaskDomainCommand(db, workspaceId, command);
-    return { ...change, beforeRevision: expectedRevision, agentReason: checkedReason,
-      inverse: taskInverse(task, command, change.revision) };
-  });
-  const [result, task, { timezone }] = await Promise.all([portableAgentReceipt(db, receipt),
-    taskByPublicId(db, workspaceId, publicId), ownerAutonomy(db, workspaceId)]);
-  if (!task) throw new Error("Corrected task is unavailable");
-  return { ...result, board: await placement(db, task, zonedClock(timezone), Date.now()) };
-}
-

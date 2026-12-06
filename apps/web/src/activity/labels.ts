@@ -32,7 +32,6 @@ const actionLabels: Record<string, string> = {
   'planning.publishBriefing': 'Day briefing published',
   'planning.carryForward': 'Task carried to a later day',
   'planning.setPlannedDate': 'Task moved to another day',
-  'planning.correctDeadline': 'Imported deadline corrected',
   'link.add': 'Link added',
   'link.refresh_github': 'GitHub status refreshed',
   'github.pr_discovered': 'GitHub pull request imported',

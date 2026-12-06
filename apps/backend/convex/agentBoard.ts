@@ -2,8 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { agentAuthArgs, authorizeAgent } from "./model/agentCredentials";
 import {
-  correctAgentDeadline, correctDeadlineArgs, deadlineCorrectionArgs, getAgentBoard, getBoardArgs, previewAgentDeadline,
-  setAgentPlannedDate, setPlannedDateArgs,
+  deadlineCorrectionArgs, getAgentBoard, getBoardArgs, previewAgentDeadline, setAgentPlannedDate, setPlannedDateArgs,
 } from "./model/agentBoard";
 
 const credentialArgs = { ...agentAuthArgs, workspacePublicId: v.string() };
@@ -27,8 +26,3 @@ export const previewDeadline = internalQuery({
     previewAgentDeadline(db, await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:read"), args),
 });
 
-export const correctDeadline = internalMutation({
-  args: { ...credentialArgs, ...correctDeadlineArgs.fields, ...originArg },
-  handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId, origin, ...args }) =>
-    correctAgentDeadline(db, await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:write"), args, origin ?? "api"),
-});

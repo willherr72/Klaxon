@@ -113,11 +113,11 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan",
   ]);
   expect(names(false, true)).toEqual([
-    "apply_plan", "carry_forward_task", "complete_step", "complete_task", "correct_imported_deadline", "move_step", "move_task",
+    "apply_plan", "carry_forward_task", "complete_step", "complete_task", "move_step", "move_task",
     "publish_briefing", "reopen_task", "set_planned_date", "snooze_reminder", "undo_change", "update_reminder", "update_step",
     "update_task",
   ]);
-  expect(tools).toHaveLength(35);
+  expect(tools).toHaveLength(34);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
