@@ -11,7 +11,8 @@ import { activeTaskStatuses, earlierPlannedCandidates, taskPriorities } from "./
  */
 
 type Task = Doc<"tasks">;
-export const boardDayLimit = 30;
+/** Cards per column. Today also gathers overdue and carried-over work, so it must hold a busy day. */
+export const boardDayLimit = 100;
 export const boardMaxDays = 7;
 const boardStatuses = [...activeTaskStatuses, "done"] as const;
 export type BoardReference = { provider: "linear" | "github"; label: string; url: string };
@@ -51,6 +52,7 @@ async function boardReference(db: DatabaseReader, task: Task, role: string, user
 /**
  * Open work that belongs on today without being planned for it: unfinished tasks planned on an earlier day,
  * deadlines due by the end of today (overdue included), and waiting tasks whose follow-up date has arrived.
+ * A task the owner planned for a later day stays on that day, flagged overdue there, rather than showing twice.
  */
 async function carriedForToday(db: DatabaseReader, workspaceId: Id<"workspaces">, localDate: string, endAt: number) {
   const size = boardDayLimit + 1;
@@ -67,7 +69,7 @@ async function carriedForToday(db: DatabaseReader, workspaceId: Id<"workspaces">
   ]);
   const carried = new Map<string, { doc: Task; carry: Carry }>();
   // A due date says more than an earlier plan, and both more than a follow-up.
-  for (const doc of due.flat(2)) carried.set(doc.publicId, { doc, carry: "due" });
+  for (const doc of due.flat(2)) if (!(doc.plannedDate && doc.plannedDate > localDate)) carried.set(doc.publicId, { doc, carry: "due" });
   for (const doc of earlier) if (!carried.has(doc.publicId)) carried.set(doc.publicId, { doc, carry: "earlier" });
   for (const doc of followUps) if (!carried.has(doc.publicId)) carried.set(doc.publicId, { doc, carry: "followUp" });
   return carried;

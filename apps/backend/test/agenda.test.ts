@@ -201,7 +201,7 @@ test("Board returns consecutive day columns with open work first, completed work
     await db.insert("tasks", taskRecord(workspaceId, "tomorrow", { plannedDate: "2026-11-02", status: "waiting", estimateMinutes: 45 }));
     await db.insert("tasks", taskRecord(workspaceId, "outside", { plannedDate: "2026-11-03" }));
     await db.insert("tasks", taskRecord(workspaceId, "unplanned"));
-    for (let n = 0; n < 31; n++) await db.insert("tasks", taskRecord(workspaceId, "busy-" + String(n).padStart(2, "0"), { plannedDate: "2026-11-10", rank: n }));
+    for (let n = 0; n < 101; n++) await db.insert("tasks", taskRecord(workspaceId, "busy-" + String(n).padStart(3, "0"), { plannedDate: "2026-11-10", rank: n }));
   });
   const board = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days: 2 });
   expect(board.columns.map((column: { localDate: string }) => column.localDate)).toEqual(["2026-11-01", "2026-11-02"]);
@@ -212,7 +212,7 @@ test("Board returns consecutive day columns with open work first, completed work
   expect(board.columns[0].partial).toBe(false);
 
   const busy = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-10", days: 1 });
-  expect(busy.columns[0].tasks).toHaveLength(30);
+  expect(busy.columns[0].tasks).toHaveLength(100);
   expect(busy.columns[0].partial).toBe(true);
 
   for (const days of [0, 8, 1.5]) {
@@ -245,6 +245,8 @@ test("Board's today column also lists carried-over, due and follow-up work, labe
     await db.insert("tasks", taskRecord(workspaceId, "chase-later", { status: "waiting", followUpDate: "2026-11-06" }));
     // Planned today and overdue: it stays a planned row.
     await db.insert("tasks", taskRecord(workspaceId, "planned-late", { plannedDate: "2026-11-04", deadline: { kind: "date", date: "2026-11-01" }, rank: 7 }));
+    // Overdue but planned for a later day: it shows once, on that day.
+    await db.insert("tasks", taskRecord(workspaceId, "moved-on", { plannedDate: "2026-11-05", deadline: { kind: "date", date: "2026-11-01" }, rank: 8 }));
   });
   const today = { localDate: "2026-11-04", timezone: "America/Chicago" };
   const board = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-04", days: 2, today });
@@ -252,9 +254,9 @@ test("Board's today column also lists carried-over, due and follow-up work, labe
   expect(rows(0)).toEqual([["planned", undefined], ["rolled", "earlier"], ["late", "due"], ["tonight", "due"],
     ["both", "due"], ["chase", "followUp"], ["planned-late", undefined]]);
   // Only the viewer's today carries work; other days list what is planned on them.
-  expect(rows(1)).toEqual([]);
+  expect(rows(1)).toEqual([["moved-on", undefined]]);
   const later = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-05", days: 1, today });
-  expect(later.columns[0].tasks).toEqual([]);
+  expect(later.columns[0].tasks.map((task: { publicId: string }) => task.publicId)).toEqual(["moved-on"]);
   // Without a today, the column is plans only, as before.
   const plain = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-04", days: 1 });
   expect(plain.columns[0].tasks.map((task: { publicId: string }) => task.publicId)).toEqual(["planned", "planned-late"]);

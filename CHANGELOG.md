@@ -9,6 +9,8 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Klaxon Planner
 
+- **A busy Today no longer hides tasks.** Each Board day showed at most 30 cards, and Today also gathers overdue and carried-over work, so new tasks could fall off the end. A day now holds 100.
+- **A card planned for a later day shows once.** An overdue task you put on another day stays on that day, flagged overdue there, instead of also showing in Today.
 - **Pull requests no longer scroll sideways on a phone.** With a larger system font, a hidden label on a long task chip reached past the screen's edge. It now stays inside the chip, and a task chip that wraps under its title keeps a full touch target.
 
 ## [2.0.16] — 2026-12-06
