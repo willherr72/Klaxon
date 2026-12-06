@@ -11,6 +11,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 - **Outlook calendar from a link.** In Outlook on the web, publish your calendar (Settings → Calendar → Shared calendars → Publish a calendar, with **Can view all details**) and copy its ICS link. Paste it under Settings → Connections → **Connect Outlook calendar**; on a phone it sits on the Outlook calendar row. Klaxon reads it every 15 minutes like a Google Calendar link, uses Outlook's show-as (busy, tentative, free, away) and its time zones, and never changes your calendar. No Microsoft sign-in or app registration is needed.
 - Meetings on the Board's phone schedule now say whether they came from Google Calendar or Outlook, instead of "Meeting".
+- **Dot can work the Day Board.** It reads the board as you see it, including why a card sits in Today. It can put an existing card on a day, or take it off, without needing an estimate or a time block. A deadline is never changed by a move; Dot reports a conflict instead. It can also check a deadline imported from Klaxon 1 against the linked Linear issue and suggest the fix. It never changes a deadline itself: you make the change in the task's details. Every change shows in Activity and can be undone. Dot also sees which calendars are connected and fresh, so it no longer treats a missing calendar as free time.
 
 ## [2.0.13] — 2026-12-04
 

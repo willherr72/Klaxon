@@ -1,13 +1,13 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { compareValues, ConvexError, v } from "convex/values";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Doc } from "./_generated/dataModel";
 import { query, type DatabaseReader } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
-import { canReadLinearMirror } from "./model/connectionPolicy";
 import { addLocalDays, calendarRange, validateInstant, zonedClock } from "./model/calendarTime";
 import { remindersInRange, storedOccurrence, triggerAt } from "./model/reminderStore";
-import { activeTaskStatuses, earlierPlannedCandidates, readEarlierPlannedPage, plannedCandidates, taskPriorities } from "./model/reads";
+import { activeTaskStatuses, readEarlierPlannedPage, plannedCandidates, taskPriorities } from "./model/reads";
 import { planReviewTasks, visibleDayPlan } from "./model/scheduling";
+import { boardColumns, type BoardReference, type Carry } from "./model/boardColumns";
 import { readUnplannedCommitments, readUpcomingPage, type UpcomingItem } from "./model/upcomingPage";
 
 const groupLimit = 8;
@@ -196,72 +196,6 @@ export const today = query({
   },
 });
 
-const boardDayLimit = 30;
-const boardMaxDays = 7;
-const boardStatuses = [...activeTaskStatuses, "done"] as const;
-type BoardReference = { provider: "linear" | "github"; label: string; url: string };
-
-/** A short external reference for a board card. Linear mirrors follow links.list privacy: only their owner sees them. */
-async function boardReference(db: DatabaseReader, task: Task, role: string, userId: Id<"users">,
-  linear: Map<string, Promise<boolean>>): Promise<BoardReference | undefined> {
-  const links = await db.query("externalLinks").withIndex("by_workspace_removed_task", q =>
-    q.eq("workspaceId", task.workspaceId).eq("removedAt", undefined).eq("taskId", task._id)).take(8);
-  for (const link of links) {
-    if (link.provider !== "linear" || link.relationship !== "managed_mirror" || !link.connectionId || !link.label
-        || !link.canonicalUrl || role !== "owner") continue;
-    const key = link.connectionId;
-    if (!linear.has(key)) {
-      linear.set(key, db.get("integrationConnections", link.connectionId)
-        .then(source => canReadLinearMirror(db, source, task.workspaceId, userId)));
-    }
-    if (await linear.get(key)) return { provider: "linear", label: link.label, url: link.canonicalUrl };
-  }
-  for (const link of links) {
-    if (!link.githubPrKey || !link.canonicalUrl) continue;
-    const [repository, number] = link.githubPrKey.split("#");
-    // Keep the repository's display casing from the stored URL; the lowercased key is the fallback.
-    let name = repository.split("/")[1] ?? repository;
-    try {
-      const path = new URL(link.canonicalUrl).pathname.split("/");
-      if (path[2] && path[2].toLowerCase() === name) name = path[2];
-    } catch { /* keep the key's name */ }
-    return { provider: "github", label: name + " #" + number, url: link.canonicalUrl };
-  }
-  return undefined;
-}
-
-/**
- * Planned work for consecutive local days, one column per day. Open tasks come first by priority and rank, then
- * work completed from that day's plan. Each column is bounded; `partial` reports more rows than shown.
- */
-/** Why an unplanned-for-today task appears in today's column, as the Today page showed it. */
-type Carry = "earlier" | "due" | "followUp";
-
-/**
- * Open work that belongs on today without being planned for it: unfinished tasks planned on an earlier day,
- * deadlines due by the end of today (overdue included), and waiting tasks whose follow-up date has arrived.
- */
-async function carriedForToday(db: DatabaseReader, workspaceId: Id<"workspaces">, localDate: string, endAt: number) {
-  const size = boardDayLimit + 1;
-  const [earlier, due, followUps] = await Promise.all([
-    earlierPlannedCandidates(db, workspaceId, localDate, size),
-    Promise.all(activeTaskStatuses.map(status => Promise.all([
-      db.query("tasks").withIndex("by_workspace_status_deadline_date", q =>
-        q.eq("workspaceId", workspaceId).eq("status", status).gte("deadline.date", "").lte("deadline.date", localDate)).take(size),
-      db.query("tasks").withIndex("by_workspace_status_deadline_at", q =>
-        q.eq("workspaceId", workspaceId).eq("status", status).gte("deadline.at", -8.64e15).lt("deadline.at", endAt)).take(size),
-    ]))),
-    db.query("tasks").withIndex("by_workspace_status_follow_up_date", q =>
-      q.eq("workspaceId", workspaceId).eq("status", "waiting").gte("followUpDate", "").lte("followUpDate", localDate)).take(size),
-  ]);
-  const carried = new Map<string, { doc: Task; carry: Carry }>();
-  // A due date says more than an earlier plan, and both more than a follow-up.
-  for (const doc of due.flat(2)) carried.set(doc.publicId, { doc, carry: "due" });
-  for (const doc of earlier) if (!carried.has(doc.publicId)) carried.set(doc.publicId, { doc, carry: "earlier" });
-  for (const doc of followUps) if (!carried.has(doc.publicId)) carried.set(doc.publicId, { doc, carry: "followUp" });
-  return carried;
-}
-
 export const board = query({
   args: { workspaceId: v.id("workspaces"), from: v.string(), days: v.number(),
     /** The viewer's today. Its column also lists carried-over, due and follow-up work. */
@@ -269,42 +203,13 @@ export const board = query({
   handler: async (ctx, { workspaceId, from, days, today }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     const { role } = await authorize(ctx.db, workspaceId, userId, "read");
-    if (!Number.isSafeInteger(days) || days < 1 || days > boardMaxDays) {
-      throw new ConvexError({ code: "INVALID_ARGUMENT", field: "days" });
-    }
-    const dates = Array.from({ length: days }, (_, offset) => addLocalDays(from, offset));
-    const todayEnd = today && dates.includes(today.localDate)
-      ? calendarRange(today.localDate, 1, zonedClock(today.timezone)).endAt : undefined;
-    const linear = new Map<string, Promise<boolean>>();
-    const columns = await Promise.all(dates.map(async localDate => {
-      const [slices, carried] = await Promise.all([
-        Promise.all(boardStatuses.map(status => ctx.db.query("tasks")
-          .withIndex("by_workspace_status_planned_rank", q =>
-            q.eq("workspaceId", workspaceId).eq("status", status).eq("plannedDate", localDate))
-          .take(boardDayLimit + 1))),
-        todayEnd !== undefined && localDate === today!.localDate
-          ? carriedForToday(ctx.db, workspaceId, localDate, todayEnd) : new Map<string, { doc: Task; carry: Carry }>(),
-      ]);
-      const planned = slices.slice(0, -1).flat();
-      for (const doc of planned) carried.delete(doc.publicId);
-      const open = [...planned, ...Array.from(carried.values(), entry => entry.doc)].sort((a, b) =>
-        taskPriorities.indexOf(a.priority) - taskPriorities.indexOf(b.priority) || a.rank - b.rank ||
-        compareValues(a.publicId, b.publicId));
-      const done = slices[slices.length - 1];
-      const docs = [...open, ...done];
-      const shown = docs.slice(0, boardDayLimit);
-      const tasks: (Summary & { reference?: BoardReference; carry?: Carry })[] = shown.map(doc => {
-        const carry = carried.get(doc.publicId)?.carry;
-        return { ...summary(doc), ...(carry && { carry }) };
-      });
-      await withSources(ctx.db, shown, tasks);
-      await Promise.all(shown.map(async (doc, index) => {
-        const reference = await boardReference(ctx.db, doc, role, userId, linear);
-        if (reference) tasks[index].reference = reference;
-      }));
-      return { localDate, tasks, partial: docs.length > boardDayLimit };
-    }));
-    return { from, columns };
+    const columns = await boardColumns(ctx.db, { workspaceId, role, userId, from, days, today });
+    return { from, columns: await Promise.all(columns.map(async ({ localDate, cards, partial }) => {
+      const tasks: (Summary & { reference?: BoardReference; carry?: Carry })[] = cards.map(({ doc, carry, reference }) =>
+        ({ ...summary(doc), ...(carry && { carry }), ...(reference && { reference }) }));
+      await withSources(ctx.db, cards.map(card => card.doc), tasks);
+      return { localDate, tasks, partial };
+    })) };
   },
 });
 

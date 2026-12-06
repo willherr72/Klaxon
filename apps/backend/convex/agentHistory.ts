@@ -3,7 +3,7 @@ import { internalQuery, internalMutation } from "./_generated/server";
 import { agentAuthArgs, authorizeAgent } from "./model/agentCredentials";
 import { listActivityArgs, undoArgs, calendarArgs } from "./model/agentHistory";
 import { checkedReason, portableReceipt } from "./model/agentTasks";
-import { checkAgentTaskChange } from "./model/agentTaskPolicy";
+import { checkAgentTaskChange, undoAllowance } from "./model/agentTaskPolicy";
 import { planningContextArgs, getAgentDayPlan } from "./model/agentPlanningContext";
 import { calendarRange, zonedClock } from "./model/calendarTime";
 import { blocksInRange, blockTask, eventsInRange, outlookMayBeStale, visibleEvent } from "./model/calendarStore";
@@ -47,7 +47,7 @@ export const undo = internalMutation({
     const result = await runOperation(db,{workspace,actor,origin:origin ?? "api",action:"activity.undo",operationId,
       targetPublicId:event.targetPublicId,expectedRevision,input:{eventPublicId,reason:agentReason}},async ({ now }) => {
       const change = await undoTaskEvent(db,event,expectedRevision,
-        (before, after, organizesWork) => checkAgentTaskChange(db, before, after, now, organizesWork));
+        (before, after, organizesWork) => checkAgentTaskChange(db, before, after, now, organizesWork, undoAllowance(event.action)));
       return {...change,beforeRevision:expectedRevision,agentReason};
     });
     return portableReceipt(db,result);
