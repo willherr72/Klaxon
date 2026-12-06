@@ -357,7 +357,9 @@
     --shadow:var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
     --faint:color-mix(in srgb,var(--planner-border) 60%,transparent);
     color:var(--planner-text);font-size:13px;line-height:20px;container-type:inline-size}
-  .sr {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  /* Pinned to the start of its chip: left at its place after a long, clipped title, it would hang past the screen's edge
+     and let the whole page scroll sideways (seen on Android with a larger system font). */
+  .sr {position:absolute;inset-block-start:0;inset-inline-start:0;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   ul, ol {margin:0;padding:0;list-style:none}
   .spacer {flex:1}
 
@@ -463,6 +465,7 @@
     .actions {margin-block-start:4px}
     .row {flex-wrap:wrap;gap:6px 12px;padding-block:12px}
     .rowrepo {inline-size:auto;flex:1}
-    .rowtitle {flex-basis:100%;gap:10px 8px}
+    /* A long task chip wraps under the title: far enough apart that their touch margins do not overlap. */
+    .rowtitle {flex-basis:100%;gap:22px 8px}
   }
 </style>

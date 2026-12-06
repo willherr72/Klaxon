@@ -42,7 +42,7 @@ before(async () => {
           verified(13, 'Ready to merge', { state: 'open', review: 'approved', checks: 'passed', followUp: null, lane: 'approved' }, task('t3', 'Ship shell', 'in_progress')),
           verified(17, 'Queue me', { state: 'open', review: 'approved', checks: 'pending', followUp: null, lane: 'merging' }, task('t7', 'Land queue', 'in_progress')),
           verified(18, 'Sketch', { state: 'open', followUp: null, lane: 'progress', draft: true }, task('t8', 'Draft work')),
-          verified(14, 'Old redesign', { state: 'merged', review: 'approved', followUp: 'merged', sourceUpdatedAt: now - 3 * 24 * 60 * minute }, task('t4', 'Redesign', 'done')),
+          verified(14, 'Old redesign', { state: 'merged', review: 'approved', followUp: 'merged', sourceUpdatedAt: now - 3 * 24 * 60 * minute }, task('t4', 'Redesign the whole planner shell so it matches the new artboard on every screen size', 'done')),
           verified(15, 'Abandoned', { state: 'closed', followUp: 'closed' }, task('t5', 'Spike')),
           { publicId: 'pr-16', canonicalUrl: 'https://github.com/Other/Repo/pull/16', reference: 'Other/Repo#16', repository: 'Other/Repo',
             number: 16, task: task('t6', 'External fix', 'waiting'), verification: 'unverified' },
@@ -162,6 +162,13 @@ test('phone layout keeps 44px targets and no horizontal scroll', async t => {
   const page = await open(t, { width: 375, colorScheme: 'dark' });
   await panel(page, 'In progress').waitFor();
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 375);
+  // Android's larger system font sizes: a chip's hidden status, after a long clipped task title, must stay on screen.
+  await page.evaluate(() => {
+    const sizes = [...globalThis.document.querySelectorAll('.prs *')].map(e => [e, parseFloat(globalThis.getComputedStyle(e).fontSize)]);
+    for (const [e, size] of sizes) e.style.fontSize = size * 1.4 + 'px';
+  });
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 375);
+  await page.evaluate(() => { for (const e of globalThis.document.querySelectorAll('.prs *')) e.style.fontSize = ''; });
   for (const control of [...await page.locator('.prs').getByRole('button').all(), ...await page.locator('.prs').getByRole('link').all()]) {
     await control.evaluate(element => element.scrollIntoView({ block: 'center' }));
     const box = await control.boundingBox();
