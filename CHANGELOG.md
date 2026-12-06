@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.16] — 2026-12-06
+
+### Klaxon Planner
+
+- **Pull requests and Reminders in the Board's side panel load again.** The app already keeps both lists up to date for its badges, and the panel waited for a second copy from the server that never came until something changed. The panel now shows what the app already has.
+
 ## [2.0.15] — 2026-12-06
 
 ### Klaxon Planner

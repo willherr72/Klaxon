@@ -85,7 +85,8 @@
         if (code === 'UNAUTHENTICATED') onUnauthenticated();
         else onWorkspaceUnavailable();
       } else errors[tab] = `Could not load ${boardPanelLabels[tab].toLowerCase()}.`;
-    });
+    // The panel only displays these reads, and the app shell already watches the same pull requests and due reminders.
+    }, { showCached: true });
     return () => { active = false; stop(); };
   }
 

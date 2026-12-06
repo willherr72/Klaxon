@@ -87,14 +87,22 @@ before(async () => {
           if (value instanceof Error) entry.fail(value);
           else if (value !== undefined) entry.receive(value);
         };
+        // The app shell already watches pull requests and due reminders with the same arguments. The SDK then replays its
+        // cached result to the panel's new listener and the server sends nothing more until the data changes.
+        const sharedCache = scenario === 'shared-cache';
         const client = {
-          connectionState: () => ({ connectionCount: 1 }),
+          connectionState: () => ({ connectionCount: 1, ...(sharedCache && { isWebSocketConnected: true }) }),
           onUpdate(query, args, receive, fail) {
             const entry = { name: getFunctionName(query), args, receive, fail };
             subscriptions.push(entry);
-            queueMicrotask(() => deliver(entry));
+            const cached = sharedCache && (entry.name === 'pullRequests:list' || entry.name === 'reminders:due')
+              ? responses[entry.name](args) : undefined;
+            queueMicrotask(() => {
+              if (cached === undefined) deliver(entry);
+              else if (subscriptions.includes(entry)) receive(cached);
+            });
             const stop = () => { subscriptions = subscriptions.filter(other => other !== entry); };
-            stop.getCurrentValue = () => undefined;
+            stop.getCurrentValue = () => cached;
             return stop;
           },
           async mutation(fn, args) {
@@ -404,6 +412,17 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   await panel.getByRole('link', { name: 'Renew parking permit' }).waitFor();
   assert.equal(await panel.getByRole('link', { name: 'Renew parking permit' }).getAttribute('href'), '#/reminders/r1');
   assert.match(await panel.textContent(), /Overdue/);
+});
+
+test('pull requests and reminders the app shell already holds show in the panel at once', async t => {
+  const page = await open(t, { scenario: 'shared-cache' });
+  const panel = page.getByRole('complementary', { name: 'Side panel' });
+  await panel.getByRole('tab', { name: 'Pull requests' }).click();
+  await panel.getByText('Close tabs after squash merge').waitFor();
+  assert.equal(await panel.getByText('Loading pull requests…').count(), 0);
+  await panel.getByRole('tab', { name: 'Reminders' }).click();
+  await panel.getByRole('link', { name: 'Renew parking permit' }).waitFor();
+  assert.equal(await panel.getByText('Loading reminders…').count(), 0);
 });
 
 test('dropping a card on the calendar blocks time for it and plans it for that day', async t => {
