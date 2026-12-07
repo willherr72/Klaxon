@@ -271,6 +271,11 @@ function createSession(
     },
     expire,
     dispose,
+    /**
+     * A new connection on the same sign-in, for a socket that stopped recovering by itself: the effect of reopening the
+     * app, without asking the provider to resume. Start the new session and dispose of this one.
+     */
+    reconnect: () => createSession(origin, userId, events, access, revoke, recover),
     async signOut(clearDelivery: () => Promise<boolean>) {
       signingOut = true;
       wakeRecovery?.();

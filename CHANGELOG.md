@@ -13,6 +13,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   - **Changes Dot suggests on its own** appear on the Dot page under **Deadline changes**, with each task's deadline before and after and why Dot suggests it. Only placeholders from the Klaxon 1 import start ticked, and a task that changed since Dot looked is skipped. **Apply selected** changes exactly what you ticked.
   - **Exact changes you ask Dot for** apply straight away, once you grant **Change deadlines directly** when connecting Dot. It is off unless you tick it. Klaxon cannot tell whether you asked for a change, so with it ticked, Dot can change any deadline it can reach; Dot is instructed to send its own ideas to you for approval instead.
   - Either way, only deadlines change. Planned dates, calendar events and Linear stay as they are, and every change can be undone in Activity.
+- **"Offline" no longer sticks until you reopen the app.** After the phone sleeps, the connection to the server could stop retrying while the app still showed **Offline. Task changes are paused.** Now, if the app is on screen, the device is online and the connection stays down for 20 seconds, the app opens a new one. You stay signed in and keep anything you were typing. Returning to the app also checks the network again, in case the phone missed telling the app it was back online.
 
 ## [2.0.17] — 2026-12-06
 

@@ -1784,6 +1784,34 @@ test('Inbox shows confirmed tasks offline and waits for the reconnect read befor
   assert.equal(await page.getByLabel('New task title').inputValue(), '');
 });
 
+test('a connection the SDK stopped recovering opens again on the same sign-in and keeps the draft', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t);
+  await signIn(page);
+  const selected = (await transport.queryAdded.next()).args;
+  const original = task('stalled-inbox', 'Confirmed before the stall');
+  transport.publish([original]);
+  await page.getByRole('link', { name: original.title }).waitFor();
+  await page.getByLabel('New task title').fill('Typed while stalled');
+  const requests = transport.httpRequests;
+
+  // The server asks for a fresh token. The SDK stops its socket first and waits for it to close, which never happens,
+  // so it never fetches the token or reconnects: before, only reopening the app brought the planner back.
+  transport.holdClose = true;
+  [...transport.sockets][0].expire();
+  const offline = page.getByText('Offline. Task changes are paused.');
+  await offline.waitFor();
+  await offline.waitFor({ state: 'hidden', timeout: 40_000 });
+  assert.deepEqual((await transport.queryAdded.next()).args, selected);
+  transport.publish([original]);
+  await page.getByRole('link', { name: original.title }).waitFor();
+  assert.equal(await page.getByLabel('New task title').inputValue(), 'Typed while stalled');
+  // The same sign-in continued on a new socket, with no sign-in, refresh or sign-out request.
+  assert.equal(transport.heldCloses, 1);
+  assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
+  assert.equal(transport.httpRequests, requests);
+  assert.equal(transport.signOuts, 0);
+});
+
 test('a lost create acknowledgment can be retried after reauth with the exact original request', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t);
   await signIn(page);
