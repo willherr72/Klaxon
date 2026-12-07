@@ -641,6 +641,8 @@
   opacity: 0;
   cursor: pointer;
 }
+/* A system list inherits the select's colors, and on Windows that left every option but the highlighted one invisible. */
+.task-detail-editor .task-detail-chip select option { color: var(--td-text); background-color: var(--td-surface); }
 .task-detail-editor .task-detail-chip :is(input, select, button):disabled { cursor: default; }
 .task-detail-editor .task-detail-chip:has(:disabled) { color: var(--td-muted); box-shadow: 0 0 0 1px var(--td-border); background: transparent; }
 .task-detail-editor .task-detail-chip:has(:focus-visible) { outline: 2px solid var(--td-focus); outline-offset: 2px; }
