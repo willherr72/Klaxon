@@ -941,6 +941,17 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
   assert.match(await page.getByText('Old planner', { exact: false }).textContent(), /PUMP-1/);
   await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Check pump');
   await page.getByLabel('Description / notes').fill('Bring the calibration kit');
+  // The chip's select is invisible, but the list the system opens from it must show every option's text.
+  for (const name of ['Priority', 'Estimate']) {
+    const colors = await page.getByLabel(name).evaluate(select => [...select.options].map(option => {
+      const style = globalThis.getComputedStyle(option);
+      return [style.color, style.backgroundColor];
+    }));
+    for (const [color, background] of colors) {
+      assert.notEqual(color, 'rgba(0, 0, 0, 0)', `${name} option text is transparent`);
+      assert.notEqual(color, background, `${name} option text matches its background`);
+    }
+  }
   await page.getByLabel('Priority').selectOption('urgent');
   await page.getByLabel('Planned date').fill('2026-12-02');
   await page.getByLabel('Estimate').selectOption('15');
