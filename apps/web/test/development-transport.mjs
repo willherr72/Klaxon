@@ -304,7 +304,12 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
     };
     sockets.add(connection);
     socket.onClose((code, reason) => {
-      // A routed socket needs the close acknowledgment before the SDK can reconnect.
+      // A routed socket needs the close acknowledgment before the SDK can reconnect. A held close never gets one, as
+      // on a connection that died without a word.
+      if (fixture.holdClose) {
+        fixture.heldCloses = (fixture.heldCloses ?? 0) + 1;
+        return;
+      }
       if (sockets.delete(connection)) void socket.close({ code, reason });
     });
     socket.onMessage(raw => {

@@ -104,6 +104,7 @@
   let confirmSignOut = $state(false);
   let signOutError = $state('');
   let browserOnline = $state(navigator.onLine);
+  let pageVisible = $state(document.visibilityState !== 'hidden');
   // ADB reverse reaches loopback even when Android reports no default network.
   const networkAvailable = $derived(browserOnline || nativeDevelopment?.androidLoopback === true);
   const interactiveSignIn = nativeSession?.interactiveSignIn === true;
@@ -405,6 +406,39 @@
     stopWatching?.();
     session?.dispose();
   });
+
+  // A connection can stop recovering by itself, for example after the phone sleeps, until the app is reopened. While
+  // the planner is in view and the device is online, a connection that stays down this long is opened again on the same
+  // sign-in, keeping drafts as a session renewal does. Each further attempt waits longer, until one connects.
+  const stalledConnectionDelaysMs = [20_000, 60_000, 120_000, 300_000];
+  let reconnectAttempts = 0;
+  const socketDown = $derived(connection?.isWebSocketConnected === false);
+  $effect(() => {
+    if (connection?.isWebSocketConnected) reconnectAttempts = 0;
+  });
+  $effect(() => {
+    const active = session;
+    if (!active || !socketDown || !pageVisible || !networkAvailable || signingIn || signingOut || accountBusy) return;
+    const delay = stalledConnectionDelaysMs[Math.min(reconnectAttempts, stalledConnectionDelaysMs.length - 1)];
+    const timer = setTimeout(() => reconnectSession(active), delay);
+    return () => clearTimeout(timer);
+  });
+
+  function reconnectSession(active: Session) {
+    if (destroyed || session !== active || signingIn || signingOut) return;
+    reconnectAttempts++;
+    const next = active.reconnect();
+    clearSession('', true, true);
+    active.dispose();
+    session = next;
+    next.start();
+  }
+
+  function visibilityChanged() {
+    pageVisible = document.visibilityState !== 'hidden';
+    // The online and offline events can be missed while the app is in the background; ask again on return.
+    if (pageVisible) browserOnline = navigator.onLine;
+  }
 
   $effect(() => {
     if (androidIntentScope !== undefined) untrack(takeAndroidIntents);
@@ -723,10 +757,11 @@
     returnTarget?.focus();
   }
 
-  function clearSession(message = '', preserveDraft = false) {
+  /** `renewing` keeps this device's reminder delivery: the same sign-in continues on a new connection. */
+  function clearSession(message = '', preserveDraft = false, renewing = false) {
     windowsStartupCapture = 'idle';
     startupOwnerTaskLink = null;
-    if (preserveDraft && session && workspace) {
+    if (preserveDraft && !renewing && session && workspace) {
       void clearReminderPushDevice(session.client, workspaceScope(session, workspace), false);
     }
     const children = preserveDraft ? childRecovery.capture() : new Map();
@@ -1196,6 +1231,7 @@
 
 <svelte:window ononline={() => { browserOnline = true; }} onoffline={() => { browserOnline = false; }}
   onpopstate={historyChanged} onhashchange={historyChanged} />
+<svelte:document onvisibilitychange={visibilityChanged} />
 
 {#snippet tasksView()}
   {@const count = page && pageIndex === 0 ? tasks.length + (page.isDone ? '' : '+') : undefined}
