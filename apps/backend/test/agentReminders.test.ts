@@ -109,3 +109,79 @@ test("server transport configuration alone does not enqueue notification deliver
   expect(occurrences).toMatchObject([{ state: "cancelled", deliveryState: "disabled" },
     { state: "cancelled", deliveryState: "disabled" }, { state: "snoozed", deliveryState: "disabled" }]);
 });
+
+test("Dot reads a snoozed reminder's to-dos and marks just that reminder done", async () => {
+  const { t, workspaceId, credentialId, base, dueAt, create } = await setup();
+  const description = "- [ ] Swap the board connector\n- [ ] Re-run the CSV export";
+  await create({ reminder: { title: "Fix board issues", dueAt, description, taskPublicId: "sample" } });
+  const other = await create({ publicId: "weekly-review", operationId: crypto.randomUUID(),
+    reminder: { title: "Weekly review", dueAt, recurrence: { kind: "interval", everySeconds: 604_800 } } });
+  await t.mutation(anyApi.agentReminders.snooze, { ...base, operationId: crypto.randomUUID(), expectedRevision: 1,
+    snoozeUntil: dueAt + 900_000 });
+  const get = (overrides = {}) => t.query(anyApi.agentReminders.get, { tokenHash: base.tokenHash,
+    workspacePublicId: base.workspacePublicId, publicId: base.publicId, ...overrides });
+
+  const read = await get();
+  expect(read).toMatchObject({ publicId: base.publicId, revision: 2, title: "Fix board issues", description,
+    state: "snoozed", taskPublicId: "sample", occurrence: { publicId: expect.any(String), state: "snoozed" } });
+  expect(read).not.toHaveProperty("source");
+  await expect(get({ publicId: "missing" })).rejects.toThrow("NOT_FOUND");
+  await expect(get({ workspacePublicId: "other" })).rejects.toThrow("AGENT_UNAUTHORIZED");
+
+  const completeArgs = { ...base, reason: "Steps moved to the DART PCB task", operationId: crypto.randomUUID(),
+    expectedRevision: read.revision, occurrencePublicId: read.occurrence.publicId };
+  const complete = (overrides = {}) => t.mutation(anyApi.agentReminders.complete, { ...completeArgs, ...overrides });
+  await expect(complete({ operationId: crypto.randomUUID(), expectedRevision: 1 })).rejects.toThrow("REVISION_CONFLICT");
+  await expect(complete({ operationId: crypto.randomUUID(), occurrencePublicId: other.reminder.occurrencePublicId }))
+    .rejects.toThrow("OCCURRENCE_UNAVAILABLE");
+  const done = await complete();
+  expect(done).toMatchObject({ publicId: base.publicId, revision: 3,
+    reminder: { state: "completed", description, taskPublicId: "sample" } });
+  expect(done.reminder).not.toHaveProperty("occurrencePublicId");
+  expect(await complete()).toEqual(done);
+  await expect(complete({ operationId: crypto.randomUUID(), expectedRevision: 3 })).rejects.toThrow("OCCURRENCE_UNAVAILABLE");
+
+  await t.run(async ({ db }) => {
+    const rows = await db.query("reminders").collect();
+    expect(rows).toMatchObject([{ publicId: base.publicId, state: "completed", description },
+      { publicId: "weekly-review", state: "pending", revision: 1, dueAt }]);
+    expect(await db.query("tasks").withIndex("by_workspace_public_id", q =>
+      q.eq("workspaceId", workspaceId).eq("publicId", "sample")).unique()).toMatchObject({ status: "ready", revision: recordVersion.revision });
+    expect(await db.query("reminderOccurrences").collect()).toContainEqual(expect.objectContaining({
+      publicId: read.occurrence.publicId, state: "completed", acknowledgedAt: expect.any(Number) }));
+    expect((await db.query("activityEvents").collect()).at(-1)).toMatchObject({
+      actor: { kind: "agent", credentialId }, reason: completeArgs.reason, action: "reminder.complete" });
+  });
+  expect(await get()).toMatchObject({ state: "completed", occurrence: null });
+});
+
+test("Done on a repeating reminder closes this occurrence and keeps the series, even on a retry after deletion", async () => {
+  const { t, workspaceId, base, dueAt, create } = await setup();
+  await create({ reminder: { title: "Water the plants", dueAt, recurrence: { kind: "daily" } } });
+  const read = await t.query(anyApi.agentReminders.get, { tokenHash: base.tokenHash,
+    workspacePublicId: base.workspacePublicId, publicId: base.publicId });
+  const args = { ...base, operationId: crypto.randomUUID(), expectedRevision: 1, occurrencePublicId: read.occurrence.publicId };
+  const done = await t.mutation(anyApi.agentReminders.complete, args);
+  expect(done).toMatchObject({ revision: 2, reminder: { state: "pending", dueAt: dueAt + 86_400_000,
+    recurrence: { kind: "daily" }, occurrencePublicId: expect.any(String) } });
+  expect(done.reminder.occurrencePublicId).not.toBe(read.occurrence.publicId);
+  await t.run(async ({ db }) => {
+    expect((await db.query("activityEvents").collect()).at(-1)).toMatchObject({ action: "reminder.dismiss" });
+    const row = await db.query("reminders").withIndex("by_workspace_public_id", q =>
+      q.eq("workspaceId", workspaceId).eq("publicId", base.publicId)).unique();
+    await db.delete("reminders", row!._id);
+  });
+  expect(await t.mutation(anyApi.agentReminders.complete, args)).toEqual(done);
+  await expect(t.mutation(anyApi.agentReminders.complete, { ...args, operationId: crypto.randomUUID() }))
+    .rejects.toThrow("REMINDER_UNAVAILABLE");
+});
+
+test("reading and completing reminders need the reminder grant", async () => {
+  const { t, credentialId, base, create } = await setup();
+  await create();
+  await t.run(({ db }) => db.patch("agentCredentials", credentialId, { scopes: ["tasks:read", "planning:read"] }));
+  await expect(t.query(anyApi.agentReminders.get, { tokenHash: base.tokenHash, workspacePublicId: base.workspacePublicId,
+    publicId: base.publicId })).rejects.toThrow("FORBIDDEN");
+  await expect(t.mutation(anyApi.agentReminders.complete, { ...base, operationId: crypto.randomUUID(), expectedRevision: 1,
+    occurrencePublicId: "x" })).rejects.toThrow("FORBIDDEN");
+});

@@ -10,7 +10,7 @@ export const scopeDescriptions: Record<AgentScope, string> = {
   "planning:read": "See a day's planning context: calendar events, time blocks, reminders and planning preferences",
   "planning:preview": "Propose day plans for you to review",
   "planning:apply": "Apply its day plans when your autonomy policy allows",
-  "reminders:write": "Create and change reminders",
+  "reminders:write": "Read, create, change, snooze and complete reminders",
   "captures:read": "See your inbox captures",
   "captures:write": "Add and process inbox captures",
   "activity:read": "See the workspace activity history",
