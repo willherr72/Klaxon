@@ -9,6 +9,7 @@ import { taskActionEndpoints } from "./agentTaskActions";
 import type { GenericValidator } from "convex/values";
 import type { AgentScope } from "./agentScopes";
 import { earlierPlannedArgs, planningContextArgs } from "./agentPlanningContext";
+import { v } from "convex/values";
 import { createAgentTaskArgs, getAgentTaskArgs, listAgentTaskArgs, updateAgentTaskArgs } from "./agentTasks";
 
 export type AgentEndpoint = {
@@ -28,9 +29,14 @@ export const agentEndpoints = [
   { name: "get_task", path: "tasks/get", handler: "agentTasks:get", kind: "query", schema: getAgentTaskArgs, scope: "tasks:read",
     description: "Get a task's details and current revision by public ID." },
   { name: "create_task", path: "tasks/create", handler: "agentTasks:create", kind: "mutation", schema: createAgentTaskArgs, scope: "tasks:write",
-    description: "Create one task with a public ID, a UUID operation ID, and a reason. Retry with the same operation ID and arguments." },
+    description: "Create one task with a public ID, a UUID operation ID, and a reason. Retry with the same operation ID and arguments. " +
+      "Tag it with names from list_tags; a new name joins the owner's tag list." },
   { name: "update_task", path: "tasks/update", handler: "agentTasks:update", kind: "mutation", schema: updateAgentTaskArgs, scope: "tasks:write",
-    description: "Update one task using its expected revision, a UUID operation ID, a reason, and a patch." },
+    description: "Update one task using its expected revision, a UUID operation ID, a reason, and a patch. " +
+      "A tags patch replaces the task's tags; use names from list_tags, and a new name joins the owner's tag list." },
+  { name: "list_tags", path: "tags/list", handler: "agentTasks:listTags", kind: "query", schema: v.object({}), scope: "tasks:read",
+    description: "List the owner's task tags (such as code or hw) with their colors, in the owner's order. " +
+      "Tasks carry these names in their tags field." },
   { name: "get_planning_context", path: "planning/context", handler: "agentPlanningContext:get", kind: "query", schema: planningContextArgs, scope: "planning:read",
     description: "Read one local day's planning context in an IANA time zone. Check partial flags and outlookMayBeStale before treating a time slot as available. Use list_earlier_planned_tasks to page through all unfinished tasks planned before this day." },
   { name: "list_earlier_planned_tasks", path: "planning/earlier-tasks", handler: "agentPlanningContext:earlierTasks", kind: "query", schema: earlierPlannedArgs, scope: "planning:read",

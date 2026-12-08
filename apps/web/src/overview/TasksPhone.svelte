@@ -13,6 +13,8 @@
   import { swipeViews } from '../ui/swipe-views';
   import Toast from '../ui/Toast.svelte';
   import ViewTabs, { viewTabId } from '../ui/ViewTabs.svelte';
+  import TagChips from '../tags/TagChips.svelte';
+  import { watchTags } from '../tags/tags.svelte';
   import { watchQuery } from '../watch-query';
   import { addDays, localDate, queries, type NavCounts, type UnplannedCommitments, type Upcoming, type Waiting } from './queries';
   import '../ui/phone-pages.css';
@@ -25,6 +27,7 @@
     counts?: NavCounts;
     onOpenTask: (publicId: string) => void; onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
+  $effect(() => watchTags(client, workspaceId));
 
   type Tab = 'upcoming' | 'waiting' | 'nodate' | 'done';
   type UpcomingItem = Upcoming['items'][number];
@@ -363,6 +366,7 @@
                   <span data-tone={item.kind === 'deadline' ? 'warning' : undefined}>{kinds[item.kind]}</span>
                   {#if item.at !== undefined}<span>{cardClock(timeFormat, item.at)}</span>{/if}
                   {#if item.kind === 'reminder' && item.dormant}<span>Paused</span>{/if}
+                  <TagChips tags={item.tags} />
                 </div>
               </li>
             {/each}
@@ -387,6 +391,7 @@
               <div class="kp-meta">
                 <span class="kp-badge" data-kind="waiting">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
                 {#if task.waitingReason}<span>{task.waitingReason}</span>{/if}
+                <TagChips tags={task.tags} />
               </div>
               {#if task.followUpDate}
                 <div class="kp-meta"><span data-tone={today && task.followUpDate <= today ? 'warning' : undefined}>Follow up {dayShort(task.followUpDate)}</span></div>
@@ -432,7 +437,8 @@
                 <button class="kp-sm" disabled={locked || busy === task.publicId || !today} aria-label={`Plan “${task.title}” for today`}
                   onclick={() => planToday({ publicId: task.publicId, title: task.title })}>Today</button>
               </div>
-              {#if task.status === 'in_progress'}<div class="kp-meta"><span data-tone="progress">In progress</span></div>{/if}
+              {#if task.status === 'in_progress' || task.tags?.length}<div class="kp-meta">
+                {#if task.status === 'in_progress'}<span data-tone="progress">In progress</span>{/if}<TagChips tags={task.tags} /></div>{/if}
             </li>
           {/each}
         </ul>

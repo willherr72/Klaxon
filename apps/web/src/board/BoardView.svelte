@@ -14,6 +14,8 @@
   import Icon from '../ui/Icon.svelte';
   import Toast from '../ui/Toast.svelte';
   import { watchQuery } from '../watch-query';
+  import TagFilter from '../tags/TagFilter.svelte';
+  import { hasTag, tagKey, tagState, watchTags } from '../tags/tags.svelte';
   import BoardCard from './BoardCard.svelte';
   import BoardPanel from './BoardPanel.svelte';
   import {
@@ -78,8 +80,22 @@
   const fittedWidth = $derived(Math.max(columnWidth, Math.floor((columnsRoom - (fitted - 1) * columnGap) / fitted)));
   const laterFrom = $derived(from && fitted > boardDays && effectiveLayout === 'board' ? addDays(from, boardDays) : '');
   const offline = $derived(connectionCount === undefined);
-  const columns = $derived(board && board.from === from
+  /** The tag the Board shows, by its lower-case name; '' shows every task. Remembered on this device. */
+  let tagFilter = $state(storedTag());
+  const allColumns = $derived(board && board.from === from
     ? [...board.columns, ...(later && later.from === laterFrom ? later.columns : [])].slice(0, days) : undefined);
+  const columns = $derived(tagFilter && allColumns
+    ? allColumns.map(column => ({ ...column, tasks: column.tasks.filter(task => hasTag(task, tagFilter)) })) : allColumns);
+
+  function storedTag() {
+    try { return globalThis.localStorage?.getItem('klaxon.board.tag') ?? ''; } catch { return ''; }
+  }
+  $effect(() => watchTags(client, workspaceId));
+  $effect(() => {
+    // A tag deleted or renamed elsewhere stops filtering instead of leaving the Board empty.
+    if (tagFilter && tagState.tags && !tagState.tags.some(tag => tagKey(tag.name) === tagFilter)) tagFilter = '';
+  });
+  $effect(() => { writePreference('klaxon.board.tag', tagFilter); });
   const inboxCount = $derived(counts ? counts.inbox.count + (counts.inbox.partial ? '+' : '') : undefined);
   const weekday = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'long' });
   const longDate = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'long', day: 'numeric' });
@@ -476,6 +492,7 @@
         <button class="board-iconbtn" aria-label="Previous day" disabled={!today} onclick={() => { offset -= 1; }}><Icon name="left" size={18} /></button>
         <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={18} /></button>
       </header>
+      {#if tagState.tags?.length}<div class="board-phone-tags"><TagFilter bind:selected={tagFilter} /></div>{/if}
       <div class="board-progress board-phone-progress" role="img" aria-label={stats ? `${stats.done} of ${stats.total} done` : 'No tasks yet'}><span
         style:inline-size={`${stats?.percent ?? 0}%`}></span></div>
     </div>
@@ -486,6 +503,7 @@
     <button class="board-today" disabled={!today || offset === 0} onclick={() => { offset = 0; }}>Today</button>
     <button class="board-iconbtn" aria-label="Next day" disabled={!today} onclick={() => { offset += 1; }}><Icon name="right" size={16} /></button>
     {#if from}<span class="board-range" aria-live="polite">{weekday.format(at(from))}, {longDate.format(at(from))}</span>{/if}
+    <TagFilter bind:selected={tagFilter} />
     <span class="board-spacer"></span>
     {#if !phone && dotPending}
       <button class="board-dot-chip" aria-pressed={panel === 'dot'} onclick={() => setPanel('dot')}><Icon name="spark" size={14} />Dot has {dotPending} {dotPending === 1 ? 'suggestion' : 'suggestions'}</button>
@@ -568,7 +586,7 @@
 
     <BoardPanel bind:this={panelView} {client} {workspaceId} {connectionCount} disabled={disabled || offline} {phone} {timezone} localDate={from}
       dayLabel={from ? dayPhrase(from) : 'today'} dayTitle={focusDay}
-      {panel} {inboxCount} {planning} onPanel={setPanel} onPlan={task => plan(task, from)} {onOpenTask}
+      {panel} {inboxCount} {planning} tag={tagFilter} onPanel={setPanel} onPlan={task => plan(task, from)} {onOpenTask}
       dragging={dragged && dragged.status !== 'done' ? { title: dragged.title, minutes: dragged.estimateMinutes || defaultBlockMinutes } : undefined}
       onTimeBlock={timeBlock}
       onDragStart={startDrag} onDragEnd={endDrag} {onUnauthenticated} {onWorkspaceUnavailable} />

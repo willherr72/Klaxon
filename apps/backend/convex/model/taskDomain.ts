@@ -5,6 +5,7 @@ import { addLocalDays } from "./calendarTime";
 import { taskByPublicId } from "./reads";
 import { markTaskPlansStale } from "./scheduling";
 import type { TaskDomainCommand } from "./taskDomainCommands";
+import { adoptTags } from "./taskTags";
 import { classifyProjectArea } from "./values";
 
 export { taskDomainCommand, type TaskDomainCommand } from "./taskDomainCommands";
@@ -164,7 +165,9 @@ async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatc
   if (repeat && (!plannedDate || plannedDate.startsWith("0000-"))) invalid("plannedDate");
   if (fields.deadline !== undefined) patch.deadline = clearable(fields.deadline, checkedDeadline);
   if (fields.estimateMinutes !== undefined) patch.estimateMinutes = clearable(fields.estimateMinutes, checkedEstimate);
-  if (fields.tags !== undefined) patch.tags = clearable(fields.tags, checkedTags);
+  if (fields.tags !== undefined) {
+    patch.tags = fields.tags === null ? undefined : await adoptTags(db, workspaceId, checkedTags(fields.tags), Date.now());
+  }
   if (fields.waitingReason !== undefined) {
     patch.waitingReason = clearable(fields.waitingReason, value => boundedText(value, "waitingReason", 2_048));
   }

@@ -16,6 +16,8 @@
   import OwnedWorkspaces from './OwnedWorkspaces.svelte';
   import StartupWorkspace from './StartupWorkspace.svelte';
   import WorkspaceExport from './WorkspaceExport.svelte';
+  import TagSettings from '../tags/TagSettings.svelte';
+  import { tagState, watchTags } from '../tags/tags.svelte';
   import AlertSettings from '../alerts/AlertSettings.svelte';
   import { nativeAlerts, type AlertState } from '../alerts/alert-contract';
   import { settingsPage, type SettingsPage } from './settings-page.svelte';
@@ -112,6 +114,7 @@
   $effect(() => read(credentialList, { workspaceId, paginationOpts: { cursor: null, numItems: 25 } }, value => { credentials = value; }));
   $effect(() => read(autonomy, { workspaceId }, value => { policy = value; }));
   $effect(() => read(startup, { workspaceId }, value => { startupPreference = value; }));
+  $effect(() => watchTags(client, workspaceId));
 
   /** A provider's line, from its connections that are not disconnected. Sign-in trouble comes before everything else. */
   function connectionStatus(key: Provider): Status | undefined {
@@ -150,6 +153,8 @@
       : policy.policy.schedule.length ? 'Applies plans on its own, in set hours' : 'Applies plans on its own' },
     agents: credentialStatus(),
     alerts: alertState && { text: alertState.enabled ? 'On' : 'Off' },
+    tags: tagState.workspaceId === workspaceId && tagState.tags
+      ? { text: tagState.tags.length ? tagState.tags.map(tag => tag.name).join(', ') : 'None yet' } : undefined,
     workspaces: { text: startupPreference?.isStartup ? `${workspaceName} · opens at startup` : workspaceName },
     activity: { text: 'Recent changes, with undo' },
     backup: { text: 'Export this workspace or restore one' },
@@ -160,6 +165,7 @@
     ...(nativeAlerts ? [{ label: 'This device', rows: [{ key: 'alerts', title: 'Reminder alerts' }] }] : []),
     { label: 'Dot', rows: [{ key: 'autonomy', title: 'What Dot may do on its own' }, { key: 'agents', title: 'Agent access' }] },
     { label: 'Workspace and data', rows: [
+      { key: 'tags', title: 'Tags' },
       { key: 'workspaces', title: 'Workspaces' },
       { key: 'activity', title: 'Activity', href: '#/activity' },
       { key: 'backup', title: 'Backup and restore' },
@@ -288,6 +294,9 @@
     <div class="k-settings-page" hidden={page !== 'agents'}>
       <AgentCredentials {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated}
         onDirtyChange={dirty => credentialDirty = dirty} />
+    </div>
+    <div class="k-settings-page" hidden={page !== 'tags'}>
+      <TagSettings {client} {workspaceId} {disabled} {onUnauthenticated} />
     </div>
     <div class="k-settings-page" hidden={page !== 'workspaces'}>
       <StartupWorkspace {client} {workspaceId} {disabled} {onUnauthenticated} onDirtyChange={dirty => startupDirty = dirty} />

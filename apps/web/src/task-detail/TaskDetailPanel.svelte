@@ -15,10 +15,12 @@
   import Icon from '../ui/Icon.svelte';
   import ExternalLinks from './ExternalLinks.svelte';
   import TaskFields from './TaskFields.svelte';
+  import { watchTags } from '../tags/tags.svelte';
   let { client, workspaceId, publicId, disabled, taskLink, onClose, onDirtyChange, onUnauthenticated,
     confirmedTask, confirmedAt, checking }: Omit<DetailProps, 'connectionCount'> & {
       confirmedTask: TaskDetail; confirmedAt: Date; checking: boolean;
     } = $props();
+  $effect(() => watchTags(client, workspaceId));
 
   /** `draft` is set on a save of the draft itself: the draft as it was sent, so a later Complete is never mistaken for it. */
   type Attempt = { operation: DetailOperation; success: string; draft?: string };

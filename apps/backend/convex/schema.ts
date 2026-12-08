@@ -5,6 +5,7 @@ import { deadlineProposalTables } from "./model/deadlineProposalTables";
 import { ledgerTables } from "./model/ledger";
 import { oauthServerTables } from "./model/oauthServerTables";
 import { planningTables } from "./model/planning";
+import { taskTagTables } from "./model/taskTags";
 import { workTables } from "./model/work";
 
 const attemptWindow = { resetsAt: v.number(), count: v.number() };
@@ -25,4 +26,5 @@ export default defineSchema({
   ...ledgerTables,
   ...oauthServerTables,
   ...deadlineProposalTables,
+  ...taskTagTables,
 });

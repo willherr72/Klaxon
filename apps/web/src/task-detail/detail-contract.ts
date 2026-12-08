@@ -39,13 +39,14 @@ export type TaskDetail = Task & {
   followUpDate?: string;
   projectId?: string;
   laneId?: string;
+  tags?: string[];
 };
 export type Step = { publicId: string; title: string; rank: number; completed: boolean; revision: number };
 export type Project = { _id: string; name: string; archivedAt?: number };
 
 type TaskCorePatch = Partial<Pick<TaskDetail, 'title' | 'priority' | 'rank'>>;
 type TaskOptionalKey = 'description' | 'plannedDate' | 'repeat' | 'deadline' | 'estimateMinutes'
-  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId';
+  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'tags';
 export type DetailPatch = TaskCorePatch & {
   [Key in TaskOptionalKey]?: NonNullable<TaskDetail[Key]> | null;
 } & { status?: Exclude<TaskStatus, 'archived'> };

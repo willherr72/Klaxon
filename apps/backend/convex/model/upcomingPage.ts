@@ -16,6 +16,7 @@ export type UpcomingItem = {
   date: string;
   at?: number;
   dormant?: boolean;
+  tags?: string[];
 };
 
 type Anchor = (number | string)[];
@@ -51,8 +52,8 @@ export async function readUnplannedCommitments(db: DatabaseReader, { workspaceId
   const rows = await ordered.take(pageSize + 1);
   const last = rows[pageSize - 1];
   return {
-    items: rows.slice(0, pageSize).map(({ publicId, title, status }) =>
-      ({ publicId, title, status: status as typeof statuses[number] })),
+    items: rows.slice(0, pageSize).map(({ publicId, title, status, tags }) =>
+      ({ publicId, title, status: status as typeof statuses[number], ...(tags?.length && { tags }) })),
     nextCursor: rows.length > pageSize ? JSON.stringify([scope, last.rank, last.publicId]) : null,
   };
 }
@@ -100,7 +101,8 @@ function indexedSource(index: SourceIndex,
         const key = indexKey.slice(prefix.length) as Anchor;
         const when = key[0];
         const item: UpcomingItem = { kind, publicId: row.publicId, title: row.title,
-          ...(typeof when === "string" ? { date: when } : { date: clock.date(when), at: when }) };
+          ...(typeof when === "string" ? { date: when } : { date: clock.date(when), at: when }),
+          ...(!("dueAt" in row) && row.tags?.length && { tags: row.tags }) };
         yield { key, item, reminder: "dueAt" in row ? row : undefined };
       }
       after = null;

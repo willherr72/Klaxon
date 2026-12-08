@@ -30,6 +30,8 @@ export function taskDraft(task: TaskDetail) {
     estimateMinutes: task.estimateMinutes === undefined ? '' : String(task.estimateMinutes),
     waitingPerson: task.waitingPerson ?? '', waitingReason: task.waitingReason ?? '',
     followUpDate: task.followUpDate ?? '', projectId: task.projectId ?? '',
+    // One tag per line, so the draft compares like every other field.
+    tags: (task.tags ?? []).join('\n'),
   } as const;
 }
 
@@ -39,6 +41,7 @@ const descriptions = {
   title: 'Title', status: 'Status', description: 'Description / notes', priority: 'Priority', rank: 'Rank',
   plannedDate: 'Planned date', repeat: 'Repeat', deadlineType: 'Deadline', estimateMinutes: 'Estimate (minutes)',
   waitingPerson: 'Waiting for', waitingReason: 'Waiting reason', followUpDate: 'Follow-up date', projectId: 'Project',
+  tags: 'Tags',
 } as const;
 type DraftField = keyof typeof descriptions;
 const draftFields = Object.keys(descriptions) as DraftField[];
@@ -59,6 +62,17 @@ function changedFields(task: TaskDetail, draft: TaskDraft) {
 /** True when saving the draft would send something, or cannot because a field is invalid. */
 export function isTaskDirty(task: TaskDetail, draft: TaskDraft) {
   return changedFields(task, draft).some(field => fieldEdited(field, task, draft));
+}
+
+/** The draft's tags, each once (without regard to case), in the order chosen. */
+export function draftTags(draft: Pick<TaskDraft, 'tags'>) {
+  const seen = new Set<string>();
+  return draft.tags.split('\n').map(tag => tag.replace(/\s+/g, ' ').trim()).filter(tag => {
+    const key = tag.toLocaleLowerCase('en-US');
+    if (!tag || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function requiredTitle(title: string) {
@@ -145,6 +159,11 @@ function fieldPatch(field: DraftField, task: TaskDetail, draft: TaskDraft): Deta
       return { waitingReason: draft.waitingReason || null };
     case 'priority':
       return { priority: draft.priority };
+    case 'tags': {
+      const tags = draftTags(draft);
+      const saved = task.tags ?? [];
+      return tags.length === saved.length && tags.every((tag, index) => tag === saved[index]) ? {} : { tags: tags.length ? tags : null };
+    }
   }
 }
 
@@ -198,6 +217,7 @@ function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string
     case 'priority': return priorities[draft.priority];
     case 'repeat': return repeatOptions[draft.repeat];
     case 'projectId': return draft.projectId ? projectName(draft.projectId) : '';
+    case 'tags': return draftTags(draft).join(', ');
     default: return draft[field];
   }
 }

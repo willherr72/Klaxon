@@ -45,7 +45,9 @@ before(async () => {
             task('t-done', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
           ] : localDate === day(1) ? [task('t-tomorrow', 'Ship the release', { repeats: true })] : [];
           // A change the board made shows on its card, as it would once the server's answer arrives.
-          return { localDate, tasks: tasks.map(row => ({ plannedDate: localDate, ...row, ...changed[row.publicId] })), partial: false };
+          const tags = scenario === 'tags' ? { 't-linear': ['code'], 't-review': ['HW', 'someday'] } : {};
+          return { localDate, tasks: tasks.map(row => ({ plannedDate: localDate, ...row, ...(tags[row.publicId] && { tags: tags[row.publicId] }),
+            ...changed[row.publicId] })), partial: false };
         });
         let changed = {};
         const completions = {};
@@ -67,6 +69,10 @@ before(async () => {
           'tasks:list': args => ({ page: args.filter.status === 'inbox'
             ? [task('i1', 'Retry Linear webhook delivery', { status: 'inbox', revision: 7 })]
             : [task('w1', 'IT approval for Entra', { status: 'waiting', waitingPerson: 'IT', followUpDate: day(2) })], isDone: true, continueCursor: 'end' }),
+          'tags:list': () => scenario === 'tags' ? [{ publicId: 'tag-code', name: 'code', color: 'blue', rank: 0, revision: 1 },
+            { publicId: 'tag-hw', name: 'hw', color: 'red', rank: 1, revision: 1 }] : undefined,
+          'tags:tagged': args => ({ inbox: args.tag === 'hw' ? [task('i-hw', 'Problem set 4', { status: 'inbox', tags: ['hw'] })] : [],
+            waiting: [], partial: false }),
           'pullRequests:list': () => ({ page: [
             pullRequest(31, 'Close tabs after squash merge', { state: 'open', review: 'required', followUp: 'review_required' }),
             pullRequest(23, 'Discovery backoff', { state: 'open', review: 'approved', checks: 'passed', followUp: null, lane: 'merging' }),
@@ -871,4 +877,43 @@ test('on phones the schedule and backlog sheets close when dragged down and spri
   await page.mouse.up();
   await closed();
   assert.deepEqual(await mutations(page), []);
+});
+
+test('tags show on cards in their colors, and the Board can show one tag at a time', async t => {
+  const page = await open(t, { scenario: 'tags' });
+  const todayColumn = page.getByRole('region', { name: 'Today' });
+  const linear = todayColumn.locator('[data-task="t-linear"]');
+  const review = todayColumn.locator('[data-task="t-review"]');
+  await linear.getByRole('listitem').filter({ hasText: 'code' }).waitFor();
+  assert.equal(await linear.locator('.tag-chip').getAttribute('data-tag-color'), 'blue');
+  // A tag the list spells differently takes the list's color; one the list lacks stays gray.
+  assert.deepEqual(await review.locator('.tag-chip').evaluateAll(chips => chips.map(chip => [chip.textContent, chip.dataset.tagColor])),
+    [['HW', 'red'], ['someday', 'slate']]);
+
+  const filter = page.getByRole('group', { name: 'Show tasks tagged' });
+  assert.deepEqual(await filter.getByRole('button').allTextContents(), ['All', 'code', 'hw']);
+  await filter.getByRole('button', { name: 'hw' }).click();
+  assert.equal(await filter.getByRole('button', { name: 'hw' }).getAttribute('aria-pressed'), 'true');
+  await linear.waitFor({ state: 'detached' });
+  assert.deepEqual(await todayColumn.locator('[data-task]').evaluateAll(cards => cards.map(card => card.dataset.task)), ['t-review']);
+  assert.equal(await page.getByRole('region', { name: 'Tomorrow' }).locator('[data-task]').count(), 0);
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/board-tags-desktop.png` });
+
+  // The backlog lists only tasks with the tag, read from the server rather than from its first page.
+  const panel = page.getByRole('complementary', { name: 'Side panel' });
+  await panel.getByRole('tab', { name: /Backlog/ }).click();
+  await panel.getByRole('button', { name: 'Problem set 4', exact: true }).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Retry Linear webhook delivery', exact: true }).count(), 0);
+
+  // The choice is remembered on this device, and All shows everything again.
+  await page.reload();
+  await page.getByRole('group', { name: 'Show tasks tagged' }).getByRole('button', { name: 'hw', pressed: true }).waitFor();
+  await page.getByRole('group', { name: 'Show tasks tagged' }).getByRole('button', { name: 'All' }).click();
+  await page.getByRole('region', { name: 'Today' }).locator('[data-task="t-linear"]').waitFor();
+
+  if (process.env.KLAXON_SCREENSHOT_DIR) {
+    const phone = await open(t, { scenario: 'tags', width: 390, height: 760, touch: true });
+    await phone.locator('[data-task="t-review"] .tag-chip').first().waitFor();
+    await phone.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/board-tags-phone.png` });
+  }
 });

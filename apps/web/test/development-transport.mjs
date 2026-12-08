@@ -493,7 +493,9 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 // Read by the Tasks and Notes pages and the phone Projects page; empty unless a test scripts them.
                 'agenda:unplannedCommitments', 'dayNotes:get', 'organization:lanes',
                 // Read by the phone Settings list for its Workspaces row.
-                'workspaces:getStartupPreference'].includes(modification.udfPath)
+                'workspaces:getStartupPreference',
+                // The workspace's tags, read by Settings, the Board, task details and the phone Tasks page; none unless a test adds them.
+                'tags:list', 'tags:tagged'].includes(modification.udfPath)
                   || (fixture.calendarTray && modification.udfPath === 'tasks:list')) {
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);
@@ -511,6 +513,8 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   'dayNotes:get': { note: null },
                   'organization:lanes': { lanes: [], partial: false },
                   'workspaces:getStartupPreference': { revision: 0, isStartup: false, isPersonal: true },
+                  'tags:list': fixture.tags ?? [],
+                  'tags:tagged': { inbox: [], waiting: [], partial: false },
                 };
                 if (modification.udfPath === 'calendar:list' && fixture.schedule) {
                   Object.assign(emptyPages['calendar:list'], fixture.schedule(args));

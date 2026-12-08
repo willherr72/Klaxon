@@ -4,7 +4,9 @@
   import { taskHref } from '../planner-route';
   import Icon from '../ui/Icon.svelte';
   import { canEditRepeat, priorities, repeatOptions, type Project, type TaskDetail } from './detail-contract';
-  import { estimateLimit, type TaskDraft } from './draft';
+  import { cleanTagName, listedTag, tagInputLimit, tagKey, tagState } from '../tags/tags.svelte';
+  import '../tags/tags.css';
+  import { draftTags, estimateLimit, type TaskDraft } from './draft';
 
   let {
     part, task, draft = $bindable(), projects = [], projectError = '', projectsLoading = false, moreProjects = false, loadProjects,
@@ -81,6 +83,32 @@
     try { (event.currentTarget as HTMLInputElement).showPicker?.(); } catch { /* The field still takes typed dates. */ }
   }
 
+  // Tags: the chip opens a list of the workspace's tags to switch on and off, and a field for a new one.
+  let tagsOpen = $state(false);
+  let newTag = $state('');
+  const chosenTags = $derived(draftTags(draft));
+  const chosenKeys = $derived(new Set(chosenTags.map(tagKey)));
+  /** The workspace's tags, then any on this task the list lacks, so each can be switched off. */
+  const tagChoices = $derived([
+    ...(tagState.tags ?? []).map(tag => ({ name: tag.name, color: tag.color })),
+    ...chosenTags.filter(name => !listedTag(name)).map(name => ({ name, color: undefined })),
+  ]);
+  const tagsLabel = $derived(chosenTags.length ? chosenTags.join(', ') : 'Tags');
+
+  function setTags(names: string[]) {
+    draft.tags = names.join('\n');
+  }
+  function toggleTag(name: string) {
+    const key = tagKey(name);
+    setTags(chosenKeys.has(key) ? chosenTags.filter(tag => tagKey(tag) !== key) : [...chosenTags, listedTag(name)?.name ?? name]);
+  }
+  function addTag() {
+    const name = cleanTagName(newTag);
+    newTag = '';
+    if (!name) return;
+    if (!chosenKeys.has(tagKey(name))) setTags([...chosenTags, listedTag(name)?.name ?? name]);
+  }
+
   function setDue(value: string) {
     draft.deadlineType = value ? 'date' : 'none';
     draft.deadlineDate = value;
@@ -143,7 +171,26 @@
               onchange={event => setDue(event.currentTarget.value)} onclick={openPicker} />
           {/if}
         </span>
+        <span class="task-detail-chip task-detail-tag-chip" data-set={chosenTags.length ? '' : undefined}>
+          <Icon name="tag" /><span class="task-detail-tag-names" aria-hidden="true">{#if chosenTags.length}{#each chosenTags as name (name)}<span
+            class="task-detail-tag-name" data-tag-color={listedTag(name)?.color ?? 'slate'}><span class="tag-swatch"></span>{name}</span>{/each}{:else}Tags{/if}</span>
+          <button type="button" aria-expanded={tagsOpen} aria-controls={fieldId + '-tags'} aria-label={`Tags: ${chosenTags.length ? tagsLabel : 'none'}`}
+            onclick={() => { tagsOpen = !tagsOpen; }}></button>
+        </span>
       </div>
+      {#if tagsOpen}
+        <div class="task-detail-tags" id={fieldId + '-tags'} role="group" aria-label="Tags">
+          {#each tagChoices as tag (tagKey(tag.name))}
+            <button type="button" class="task-detail-tag-option" data-tag-color={tag.color ?? 'slate'} aria-pressed={chosenKeys.has(tagKey(tag.name))}
+              onclick={() => toggleTag(tag.name)}><span class="tag-swatch" aria-hidden="true"></span>{tag.name}</button>
+          {/each}
+          <span class="task-detail-tag-new">
+            <input aria-label="New tag" placeholder="New tag" maxlength={tagInputLimit} bind:value={newTag} enterkeyhint="done"
+              onkeydown={event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTag(); } }} />
+            <button type="button" onclick={addTag} disabled={!cleanTagName(newTag)}>Add</button>
+          </span>
+        </div>
+      {/if}
 
       <label class="task-detail-notes"><span class="task-detail-kicker" aria-hidden="true">Notes</span>
         <span class="task-detail-sr">Description / notes</span>

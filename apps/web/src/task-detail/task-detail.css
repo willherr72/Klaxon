@@ -798,3 +798,66 @@
 @media (forced-colors: active) {
   .task-detail-editor button.task-detail-primary { border-color: ButtonText; }
 }
+
+/* Tags: the chip lists the task's tags with their colors; it opens the tag choices under the chips. */
+.task-detail-editor .task-detail-tag-chip { max-inline-size: 100%; }
+.task-detail-editor .task-detail-tag-names { display: inline-flex; gap: 8px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+.task-detail-editor .task-detail-tag-name { display: inline-flex; align-items: center; gap: 4px; }
+.task-detail-editor .task-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--td-card);
+  box-shadow: var(--td-card-shadow);
+}
+.task-detail-editor .task-detail-tag-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--td-border);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--td-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.task-detail-editor .task-detail-tag-option[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--tag-wash);
+  color: var(--tag-ink);
+  font-weight: 600;
+}
+.task-detail-editor .task-detail-tag-option:focus-visible { outline: 2px solid var(--td-focus); outline-offset: 2px; }
+.task-detail-editor .task-detail-tag-new { display: inline-flex; gap: 6px; flex: 1 1 12em; min-inline-size: 0; }
+.task-detail-editor .task-detail-tag-new input {
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--td-border);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--td-text);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+.task-detail-editor .task-detail-tag-new button {
+  min-block-size: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 16px;
+  background: var(--td-accent, var(--planner-accent));
+  color: var(--td-on-accent, #fff);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.task-detail-editor .task-detail-tag-new button:disabled { opacity: 0.5; cursor: default; }

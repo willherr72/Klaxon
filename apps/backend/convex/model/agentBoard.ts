@@ -79,10 +79,10 @@ function conflicts(task: Task, clock: Clock, now: number) {
 
 function card({ doc, carry, reference }: BoardCard, position: number, clock: Clock, now: number) {
   const { publicId, revision, title, status, priority, rank, plannedDate, deadline, estimateMinutes, followUpDate,
-    waitingPerson, waitingReason } = doc;
+    waitingPerson, waitingReason, tags } = doc;
   const source = deadlineSource(doc);
   return { publicId, revision, title, status, priority, rank, position, plannedDate, estimateMinutes, followUpDate,
-    waitingPerson, waitingReason, deadline, ...(source && { deadlineSource: source.source,
+    waitingPerson, waitingReason, deadline, ...(tags?.length && { tags }), ...(source && { deadlineSource: source.source,
       ...(source.signals.length && { deadlineSignals: source.signals }) }),
     inColumnBecause: carry ? why[carry] : doc.status === "done" ? "completed_from_plan" : "planned",
     conflicts: conflicts(doc, clock, now), ...(reference && { reference }) };
