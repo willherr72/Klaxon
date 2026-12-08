@@ -188,7 +188,7 @@
           data-selected={dates.length > 1 && column.date === selectedDate || undefined} data-today={column.date === today || undefined}>
           <!-- A click on a day is a pointer shortcut for the Start field of the open editor, which the keyboard uses. -->
           <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-          <div class="cald-timeline" class:cald-target={choosing} role="group" aria-label={'Timeline for ' + labelDate(column.date)}
+          <div class="cald-timeline" class:cald-target={choosing} data-keeps-detail={choosing || undefined} role="group" aria-label={'Timeline for ' + labelDate(column.date)}
             style:block-size={`${height(column.interval.endAt - column.interval.startAt)}px`}
             ondragover={event => acceptDrag(event, column.interval)} ondragleave={() => onHover(undefined, column.interval)}
             ondrop={event => onDrop(event, column.interval)} onclick={event => clicked(event, column.interval)}>
@@ -205,7 +205,7 @@
                   {@const draggable = !disabled && !block.locked && !closed && !isElapsedTaskBlock(block, now) && block.startAt >= column.interval.startAt}
                   {@const detail = [block.taskPublicId ? 'Time block' : 'Reserved', block.locked ? 'Locked' : '', block.origin !== 'manual' ? 'Planned' : '']
                     .filter(Boolean).join(' · ')}
-                  <li class="cald-item" data-kind="block" data-locked={block.locked || undefined} data-chosen={chosen === block.publicId || undefined}
+                  <li class="cald-item" data-keeps-detail data-kind="block" data-locked={block.locked || undefined} data-chosen={chosen === block.publicId || undefined}
                     style={place(item)}>
                     <!-- The Edit button beside it is the keyboard's way in; the block itself takes the click and the drag. -->
                     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -235,7 +235,7 @@
                   {@const display = calendarEventLabels(event)}
                   {@const anonymous = event.availability === 'busy' && !event.title}
                   {@const source = [sourceName(event), anonymous ? 'Private meeting' : display.statusLabel ?? ''].filter(Boolean).join(' · ')}
-                  <li class="cald-item" data-kind={anonymous ? 'busy' : 'event'} style={place(item)}
+                  <li class="cald-item" data-keeps-detail data-kind={anonymous ? 'busy' : 'event'} style={place(item)}
                     data-quiet={event.availability === 'free' || event.availability === 'working_elsewhere' || undefined}
                     title={`${display.label} · ${between(event)}`}>
                     <div class="cald-meeting">

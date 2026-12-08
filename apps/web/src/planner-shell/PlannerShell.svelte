@@ -214,14 +214,42 @@
     if (!phone && moreOpen && next instanceof Node && !sheet?.contains(next) && next !== menuButton) moreOpen = false;
   }
 
-  /** Escape closes task details through its own close control, so unsaved-change guards still apply. */
+  /** Task details close through their own close control, so unsaved-change guards still apply. */
+  function closeDetail() {
+    const close = detailPanel?.querySelector<HTMLButtonElement>('.task-detail-close');
+    if (!close || close.disabled) return false;
+    close.click();
+    return true;
+  }
+
   function detailKey(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || !detailPanel) return;
     if (event.target instanceof Element && event.target.closest('dialog, select, [role="listbox"], [aria-expanded="true"]')) return;
-    const close = detailPanel.querySelector<HTMLButtonElement>('.task-detail-close');
-    if (!close || close.disabled) return;
-    event.preventDefault();
-    close.click();
+    if (closeDetail()) event.preventDefault();
+  }
+
+  /** Controls, cards and anything a view marks with data-keeps-detail are not empty space. */
+  const keepsDetail = 'a, button, input, select, textarea, label, summary, dialog, [contenteditable]:not([contenteditable="false"]), '
+    + '[draggable="true"], [role="button"], [role="link"], [role="option"], [role="menuitem"], [role="checkbox"], [role="tab"], '
+    + '[role="slider"], [data-keeps-detail]';
+  let emptyPress: { x: number; y: number } | undefined;
+
+  function emptySpace(target: EventTarget | null) {
+    return target instanceof Element && !detailPanel?.contains(target) && !target.closest(keepsDetail);
+  }
+
+  function pressMain(event: PointerEvent) {
+    emptyPress = detail && event.isPrimary && event.button === 0 && emptySpace(event.target)
+      ? { x: event.clientX, y: event.clientY } : undefined;
+  }
+
+  /** A pointer convenience: a click on empty space beside task details closes them, as Escape does. Drags and swipes do not. */
+  function clickMain(event: MouseEvent) {
+    const press = emptyPress;
+    emptyPress = undefined;
+    if (!press || event.defaultPrevented || !emptySpace(event.target)) return;
+    if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return;
+    closeDetail();
   }
 
   function closeMore(event: KeyboardEvent) {
@@ -307,7 +335,10 @@
     {/if}
     {#if status}<div class="planner-status">{@render status()}</div>{/if}
 
-    <main class="planner-main" class:planner-has-detail={detail} id={contentId} tabindex="-1" bind:this={main}>
+    <!-- Clicking empty space is a pointer shortcut; keyboard users close task details with Escape or the close button. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+    <main class="planner-main" class:planner-has-detail={detail} id={contentId} tabindex="-1" bind:this={main}
+      onpointerdown={pressMain} onclick={clickMain}>
       <div class="planner-view">{@render children()}</div>
       {#if detail}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

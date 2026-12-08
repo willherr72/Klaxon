@@ -1473,7 +1473,7 @@
 {#snippet projectsPage(active: Session, personal: Workspace)}
   {#key [active, personal._id]}
     <ProjectsPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-      disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty}
+      disabled={accountBusy} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty}
       onUnauthenticated={active.expire} onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
   {/key}
 {/snippet}
@@ -1481,11 +1481,11 @@
 {#snippet calendarPage(active: Session, personal: Workspace)}
   {#if phone}
     <CalendarPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-      disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
+      disabled={accountBusy} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
   {:else}
     <CalendarView client={active.client} workspaceId={personal._id} {connected} connectionCount={connection?.connectionCount}
-      disabled={!connected || accountBusy || Boolean(detailId)}
+      disabled={!connected || accountBusy}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
       onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTask} onUnauthenticated={active.expire} />
   {/if}
@@ -1493,7 +1493,7 @@
 
 {#snippet pullRequestsPage(active: Session, personal: Workspace)}
   {#key [active.client, personal._id]}
-    <PullRequestsView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
+    <PullRequestsView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy}
       connectionCount={connected ? connection?.connectionCount : undefined}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
       onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
@@ -1502,7 +1502,7 @@
 
 {#snippet activityPage(active: Session, personal: Workspace)}
   {#key [active.client, personal._id]}
-    <ActivityView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy || Boolean(detailId)}
+    <ActivityView client={active.client} workspaceId={personal._id} disabled={!connected || accountBusy}
       connectionCount={connected ? connection?.connectionCount : undefined}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
       onDirtyChange={dirty => pageDirty = dirty} onOpenTask={openTaskFrom} onUnauthenticated={active.expire} />
@@ -1512,7 +1512,7 @@
 {#snippet dotPage(active: Session, personal: Workspace)}
   {#key [active, personal._id]}
     <DotPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-      disabled={accountBusy || Boolean(detailId)} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
+      disabled={accountBusy} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
   {/key}
 {/snippet}
@@ -1530,7 +1530,7 @@
               connectionCount={connected ? connection?.connectionCount : undefined}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
               offlineScope={nativeCaptureScope} confirmOfflineScope={() => confirmCaptureWorkspace(active, personal)}
-              disabled={accountBusy || Boolean(detailId) || hasTaskDraft} bind:draft={captureDraft}
+              disabled={accountBusy || hasTaskDraft} bind:draft={captureDraft}
               onUnauthenticated={active.expire} onOpenTask={openTask} />
           {/key}
         {/key}
@@ -1539,7 +1539,7 @@
           <!-- The note saves itself and keeps unsaved text for each day, so choosing another day is never held back.
             Leaving Notes is, while some text could not be saved. -->
           <NotesPhone {tabs} client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-            disabled={accountBusy || Boolean(detailId)} localDate={route.localDate}
+            disabled={accountBusy} localDate={route.localDate}
             onSelectDate={date => {
               if (!validDate(date)) return;
               const held = pageDirty;
@@ -1563,7 +1563,7 @@
         initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
         {connected} connectionCount={connected ? connection?.connectionCount : undefined}
         onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)}
-        disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom}
+        disabled={accountBusy} onOpenTask={openTaskFrom}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
   {/key}
 {/snippet}
@@ -1602,7 +1602,7 @@
       <!-- Phones get a short index that opens one page at a time, with the version and Sign out at its foot. -->
       <SettingsPhone client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
         legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
-        disabled={!connected || accountBusy || Boolean(detailId)}
+        disabled={!connected || accountBusy}
         onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
         onStartupWritePending={pending => startupWritePending = pending}
         onWorkspaceLink={guardWorkspaceLink}
@@ -1611,7 +1611,7 @@
       <!-- The desktop top bar holds search, New task and Settings only, so Sign out is on this page. -->
       <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
         legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
-        disabled={!connected || accountBusy || Boolean(detailId)}
+        disabled={!connected || accountBusy}
         onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
         onStartupWritePending={pending => startupWritePending = pending}
         onWorkspaceLink={guardWorkspaceLink}
@@ -1710,14 +1710,14 @@
             {@const selectedWorkspace = workspace}
             <BoardView client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts} {dotPending}
               connectionCount={connected ? connection?.connectionCount : undefined}
-              disabled={accountBusy || Boolean(detailId)} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
+              disabled={accountBusy} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
           {/key}
         {:else if primaryView.kind === 'overview'}
           {#key [active, workspace._id, primaryView.id]}
             {@const selectedWorkspace = workspace}
             <TasksPhone client={active.client} workspaceId={selectedWorkspace._id} view={primaryView.id} counts={navCounts}
-              connectionCount={connected ? connection?.connectionCount : undefined} disabled={accountBusy || Boolean(detailId)}
+              connectionCount={connected ? connection?.connectionCount : undefined} disabled={accountBusy}
               onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
           {/key}

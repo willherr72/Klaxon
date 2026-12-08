@@ -2976,6 +2976,63 @@ test('an Undo cut off by the end of the session is offered again after signing i
   await second.page.getByText(/session expired/i).waitFor();
 });
 
+test('with a task open beside it, the Board can still check off another task', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 } });
+  const card = (publicId, title) => ({ ...task(publicId, title, 'ready', 3), priority: 'normal', rank: 0 });
+  transport.board = args => ({ from: args.from, columns: Array.from({ length: args.days }, (_, offset) => {
+    const localDate = new Date(Date.parse(args.from + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10);
+    return { localDate, partial: false, tasks: localDate !== args.today?.localDate ? []
+      : [card('csv', 'Fix CSV export'), card('review', 'Review the sync window change')].map(item => ({ ...item, plannedDate: localDate })) };
+  }) });
+  await signIn(page);
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+  await board.getByRole('button', { name: 'Fix CSV export', exact: true }).click();
+  (await transport.taskRequested.next()).respond(card('csv', 'Fix CSV export'));
+  const detail = page.getByRole('region', { name: 'Task details' });
+  await detail.getByRole('button', { name: 'Complete task', exact: true }).waitFor();
+
+  const check = board.getByRole('button', { name: 'Mark “Review the sync window change” done', exact: true });
+  assert.equal(await check.isEnabled(), true);
+  await check.click();
+  const write = await transport.writes.next();
+  assert.deepEqual(write.args.command, { kind: 'task.update', publicId: 'review', expectedRevision: 3, patch: { status: 'done' } });
+  // The open task stays open.
+  assert.equal(await detail.getByRole('button', { name: 'Complete task', exact: true }).count(), 1);
+});
+
+test('clicking empty space beside an open task closes it; clicks inside it or a drag do not', { timeout: 120_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 } });
+  const card = (publicId, title) => ({ ...task(publicId, title, 'ready', 3), priority: 'normal', rank: 0 });
+  transport.board = args => ({ from: args.from, columns: Array.from({ length: args.days }, (_, offset) => {
+    const localDate = new Date(Date.parse(args.from + 'T00:00:00Z') + offset * 86_400_000).toISOString().slice(0, 10);
+    return { localDate, partial: false, tasks: localDate !== args.today?.localDate ? [] : [{ ...card('csv', 'Fix CSV export'), plannedDate: localDate }] };
+  }) });
+  await signIn(page);
+  const board = page.getByRole('region', { name: 'Board', exact: true });
+  await board.getByRole('button', { name: 'Fix CSV export', exact: true }).click();
+  (await transport.taskRequested.next()).respond(card('csv', 'Fix CSV export'));
+  const detail = page.getByRole('region', { name: 'Task details' });
+  await detail.getByRole('button', { name: 'Complete task', exact: true }).waitFor();
+
+  // Inside the panel, its own empty space keeps it open.
+  await detail.click({ position: { x: 200, y: 8 } });
+  // So does a drag that starts on empty space.
+  const column = board.locator('.board-column').first();
+  const box = await column.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height - 40;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y - 20, { steps: 4 });
+  await page.mouse.up();
+  assert.equal(await detail.count(), 1);
+  assert.match(page.url(), /csv/);
+
+  await page.mouse.click(x, y);
+  await detail.waitFor({ state: 'detached' });
+  assert.doesNotMatch(page.url(), /csv/);
+  await board.getByRole('button', { name: 'Fix CSV export', exact: true }).waitFor();
+});
+
 // The three additions as the app shows them, signed in, at a phone's and a computer's size and in both themes.
 for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1440, height: 900 }]]) {
   for (const theme of ['dark', 'light']) {
