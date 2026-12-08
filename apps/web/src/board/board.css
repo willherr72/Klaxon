@@ -492,6 +492,9 @@ button.board-agenda-text { cursor: pointer; }
   cursor: pointer;
 }
 .board-backlog-text .board-badge { margin-block-start: 4px; font-size: 11px; }
+.board-backlog-tags { display: block; margin-block-start: 4px; }
+.board-toolbar .tag-filter { flex: 0 1 auto; margin-inline-start: 8px; }
+.board-phone-tags { padding: 0 var(--planner-gutter, 16px) 8px; }
 .board-plan {
   position: relative;
   flex: none;

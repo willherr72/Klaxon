@@ -9,7 +9,7 @@ export type BoardTask = {
   plannedDate?: string; estimateMinutes?: number; rank: number;
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
   waitingPerson?: string; followUpDate?: string;
-  origin?: TaskOrigin; originProvider?: string; repeats?: true; reference?: BoardReference;
+  origin?: TaskOrigin; originProvider?: string; repeats?: true; reference?: BoardReference; tags?: string[];
   /** Why an open task not planned for today is in today's column: planned earlier, due, or a follow-up date. */
   carry?: 'earlier' | 'due' | 'followUp';
 };
@@ -19,7 +19,7 @@ export type Board = { from: string; columns: BoardColumn[] };
 /** Unplanned or waiting tasks shown in the side panel's backlog. */
 export type BacklogTask = {
   publicId: string; title: string; status: TaskStatus; revision: number; priority?: BoardTask['priority'];
-  estimateMinutes?: number; waitingPerson?: string; followUpDate?: string; plannedDate?: string;
+  estimateMinutes?: number; waitingPerson?: string; followUpDate?: string; plannedDate?: string; tags?: string[];
 };
 export type BacklogPage = { page: BacklogTask[]; isDone: boolean; continueCursor: string };
 

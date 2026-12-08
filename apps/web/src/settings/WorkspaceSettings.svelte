@@ -14,6 +14,7 @@
   import PageHeader from '../ui/PageHeader.svelte';
   import AppearanceSettings from './AppearanceSettings.svelte';
   import KeyboardShortcuts from './KeyboardShortcuts.svelte';
+  import TagSettings from '../tags/TagSettings.svelte';
   import AlertSettings from '../alerts/AlertSettings.svelte';
   import { nativeAlerts } from '../alerts/alert-contract';
   import '../ui/phone-pages.css';
@@ -52,7 +53,7 @@
 <!-- The same card look as the phone's Settings pages, with every section on one page in a centred column. -->
 <div class="kp k-settings-phone k-settings-all">
 <div class="k-settings">
-  <PageHeader title="Settings" subtitle="Appearance, shortcuts, workspace, integrations, Dot automation, your data and your account" />
+  <PageHeader title="Settings" subtitle="Appearance, shortcuts, tags, workspace, integrations, Dot automation, your data and your account" />
 
   <!-- Phones keep More short, so the page it no longer lists is reached from here. Desktop has it in its More menu. -->
   <nav class="k-settings-pages" aria-label="More pages">
@@ -70,6 +71,9 @@
     <div class="k-settings-group" aria-hidden="true">Alerts on this device</div>
     <AlertSettings />
   {/if}
+
+  <div class="k-settings-group" aria-hidden="true">Tasks</div>
+  <TagSettings {client} {workspaceId} {disabled} {onUnauthenticated} />
 
   <div class="k-settings-group" aria-hidden="true">Workspace</div>
   <div class="k-settings-panel">

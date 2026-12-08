@@ -94,6 +94,8 @@ before(async () => {
           if (name === 'imports:listHolds') return page([{ publicId: 'hold-1', sourceTable: 'tasks', legacyId: 'task-00381',
             candidates: [{ issues: [{ code: 'TITLE_TOO_LONG' }] }] }]);
           if (name === 'imports:pendingRehearsals') return page([]);
+          if (name === 'tags:list') return scenario === 'empty' ? [] : [{ publicId: 'tag-code', name: 'code', color: 'blue', rank: 0, revision: 1 },
+            { publicId: 'tag-hw', name: 'hw', color: 'red', rank: 1, revision: 1 }];
           return undefined;
         }
         const subscriptions = new Set();
@@ -245,6 +247,7 @@ test('the list matches the artboard: appearance, connections, Dot, workspace and
     ['What Dot may do on its own', 'Asks before changing your plan', ''],
     // One valid credential: the revoked and the expired one are not counted.
     ['Agent access', '1 credential', ''],
+    ['Tags', 'code, hw', ''],
     ['Workspaces', 'Personal · opens at startup', ''],
     ['Activity', 'Recent changes, with undo', ''],
     ['Backup and restore', 'Export this workspace or restore one', ''],
@@ -274,10 +277,10 @@ test('the list matches the artboard: appearance, connections, Dot, workspace and
   assert.deepEqual(await box(page.getByRole('list', { name: 'Connections' })), { x: 16, y: 190, width: 358, height: 208 });
   assert.deepEqual(await box(linear), { x: 16, y: 190, width: 358, height: 52 });
   assert.deepEqual(await box(row(page, 'github')), { x: 16, y: 242, width: 358, height: 52 });
-  assert.deepEqual(await box(page.getByRole('list', { name: 'Workspace and data' })), { x: 16, y: 590, width: 358, height: 208 });
+  assert.deepEqual(await box(page.getByRole('list', { name: 'Workspace and data' })), { x: 16, y: 590, width: 358, height: 260 });
   // Version on the left; Sign out on the right, drawn 36px tall.
   const signOut = page.getByRole('button', { name: 'Sign out' });
-  assert.deepEqual(await box(signOut).then(at => [Math.round(at.x + at.width), at.y, at.height]), [374, 814, 36]);
+  assert.deepEqual(await box(signOut).then(at => [Math.round(at.x + at.width), at.y, at.height]), [374, 866, 36]);
   assert.deepEqual(await page.locator('.settings-version').evaluate(element => [element.getBoundingClientRect().x,
     globalThis.getComputedStyle(element).fontSize]), [16, '12px']);
 
@@ -526,8 +529,8 @@ test('the app’s sign-out control sits beside the version, with its confirmatio
   const confirm = page.locator('.account-confirm');
   await confirm.getByText('Sign out of this workspace?').waitFor();
   // The button keeps its place on the version's line; the question takes the full width under it.
-  assert.deepEqual(await signOut.boundingBox().then(box => [Math.round(box.x + box.width), box.y, box.height]), [374, 808, 36]);
-  assert.deepEqual(await confirm.boundingBox().then(box => [box.x, box.y, box.width]), [16, 852, 358]);
+  assert.deepEqual(await signOut.boundingBox().then(box => [Math.round(box.x + box.width), box.y, box.height]), [374, 775, 36]);
+  assert.deepEqual(await confirm.boundingBox().then(box => [box.x, box.y, box.width]), [16, 819, 358]);
   assert.deepEqual(await smallTargets(page), []);
   assert.equal(await overflow(page), 390);
   await shots(page, 'settings-phone-sign-out');
@@ -548,23 +551,25 @@ test('Activity is a link, not a page inside Settings', async t => {
 test('each row says only what is known: other states, nothing set up, failed reads, a signed-out session', async t => {
   const mixed = await open(t, 'mixed');
   await row(mixed, 'agents').getByText('No active credentials').waitFor();
-  assert.deepEqual((await rows(mixed)).slice(0, 7), [
+  assert.deepEqual((await rows(mixed)).slice(0, 8), [
     ['Linear', 'Paused', ''],
     ['GitHub', 'Sign in to finish connecting', 'warning'],
     ['Outlook calendar', 'Connected · 1 calendar', 'success'],
     ['Google Calendar', 'Not connected', ''],
     ['What Dot may do on its own', 'Applies plans on its own, in set hours', ''],
     ['Agent access', 'No active credentials', ''],
+    ['Tags', 'code, hw', ''],
     ['Workspaces', 'Personal', ''],
   ]);
 
   const empty = await open(t, 'empty', '&name=Team%20workspace');
   await row(empty, 'agents').getByText('No credentials').waitFor();
-  assert.deepEqual((await rows(empty)).slice(0, 7), [
+  assert.deepEqual((await rows(empty)).slice(0, 8), [
     ['Linear', 'Not connected', ''], ['GitHub', 'Not connected', ''], ['Outlook calendar', 'Not connected', ''],
     ['Google Calendar', 'Not connected', ''],
     ['What Dot may do on its own', 'Applies plans on its own', ''],
     ['Agent access', 'No credentials', ''],
+    ['Tags', 'None yet', ''],
     ['Workspaces', 'Team workspace', ''],
   ]);
   // A workspace already named "… workspace" is not called "… workspace workspace"; no version means no number.
@@ -580,7 +585,7 @@ test('each row says only what is known: other states, nothing set up, failed rea
   await failed.getByRole('heading', { level: 1, name: 'Settings' }).click();
   assert.deepEqual(await rows(failed), [
     ['Linear', '', ''], ['GitHub', '', ''], ['Outlook calendar', '', ''], ['Google Calendar', '', ''],
-    ['What Dot may do on its own', '', ''], ['Agent access', '', ''],
+    ['What Dot may do on its own', '', ''], ['Agent access', '', ''], ['Tags', '', ''],
     ['Workspaces', 'Personal', ''],
     ['Activity', 'Recent changes, with undo', ''],
     ['Backup and restore', 'Export this workspace or restore one', ''],
@@ -648,4 +653,24 @@ test('with nothing connected, the Linear and GitHub pages lead with a one-step c
   await openRow(page, 'outlook', 'Outlook calendar');
   assert.equal(await page.getByRole('button', { name: /^Connect (Linear|GitHub)$/ }).filter({ visible: true }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Add connection', exact: true }).isVisible(), true);
+});
+
+test('the Tags page lists each tag in its colour, ready to rename, recolour or delete', async t => {
+  const page = await open(t);
+  await row(page, 'tags').getByText('code, hw').waitFor();
+  await openRow(page, 'tags', 'Tags');
+  const list = page.getByRole('list', { name: 'Tags' });
+  assert.deepEqual(await list.locator('.tag-settings-swatch').evaluateAll(dots => dots.map(dot => dot.dataset.tagColor)), ['blue', 'red']);
+  assert.deepEqual(await list.getByRole('combobox').evaluateAll(selects => selects.map(select => select.value)), ['blue', 'red']);
+  // Each tag fits on one line at phone width: its colour, name, colour choice and delete.
+  const rows = await list.getByRole('listitem').evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().height)));
+  assert.ok(rows.every(height => height <= 44), `rows wrap: ${rows}`);
+  assert.deepEqual(await smallTargets(page), []);
+  assert.equal(await overflow(page), 390);
+  assert.equal(await page.getByRole('textbox', { name: 'Name of hw' }).inputValue(), 'hw');
+  await page.getByRole('button', { name: 'Delete hw' }).click();
+  await page.getByRole('group', { name: 'Delete hw?' }).getByText('Remove from every task?').waitFor();
+  await page.getByRole('button', { name: 'Keep' }).click();
+  await page.getByRole('textbox', { name: 'New tag' }).fill('school');
+  await shots(page, 'settings-phone-tags');
 });

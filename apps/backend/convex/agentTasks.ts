@@ -5,6 +5,7 @@ import {
   createAgentTask, createAgentTaskArgs, getAgentTask, getAgentTaskArgs,
   listAgentTasks, listAgentTaskArgs, updateAgentTask, updateAgentTaskArgs,
 } from "./model/agentTasks";
+import { publicTag, tagList, tagListLimit } from "./model/taskTags";
 
 const credentialArgs = { ...agentAuthArgs, workspacePublicId: v.string() };
 const originArg = { origin: v.optional(v.literal("mcp")) };
@@ -14,6 +15,15 @@ export const list = internalQuery({
   handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId, ...args }) => {
     const { workspaceId } = await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:read");
     return listAgentTasks(db, workspaceId, args);
+  },
+});
+
+export const listTags = internalQuery({
+  args: credentialArgs,
+  handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId }) => {
+    const { workspaceId } = await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:read");
+    const tags = (await tagList(db, workspaceId)).slice(0, tagListLimit);
+    return { tags: tags.map(tag => { const { name, color } = publicTag(tag); return { name, color }; }) };
   },
 });
 

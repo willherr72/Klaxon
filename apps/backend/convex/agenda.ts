@@ -16,11 +16,11 @@ type Task = Doc<"tasks">;
 
 function summary(task: Task) {
   const { publicId, title, status, priority, revision, projectId, plannedDate, deadline, estimateMinutes,
-    followUpDate, waitingPerson, waitingReason, rank, source, repeat } = task;
+    followUpDate, waitingPerson, waitingReason, rank, source, repeat, tags } = task;
   // Expose where a task came from without leaking internal IDs. Integration providers are resolved by withSources.
   const origin = source ? { kind: source.kind, ...(source.kind === "legacy" && { label: source.source }) } : undefined;
   return { publicId, title, status, priority, revision, projectId, plannedDate, deadline, estimateMinutes,
-    followUpDate, waitingPerson, waitingReason, rank, ...(origin && { origin }),
+    followUpDate, waitingPerson, waitingReason, rank, ...(origin && { origin }), ...(tags?.length && { tags }),
     // Completing a repeating task creates its successor, which cannot be undone from the agenda.
     ...(repeat && { repeats: true as const }) };
 }

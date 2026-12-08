@@ -44,6 +44,7 @@ export const iconPaths = {
   alert: 'M12 3 2 20h20L12 3zM12 10v4m0 3h.01',
   user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0',
   undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  tag: 'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
 } as const;
 
 export type IconName = keyof typeof iconPaths;

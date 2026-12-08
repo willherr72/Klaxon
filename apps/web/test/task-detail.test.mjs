@@ -145,6 +145,12 @@ before(async () => {
           connectionState: () => ({ connectionCount: 1 }),
           onUpdate(ref, args, callback, fail) {
             reads.push([getFunctionName(ref), args]);
+            if (getFunctionName(ref) === 'tags:list') {
+              let live = true;
+              queueMicrotask(() => { if (live) callback([{ publicId: 'tag-code', name: 'code', color: 'blue', rank: 0, revision: 1 },
+                { publicId: 'tag-hw', name: 'hw', color: 'red', rank: 1, revision: 1 }]); });
+              return () => { live = false; };
+            }
             if (getFunctionName(ref) === 'steps:list') {
               if (args.workspaceId !== workspaceId || args.taskId !== task._id) throw new Error('Wrong step scope');
               const watcher = { options: args.paginationOpts, receive: callback, fail };
@@ -988,6 +994,35 @@ test('saves edited task fields and preserves the exact instant on unrelated edit
     patch: { plannedDate: null, estimateMinutes: null,
       deadline: { kind: 'instant', at: Date.parse('2026-12-07T12:34:00.000Z'), timezone: 'America/Chicago' } },
   });
+});
+
+test('tags are switched on from the workspace list or typed new, and save like any other field', async t => {
+  const page = await open(t);
+  const chip = page.getByRole('button', { name: 'Tags: none' });
+  await chip.click();
+  assert.equal(await chip.getAttribute('aria-expanded'), 'true');
+  const choices = page.getByRole('group', { name: 'Tags', exact: true });
+  assert.deepEqual(await choices.locator('.task-detail-tag-option').allTextContents(), ['code', 'hw']);
+  await choices.getByRole('button', { name: 'hw' }).click();
+  assert.equal(await choices.getByRole('button', { name: 'hw' }).getAttribute('aria-pressed'), 'true');
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 1);
+  assert.deepEqual((await writes(page))[0].command.patch, { tags: ['hw'] });
+
+  // A new name is added to the task as typed; the server adds it to the list. A listed name takes the list's spelling.
+  await choices.getByRole('textbox', { name: 'New tag' }).fill('  Lab   report ');
+  await choices.getByRole('textbox', { name: 'New tag' }).press('Enter');
+  await choices.getByRole('textbox', { name: 'New tag' }).fill('CODE');
+  await choices.getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('button', { name: 'Tags: hw, Lab report, code' }).waitFor();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.KLAXON_SCREENSHOT_DIR}/task-tags-phone.png` });
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  assert.deepEqual((await writes(page))[1].command.patch, { tags: ['hw', 'Lab report', 'code'] });
+
+  // Switching every tag off clears the field.
+  for (const name of ['hw', 'Lab report', 'code']) await choices.getByRole('button', { name, exact: true }).click();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 3);
+  assert.deepEqual((await writes(page))[2].command.patch, { tags: null });
+  await page.getByRole('button', { name: 'Tags: none' }).waitFor();
 });
 
 test('a deadline is shown and typed in the device time, saves once, then the task can be completed and closed', async t => {

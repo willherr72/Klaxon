@@ -1,0 +1,75 @@
+/* Task tags: a tinted chip per tag, in the colour the owner gave it. Unknown tags (not in the list) stay grey. */
+.tag-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.tag-chip {
+  --tag-ink: light-dark(#475467, #c3c9d3);
+  --tag-wash: light-dark(#eef0f3, #2a2e36);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  max-inline-size: 16em;
+  block-size: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--tag-wash);
+  color: var(--tag-ink);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tag-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.tag-swatch {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: var(--tag-ink);
+}
+[data-tag-color='red'] { --tag-ink: light-dark(#b42318, #f9a7a0); --tag-wash: light-dark(#fdecea, #3b2220); }
+[data-tag-color='orange'] { --tag-ink: light-dark(#b54708, #f8b37a); --tag-wash: light-dark(#fdf0e6, #3a2a1c); }
+[data-tag-color='amber'] { --tag-ink: light-dark(#855400, #f0cd6a); --tag-wash: light-dark(#fbf3d9, #363017); }
+[data-tag-color='green'] { --tag-ink: light-dark(#067647, #75d8a3); --tag-wash: light-dark(#e6f6ec, #1b3327); }
+[data-tag-color='teal'] { --tag-ink: light-dark(#0e7076, #6fd3d6); --tag-wash: light-dark(#e3f5f5, #183234); }
+[data-tag-color='blue'] { --tag-ink: light-dark(#175cd3, #93b8f8); --tag-wash: light-dark(#e8f0fd, #1d2a40); }
+[data-tag-color='violet'] { --tag-ink: light-dark(#6941c6, #c0a8f7); --tag-wash: light-dark(#f1ecfd, #2b2440); }
+[data-tag-color='pink'] { --tag-ink: light-dark(#c11574, #f49ac9); --tag-wash: light-dark(#fdeaf4, #3b2030); }
+[data-tag-color='slate'] { --tag-ink: light-dark(#475467, #c3c9d3); --tag-wash: light-dark(#eef0f3, #2a2e36); }
+
+/* The Board's tag filter: one row of chips that scrolls sideways when there are many. */
+.tag-filter {
+  display: flex;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tag-filter::-webkit-scrollbar { display: none; }
+.tag-filter button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  block-size: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--planner-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--planner-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tag-filter button:hover { background: var(--planner-hover); }
+.tag-filter button[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--tag-wash, var(--planner-hover));
+  color: var(--tag-ink, var(--planner-text));
+  font-weight: 600;
+}
+.tag-filter button:focus-visible { outline: 2px solid var(--planner-focus, currentColor); outline-offset: 1px; }
+@media (max-width: 50rem) {
+  .tag-filter button { block-size: 32px; font-size: 13px; }
+}

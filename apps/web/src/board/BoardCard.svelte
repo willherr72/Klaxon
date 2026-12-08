@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TagChips from '../tags/TagChips.svelte';
   import Icon from '../ui/Icon.svelte';
   import { taskOrigin } from '../ui/task-origin';
   import { formatMinutes, priorityChips, spokenMinutes, type BoardTask } from './board-contract';
@@ -35,7 +36,7 @@
         class="board-sr">, estimated {spokenMinutes(task.estimateMinutes)}</span></span>
     {/if}
   </div>
-  {#if timeLabel || carryLabel || task.reference || origin || priority || status || deadlineLabel || task.repeats}
+  {#if timeLabel || carryLabel || task.reference || origin || priority || status || deadlineLabel || task.repeats || task.tags?.length}
     <div class="board-card-meta">
       {#if timeLabel}<span class="board-meta-item board-meta-time"><span class="board-sr">Scheduled </span>{timeLabel}</span>{/if}
       {#if carryLabel}<span class="board-meta-item board-meta-carry">{carryLabel}</span>{/if}
@@ -50,6 +51,7 @@
       {#if deadlineLabel}<span class="board-meta-item"><Icon name="flag" size={12} /><span class="board-sr">Due </span>{deadlineLabel}</span>{/if}
       {#if status}<span class="board-meta-item" data-status={task.status}>{status}</span>{/if}
       {#if task.repeats}<span class="board-meta-item">Repeats</span>{/if}
+      <TagChips tags={task.tags} />
     </div>
   {/if}
 </article>

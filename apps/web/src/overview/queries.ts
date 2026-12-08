@@ -6,7 +6,7 @@ import type { TaskOrigin } from '../ui/task-origin';
 type AgendaTask = Task & {
   estimateMinutes?: number; priority?: 'none' | 'low' | 'normal' | 'high' | 'urgent'; waitingPerson?: string; waitingReason?: string; followUpDate?: string; plannedDate?: string;
   deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
-  projectId?: string; origin?: TaskOrigin; originProvider?: string; repeats?: true;
+  projectId?: string; origin?: TaskOrigin; originProvider?: string; repeats?: true; tags?: string[];
 };
 type Section = { items: AgendaTask[]; partial: boolean };
 export const sections = {
@@ -22,12 +22,12 @@ export type Today = Record<Exclude<keyof typeof sections, 'earlierPlanned'>, Sec
   /** Tasks finished from this day's plan. Older backends omit it. */
   completed?: Section;
 };
-type UpcomingItem = { date: string; at?: number; publicId: string; title: string } & (
+type UpcomingItem = { date: string; at?: number; publicId: string; title: string; tags?: string[] } & (
   { kind: 'deadline' | 'planned' | 'follow_up' } | { kind: 'reminder'; dormant?: boolean }
 );
 export type Upcoming = { items: UpcomingItem[]; nextCursor: string | null };
 export type UnplannedCommitments = {
-  items: { publicId: string; title: string; status: 'ready' | 'in_progress' }[];
+  items: { publicId: string; title: string; status: 'ready' | 'in_progress'; tags?: string[] }[];
   nextCursor: string | null;
 };
 type Interval = { publicId: string; startAt: number; endAt: number; title?: string };

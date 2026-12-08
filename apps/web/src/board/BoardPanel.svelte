@@ -14,18 +14,22 @@
   import { sheetDrag } from '../ui/gestures';
   import Icon from '../ui/Icon.svelte';
   import type { IconName } from '../ui/icons';
+  import TagChips from '../tags/TagChips.svelte';
+  import { tagsApi } from '../tags/tags.svelte';
   import { watchQuery } from '../watch-query';
   import {
     bareClock, boardPanelLabels, boardPanels, boardQueries, durationLabel, formatMinutes, spokenMinutes, type BacklogTask, type BoardPanel,
   } from './board-contract';
 
   let {
-    client, workspaceId, connectionCount, disabled = false, phone = false, timezone, localDate, dayLabel, dayTitle, panel, inboxCount, planning,
+    client, workspaceId, connectionCount, disabled = false, phone = false, timezone, localDate, dayLabel, dayTitle, panel, inboxCount, planning, tag = '',
     dragging, onPanel, onPlan, onOpenTask, onDragStart, onDragEnd, onTimeBlock, onUnauthenticated, onWorkspaceUnavailable,
   }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean;
     /** Phones show one panel at a time as a bottom sheet: the schedule or the backlog. */
     phone?: boolean;
+    /** The tag the Board shows (its lower-case name), or '' for every task. The backlog then lists only tasks with it. */
+    tag?: string;
     /** The planner time zone; empty until preferences load. */
     timezone: string;
     /** The day the calendar shows and backlog items are planned for. */
@@ -99,6 +103,11 @@
     inbox = undefined;
     waiting = undefined;
     if (panel !== 'backlog') return;
+    if (tag) {
+      return watch(tagsApi.tagged, { workspaceId, tag }, 'backlog', value => {
+        inbox = value.inbox; waiting = value.waiting; inboxMore = value.partial;
+      });
+    }
     const stopInbox = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'backlog', status: 'inbox' },
       paginationOpts: { cursor: null, numItems: 25 } }, 'backlog', value => { inbox = value.page; inboxMore = !value.isDone; });
     const stopWaiting = watch(boardQueries.backlog, { workspaceId, filter: { kind: 'backlog', status: 'waiting' },
@@ -339,6 +348,7 @@
       {#if task.estimateMinutes}<span><span aria-hidden="true">{formatMinutes(task.estimateMinutes)}</span><span
         class="board-sr">{spokenMinutes(task.estimateMinutes)}</span></span>{/if}
       {#if task.plannedDate}<span>Planned {task.plannedDate}</span>{/if}
+      <TagChips tags={task.tags} />
     </div>
     {#if task.plannedDate !== localDate}
       <button class="board-small" disabled={disabled || planning === task.publicId || connectionCount === undefined}
@@ -419,7 +429,7 @@
         {#if inbox.length}
           <ul class="board-panel-list">{#each inbox as task (task.publicId)}{@render backlogItem(task)}{/each}</ul>
           {#if inboxMore}<a class="board-panel-link" href="#/inbox">More in Inbox</a>{/if}
-        {:else}<p class="board-panel-empty">Inbox is empty.</p>{/if}
+        {:else}<p class="board-panel-empty">{tag ? 'Nothing in the Inbox has this tag.' : 'Inbox is empty.'}</p>{/if}
       {/if}
       {#if waiting?.length}
         <h3 class="board-panel-group">Waiting</h3>
@@ -528,6 +538,7 @@
       {#if task.status === 'waiting'}
         <span class="board-badge" data-provider="waiting">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
       {/if}
+      {#if task.tags?.length}<span class="board-backlog-tags"><TagChips tags={task.tags} /></span>{/if}
     </span>
     {#if task.plannedDate !== localDate}
       <button class="board-plan" disabled={disabled || planning === task.publicId || connectionCount === undefined}
@@ -545,7 +556,7 @@
         {#each waiting ?? [] as task (task.publicId)}{@render backlogRow(task)}{/each}
       </ul>
     {:else}
-      <p class="board-panel-empty">Nothing in the backlog.</p>
+      <p class="board-panel-empty">{tag ? 'Nothing in the backlog has this tag.' : 'Nothing in the backlog.'}</p>
     {/if}
     <p class="board-sheet-foot"><a class="board-panel-link" href="#/inbox">{inboxMore ? 'More in Inbox' : 'Open inbox'}</a><a
       class="board-panel-link" href="#/capture">Capture a thought</a></p>
