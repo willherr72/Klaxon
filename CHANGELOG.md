@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Dot can read a reminder and mark it done.** `get_reminder` shows a reminder's description, where its notes and to-dos live, so Dot can move them into a task before finishing the reminder. `complete_reminder` marks it done the way **Done** does in the app: a one-time reminder is completed, and a repeating one moves to its next time and keeps repeating. Neither deletes the reminder or completes a linked task. Both come with the reminder permission Dot already has, so Dot needs no new approval.
+
 ## [2.0.19] — 2026-12-08
 
 ### Klaxon Planner

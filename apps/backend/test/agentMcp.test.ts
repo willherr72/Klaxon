@@ -22,6 +22,7 @@ async function fixture(scopes: string[] = ["tasks:read"]) {
     "../convex/agentTaskActions.ts": () => import("../convex/agentTaskActions"),
     "../convex/agentTasks.ts": () => import("../convex/agentTasks"),
     "../convex/agentBoard.ts": () => import("../convex/agentBoard"),
+    "../convex/agentReminders.ts": () => import("../convex/agentReminders"),
   } });
   const tokenHash = await hashAgentToken(bearer);
   const credentialId = await t.run(async ({ db }) => {
@@ -106,7 +107,8 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
   const names = (readOnly: boolean, destructive: boolean) => tools.filter(({ annotations }) =>
     annotations.readOnlyHint === readOnly && annotations.destructiveHint === destructive).map(tool => tool.name).sort();
   expect(names(true, false)).toEqual([
-    "get_board", "get_day_plan", "get_deadline_proposal", "get_planning_context", "get_task", "list_activity", "list_calendar",
+    "get_board", "get_day_plan", "get_deadline_proposal", "get_planning_context", "get_reminder", "get_task", "list_activity",
+    "list_calendar",
     "list_earlier_planned_tasks",
     "list_steps", "list_tags", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction", "search_captures",
     "search_tasks",
@@ -115,12 +117,12 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan", "propose_deadline_changes",
   ]);
   expect(names(false, true)).toEqual([
-    "apply_plan", "carry_forward_task", "complete_step", "complete_task", "move_step", "move_task",
+    "apply_plan", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
     "publish_briefing", "reopen_task", "set_deadlines", "set_planned_date", "snooze_reminder", "undo_change", "update_reminder",
     "update_step",
     "update_task",
   ]);
-  expect(tools).toHaveLength(38);
+  expect(tools).toHaveLength(40);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
@@ -497,4 +499,30 @@ test("Dot reads the board and places a card over MCP, and the receipt matches th
   expect(after.columns[0].cards).toEqual([]);
   const activity = await t.run(({ db }) => db.query("activityEvents").collect());
   expect(activity).toMatchObject([{ action: "planning.setPlannedDate", origin: "mcp", reason: "Owner asked for tomorrow" }]);
+});
+
+test("Dot reads a reminder's to-dos over MCP, moves them into a task as steps and marks just the reminder done", async () => {
+  const { t, post } = await fixture(["tasks:read", "tasks:write", "reminders:write"]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const { result } = await message(await post("tools/call", { name, arguments: args }));
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    return result.structuredContent;
+  };
+  const description = "Swap the board connector\nRe-run the CSV export";
+  await call("create_reminder", { publicId: "fix-board", operationId: crypto.randomUUID(), reason: "Test setup",
+    reminder: { title: "Fix board issues", dueAt: Date.now() + 3_600_000, description } });
+  const reminder = await call("get_reminder", { publicId: "fix-board" });
+  expect(reminder).toMatchObject({ description, revision: 1, occurrence: { publicId: expect.any(String) } });
+  for (const [index, title] of description.split("\n").entries()) {
+    await call("add_step", { taskPublicId: "sample-task", publicId: `step-${index}`, title,
+      operationId: crypto.randomUUID(), reason: "Moved from the Fix board issues reminder" });
+  }
+  const done = await call("complete_reminder", { publicId: "fix-board", expectedRevision: reminder.revision,
+    occurrencePublicId: reminder.occurrence.publicId, operationId: crypto.randomUUID(), reason: "Its to-dos are now steps" });
+  expect(done).toMatchObject({ revision: 2, reminder: { state: "completed", description } });
+  const steps = await call("list_steps", { taskPublicId: "sample-task" });
+  expect(steps.items.map((step: { title: string }) => step.title)).toEqual(description.split("\n"));
+  expect(await call("get_task", { publicId: "sample-task" })).toMatchObject({ status: "ready" });
+  const activity = await t.run(({ db }) => db.query("activityEvents").collect());
+  expect(activity.at(-1)).toMatchObject({ action: "reminder.complete", origin: "mcp", reason: "Its to-dos are now steps" });
 });
