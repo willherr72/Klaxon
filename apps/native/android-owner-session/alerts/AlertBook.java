@@ -60,9 +60,16 @@ final class AlertBook {
     /** A notification that was posted and not answered: what its buttons act on, also in a later process. */
     record Shown(String scope, Item item) {}
 
+    /**
+     * Where this phone reads its plan again while the planner is closed, and the read-only key that lets it. It belongs
+     * to the plan's scope and goes with it.
+     */
+    record Check(String url, String key) {}
+
     /** The account and workspace the plan belongs to. Null: signed out, or nothing handed over yet. */
     String scope;
     String workspace;
+    Check check;
     List<Item> items = new ArrayList<>();
     final List<Rung> rung = new ArrayList<>();
     final List<Action> actions = new ArrayList<>();
@@ -77,8 +84,50 @@ final class AlertBook {
      * Takes the planner's current plan, or {"scope":null} once the owner is known to be signed out. Returns the
      * notifications that are up for reminders which no longer ring (answered or moved elsewhere), to be taken down.
      * Answers still waiting stay, each under its own scope, for the planner to apply or drop when it next signs in.
+     * A plan without a check keeps the one already held for the same scope: the planner hands its key over a moment
+     * after the first plan of a session.
      */
     List<Shown> sync(String payload) {
+        JsonNode plan = plan(payload);
+        String nextScope = null;
+        String nextWorkspace = null;
+        Check nextCheck = null;
+        List<Item> next = new ArrayList<>();
+        if (plan.size() == 1 && plan.path("scope").isNull()) {
+            // Signed out.
+        } else {
+            requireFields(plan, Set.of("scope", "workspace", "items", "check"));
+            nextScope = id(plan.get("scope"));
+            nextWorkspace = id(plan.get("workspace"));
+            next = items(plan.get("items"));
+            if (plan.has("check")) nextCheck = check(plan.get("check"));
+            else if (nextScope.equals(scope)) nextCheck = check;
+        }
+        check = nextCheck;
+        return apply(nextScope, nextWorkspace, next);
+    }
+
+    /**
+     * Takes a plan this phone read from the server with its check, in the same form without a check. A plan for
+     * another account or workspace than the one held is ignored: the planner has moved on since. Returns the
+     * notifications to take down, as sync does.
+     */
+    List<Shown> pulled(String payload) {
+        JsonNode plan = plan(payload);
+        requireFields(plan, Set.of("scope", "workspace", "items"));
+        String pulledScope = id(plan.get("scope"));
+        String pulledWorkspace = id(plan.get("workspace"));
+        List<Item> next = items(plan.get("items"));
+        if (scope == null || !scope.equals(pulledScope) || check == null) return List.of();
+        return apply(pulledScope, pulledWorkspace, next);
+    }
+
+    /** The phone can read its plan again by itself: signed in, alerts on, and holding a key. */
+    boolean checking() {
+        return scope != null && check != null && enabled;
+    }
+
+    private static JsonNode plan(String payload) {
         JsonNode plan;
         try {
             plan = JSON.readTree(payload);
@@ -86,19 +135,29 @@ final class AlertBook {
             throw new IllegalArgumentException("plan");
         }
         if (plan == null || !plan.isObject()) throw new IllegalArgumentException("plan");
-        String nextScope = null;
-        String nextWorkspace = null;
+        return plan;
+    }
+
+    private static List<Item> items(JsonNode list) {
+        if (list == null || !list.isArray() || list.size() > MAX_ITEMS) throw new IllegalArgumentException("items");
         List<Item> next = new ArrayList<>();
-        if (plan.size() == 1 && plan.path("scope").isNull()) {
-            // Signed out.
-        } else {
-            requireFields(plan, Set.of("scope", "workspace", "items"));
-            nextScope = id(plan.get("scope"));
-            nextWorkspace = id(plan.get("workspace"));
-            JsonNode list = plan.get("items");
-            if (list == null || !list.isArray() || list.size() > MAX_ITEMS) throw new IllegalArgumentException("items");
-            for (JsonNode node : list) next.add(item(node));
+        for (JsonNode node : list) next.add(item(node));
+        return next;
+    }
+
+    private static Check check(JsonNode node) {
+        requireFields(node, Set.of("url", "key"));
+        JsonNode url = node.get("url");
+        JsonNode key = node.get("key");
+        if (url == null || !url.isTextual() || !url.textValue().startsWith("https://") || url.textValue().length() > 512
+                || url.textValue().chars().anyMatch(c -> c <= ' ' || c > '~')
+                || key == null || !key.isTextual() || !key.textValue().matches("kla_[A-Za-z0-9_-]{43}")) {
+            throw new IllegalArgumentException("check");
         }
+        return new Check(url.textValue(), key.textValue());
+    }
+
+    private List<Shown> apply(String nextScope, String nextWorkspace, List<Item> next) {
         boolean sameScope = nextScope != null && nextScope.equals(scope);
         scope = nextScope;
         workspace = nextWorkspace;
@@ -283,6 +342,7 @@ final class AlertBook {
             plan.put("scope", scope).put("workspace", workspace);
             ArrayNode list = plan.putArray("items");
             for (Item item : items) list.add(write(item));
+            if (check != null) plan.putObject("check").put("url", check.url()).put("key", check.key());
         }
         ArrayNode rang = root.putArray("rung");
         for (Rung entry : rung) rang.addObject().put("reminder", entry.reminder()).put("at", entry.at());
@@ -305,6 +365,7 @@ final class AlertBook {
                 book.scope = id(plan.get("scope"));
                 book.workspace = id(plan.get("workspace"));
                 for (JsonNode node : plan.path("items")) book.items.add(item(node));
+                if (plan.has("check")) book.check = check(plan.get("check"));
             }
             for (JsonNode node : root.path("rung")) book.rung.add(new Rung(id(node.get("reminder")), instant(node.get("at"))));
             for (JsonNode node : root.path("actions")) {

@@ -1,5 +1,7 @@
-import { httpRouter } from "convex/server";
+import { httpRouter, makeFunctionReference } from "convex/server";
 import { httpAction } from "./_generated/server";
+import { alertPlanPath } from "./alertKeys";
+import { hashAlertKey } from "./model/alertKeys";
 import { agentMcp } from "./model/agentMcp";
 import { hashAgentToken } from "./model/agentCredentials";
 import { bearerFrom, dispatchAgentRequest, errorResponse, json, readAgentRequest } from "./model/agentHttp";
@@ -17,6 +19,17 @@ import { githubCallbackPath } from "./model/githubOAuth";
 import { defineGithubOAuthCallback } from "./model/githubOAuthCallback";
 
 const http = httpRouter();
+const alertPlanQuery = makeFunctionReference<"query", { keyHash: string; now: number },
+  Awaited<ReturnType<typeof import("./model/alertKeys").alertPlan>>>("alertKeys:plan");
+// A phone's background read of its reminder alerts, with the read-only key its planner session issued (alertKeys.ts).
+http.route({ path: alertPlanPath, method: "POST", handler: httpAction(async (ctx, request) => {
+  const header = request.headers.get("authorization") ?? "";
+  const keyHash = header.startsWith("Bearer ") ? await hashAlertKey(header.slice(7)) : null;
+  const plan = keyHash ? await ctx.runQuery(alertPlanQuery, { keyHash, now: Date.now() }) : null;
+  return plan
+    ? new Response(JSON.stringify(plan), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
+    : new Response(null, { status: 401, headers: { "cache-control": "no-store" } });
+}) });
 http.route({ path: linearWebhookPath, method: "POST", handler: linearWebhook });
 http.route({ path: linearCallbackPath, method: "GET", handler: defineLinearOAuthCallback() });
 http.route({ path: outlookCallbackPath, method: "GET", handler: defineOutlookOAuthCallback() });

@@ -79,7 +79,7 @@ before(async () => {
         const visible = item => ({ ...item, occurrence: open(item) ? { publicId: 'o-' + item.publicId + '-' + item.revision,
           reminderPublicId: item.publicId, reminderRevision: item.revision, dueAt: item.dueAt, triggerAt: trigger(item), timezone: item.timezone,
           state: item.state, deliveryState: 'disabled' } : null });
-        const fixture = globalThis.fixture = { queries: [], writes: [], reads: [], opened: [], outcomes: [], dueFailure: undefined,
+        const fixture = globalThis.fixture = { queries: [], writes: [], reads: [], opened: [], outcomes: [], dueFailure: undefined, keys: [], keyFailure: false,
           native: { calls: [], plans: [], actions: [], settled: [], failSync: 0, failTake: false,
             state: params.get('state') ? JSON.parse(params.get('state')) : { enabled: true, sound: 'default', autostart: false },
             sets: [], tests: [], fixes: [], failSet: false, failState: false, failFix: false },
@@ -119,6 +119,12 @@ before(async () => {
           // Each write takes the next scripted outcome: a server refusal by its code, 'network' for no answer at all.
           async mutation(reference, args) {
             const name = getFunctionName(reference);
+            // The phone's read-only key is asked for apart from the answers, and kept apart from their outcomes.
+            if (name === 'alertKeys:issue') {
+              fixture.keys.push(args);
+              if (fixture.keyFailure) throw new Error('Connection lost');
+              return { key: 'kla_' + 'k'.repeat(42) + fixture.keys.length, url: 'https://site.test/alerts/plan' };
+            }
             fixture.writes.push({ name, args });
             const outcome = fixture.outcomes.shift();
             if (outcome === 'network') throw new Error('Connection lost');
@@ -643,6 +649,29 @@ test('Android is asked once to allow notifications, when there is first a remind
     await other.waitForTimeout(100);
     assert.deepEqual(await fixes(other), [], query);
   }
+});
+
+test('on Android the plan carries a read-only key for reading it again while closed, asked for once per session', async t => {
+  const page = await open(t, androidQuery('scheduler', allowed));
+  await t.waitFor(async () => assert.ok((await plans(page)).some(plan => plan.check)));
+  assert.deepEqual(await fixture(page, () => globalThis.fixture.keys), [{ workspaceId: 'w' }]);
+  const last = (await plans(page)).at(-1);
+  assert.deepEqual(last.check, { url: 'https://site.test/alerts/plan', key: 'kla_' + 'k'.repeat(42) + '1' });
+  assert.deepEqual(last.items.map(item => item.reminder), ['r-permit', 'r-status', 'r-dentist', 'r-taxes']);
+  // Later plans keep the key, and the key is not asked for again.
+  await page.evaluate(() => globalThis.fixture.change('r-status', { title: 'Send status' }));
+  await t.waitFor(async () => assert.equal((await plans(page)).at(-1).items.find(item => item.reminder === 'r-status').title, 'Send status'));
+  assert.ok((await plans(page)).at(-1).check);
+  assert.equal((await fixture(page, () => globalThis.fixture.keys)).length, 1);
+  // No answer was sent along the way.
+  assert.deepEqual(await writes(page), []);
+
+  // Windows never asks; a phone that cannot get a key still hands over its plan.
+  const windows = await open(t, 'view=scheduler');
+  await t.waitFor(async () => assert.equal((await plans(windows)).length, 1));
+  await windows.waitForTimeout(100);
+  assert.equal((await plans(windows))[0].check, undefined);
+  assert.deepEqual(await fixture(windows, () => globalThis.fixture.keys), []);
 });
 
 // ---- The Windows alert window ----
