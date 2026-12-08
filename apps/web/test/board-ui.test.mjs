@@ -879,14 +879,14 @@ test('on phones the schedule and backlog sheets close when dragged down and spri
   assert.deepEqual(await mutations(page), []);
 });
 
-test('tags show on cards in their colours, and the Board can show one tag at a time', async t => {
+test('tags show on cards in their colors, and the Board can show one tag at a time', async t => {
   const page = await open(t, { scenario: 'tags' });
   const todayColumn = page.getByRole('region', { name: 'Today' });
   const linear = todayColumn.locator('[data-task="t-linear"]');
   const review = todayColumn.locator('[data-task="t-review"]');
   await linear.getByRole('listitem').filter({ hasText: 'code' }).waitFor();
   assert.equal(await linear.locator('.tag-chip').getAttribute('data-tag-color'), 'blue');
-  // A tag the list spells differently takes the list's colour; one the list lacks stays grey.
+  // A tag the list spells differently takes the list's color; one the list lacks stays gray.
   assert.deepEqual(await review.locator('.tag-chip').evaluateAll(chips => chips.map(chip => [chip.textContent, chip.dataset.tagColor])),
     [['HW', 'red'], ['someday', 'slate']]);
 

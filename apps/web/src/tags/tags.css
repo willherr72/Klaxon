@@ -1,4 +1,4 @@
-/* Task tags: a tinted chip per tag, in the colour the owner gave it. Unknown tags (not in the list) stay grey. */
+/* Task tags: a tinted chip per tag, in the color the owner gave it. Unknown tags (not in the list) stay gray. */
 .tag-chips { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .tag-chip {
   --tag-ink: light-dark(#475467, #c3c9d3);

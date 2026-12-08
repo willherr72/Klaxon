@@ -9,7 +9,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ### Klaxon Planner
 
-- **Tags say what a task is for.** Give a task short tags such as **code** or **hw** from the new **Tags** chip in its details: switch on tags you already have or type a new one. Each tag has a colour and shows on the task's card. The Board has a row of tags at the top; pick one to see only its tasks, including in the Backlog, and **All** to see everything again. Add, rename, recolour or delete tags in **Settings › Tags**; a rename or delete changes every task that has the tag. Dot can read your tags with the new `list_tags` tool and tag tasks itself; a new name it uses joins your list.
+- **Tags say what a task is for.** Give a task short tags such as **code** or **hw** from the new **Tags** chip in its details: switch on tags you already have or type a new one. Each tag has a color and shows on the task's card. The Board has a row of tags at the top; pick one to see only its tasks, including in the Backlog, and **All** to see everything again. Add, rename, recolor or delete tags in **Settings › Tags**; a rename or delete changes every task that has the tag. Dot can read your tags with the new `list_tags` tool and tag tasks itself; a new name it uses joins your list.
 
 ## [2.0.18] — 2026-12-07
 

@@ -35,7 +35,7 @@ export const agentEndpoints = [
     description: "Update one task using its expected revision, a UUID operation ID, a reason, and a patch. " +
       "A tags patch replaces the task's tags; use names from list_tags, and a new name joins the owner's tag list." },
   { name: "list_tags", path: "tags/list", handler: "agentTasks:listTags", kind: "query", schema: v.object({}), scope: "tasks:read",
-    description: "List the owner's task tags (such as code or hw) with their colours, in the owner's order. " +
+    description: "List the owner's task tags (such as code or hw) with their colors, in the owner's order. " +
       "Tasks carry these names in their tags field." },
   { name: "get_planning_context", path: "planning/context", handler: "agentPlanningContext:get", kind: "query", schema: planningContextArgs, scope: "planning:read",
     description: "Read one local day's planning context in an IANA time zone. Check partial flags and outlookMayBeStale before treating a time slot as available. Use list_earlier_planned_tasks to page through all unfinished tasks planned before this day." },

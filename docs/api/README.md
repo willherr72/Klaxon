@@ -154,7 +154,7 @@ Clients can use the annotations from `tools/list` to explain an operation before
 
 | Tools | HTTPS paths | Permission and contract |
 |---|---|---|
-| `list_tags` | `tags/list` | Task read. The owner's task tags (such as `code` or `hw`) with their colours, in the owner's order. Tasks carry these names in `tags`. A `tags` value on `create_task` or `update_task` replaces the task's tags; names match the list without regard to case and take its spelling, and a new name joins the list. |
+| `list_tags` | `tags/list` | Task read. The owner's task tags (such as `code` or `hw`) with their colors, in the owner's order. Tasks carry these names in `tags`. A `tags` value on `create_task` or `update_task` replaces the task's tags; names match the list without regard to case and take its spelling, and a new name joins the list. |
 | `search_tasks`, `list_waiting` | `tasks/search`, `tasks/waiting` | Task read. Search accepts text and an optional title or description field. Waiting lists tasks with follow-up information. Both accept a cursor and limit. |
 | `complete_task`, `reopen_task`, `move_task` | `tasks/complete`, `tasks/reopen`, `tasks/move` | Task write, task public ID and expected revision. Move takes the destination lane public ID or null. An optional beforePublicId identifies a neighbor in that project and lane. Omit it to append. |
 | `list_steps`, `add_step`, `update_step`, `move_step`, `complete_step` | `steps/list`, `steps/create`, `steps/update`, `steps/move`, `steps/complete` | Task read for list and task write for edits. Supply the parent task public ID. Existing steps require their public ID and expected revision. Move names an optional neighbor in the same task. |

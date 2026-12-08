@@ -12,7 +12,7 @@ import {
 const retagRef = makeFunctionReference<"mutation", { workspaceId: Id<"workspaces">; fromKey: string; tagPublicId: string;
   cursor: string | null }>("tags:retag");
 
-/** The workspace's tags in list order, with their colours. */
+/** The workspace's tags in list order, with their colors. */
 export const list = query({
   args: { workspaceId: v.id("workspaces") },
   handler: async (ctx, { workspaceId }) => {
@@ -58,7 +58,7 @@ async function startRetag(ctx: MutationCtx, workspaceId: Id<"workspaces">, fromK
   await ctx.scheduler.runAfter(0, retagRef, { workspaceId, fromKey, tagPublicId, cursor: null });
 }
 
-/** Add, rename, recolour or delete one tag. A rename or delete reaches the tasks carrying the tag shortly after. */
+/** Add, rename, recolor or delete one tag. A rename or delete reaches the tasks carrying the tag shortly after. */
 export const apply = mutation({
   args: { workspaceId: v.id("workspaces"), command },
   handler: async (ctx, { workspaceId, command }) => {

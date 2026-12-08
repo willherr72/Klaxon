@@ -655,14 +655,14 @@ test('with nothing connected, the Linear and GitHub pages lead with a one-step c
   assert.equal(await page.getByRole('button', { name: 'Add connection', exact: true }).isVisible(), true);
 });
 
-test('the Tags page lists each tag in its colour, ready to rename, recolour or delete', async t => {
+test('the Tags page lists each tag in its color, ready to rename, recolor or delete', async t => {
   const page = await open(t);
   await row(page, 'tags').getByText('code, hw').waitFor();
   await openRow(page, 'tags', 'Tags');
   const list = page.getByRole('list', { name: 'Tags' });
   assert.deepEqual(await list.locator('.tag-settings-swatch').evaluateAll(dots => dots.map(dot => dot.dataset.tagColor)), ['blue', 'red']);
   assert.deepEqual(await list.getByRole('combobox').evaluateAll(selects => selects.map(select => select.value)), ['blue', 'red']);
-  // Each tag fits on one line at phone width: its colour, name, colour choice and delete.
+  // Each tag fits on one line at phone width: its color, name, color choice and delete.
   const rows = await list.getByRole('listitem').evaluateAll(items => items.map(item => Math.round(item.getBoundingClientRect().height)));
   assert.ok(rows.every(height => height <= 44), `rows wrap: ${rows}`);
   assert.deepEqual(await smallTargets(page), []);

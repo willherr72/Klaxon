@@ -87,7 +87,7 @@
                 disabled={disabled || busy !== undefined}
                 onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
                 onchange={event => rename(tag, event.currentTarget)} /></label>
-            <label><span class="tag-settings-sr">Colour of {tag.name}</span>
+            <label><span class="tag-settings-sr">Color of {tag.name}</span>
               <select value={tag.color} disabled={disabled || busy !== undefined}
                 onchange={event => void send(tag.publicId, { kind: 'update', publicId: tag.publicId, expectedRevision: tag.revision,
                   color: event.currentTarget.value as TagColor })}>
@@ -114,9 +114,9 @@
     <form class="tag-settings-new" onsubmit={add}>
       <label class="tag-settings-name"><span class="tag-settings-sr">New tag</span>
         <input placeholder="New tag, e.g. code" maxlength={tagInputLimit} bind:value={newName} disabled={disabled || !tags} /></label>
-      <label><span class="tag-settings-sr">Colour of the new tag</span>
+      <label><span class="tag-settings-sr">Color of the new tag</span>
         <select bind:value={newColor} disabled={disabled || !tags}>
-          <option value="">Any colour</option>
+          <option value="">Any color</option>
           {#each tagColors as color (color)}<option value={color}>{tagColorNames[color]}</option>{/each}
         </select></label>
       <button class="k-primary" disabled={disabled || !tags || busy !== undefined || !cleanTagName(newName)}>Add tag</button>

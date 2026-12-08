@@ -5,16 +5,16 @@ import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
 import { workspaceMutableFields } from "./values";
 
 /**
- * The workspace's tag list: the names a task can be tagged with ("code", "hw") and the colour each one shows in.
+ * The workspace's tag list: the names a task can be tagged with ("code", "hw") and the color each one shows in.
  *
  * Tasks keep their tags as names, so agents, imports and backups read and write plain words. The list gives those
- * words one spelling and a colour. A name a task gains that the list lacks joins the list, so a tag Dot or the planner
+ * words one spelling and a color. A name a task gains that the list lacks joins the list, so a tag Dot or the planner
  * adds is never orphaned; a name matches the list without regard to case, and the task takes the list's spelling.
  */
 export const tagColors = ["slate", "red", "orange", "amber", "green", "teal", "blue", "violet", "pink"] as const;
 export type TagColor = typeof tagColors[number];
 export const tagColor = v.union(...tagColors.map(color => v.literal(color)));
-/** Colours given to new tags in turn. Slate stays for tags the owner wants quiet. */
+/** Colors given to new tags in turn. Slate stays for tags the owner wants quiet. */
 const autoColors = tagColors.filter(color => color !== "slate");
 
 export const tagListLimit = 100;

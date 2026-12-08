@@ -2,11 +2,11 @@ import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import { watchQuery } from '../watch-query';
 
-/** The colours a tag can show in; tags.css draws each in light and dark. */
+/** The colors a tag can show in; tags.css draws each in light and dark. */
 export const tagColors = ['slate', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'violet', 'pink'] as const;
 export type TagColor = typeof tagColors[number];
 export const tagColorNames: Record<TagColor, string> = {
-  slate: 'Grey', red: 'Red', orange: 'Orange', amber: 'Yellow', green: 'Green', teal: 'Teal', blue: 'Blue', violet: 'Purple', pink: 'Pink',
+  slate: 'Gray', red: 'Red', orange: 'Orange', amber: 'Yellow', green: 'Green', teal: 'Teal', blue: 'Blue', violet: 'Purple', pink: 'Pink',
 };
 export type Tag = { publicId: string; name: string; color: TagColor; rank: number; revision: number };
 export type TagCommand =
@@ -53,7 +53,7 @@ export function watchTags(client: ConvexClient, workspaceId: string) {
     const stop = watchQuery(client, tagsApi.list, { workspaceId }, tags => {
       if (tagState.workspaceId === workspaceId) tagState.tags = tags;
     }, () => {
-      // Tags only colour and sort; without the list, tags still show by name.
+      // Tags only color and sort; without the list, tags still show by name.
     }, { showCached: true });
     watching = { client, workspaceId, stop, users: 0 };
   }

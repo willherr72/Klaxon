@@ -61,7 +61,7 @@ test("a task's tags join the list in one spelling, and the board shows them", as
     .rejects.toThrow("INVALID_ARGUMENT");
 });
 
-test("the owner adds, recolours, renames and deletes tags, and tasks follow", async () => {
+test("the owner adds, recolors, renames and deletes tags, and tasks follow", async () => {
   const { t, stranger, workspaceId, tags, tag, apply, task, write, settle } = await fixture();
   const created = await apply({ kind: "create", name: "  hw ", color: "slate" });
   expect(created).toMatchObject({ name: "hw", color: "slate", revision: 1 });
@@ -78,8 +78,8 @@ test("the owner adds, recolours, renames and deletes tags, and tasks follow", as
     for (let index = 0; index < 150; index++) await db.insert("tasks", taskRecord(workspaceId, `filler-${index}`, { tags: ["other"] }));
   });
 
-  const recoloured = await apply({ kind: "update", publicId: created.publicId, expectedRevision: 1, color: "blue" });
-  expect(recoloured).toMatchObject({ color: "blue", revision: 2 });
+  const recolored = await apply({ kind: "update", publicId: created.publicId, expectedRevision: 1, color: "blue" });
+  expect(recolored).toMatchObject({ color: "blue", revision: 2 });
   await expect(apply({ kind: "update", publicId: created.publicId, expectedRevision: 1, color: "red" })).rejects.toThrow("REVISION_CONFLICT");
   await expect(apply({ kind: "update", publicId: created.publicId, expectedRevision: 2, name: "Code" })).rejects.toThrow("ALREADY_EXISTS");
 

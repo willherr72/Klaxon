@@ -799,7 +799,7 @@
   .task-detail-editor button.task-detail-primary { border-color: ButtonText; }
 }
 
-/* Tags: the chip lists the task's tags with their colours; it opens the tag choices under the chips. */
+/* Tags: the chip lists the task's tags with their colors; it opens the tag choices under the chips. */
 .task-detail-editor .task-detail-tag-chip { max-inline-size: 100%; }
 .task-detail-editor .task-detail-tag-names { display: inline-flex; gap: 8px; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
 .task-detail-editor .task-detail-tag-name { display: inline-flex; align-items: center; gap: 4px; }
