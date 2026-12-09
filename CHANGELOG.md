@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Dot can read your day notes and add its own section.** Dot can list, search and read the notes on the Notes page for any date. With `write_note_section` it writes one section under its own heading, such as **## Work rundown**: running it again replaces that section instead of adding a second copy, and every other line of the note stays as you wrote it. If you change the note after Dot read it, Dot's write is refused and your text is kept. These tools come with the inbox capture permissions Dot already has, so Dot needs no new approval.
+
 ## [2.0.20] — 2026-12-09
 
 ### Klaxon Planner

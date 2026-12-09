@@ -3,6 +3,7 @@ import { deadlineProposalEndpoints } from "./deadlineProposals";
 import { agentReferenceEndpoints } from "./agentReferences";
 import { agentHistoryEndpoints } from "./agentHistory";
 import { agentReminderEndpoints } from "./agentReminders";
+import { agentNoteEndpoints } from "./agentNotes";
 import { agentLifecycleEndpoints } from "./agentLifecycle";
 import { applyAgentPlanArgs, previewAgentPlanArgs } from "./agentPlans";
 import { taskActionEndpoints } from "./agentTaskActions";
@@ -46,4 +47,5 @@ export const agentEndpoints = [
   { name: "apply_plan", path: "planning/apply", handler: "agentPlans:apply", kind: "mutation", scope: "planning:apply",
     schema: applyAgentPlanArgs, description: "Apply your unexpired preview at its exact revision when the workspace policy allows automatic application." },
   ...agentBoardEndpoints, ...deadlineProposalEndpoints, ...taskActionEndpoints, ...agentHistoryEndpoints, ...agentReminderEndpoints, ...agentLifecycleEndpoints, ...agentReferenceEndpoints,
+  ...agentNoteEndpoints,
 ] as const satisfies readonly AgentEndpoint[];
