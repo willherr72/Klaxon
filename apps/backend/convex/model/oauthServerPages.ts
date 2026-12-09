@@ -11,8 +11,8 @@ export const scopeDescriptions: Record<AgentScope, string> = {
   "planning:preview": "Propose day plans for you to review",
   "planning:apply": "Apply its day plans when your autonomy policy allows",
   "reminders:write": "Read, create, change, snooze and complete reminders",
-  "captures:read": "See your inbox captures",
-  "captures:write": "Add and process inbox captures",
+  "captures:read": "See your inbox captures and your day notes",
+  "captures:write": "Add and process inbox captures, and write its own sections in your day notes",
   "activity:read": "See the workspace activity history",
   "activity:undo": "Undo task changes made by agents",
   "deadlines:write": "Change any deadline it can reach directly, with no approval in Klaxon. Klaxon cannot tell whether you asked for " +

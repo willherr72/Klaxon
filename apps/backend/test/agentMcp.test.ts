@@ -23,6 +23,7 @@ async function fixture(scopes: string[] = ["tasks:read"]) {
     "../convex/agentTasks.ts": () => import("../convex/agentTasks"),
     "../convex/agentBoard.ts": () => import("../convex/agentBoard"),
     "../convex/agentReminders.ts": () => import("../convex/agentReminders"),
+    "../convex/agentNotes.ts": () => import("../convex/agentNotes"),
   } });
   const tokenHash = await hashAgentToken(bearer);
   const credentialId = await t.run(async ({ db }) => {
@@ -107,11 +108,11 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
   const names = (readOnly: boolean, destructive: boolean) => tools.filter(({ annotations }) =>
     annotations.readOnlyHint === readOnly && annotations.destructiveHint === destructive).map(tool => tool.name).sort();
   expect(names(true, false)).toEqual([
-    "get_board", "get_day_plan", "get_deadline_proposal", "get_planning_context", "get_reminder", "get_task", "list_activity",
-    "list_calendar",
+    "get_board", "get_day_plan", "get_deadline_proposal", "get_note", "get_planning_context", "get_reminder", "get_task",
+    "list_activity", "list_calendar",
     "list_earlier_planned_tasks",
-    "list_steps", "list_tags", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction", "search_captures",
-    "search_tasks",
+    "list_notes", "list_steps", "list_tags", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction",
+    "search_captures", "search_notes", "search_tasks",
   ]);
   expect(names(false, false)).toEqual([
     "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan", "propose_deadline_changes",
@@ -120,9 +121,9 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "apply_plan", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
     "publish_briefing", "reopen_task", "set_deadlines", "set_planned_date", "snooze_reminder", "undo_change", "update_reminder",
     "update_step",
-    "update_task",
+    "update_task", "write_note_section",
   ]);
-  expect(tools).toHaveLength(40);
+  expect(tools).toHaveLength(44);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
@@ -475,7 +476,7 @@ test("external capture content is returned as data and cannot authorize writes",
   const read = await message(await post("tools/call",{name:"search_captures",arguments:{text:"Fixture"}}));
   expect(read.result.structuredContent.items[0].body).toBe(body);
   const catalog = await message(await post("tools/list",{}));
-  expect(catalog.result.tools.map((tool:{name:string})=>tool.name)).toEqual(["search_captures"]);
+  expect(catalog.result.tools.map((tool:{name:string})=>tool.name)).toEqual(["search_captures", "list_notes", "search_notes", "get_note"]);
   const attempt = await message(await post("tools/call",{name:"apply_plan",arguments:{}}));
   expect(attempt.result?.isError ?? Boolean(attempt.error)).toBe(true);
   expect(await t.run(({db})=>db.query("activityEvents").collect())).toHaveLength(0);
@@ -525,4 +526,31 @@ test("Dot reads a reminder's to-dos over MCP, moves them into a task as steps an
   expect(await call("get_task", { publicId: "sample-task" })).toMatchObject({ status: "ready" });
   const activity = await t.run(({ db }) => db.query("activityEvents").collect());
   expect(activity.at(-1)).toMatchObject({ action: "reminder.complete", origin: "mcp", reason: "Its to-dos are now steps" });
+});
+
+test("Dot reads a day note over MCP and adds its rundown without touching the owner's text", async () => {
+  const { t, post } = await fixture(["captures:read", "captures:write"]);
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const { result } = await message(await post("tools/call", { name, arguments: args }));
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    return result.structuredContent;
+  };
+  const ownerText = "Synthetic owner line\n";
+  await t.run(async ({ db }) => {
+    const workspace = (await db.query("workspaces").first())!;
+    await db.insert("dayNotes", { workspaceId: workspace._id, localDate: "2026-12-08", publicId: "owner-note",
+      body: ownerText, ...recordVersion });
+  });
+  const { note } = await call("get_note", { localDate: "2026-12-08" });
+  expect(note).toMatchObject({ publicId: "owner-note", revision: 1, body: ownerText });
+  const args = { localDate: "2026-12-08", expectedRevision: note.revision, heading: "## Work rundown",
+    body: "- Finished: sample task", operationId: crypto.randomUUID(), reason: "Nightly work rundown" };
+  expect(await call("write_note_section", args)).toMatchObject({ publicId: "owner-note", revision: 2 });
+  expect(await call("write_note_section", args)).toMatchObject({ publicId: "owner-note", revision: 2 });
+  expect((await call("get_note", { localDate: "2026-12-08" })).note.body)
+    .toBe("Synthetic owner line\n\n## Work rundown\n- Finished: sample task");
+  const listed = await call("list_notes", {});
+  expect(listed).toMatchObject({ items: [{ localDate: "2026-12-08", revision: 2 }], nextCursor: null });
+  const activity = await t.run(({ db }) => db.query("activityEvents").collect());
+  expect(activity).toMatchObject([{ action: "dayNote.writeSection", origin: "mcp", reason: "Nightly work rundown" }]);
 });

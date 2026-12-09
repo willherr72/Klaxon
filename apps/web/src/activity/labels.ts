@@ -19,6 +19,8 @@ const actionLabels: Record<string, string> = {
   'capture.update': 'Thought edited',
   'capture.promote': 'Thought turned into a task',
   'capture.archive': 'Thought archived',
+  'dayNote.save': 'Note edited',
+  'dayNote.writeSection': 'Note section written',
   'reminder.create': 'Reminder created',
   'reminder.update': 'Reminder updated',
   'reminder.activate': 'Reminder activated',

@@ -1,22 +1,11 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
-import { mutation, query, type DatabaseReader } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
-import { addLocalDays } from "./model/calendarTime";
+import { checkNoteLength, noteForDate } from "./model/dayNoteStore";
 import { requireExpectedRevision, runOperation, sha256 } from "./model/operations";
 
 const dateArgs = { workspaceId: v.id("workspaces"), localDate: v.string() };
-const maxNoteCharacters = 65_536;
-
-async function noteForDate(db: DatabaseReader, workspaceId: Id<"workspaces">, localDate: string) {
-  addLocalDays(localDate, 0);
-  const notes = await db.query("dayNotes").withIndex("by_workspace_local_date", q =>
-    q.eq("workspaceId", workspaceId).eq("localDate", localDate)).take(2);
-  // Older backups enforced public ID uniqueness but could contain multiple notes for a date.
-  if (notes.length > 1) throw new ConvexError({ code: "DAY_NOTE_DATE_CONFLICT" });
-  return notes.at(0) ?? null;
-}
 
 export const get = query({
   args: dateArgs,
@@ -32,9 +21,7 @@ export const save = mutation({
   handler: async (ctx, { workspaceId, localDate, operationId, expectedRevision, body }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     const { workspace } = await authorize(ctx.db, workspaceId, userId, "write");
-    if (body.length > 2 * maxNoteCharacters || [...body].length > maxNoteCharacters) {
-      throw new ConvexError({ code: "INVALID_ARGUMENT", field: "body" });
-    }
+    checkNoteLength(body);
     // A full-length Unicode note can exceed the receipt helper's bounded input size.
     const bodyDigest = await sha256(new TextEncoder().encode(JSON.stringify(body)));
     return runOperation(ctx.db, {
