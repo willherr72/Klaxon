@@ -266,10 +266,10 @@ built-in issuer are always verified locally and resolved through built-in grants
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata, including `authorization_response_iss_parameter_supported` |
 | `GET /.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource` | RFC 9728 metadata naming this issuer. The MCP 401 challenge points here. |
 | `GET /oauth/jwks` | Public signing keys |
-| `POST /oauth/register` | RFC 7591 registration of public clients. Each redirect URI must be on the allowlist. Klaxon never issues a client secret, so a requested secret-based method is replaced with `none`. Accepted only while a pairing window is open, otherwise HTTP 403 `access_denied`. Registration allows 20 clients per hour for the deployment, and opening a window resets that budget. At most 50 clients that have not completed an approval are kept: the oldest gives way to a new one, and each is removed after a day. |
-| `GET`, `POST /oauth/authorize` | Sign-in and consent page. Requires `response_type=code`, S256 PKCE and an open pairing window. |
-| `POST /oauth/token` | `authorization_code` (S256 verifier and the exact `redirect_uri` required) and `refresh_token` |
-| `POST /oauth/revoke` | RFC 7009. Revoking a refresh token ends the whole grant. |
+| `POST /oauth/register` | RFC 7591 registration of public clients. A request lists 1 to 16 distinct redirect URIs. Only those on the allowlist are registered and returned, and a request with none on it is refused with `invalid_redirect_uri` (Gemini registers six Google relay callbacks and uses one). Klaxon never issues a client secret, so a requested secret-based method is replaced with `none`. Accepted only while a pairing window is open, otherwise HTTP 403 `access_denied`. Registration allows 20 clients per hour for the deployment, and opening a window resets that budget. At most 50 clients that have not completed an approval are kept: the oldest gives way to a new one, and each is removed after a day. |
+| `GET`, `POST /oauth/authorize` | Sign-in and consent page. Requires `response_type=code`, S256 PKCE and an open pairing window. A `scope` of only `offline_access` offers every permission, as an omitted scope does. |
+| `POST /oauth/token` | `authorization_code` (S256 verifier and the exact `redirect_uri` required) and `refresh_token`. The client ID comes from the form or from an HTTP Basic header; a Basic password is ignored, since none is ever issued, and any other Authorization header, or one naming a different client, returns `invalid_client`. A refresh with `scope=offline_access` keeps the granted permissions. |
+| `POST /oauth/revoke` | RFC 7009. Revoking a refresh token ends the whole grant. Accepts the client ID the same two ways. |
 
 Klaxon accepts new connections only while the owner has a pairing window open.
 In Settings → Agent credentials, **Connect Dot / ChatGPT** shows the MCP URL with

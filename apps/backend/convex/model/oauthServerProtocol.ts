@@ -53,6 +53,8 @@ export function requestedScopes(value: string | null): RequestedScopes {
   if ([...requested].some(scope => scope !== "offline_access" && !(agentScopeNames as string[]).includes(scope))) {
     return { error: "invalid_scope" };
   }
+  // Asking only for a refresh token (Gemini) is asking for no particular permission: the owner chooses, as with no scope.
+  if (requested.size === 1 && requested.has("offline_access")) return { scopes: [...agentScopeNames] };
   const scopes = agentScopeNames.filter(scope => requested.has(scope));
   return scopes.length ? { scopes } : { error: "invalid_scope" };
 }

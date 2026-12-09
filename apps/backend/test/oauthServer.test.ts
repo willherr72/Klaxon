@@ -501,9 +501,17 @@ test("the token endpoint enforces PKCE, the exact callback, single use and a 60-
     expect((await exchange(t, { client_id: clientId, code, code_verifier: verifier })).status).toBe(400);
   }
   expect((await exchange(t, { client_id: "kxc_" + "a".repeat(22), code: await fresh(), code_verifier: verifier })).status).toBe(401);
-  expect((await t.fetch("/oauth/token", { ...form({ grant_type: "authorization_code", client_id: clientId, code: await fresh(),
-    code_verifier: verifier, redirect_uri: callback }), headers: { "content-type": "application/x-www-form-urlencoded",
-    authorization: "Basic " + btoa(clientId + ":") } })).status).toBe(401);
+  // A public client may name itself in a Basic header (any password is ignored), but not as another client or by Bearer.
+  const withHeader = async (authorization: string, fields: Record<string, string> = { client_id: clientId }) =>
+    (await t.fetch("/oauth/token", { ...form({ grant_type: "authorization_code", code: await fresh(),
+      code_verifier: verifier, redirect_uri: callback, ...fields }), headers: { "content-type": "application/x-www-form-urlencoded",
+      authorization } })).status;
+  expect(await withHeader("Bearer " + clientId)).toBe(401);
+  expect(await withHeader("Basic " + btoa(otherClient + ":"))).toBe(401);
+  expect(await withHeader("Basic " + btoa(clientId))).toBe(401);
+  expect(await withHeader("Basic " + btoa("kxc_" + "a".repeat(22) + ":"), {})).toBe(401);
+  expect(await withHeader("Basic " + btoa(clientId + ":"))).toBe(200);
+  expect(await withHeader("Basic " + btoa(clientId + ":unused-secret"), {})).toBe(200);
   expect((await exchange(t, { client_id: clientId, code: await fresh(), code_verifier: verifier, resource: origin + "/other" })).status).toBe(400);
 
   // Replay of a redeemed code revokes the grant it produced.
@@ -539,7 +547,6 @@ test("authorization requests without S256 PKCE or with bad parameters never reac
   await redirected({ code_challenge: "short" }, "invalid_request");
   await redirected({ response_type: "token" }, "unsupported_response_type");
   await redirected({ scope: "tasks:read admin" }, "invalid_scope");
-  await redirected({ scope: "offline_access" }, "invalid_scope");
   await redirected({ resource: "https://elsewhere.example/mcp" }, "invalid_target");
   await redirected({ prompt: "none" }, "login_required");
   const repeated = await t.fetch(authorizePath(clientId, challenge) + "&scope=tasks:read");
@@ -974,4 +981,53 @@ test("two authorizations in different tabs keep separate browser cookies", async
   // A cookie from the other tab does not stand in for this one.
   const third = await openPage(t, authorizePath(clientId, challenge));
   expect((await submit(t, { ...third.browser, cookie: first.browser.cookie }, { handle: third.handle, action: "deny" })).status).toBe(400);
+});
+
+test("Gemini connects: six registered callbacks keep the allowlisted one, a refresh-only scope and a Basic header", async () => {
+  const gemini = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-0123456789abcdef";
+  vi.stubEnv("KLAXON_OAUTH_REDIRECT_URIS", `${callback} https://chatgpt.com/connector/oauth/* ${gemini}`);
+  const t = backend();
+  await seed(t);
+  await armAll(t);
+  const id = gemini.split("/").at(-1);
+  const relays = ["oauth-redirect", "oauth-redirect-sandbox", "oauth-redirect-test"].flatMap(host =>
+    ["r", "a"].map(path => `https://${host}.googleusercontent.com/${path}/${id}`));
+  expect(relays).toHaveLength(6);
+  const registered = await t.fetch("/oauth/register", json({ redirect_uris: relays, token_endpoint_auth_method: "client_secret_post",
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], scope: "offline_access" }));
+  expect(registered.status).toBe(201);
+  const client = await registered.json();
+  expect(client).toMatchObject({ redirect_uris: [gemini], token_endpoint_auth_method: "none" });
+  expect(client).not.toHaveProperty("client_secret");
+  // Asking only for a refresh token offers every permission for the owner to choose from.
+  const refreshOnly = await t.fetch(authorizePath(client.client_id, (await pkce()).challenge, { redirect_uri: gemini, scope: "offline_access" }));
+  expect(refreshOnly.status).toBe(200);
+  expect(await refreshOnly.text()).toContain("Undo task changes made by agents");
+  // Only the registered callback can start a sign-in.
+  const { verifier, challenge } = await pkce();
+  const sandbox = await t.fetch(authorizePath(client.client_id, challenge, { redirect_uri: relays[2] }));
+  expect(await sandbox.text()).toContain("not registered with Klaxon");
+
+  const consent = await signIn(t, authorizePath(client.client_id, challenge, { redirect_uri: gemini, scope: "offline_access" }));
+  const approved = await submit(t, consent.browser, { handle: consent.handle, action: "approve", workspace: "owner-planner",
+    scope: ["tasks:read"] });
+  const location = new URL(approved.headers.get("location")!);
+  expect(location.origin + location.pathname).toBe(gemini);
+  const reply = await t.fetch("/oauth/token", form({ grant_type: "authorization_code", code: location.searchParams.get("code")!,
+    code_verifier: verifier, redirect_uri: gemini, resource }, { authorization: "Basic " + btoa(client.client_id + ":") }));
+  expect(reply.status).toBe(200);
+  const tokens = await reply.json() as Tokens;
+  expect(tokens.scope).toBe("tasks:read");
+  const tools = (await rpc(await mcp(t, tokens.access_token, "tools/list"))).result.tools.map(tool => tool.name);
+  expect(tools).toContain("get_task");
+  expect(tools).not.toContain("create_task");
+  // A refresh asking only for offline_access keeps the granted permission.
+  const renewed = await t.fetch("/oauth/token", form({ grant_type: "refresh_token", refresh_token: tokens.refresh_token,
+    scope: "offline_access", resource }, { authorization: "Basic " + btoa(client.client_id + ":") }));
+  expect(renewed.status).toBe(200);
+  expect((await renewed.json() as Tokens).scope).toBe("tasks:read");
+
+  // Too many callbacks, or none allowlisted, are still refused.
+  expect((await t.fetch("/oauth/register", json({ redirect_uris: Array.from({ length: 17 }, (_, n) => `${gemini}${n}`) }))).status).toBe(400);
+  expect((await t.fetch("/oauth/register", json({ redirect_uris: relays.slice(1) }))).status).toBe(400);
 });
