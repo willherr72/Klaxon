@@ -3,7 +3,7 @@ import { httpAction } from "../_generated/server";
 import { agentScopeNames } from "./agentScopes";
 import { readBoundedJson } from "./agentHttp";
 import { allowedRedirect, serverConfigFor, serverRoutes, type ServerConfig } from "./oauthServerConfig";
-import { consentPage, errorPage, signInPage, type ClientView } from "./oauthServerPages";
+import { consentPage, errorPage, returnPage, signInPage, type ClientView } from "./oauthServerPages";
 import {
   challengePattern, clientIdPattern, codePattern, cookie, digest, handlePattern, hasRepeats, newClientId, newCode,
   newGrantKey, newRefreshToken, randomToken, readForm, refreshPattern, requestedScopes, signAccessToken, single,
@@ -76,8 +76,12 @@ function redirect(config: ServerConfig, redirectUri: string, params: Record<stri
   const url = new URL(redirectUri);
   for (const [key, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(key, value);
   url.searchParams.set("iss", config.issuer);
-  return new Response(null, { status, headers: { ...noStore, location: url.href,
-    ...(requestId ? { "set-cookie": clearCookie(requestId) } : {}) } });
+  const cookies: Record<string, string> = requestId ? { "set-cookie": clearCookie(requestId) } : {};
+  // Google's relay (Gemini) redirects again; see returnPage.
+  if (status === 303 && /\.googleusercontent\.com$/u.test(url.hostname)) {
+    return html(context => returnPage(url.href, context), 200, undefined, cookies);
+  }
+  return new Response(null, { status, headers: { ...noStore, location: url.href, ...cookies } });
 }
 
 export function authorizationServerMetadata(config: ServerConfig) {
@@ -108,6 +112,8 @@ function sanitizeName(value: unknown) {
     .replace(/\s+/gu, " ").trim().slice(0, 80);
   return name || "Unnamed app";
 }
+
+const maxStateLength = 8192;
 
 const register = httpAction(async (ctx, request) => {
   const config = await serverConfigFor(request);
@@ -164,7 +170,7 @@ const authorizePage = httpAction(async (ctx, request) => {
   const clientId = single(params, "client_id");
   const redirectUri = single(params, "redirect_uri");
   // Until the client and its exact callback are verified, errors stay on this page.
-  if (url.search.length > 4096 || !clientId || !clientIdPattern.test(clientId) || !redirectUri) {
+  if (url.search.length > 4 * maxStateLength || !clientId || !clientIdPattern.test(clientId) || !redirectUri) {
     return failurePage("Invalid sign-in link", "This sign-in link is missing a valid app or return address.");
   }
   const owner = await ctx.runQuery(fn.client, { clientId });
@@ -205,8 +211,9 @@ const authorizePage = httpAction(async (ctx, request) => {
   });
 });
 
+// Gemini sends an opaque state of about 2,400 characters.
 function validState(value: string) {
-  return value.length > 0 && value.length <= 1024 && !/[\x00-\x1f\x7f]/u.test(value);
+  return value.length > 0 && value.length <= maxStateLength && !/[\x00-\x1f\x7f]/u.test(value);
 }
 
 const authorizeSubmit = httpAction(async (ctx, request) => {

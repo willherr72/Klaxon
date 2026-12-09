@@ -1008,11 +1008,22 @@ test("Gemini connects: six registered callbacks keep the allowlisted one, a refr
   const sandbox = await t.fetch(authorizePath(client.client_id, challenge, { redirect_uri: relays[2] }));
   expect(await sandbox.text()).toContain("not registered with Klaxon");
 
-  const consent = await signIn(t, authorizePath(client.client_id, challenge, { redirect_uri: gemini, scope: "offline_access" }));
+  // Gemini's state is an opaque value of about 2,400 characters, and it comes back exactly.
+  const state = "G" + "a1-_.~".repeat(400);
+  const consent = await signIn(t, authorizePath(client.client_id, challenge, { redirect_uri: gemini, scope: "offline_access", state }));
   const approved = await submit(t, consent.browser, { handle: consent.handle, action: "approve", workspace: "owner-planner",
     scope: ["tasks:read"] });
-  const location = new URL(approved.headers.get("location")!);
+  // Google's relay redirects again, which form-action would block after a form post, so the answer is a page.
+  expect(approved.status).toBe(200);
+  expect(approved.headers.get("location")).toBeNull();
+  expect(approved.headers.get("content-security-policy")).toContain("default-src 'none'");
+  const page = await approved.text();
+  const target = /<meta http-equiv="refresh" content="0;url=([^"]+)">/u.exec(page)![1].replaceAll("&amp;", "&");
+  expect(page).toContain(`<a href="${/url=([^"]+)"/u.exec(page)![1]}">Continue</a>`);
+  const location = new URL(target);
   expect(location.origin + location.pathname).toBe(gemini);
+  expect(location.searchParams.get("state")).toBe(state);
+  expect(location.searchParams.get("iss")).toBe(origin);
   const reply = await t.fetch("/oauth/token", form({ grant_type: "authorization_code", code: location.searchParams.get("code")!,
     code_verifier: verifier, redirect_uri: gemini, resource }, { authorization: "Basic " + btoa(client.client_id + ":") }));
   expect(reply.status).toBe(200);
@@ -1026,6 +1037,11 @@ test("Gemini connects: six registered callbacks keep the allowlisted one, a refr
     scope: "offline_access", resource }, { authorization: "Basic " + btoa(client.client_id + ":") }));
   expect(renewed.status).toBe(200);
   expect((await renewed.json() as Tokens).scope).toBe("tasks:read");
+
+  // A state longer than 8,192 characters is refused, and it is too long to echo.
+  const tooLong = await t.fetch(authorizePath(client.client_id, challenge, { redirect_uri: gemini, state: "x".repeat(8193) }));
+  expect(tooLong.status).toBe(302);
+  expect(new URL(tooLong.headers.get("location")!).searchParams.get("error")).toBe("invalid_request");
 
   // Too many callbacks, or none allowlisted, are still refused.
   expect((await t.fetch("/oauth/register", json({ redirect_uris: Array.from({ length: 17 }, (_, n) => `${gemini}${n}`) }))).status).toBe(400);
