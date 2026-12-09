@@ -58,32 +58,35 @@
 .board-error { color: var(--planner-error); }
 
 .board-body { flex: 1; min-block-size: 0; display: flex; gap: 0; }
+/* A grid's one row is as tall as the tallest day, and at least the visible height, so every column (its drop target and
+   outline) reaches the bottom of the longest list and the empty space under a short day still takes a drop. */
 .board-columns {
   flex: 1 1 auto;
   min-inline-size: 0;
-  display: flex;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 280px;
+  justify-content: start;
   gap: 20px;
   overflow-x: auto;
   overflow-y: auto;
   padding: 0 16px 16px 2px;
 }
-.board[data-layout='day'] .board-columns { justify-content: center; }
+.board[data-layout='day'] .board-columns { justify-content: center; grid-auto-columns: min(380px, 100%); }
+/* The board works out how many days fit and how wide each is, so a wide window is filled to the side panel. */
+.board[data-layout='board'] .board-columns { grid-auto-columns: var(--board-column, 280px); }
 
 .board-column {
-  flex: 0 0 280px;
   display: flex;
   flex-direction: column;
-  /* Its width is the flex basis alone. Left to its content, a day with planned time came out wider than the others. */
+  /* Its width is the grid column alone. Left to its content, a day with planned time came out wider than the others.
+     Its height stays content-based, so the row grows to the longest day. */
   min-inline-size: 0;
-  min-block-size: 0;
   border-radius: 10px;
   outline: 2px solid transparent;
   outline-offset: 4px;
   transition: outline-color 120ms;
 }
-.board[data-layout='day'] .board-column { flex-basis: min(380px, 100%); }
-/* The board works out how many days fit and how wide each is, so a wide window is filled to the side panel. */
-.board[data-layout='board'] .board-column { flex-basis: var(--board-column, 280px); }
 .board-column[data-drop] { outline-color: var(--planner-accent); }
 
 .board-day { padding: 12px 8px 8px; }
@@ -613,7 +616,8 @@ button.board-agenda-text { cursor: pointer; }
   .board-error, .board-loading { margin: 8px 16px; }
   .board-body { flex-direction: column; gap: 0; }
   .board-columns { overflow: visible; padding: 12px 16px 16px; }
-  .board-column { flex-basis: 100%; gap: 8px; }
+  .board[data-layout] .board-columns { grid-auto-columns: 100%; }
+  .board-column { gap: 8px; }
   /* The phone header already names the day; the column keeps its heading for screen readers. */
   .board-day { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .board-add { gap: 10px; min-block-size: 44px; padding: 0 12px; border-radius: 10px; }
