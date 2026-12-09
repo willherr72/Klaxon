@@ -38,7 +38,7 @@ export const undo = mutation({
     if (!event || event.workspaceId !== workspaceId) throw new ConvexError({code:"NOT_FOUND"});
     return runOperation(ctx.db,{workspace,actor:{kind:"user",userId},origin:"app",action:"activity.undo",
       operationId,targetPublicId:event.targetPublicId,expectedRevision,input:{eventId}},async ({db}) => {
-      const change = await undoTaskEvent(db,event,expectedRevision);
+      const change = await undoTaskEvent(db,event,expectedRevision,undefined,ctx);
       return {...change,beforeRevision:expectedRevision,reason:"Reversed a reviewed task change"};
     });
   },

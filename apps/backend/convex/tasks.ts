@@ -51,7 +51,7 @@ export const apply = mutation({
       if (command.kind === "step.move") return moveAdjacentStep(db, workspaceId, command, now);
       const before = expectedRevision !== undefined && command.kind.startsWith("task.")
         ? await taskByPublicId(db,workspaceId,command.publicId) : null;
-      const { createdSuccessor, ...change } = await applyTaskDomainCommand(db,workspaceId,command);
+      const { createdSuccessor, ...change } = await applyTaskDomainCommand(db,workspaceId,command,{scheduler:ctx});
       return {...change,beforeRevision:expectedRevision,
         inverse:before && !createdSuccessor ? taskInverse(before,command,change.revision) : undefined};
     });

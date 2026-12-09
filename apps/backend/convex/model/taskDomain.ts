@@ -5,6 +5,7 @@ import { addLocalDays } from "./calendarTime";
 import { taskByPublicId } from "./reads";
 import { markTaskPlansStale } from "./scheduling";
 import type { TaskDomainCommand } from "./taskDomainCommands";
+import { followTaskReminders, type ReminderScheduler } from "./taskReminders";
 import { adoptTags } from "./taskTags";
 import { classifyProjectArea } from "./values";
 
@@ -263,7 +264,8 @@ async function createRepeatSuccessor(db: Writer, task: Task, now: number) {
 
 // Run inside the caller's authorized mutation so checks and ledger writes share its transaction.
 export async function applyTaskDomainCommand(
-  db: Writer, workspaceId: WorkspaceId, command: TaskDomainCommand, options?: { undo?: boolean; reviewedPlanId?: GenericId<"dayPlans"> },
+  db: Writer, workspaceId: WorkspaceId, command: TaskDomainCommand,
+  options?: { undo?: boolean; reviewedPlanId?: GenericId<"dayPlans">; scheduler?: ReminderScheduler },
 ): Promise<TaskDomainResult> {
   const { publicId } = command;
   checkPublicId(publicId);
@@ -311,6 +313,7 @@ export async function applyTaskDomainCommand(
       const revision = task.revision + 1;
       await db.patch("tasks", task._id, { ...patch, updatedAt: now, revision });
       await markTaskPlansStale(db, task, patch, now, options?.reviewedPlanId);
+      await followTaskReminders(db, task, { ...task, ...patch, updatedAt: now, revision }, now, options?.scheduler, createdSuccessor);
       return { target: { kind: "task", id: task._id }, targetPublicId: publicId, revision,
         ...(createdSuccessor && { createdSuccessor }) };
     }
