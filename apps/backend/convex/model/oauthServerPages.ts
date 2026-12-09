@@ -42,9 +42,9 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff}@m
 
 export type PageContext = { nonce: string; formTarget?: string };
 
-function page(title: string, body: string, context: PageContext) {
+function page(title: string, body: string, context: PageContext, head = "") {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<title>${escapeHtml(title)}</title><style nonce="${context.nonce}">${styles}</style></head>` +
+    `${head}<title>${escapeHtml(title)}</title><style nonce="${context.nonce}">${styles}</style></head>` +
     `<body><main><section>${body}</section></main></body></html>`;
 }
 
@@ -115,4 +115,15 @@ export function consentPage(view: FormView & { workspaces: { publicId: string; n
 export function errorPage(title: string, message: string, context: PageContext) {
   return page(title, `<h1>${escapeHtml(title)}</h1><p role="alert">${escapeHtml(message)}</p>` +
     `<p class="muted">Close this window and start the connection again from the app.</p>`, context);
+}
+
+/**
+ * Hands the answer back through a page instead of a redirect. Google's relay redirects onward to another Google
+ * origin, and Chrome checks every hop of a form post's redirects against `form-action`, so a 303 from the consent form
+ * would be blocked there. A refresh is not a form submission.
+ */
+export function returnPage(target: string, context: PageContext) {
+  const href = escapeHtml(target);
+  return page("Returning to the app", `<h1>Returning to the app…</h1><p><a href="${href}">Continue</a> if nothing happens.</p>`,
+    context, `<meta http-equiv="refresh" content="0;url=${href}">`);
 }
