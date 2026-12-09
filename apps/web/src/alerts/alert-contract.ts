@@ -2,6 +2,7 @@
  * Reminder alerts in the native apps. The planner keeps the app's native side told of what is coming up; the native
  * side rings at the right time, also while the window is hidden, and hands back what was answered there.
  */
+import { makeFunctionReference } from 'convex/server';
 import { nativeInvoke, nativeOwner } from '../native-development';
 import { priorities, type Reminder } from '../reminders/reminder-contract';
 
@@ -26,8 +27,14 @@ export type AlertItem = {
   /** A repeating reminder moves to its next time when it is answered. */
   repeats: boolean;
 };
+/**
+ * Where an Android phone reads its plan again while the planner is closed, with the read-only key that lets it
+ * (apps/backend/convex/alertKeys.ts). The phone does this before it rings and from time to time while an alert is up,
+ * so a reminder answered elsewhere stops ringing and its alert comes down.
+ */
+export type AlertCheck = { url: string; key: string };
 /** Everything that should ring for one signed-in workspace. `scope: null` is signed out: nothing may ring. */
-export type AlertPlan = { scope: string; workspace: string; items: AlertItem[] } | { scope: null };
+export type AlertPlan = { scope: string; workspace: string; items: AlertItem[]; check?: AlertCheck } | { scope: null };
 /** An answer given on an alert, kept by the native side until the planner has passed it on. */
 export type AlertAction = {
   /** A UUID: the operation the server sees, so an answer sent twice applies once. */
@@ -132,3 +139,8 @@ export function planItems(reminders: Reminder[]): AlertItem[] {
 }
 
 export const scopeOf = (userId: string, workspaceId: string) => `${userId}/${workspaceId}`;
+
+/** A phone's read-only key for its alert plan. Null: this deployment has no HTTP site to read it from. */
+export const alertKeysApi = {
+  issue: makeFunctionReference<'mutation', { workspaceId: string }, AlertCheck | null>('alertKeys:issue'),
+};

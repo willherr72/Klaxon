@@ -8,6 +8,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -18,15 +19,23 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 import android.webkit.WebView;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.klaxon.v2.alerts.AlertBook.Check;
 import dev.klaxon.v2.alerts.AlertBook.Item;
 import dev.klaxon.v2.alerts.AlertBook.Level;
 import dev.klaxon.v2.alerts.AlertBook.Shown;
 import dev.klaxon.v2.ownercandidate.R;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.lang.ref.WeakReference;
 import java.text.DateFormat;
 import java.util.ArrayList;
@@ -42,6 +51,11 @@ import java.util.UUID;
  * posts the notification from the saved book and arms the alarm after it. The notification's Snooze and Done act at
  * once, without the app, and wait in the book until the planner's page is next open to pass them on.
  *
+ * While the planner is closed the book can go stale: a reminder answered on the computer would still ring here. So
+ * when the planner hands over a read-only key, the phone reads its plan from the server again before it rings, and
+ * from time to time while it has one ({@link #ACTION_CHECK}), which takes down the alerts of reminders that no longer
+ * ring and adds the ones made elsewhere. Without a connection the phone rings from the book as before.
+ *
  * Titles and descriptions never go to a log.
  */
 public final class Alerts {
@@ -49,6 +63,7 @@ public final class Alerts {
     static final String ACTION_SNOOZE = "dev.klaxon.v2.alerts.SNOOZE";
     static final String ACTION_DONE = "dev.klaxon.v2.alerts.DONE";
     static final String ACTION_OPEN = "dev.klaxon.v2.alerts.OPEN";
+    static final String ACTION_CHECK = "dev.klaxon.v2.alerts.CHECK";
     private static final String EXTRA_SCOPE = "dev.klaxon.v2.alerts.scope";
     private static final String EXTRA_REMINDER = "dev.klaxon.v2.alerts.reminder";
     private static final String EXTRA_AT = "dev.klaxon.v2.alerts.at";
@@ -60,6 +75,14 @@ public final class Alerts {
     private static final String TEST = "test";
     private static final long SNOOZE_MS = 10 * 60_000L;
     private static final int RING_REQUEST = 1;
+    private static final int CHECK_REQUEST = 2;
+    /** How often the phone reads its plan while an alert is up, and otherwise. Android may run either later. */
+    private static final long CHECK_SHOWN_MS = 15 * 60_000L;
+    private static final long CHECK_IDLE_MS = 60 * 60_000L;
+    /** A receiver has ten seconds; the read must leave time to ring. */
+    private static final int CONNECT_TIMEOUT_MS = 4_000;
+    private static final int READ_TIMEOUT_MS = 4_000;
+    private static final int MAX_PLAN_BYTES = 1024 * 1024;
     private static final int PERMISSION_REQUEST = 4127;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static WeakReference<WebView> planner = new WeakReference<>(null);
@@ -87,6 +110,112 @@ public final class Alerts {
         Due due = store(app).change(book -> new Due(book.scope, allowed ? book.takeDue(now) : List.of(), book.nextAt(now)));
         for (Item item : due.items()) post(app, due.scope(), item);
         arm(app, due.next());
+        armCheck(app);
+    }
+
+    /**
+     * What Android's wake-ups run (a reminder's time, a check, a restart, a clock change): read the plan from the
+     * server when the phone can, then ring from the book. Off the main thread, within the receiver's time.
+     */
+    static void wake(Context context, BroadcastReceiver.PendingResult pending) {
+        Context app = context.getApplicationContext();
+        new Thread(() -> {
+            try {
+                pull(app);
+            } catch (RuntimeException unavailable) {
+                // The book rings as it is.
+            }
+            try {
+                refresh(app);
+            } catch (RuntimeException unavailable) {
+                // A book that could not be read or saved: the next alarm or opening tries again.
+            } finally {
+                pending.finish();
+            }
+        }, "klaxon-alerts").start();
+    }
+
+    private record Pull(String scope, Check check) {}
+
+    /**
+     * Reads the plan from the server with the planner's key and takes it into the book. A refused key is dropped, so
+     * the phone stops asking until the planner hands over a new one. Any other failure leaves the book as it is.
+     */
+    static void pull(Context app) {
+        Pull pull = store(app).change(book -> book.checking() ? new Pull(book.scope, book.check) : null);
+        if (pull == null) return;
+        String plan;
+        try {
+            HttpURLConnection connection = (HttpURLConnection) new URL(pull.check().url()).openConnection();
+            try {
+                connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                connection.setReadTimeout(READ_TIMEOUT_MS);
+                connection.setUseCaches(false);
+                connection.setInstanceFollowRedirects(false);
+                connection.setRequestMethod("POST");
+                connection.setRequestProperty("Authorization", "Bearer " + pull.check().key());
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(0);
+                try (OutputStream out = connection.getOutputStream()) {
+                    out.flush();
+                }
+                int status = connection.getResponseCode();
+                if (status == 401) {
+                    store(app).change(book -> {
+                        if (pull.check().equals(book.check)) book.check = null;
+                        return null;
+                    });
+                    return;
+                }
+                if (status != 200) return;
+                plan = read(connection.getInputStream());
+            } finally {
+                connection.disconnect();
+            }
+        } catch (Exception offline) {
+            return;
+        }
+        if (plan == null) return;
+        String body = plan;
+        List<Shown> gone = store(app).change(book -> pull.scope().equals(book.scope) && pull.check().equals(book.check)
+            ? book.pulled(body) : List.<Shown>of());
+        // Answered or moved elsewhere while the planner was closed: its notification here comes down.
+        for (Shown entry : gone) takeDown(app, entry.item().reminder());
+    }
+
+    private static String read(InputStream in) throws Exception {
+        try (in) {
+            ByteArrayOutputStream body = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            for (int count; (count = in.read(buffer)) > 0; ) {
+                if (body.size() + count > MAX_PLAN_BYTES) return null;
+                body.write(buffer, 0, count);
+            }
+            return body.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    /**
+     * Arms the next read of the plan: soon while one of this app's reminder alerts is up, rarely otherwise, and not at
+     * all while the phone holds no key. Not a wake-up: an asleep phone reads it when it next wakes.
+     */
+    private static void armCheck(Context app) {
+        AlarmManager alarms = app.getSystemService(AlarmManager.class);
+        PendingIntent check = PendingIntent.getBroadcast(app, CHECK_REQUEST,
+            new Intent(app, AlertReceiver.class).setAction(ACTION_CHECK), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (!store(app).change(AlertBook::checking)) {
+            alarms.cancel(check);
+            return;
+        }
+        boolean up = false;
+        try {
+            for (StatusBarNotification notification : app.getSystemService(NotificationManager.class).getActiveNotifications()) {
+                up |= TAG.equals(notification.getTag());
+            }
+        } catch (RuntimeException unavailable) {
+            up = true;
+        }
+        alarms.set(AlarmManager.RTC, System.currentTimeMillis() + (up ? CHECK_SHOWN_MS : CHECK_IDLE_MS), check);
     }
 
     private static boolean exactAllowed(AlarmManager alarms) {

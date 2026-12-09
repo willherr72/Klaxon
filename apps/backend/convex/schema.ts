@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { alertKeyTables } from "./model/alertKeys";
 import { integrationTables } from "./model/integrations";
 import { deadlineProposalTables } from "./model/deadlineProposalTables";
 import { ledgerTables } from "./model/ledger";
@@ -27,4 +28,5 @@ export default defineSchema({
   ...oauthServerTables,
   ...deadlineProposalTables,
   ...taskTagTables,
+  ...alertKeyTables,
 });

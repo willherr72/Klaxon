@@ -8,8 +8,8 @@
   import { errorCode } from '../contracts';
   import { remindersApi } from '../reminders/reminder-contract';
   import { watchQuery } from '../watch-query';
-  import { alertPlatform, alertsEvent, planItems, scheduleAsOf, scheduleLimit, scopeOf, type AlertAction, type AlertPlan, type AlertState,
-    type AlertsInvoke } from './alert-contract';
+  import { alertKeysApi, alertPlatform, alertsEvent, planItems, scheduleAsOf, scheduleLimit, scopeOf, type AlertAction, type AlertCheck,
+    type AlertItem, type AlertPlan, type AlertState, type AlertsInvoke } from './alert-contract';
 
   let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen }: {
     invoke: AlertsInvoke;
@@ -53,6 +53,35 @@
     });
   }
 
+  /**
+   * Android reads its plan again while the planner is closed (AlertCheck). Each page asks once per account and
+   * workspace for a new read-only key; until it arrives, or if it cannot be had, the plan goes without one.
+   */
+  let check = $state<{ scope: string; check: AlertCheck }>();
+  let checkAsked: string | undefined;
+
+  $effect(() => {
+    const current = active;
+    if (!current || platform !== 'android') return;
+    const key = scopeOf(current.userId, current.workspaceId);
+    if (checkAsked === key) return;
+    checkAsked = key;
+    current.client.mutation(alertKeysApi.issue, { workspaceId: current.workspaceId }).then(issued => {
+      if (issued && alive) check = { scope: key, check: issued };
+    }, () => {
+      // Without a key the phone still rings from its saved plan; the next session asks again.
+      if (checkAsked === key) checkAsked = undefined;
+    });
+  });
+
+  let latest = $state<{ scope: string; workspace: string; items: AlertItem[] }>();
+
+  $effect(() => {
+    if (!latest) return;
+    const extra = check?.scope === latest.scope ? check.check : undefined;
+    send(extra ? { ...latest, check: extra } : latest);
+  });
+
   $effect(() => {
     const current = active;
     if (!current) return;
@@ -62,20 +91,20 @@
       { workspaceId: current.workspaceId, asOf: scheduleAsOf, limit: scheduleLimit }, value => {
         if (!live) return;
         const items = planItems(value.items);
-        send({ scope: key, workspace: current.workspacePublicId, items });
+        latest = { scope: key, workspace: current.workspacePublicId, items };
         if (items.length) void askToNotify();
         void drain();
       }, error => {
         if (!live) return;
         // This account no longer has the workspace: nothing of it may ring here.
         const code = errorCode(error);
-        if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') send({ scope: null });
+        if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') { latest = undefined; send({ scope: null }); }
       });
     return () => { live = false; stop(); };
   });
 
   $effect(() => {
-    if (signedOut) send({ scope: null });
+    if (signedOut) { latest = undefined; check = undefined; checkAsked = undefined; send({ scope: null }); }
   });
 
   $effect(() => {

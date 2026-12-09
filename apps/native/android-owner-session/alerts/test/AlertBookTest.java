@@ -207,6 +207,64 @@ public final class AlertBookTest {
         same(new AlertBook().json(), AlertBook.parse("garbage").json(), "garbage");
     }
 
+    private static final String KEY = "kla_" + "k".repeat(43);
+    private static final String CHECK = ",\"check\":{\"url\":\"https://site.test/alerts/plan\",\"key\":\"" + KEY + "\"}";
+
+    private static String checked(String plan) {
+        return plan.substring(0, plan.length() - 1) + CHECK + "}";
+    }
+
+    private static void aPlanReadWhileClosedTakesDownWhatWasAnsweredElsewhere() {
+        AlertBook book = new AlertBook();
+        same(false, book.checking(), "no key, no reading");
+        book.sync(plan("u/w", item("a", 100, ""), item("b", 200, "")));
+        same(false, book.checking(), "a plan without a key");
+        // Read before the key arrives: nothing is taken in.
+        same(List.of(), book.pulled(plan("u/w", item("a", 100, ""))), "ignored without a key");
+        same(List.of("a@100", "b@200"), names(book.ringing()), "the planner's plan stays");
+
+        book.sync(checked(plan("u/w", item("a", 100, ""), item("b", 200, ""))));
+        same(true, book.checking(), "holds the key");
+        same(List.of("a@100"), names(book.takeDue(150)), "a rings");
+        // The next hand-over without a key keeps it; the key survives a restart.
+        book.sync(plan("u/w", item("a", 100, ""), item("b", 200, "")));
+        same(new AlertBook.Check("https://site.test/alerts/plan", KEY), book.check, "kept for the same scope");
+        AlertBook restarted = AlertBook.parse(book.json());
+        same(book.check, restarted.check, "the key reads back");
+
+        // Done on the computer while the planner is closed, and a reminder added there: the read takes a down and adds c.
+        List<AlertBook.Shown> gone = restarted.pulled(plan("u/w", item("b", 200, ""), item("c", 300, "")));
+        same(1, gone.size(), "a's notification comes down");
+        same("a", gone.get(0).item().reminder(), "it is a's");
+        same(List.of("b@200", "c@300"), names(restarted.ringing()), "b and the new c ring");
+        same(true, restarted.checking(), "the read keeps the key");
+        // A read for another account or workspace is ignored.
+        same(List.of(), restarted.pulled(plan("u/other")), "another scope");
+        same(List.of("b@200", "c@300"), names(restarted.ringing()), "unchanged");
+        refused(() -> restarted.pulled(checked(plan("u/w"))), "a read that carries a key");
+        refused(() -> restarted.pulled("{\"scope\":null}"), "a read that is a sign-out");
+
+        // Another account, alerts turned off, or signing out end the reading.
+        AlertBook other = AlertBook.parse(restarted.json());
+        other.sync(plan("u/other"));
+        same(false, other.checking(), "a new scope does not inherit the key");
+        restarted.enabled = false;
+        same(false, restarted.checking(), "alerts off");
+        restarted.enabled = true;
+        restarted.sync("{\"scope\":null}");
+        same(false, restarted.checking(), "signed out");
+        same(null, restarted.check, "the key is erased");
+
+        String good = plan("u/w");
+        for (String bad : new String[] {
+            CHECK.replace("https://", "http://"), CHECK.replace(KEY, "kla_short"), CHECK.replace(KEY, "klx_" + "k".repeat(43)),
+            CHECK.replace("\"key\"", "\"extra\":1,\"key\""), CHECK.replace("alerts/plan", "alerts plan"), ",\"check\":null",
+        }) {
+            String invalid = good.substring(0, good.length() - 1) + bad + "}";
+            refused(() -> new AlertBook().sync(invalid), invalid);
+        }
+    }
+
     private static void answersAreBoundedAndSettledByKey() {
         AlertBook book = new AlertBook();
         book.sync(plan("u/w", item("a", 100, "")));
@@ -256,6 +314,7 @@ public final class AlertBookTest {
         signingOutSilencesThePhone();
         alertsTurnedOffRingNothing();
         thePlanIsReadStrictly();
+        aPlanReadWhileClosedTakesDownWhatWasAnsweredElsewhere();
         answersAreBoundedAndSettledByKey();
         theStoreKeepsTheBookAcrossProcesses();
         System.out.println("Passed " + checks + " alert book checks");
