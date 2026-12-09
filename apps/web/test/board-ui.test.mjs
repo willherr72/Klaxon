@@ -43,6 +43,7 @@ before(async () => {
             task('t-review', 'Review the sync window change', { estimateMinutes: 45,
               reference: { provider: 'github', label: 'Klaxon #24', url: 'https://github.com/fixture/Klaxon/pull/24' } }),
             task('t-done', 'Send weekly status', { status: 'done', estimateMinutes: 15 }),
+            ...(scenario === 'long' ? Array.from({ length: 18 }, (_, n) => task('t-long-' + n, 'Long day task ' + n)) : []),
           ] : localDate === day(1) ? [task('t-tomorrow', 'Ship the release', { repeats: true })] : [];
           // A change the board made shows on its card, as it would once the server's answer arrives.
           const tags = scenario === 'tags' ? { 't-linear': ['code'], 't-review': ['HW', 'someday'] } : {};
@@ -465,6 +466,31 @@ test('dropping a card on the calendar blocks time for it and plans it for that d
   // Completed work cannot be dragged onto the calendar.
   await page.locator('[data-task="t-done"]').dragTo(timeline, { targetPosition: at(17) });
   assert.equal((await mutations(page)).length, 4);
+});
+
+test('every day column reaches the bottom of the longest day, and a card dropped anywhere in a column moves there', async t => {
+  const page = await open(t, { scenario: 'long', height: 700 });
+  await page.locator('[data-task="t-long-17"]').waitFor();
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const boxes = await page.evaluate(() => {
+    const { document } = globalThis;
+    const scroller = document.querySelector('.board-columns');
+    const last = document.querySelector('[data-task="t-long-17"]').getBoundingClientRect();
+    return { scrolls: scroller.scrollHeight > scroller.clientHeight, lastBottom: last.bottom,
+      columns: [...document.querySelectorAll('.board-column')].map(column => column.getBoundingClientRect().bottom) };
+  });
+  assert.ok(boxes.scrolls, 'the long day scrolls the board');
+  assert.ok(boxes.columns.length > 1);
+  for (const bottom of boxes.columns) assert.ok(bottom >= boxes.lastBottom, `a column ends at ${bottom}, above the last card at ${boxes.lastBottom}`);
+
+  // Scrolled to the end, the last card drops into the empty space far below tomorrow's only card.
+  await page.locator('.board-columns').evaluate(scroller => { scroller.scrollTop = scroller.scrollHeight; });
+  const column = page.locator(`section[aria-labelledby="board-day-${tomorrow}"]`);
+  const { height } = await column.boundingBox();
+  await page.locator('[data-task="t-long-17"]').dragTo(column, { targetPosition: { x: 100, y: height - 40 } });
+  await page.waitForFunction(() => globalThis.document.querySelector('[aria-label="Mutations"]').textContent.includes('t-long-17'));
+  assert.deepEqual((await mutations(page)).at(-1), { name: 'tasks:apply', command: { kind: 'task.update', publicId: 't-long-17',
+    expectedRevision: 3, patch: { plannedDate: tomorrow } } });
 });
 
 test('the Day layout focuses one column and phones fit one column without sideways scrolling', async t => {

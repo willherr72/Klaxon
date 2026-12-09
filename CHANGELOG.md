@@ -10,6 +10,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 ### Klaxon Planner
 
 - **Dot can read your day notes and add its own section.** Dot can list, search and read the notes on the Notes page for any date. With `write_note_section` it writes one section under its own heading, such as **## Work rundown**: running it again replaces that section instead of adding a second copy, and every other line of the note stays as you wrote it. If you change the note after Dot read it, Dot's write is refused and your text is kept. These tools come with the inbox capture permissions Dot already has, so Dot needs no new approval.
+- **You can drop a task anywhere in a day's column on the Board.** When a day had more tasks than fit on screen, every column stopped at the bottom of the window: its outline ended partway down the list, and a card dropped below that line, or into the empty space under a short day, did nothing. Each column now reaches the bottom of the longest day, so a card dropped anywhere in it moves to that day.
 
 ## [2.0.20] — 2026-12-09
 
