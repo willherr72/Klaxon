@@ -5,10 +5,14 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.20] — 2026-12-09
 
 ### Klaxon Planner
 
+- **Finishing a task stops its reminders.** Marking a task done, or archiving it, now completes the reminders attached to it, so they stop ringing and their alerts come down on every device that is running Klaxon. Reopening the task, restoring it or undoing the change in Activity brings the same reminders back, unless you changed one in the meantime. On a repeating task, a repeating reminder moves to the next instance instead.
+- **The phone stays in step with the server while Klaxon is closed.** Before a reminder rings, and from time to time while one of its alerts is up, the Android app now checks the server for what still rings. A reminder you finished on the computer while Klaxon was closed on the phone no longer rings there, its alert comes down within about 15 minutes, and a reminder you added on the computer rings on the phone. To do this, the phone keeps a key that can only read upcoming reminders. It is replaced each time you open Klaxon, and it is erased when you sign out. Without a connection, the phone rings as before.
+- **You can check off tasks while another task is open.** Opening a task disabled every page behind it, so the Board's check-off circles did nothing until you closed the task. Pages now stay usable beside an open task.
+- **Clicking empty space beside an open task closes it**, the same as Escape or the back arrow. Unsaved changes still save first, or ask, as before. Clicks on buttons, cards and calendar items, and drags, leave it open.
 - **Dot can read a reminder and mark it done.** `get_reminder` shows a reminder's description, where its notes and to-dos live, so Dot can move them into a task before finishing the reminder. `complete_reminder` marks it done the way **Done** does in the app: a one-time reminder is completed, and a repeating one moves to its next time and keeps repeating. Neither deletes the reminder or completes a linked task. Both come with the reminder permission Dot already has, so Dot needs no new approval.
 
 ## [2.0.19] — 2026-12-08
