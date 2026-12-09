@@ -120,11 +120,15 @@ const register = httpAction(async (ctx, request) => {
   try { body = await readBoundedJson(request, 8192); } catch { return oauthError("invalid_client_metadata"); }
   if (!body || typeof body !== "object" || Array.isArray(body)) return oauthError("invalid_client_metadata");
   const metadata = body as Record<string, unknown>;
-  const uris = metadata.redirect_uris;
-  if (!Array.isArray(uris) || uris.length < 1 || uris.length > 5 || new Set(uris).size !== uris.length ||
-      !uris.every(uri => typeof uri === "string" && allowedRedirect(config, uri))) {
-    return oauthError("invalid_redirect_uri", 400, "Each redirect URI must be an allowlisted HTTPS callback");
+  const requested = metadata.redirect_uris;
+  if (!Array.isArray(requested) || requested.length < 1 || requested.length > 16 || new Set(requested).size !== requested.length ||
+      !requested.every(uri => typeof uri === "string")) {
+    return oauthError("invalid_redirect_uri", 400, "Send between 1 and 16 distinct redirect URIs");
   }
+  // Gemini registers six callbacks across Google's relay hosts and uses one. Only allowlisted callbacks are
+  // registered (RFC 7591 3.2.1 lets the server change metadata) and the reply lists them; a client must use one.
+  const uris = (requested as string[]).filter(uri => allowedRedirect(config, uri));
+  if (!uris.length) return oauthError("invalid_redirect_uri", 400, "Register at least one allowlisted HTTPS callback");
   const grants = metadata.grant_types ?? ["authorization_code"];
   const responses = metadata.response_types ?? ["code"];
   if (!Array.isArray(grants) || !grants.includes("authorization_code") ||
@@ -135,7 +139,7 @@ const register = httpAction(async (ctx, request) => {
   }
   const clientId = newClientId();
   const name = sanitizeName(metadata.client_name);
-  const result = await ctx.runMutation(fn.register, { clientId, name, redirectUris: uris as string[] });
+  const result = await ctx.runMutation(fn.register, { clientId, name, redirectUris: uris });
   if ("error" in result) {
     if (result.error === "invalid_redirect_uri") return oauthError("invalid_redirect_uri");
     if (result.error === "pairing_closed") {
@@ -274,15 +278,35 @@ function randomHex() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * The client ID of a public client: from the form, or from an HTTP Basic header that some clients (Gemini) send after
+ * asking to register with a secret. Klaxon never issues a secret, so any password in the header is ignored; PKCE and
+ * the single-use code bind the grant. Any other Authorization header, or a header naming another client, is refused.
+ */
+function publicClientId(request: Request, form: URLSearchParams) {
+  const fromForm = form.get("client_id");
+  const header = request.headers.get("authorization");
+  if (header === null) return fromForm;
+  const basic = /^Basic ([A-Za-z0-9+/]+={0,2})$/u.exec(header);
+  if (!basic) return null;
+  let decoded: string;
+  try { decoded = atob(basic[1]); } catch { return null; }
+  const colon = decoded.indexOf(":");
+  if (colon < 0) return null;
+  let fromHeader: string;
+  try { fromHeader = decodeURIComponent(decoded.slice(0, colon).replace(/\+/gu, " ")); } catch { return null; }
+  if (fromForm !== null && fromForm !== fromHeader) return null;
+  return fromHeader;
+}
+
 const token = httpAction(async (ctx, request) => {
   const config = await serverConfigFor(request);
   if (!config) return notFound();
   if (new URL(request.url).search) return oauthError("invalid_request");
-  if (request.headers.has("authorization")) return oauthError("invalid_client", 401, "Public clients do not authenticate");
   const form = await readForm(request);
   if (!form) return oauthError("invalid_request");
   if (hasRepeats(form)) return oauthError("invalid_request", 400, "Repeated parameter");
-  const clientId = form.get("client_id");
+  const clientId = publicClientId(request, form);
   if (!clientId || !clientIdPattern.test(clientId) || !await ctx.runQuery(fn.client, { clientId })) {
     return oauthError("invalid_client", 401);
   }
@@ -305,7 +329,8 @@ const token = httpAction(async (ctx, request) => {
     if (!previous || !refreshPattern.test(previous)) return oauthError("invalid_grant");
     const scope = form.get("scope");
     let scopes: string[] | undefined;
-    if (scope !== null) {
+    // Asking again only for a refresh token keeps the granted permissions.
+    if (scope !== null && scope !== "offline_access") {
       const parsed = requestedScopes(scope);
       if ("error" in parsed) return oauthError("invalid_scope");
       scopes = parsed.scopes;
@@ -327,10 +352,9 @@ const token = httpAction(async (ctx, request) => {
 const revoke = httpAction(async (ctx, request) => {
   const config = await serverConfigFor(request);
   if (!config) return notFound();
-  if (request.headers.has("authorization")) return oauthError("invalid_client", 401);
   const form = await readForm(request);
   const value = form?.get("token");
-  const clientId = form?.get("client_id");
+  const clientId = form && publicClientId(request, form);
   if (!form || hasRepeats(form) || !value || !clientId) return oauthError("invalid_request");
   if (refreshPattern.test(value) && clientIdPattern.test(clientId)) {
     await ctx.runMutation(fn.revokeToken, { tokenHash: await digest(value), clientId });
