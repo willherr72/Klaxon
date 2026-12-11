@@ -159,7 +159,7 @@
   .ks.ks .ks-btn::before { content: ''; position: absolute; inset: -4px 0; }
   .ks.ks .ks-seg { padding: 3px; border-radius: 10px; }
   .ks.ks .ks-seg button { block-size: 36px; min-block-size: 36px; border-radius: 8px; font-size: 14px; }
-  .ks.ks .ks-back { gap: 13px; min-block-size: 44px; margin: -16px 0 -10px -3px; padding-inline-end: 12px; }
+  .ks.ks .ks-back { gap: 13px; min-block-size: 44px; margin: -16px 0 -8px -3px; padding-inline-end: 12px; }
   .ks.ks .ks-back .k-icon { inline-size: 20px; block-size: 20px; }
   .ks.ks .ks-row-wrap > .ks-txt { flex-basis: 100%; }
   .ks.ks .ks-only-desktop { display: none; }
