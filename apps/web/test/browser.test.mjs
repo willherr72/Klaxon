@@ -1112,12 +1112,11 @@ test('Settings schedules one selected Linear team, blocks offline changes and re
   assert.equal(await interval.count(), 0);
 });
 
-test('Settings schedules a selected GitHub repository and retains the exact unconfirmed change', async t => {
+test('Settings lists selected GitHub repositories, which are checked when Pull requests opens', async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
   await signIn(page);
   const section = page.getByRole('region', { name: 'Integrations' });
   const button = name => section.getByRole('button', { name, exact: true });
-  const interval = repo => section.getByRole('combobox', { name: 'Automatic refresh for GitHub repository ' + repo });
   const connection = { publicId: 'github-automatic', revision: 4, provider: 'github', state: 'active',
     resourceCount: 2, requestedScopes: ['pull_requests:read'], grantedScopes: ['pull_requests:read'], purgeComplete: false };
   const feed = await transport.connectionReads.next();
@@ -1130,46 +1129,19 @@ test('Settings schedules a selected GitHub repository and retains the exact unco
   const repo = { repository: 'sample/planner', refreshState: 'ready', checkpointRevision: 2 };
   const other = { repository: 'sample/notes', refreshState: 'unavailable', checkpointRevision: 0 };
   read.respond([repo, other]);
-  const selected = interval(repo.repository);
-  await selected.waitFor();
-  assert.equal(await selected.inputValue(), '0');
-  assert.deepEqual(await selected.getByRole('option').allTextContents(), ['Off', 'Every 15 minutes', 'Every hour', 'Every 6 hours', 'Every 24 hours']);
-  assert.ok(await interval(other.repository).isDisabled());
-  await page.context().setOffline(true);
-  await page.getByText('Offline. Task changes are paused.').waitFor();
-  assert.ok(await selected.isDisabled());
-  await page.context().setOffline(false);
-  await selected.selectOption('6');
-  const first = await transport.connectionWrites.next();
-  assert.equal(first.name, 'connections:setGithubCadence');
-  assert.match(first.args.operationId, /^[0-9a-f-]{36}$/i);
-  assert.deepEqual(first.args, { ...read.args, repository: 'sample/planner', expectedRevision: 4,
-    expectedCheckpointRevision: 2, expectedCadenceRevision: 0, intervalHours: 6, operationId: first.args.operationId });
-  assert.equal(await selected.inputValue(), '0');
-  first.fail();
-  await button('Retry change').click();
-  const retry = await transport.connectionWrites.next();
-  assert.equal(retry.name, first.name);
-  assert.deepEqual(retry.args, first.args);
-  retry.succeed();
+  await section.getByRole('group', { name: 'GitHub repository sample/planner' }).waitFor();
+  await section.getByText('Linked pull requests are checked with GitHub when you open Pull requests.', { exact: true }).waitFor();
+  // There is no schedule to pick any more.
+  assert.equal(await section.getByRole('combobox', { name: /Automatic refresh for GitHub repository/ }).count(), 0);
+  await section.getByRole('group', { name: 'GitHub repository sample/notes' }).getByText('Refresh unavailable for this repository.').waitFor();
   const nextAt = Date.UTC(2028, 0, 3, 14);
   await page.clock.install({ time: new Date(nextAt - 3_000) });
-  read.respond([{ ...repo, refreshState: 'cooldown', retryAt: nextAt, checkpointRevision: 3,
-    cadence: { revision: 1, intervalHours: 6, nextAt, usageDeferred: true } }, other]);
-  await section.getByText('Automatic refresh deferred to reduce deployment usage.', { exact: true }).waitFor();
+  read.respond([{ ...repo, refreshState: 'cooldown', retryAt: nextAt, checkpointRevision: 3 }, other]);
   await section.getByText(/GitHub rate limit/i).waitFor();
   await page.clock.fastForward(3_000);
   await section.getByText(/GitHub rate limit/i).waitFor({ state: 'detached', timeout: 3000 });
-  assert.equal(await selected.inputValue(), '6');
-  assert.equal(await interval(other.repository).inputValue(), '0');
-  await selected.selectOption('0');
-  const off = await transport.connectionWrites.next();
-  assert.deepEqual(off.args, { ...first.args, operationId: off.args.operationId, expectedCheckpointRevision: 3,
-    expectedCadenceRevision: 1, intervalHours: 0 });
-  off.succeed();
   feed.respond([{ ...connection, state: 'paused', revision: 5 }]);
-  await section.getByText(/choose an interval again after resuming/i).waitFor();
-  assert.equal(await selected.count(), 0);
+  await section.getByText('Pull requests are not checked while GitHub is paused.').waitFor();
   await read.removed();
 });
 

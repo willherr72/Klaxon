@@ -2,7 +2,7 @@ import { githubRateLimit } from "./githubRateLimit";
 import { readBoundedJson } from "./agentHttp";
 import { validRepository } from "./connectionPolicy";
 import { parseGithubTimestamp } from "./githubPullRequest";
-import type { GithubPrLaneSignals, GithubPrObservation, ReadGithubPr } from "./githubRefreshReader";
+import { batchReadLimit, type GithubPrLaneSignals, type GithubPrObservation, type ReadGithubPr, type ReadGithubPrs } from "./githubRefreshReader";
 
 const endpoint = "https://api.github.com/graphql";
 const checksFields = "headRefOid commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }";
@@ -109,7 +109,11 @@ function observation(body: unknown, repository: string, number: number, includeC
   commentsUnreadable = false): GithubPrObservation | undefined {
   if (!record(body) || Object.keys(body).some(key => key !== "data" && key !== "extensions") ||
       !record(body.data) || !record(body.data.repository)) return;
-  const pr = body.data.repository.pullRequest;
+  return observePr(body.data.repository.pullRequest, repository, number, includeChecks, commentsUnreadable);
+}
+
+function observePr(pr: unknown, repository: string, number: number, includeChecks: boolean,
+  commentsUnreadable: boolean): GithubPrObservation | undefined {
   if (!record(pr) || pr.number !== number || typeof pr.url !== "string" ||
       pr.url.toLowerCase() !== "https://github.com/" + repository.toLowerCase() + "/pull/" + number) return;
   const { updatedAt, state, reviewDecision } = pr;
@@ -160,6 +164,83 @@ export function makeGithubPrReader(fetchImpl: (request: Request) => Promise<Resp
       const data = commentsUnreadable && record(body) ? { data: body.data } : body;
       const pr = observation(data, repository, number, includeChecks === true, commentsUnreadable);
       return pr ? { kind: "success", observation: pr } : { kind: "unavailable" };
+    } catch {
+      return { kind: "transient" };
+    } finally {
+      void response?.body?.cancel().catch(() => undefined);
+    }
+  };
+}
+
+const alias = (number: number) => "p" + number;
+const batchQuery = (numbers: number[], includeChecks: boolean) => `query KlaxonPullRequests($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+${numbers.map(number => `    ${alias(number)}: pullRequest(number: ${number}) { number url updatedAt state reviewDecision ${laneFields}${
+  includeChecks ? " " + checksFields : ""} }`).join("\n")}
+  }
+}`;
+
+/**
+ * Reads every listed pull request in one repository with a single GraphQL request. A pull request GitHub
+ * cannot return (deleted, moved, or hidden from this grant) is listed in `missing`; the rest still count.
+ */
+export function makeGithubPrBatchReader(fetchImpl: (request: Request) => Promise<Response> = fetch): ReadGithubPrs {
+  return async ({ repository, numbers, includeChecks }, accessToken) => {
+    if (!validRepository(repository) || numbers.length < 1 || numbers.length > batchReadLimit ||
+        new Set(numbers).size !== numbers.length ||
+        numbers.some(number => !Number.isInteger(number) || number < 1 || number > 2_147_483_647)) {
+      return { kind: "unavailable" };
+    }
+    const [owner, name] = repository.split("/");
+    const checks = includeChecks === true;
+    let response: Response | undefined;
+    try {
+      response = await fetchImpl(new Request(endpoint, {
+        method: "POST", redirect: "error", credentials: "omit", signal: AbortSignal.timeout(20_000),
+        headers: { Authorization: "Bearer " + accessToken, Accept: "application/json",
+          "Content-Type": "application/json", "User-Agent": "Klaxon" },
+        body: JSON.stringify({ query: batchQuery(numbers, checks), variables: { owner, name } }),
+      }));
+      if (response.redirected) return { kind: "transient" };
+      const { headers, status } = response;
+      if (status === 429 || (status === 403 && (headers.has("retry-after") ||
+          headers.get("x-ratelimit-remaining") === "0"))) return githubRateLimit(headers);
+      if (status === 401) return { kind: "unauthorized" };
+      if (status === 403 || status === 404) return { kind: "unavailable" };
+      if (status !== 200 || headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+        return { kind: "transient" };
+      }
+      const body = await readBoundedJson(response, 64 * 1024 * numbers.length);
+      if (!record(body) || Object.keys(body).some(key => key !== "data" && key !== "extensions" && key !== "errors") ||
+          !record(body.data) || !record(body.data.repository)) {
+        return record(body) && Array.isArray(body.errors) && body.errors.some(error => record(error) && error.type === "RATE_LIMITED")
+          ? githubRateLimit(headers) : { kind: "unavailable" };
+      }
+      const aliases = new Map(numbers.map(number => [alias(number), number]));
+      const withheld = new Set<number>(), failed = new Set<number>();
+      if ("errors" in body) {
+        if (!Array.isArray(body.errors)) return { kind: "unavailable" };
+        for (const error of body.errors) {
+          if (record(error) && error.type === "RATE_LIMITED") return githubRateLimit(headers);
+          // Every error must belong to one listed pull request; anything wider makes the whole read unusable.
+          const path = record(error) && Array.isArray(error.path) ? error.path : [];
+          const number = path[0] === "repository" && typeof path[1] === "string" ? aliases.get(path[1]) : undefined;
+          if (number === undefined) return { kind: "unavailable" };
+          if (path[2] === "comments" && path.length >= 3) withheld.add(number);
+          else failed.add(number);
+        }
+      }
+      const repositoryData = body.data.repository;
+      const observations: GithubPrObservation[] = [];
+      const missing: number[] = [];
+      for (const number of numbers) {
+        const pr = repositoryData[alias(number)];
+        const observed = failed.has(number) || !record(pr) ? undefined
+          : observePr(pr, repository, number, checks, withheld.has(number));
+        if (observed) observations.push(observed);
+        else missing.push(number);
+      }
+      return { kind: "success", observations, missing };
     } catch {
       return { kind: "transient" };
     } finally {

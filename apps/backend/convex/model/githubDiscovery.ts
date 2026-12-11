@@ -2,10 +2,10 @@ import { makeFunctionReference } from "convex/server";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter, MutationCtx } from "../_generated/server";
-import { ownsWorkspace, queueAutomaticGithubRefresh } from "../githubRefresh";
+import { ownsWorkspace } from "../githubRefresh";
 import { validGrantedScopes } from "./connectionPolicy";
 import { discoveryPageSize, validDiscoveredPullRequest, type DiscoveredPullRequest } from "./githubDiscoveryHttp";
-import { cadenceAllowsRead } from "./githubRefresh";
+import { queueRepositoryRead } from "./githubPrBatch";
 import { cancelPendingJob } from "./integrationCadenceJobs";
 import { addReference } from "./referenceStore";
 import { applyTaskDomainCommand } from "./taskDomain";
@@ -28,21 +28,22 @@ function invalid(): never {
   throw new ConvexError("INVALID_GITHUB_DISCOVERY");
 }
 
-/** Called by an automatic repository wake after the cadence and owner have been authorized. */
+/** Called when the owner opens Pull requests, for a repository they selected and whose read was just queued. */
 export async function queueGithubDiscovery(ctx: MutationCtx, connection: Connection, repository: string,
-  checkpointId: Id<"syncCheckpoints">, cadenceRevision: number) {
+  checkpointId: Id<"syncCheckpoints">) {
   const now = Date.now();
-  if (connection.githubDiscoveryDisabled || (connection.githubRateLimitedUntil ?? 0) > now ||
-      !await cadenceAllowsRead(ctx.db, connection, repository, { checkpointId, cadenceRevision }) ||
+  const row = await ctx.db.get(checkpointId);
+  if (connection.state !== "active" || connection.provider !== "github" || connection.githubDiscoveryDisabled ||
+      (connection.githubRateLimitedUntil ?? 0) > now || row?.stream !== prefix + repository ||
+      row.connectionId !== connection._id || !connection.scopeIds.includes(repository) ||
       !await ownsWorkspace(ctx.db, connection.workspaceId, connection.userId)) return false;
-  const prior = (await ctx.db.get(checkpointId))?.githubDiscovery;
-  // Coalesce with a live run for the same grant and cadence.
-  if (prior?.operationId && (prior.leaseUntil ?? 0) > now && prior.connectionRevision === connection.revision &&
-      prior.cadenceRevision === cadenceRevision) return false;
+  const prior = row.githubDiscovery;
+  // Coalesce with a live run for the same grant.
+  if (prior?.operationId && (prior.leaseUntil ?? 0) > now && prior.connectionRevision === connection.revision) return false;
   const operationId = crypto.randomUUID();
   const jobId = await ctx.scheduler.runAfter(0, runDiscovery, { checkpointId, operationId });
   await ctx.db.patch(checkpointId, { githubDiscovery: { ...history(prior), operationId, jobId, ownerId: connection.userId,
-    connectionRevision: connection.revision, cadenceRevision, leaseUntil: now + discoveryLeaseMs } });
+    connectionRevision: connection.revision, leaseUntil: now + discoveryLeaseMs } });
   return true;
 }
 
@@ -50,7 +51,7 @@ function history(job: Discovery | undefined) {
   return job ? { lastResult: job.lastResult, lastResultAt: job.lastResultAt, lastCreated: job.lastCreated } : {};
 }
 
-/** Fence a pending or running discovery read when its repository cadence stops. */
+/** Fence a pending or running discovery read when its repository's legacy schedule stops. */
 export async function stopGithubDiscovery(ctx: MutationCtx, row: Checkpoint) {
   const job = row.githubDiscovery;
   if (!job?.operationId) return;
@@ -79,8 +80,8 @@ export async function currentDiscovery(db: DatabaseReader, { checkpointId, opera
       connection.workspaceId !== row.workspaceId || connection.userId !== job.ownerId ||
       connection.revision !== job.connectionRevision || !connection.scopeIds.includes(repository) ||
       !validGrantedScopes("github", connection.requestedScopes, connection.grantedScopes) ||
-      !await cadenceAllowsRead(db, connection, repository, { checkpointId, cadenceRevision: job.cadenceRevision }) ||
-      !await ownsWorkspace(db, row.workspaceId, connection.userId)) return;
+      // A run queued by the retired hourly schedule is not finished.
+      job.cadenceRevision !== undefined || !await ownsWorkspace(db, row.workspaceId, connection.userId)) return;
   return { row, job, connection, repository };
 }
 
@@ -126,7 +127,7 @@ export function validateDiscoveryPage(records: DiscoveredPullRequest[], reposito
  */
 export async function applyDiscovery(ctx: MutationCtx, selected: SelectedDiscovery, ownerGithubId: number,
   records: DiscoveredPullRequest[]) {
-  const { connection, repository, row, job } = selected;
+  const { connection, repository } = selected;
   validateDiscoveryPage(records, repository);
   const { workspaceId, _id: connectionId } = connection;
   const now = Date.now();
@@ -151,7 +152,7 @@ export async function applyDiscovery(ctx: MutationCtx, selected: SelectedDiscove
     if (target.kind !== "task") invalid();
     await ctx.db.patch(target.id, { source: { kind: "integration", connectionId }, tracksPullRequest: true });
     const task = (await ctx.db.get("tasks", target.id))!;
-    const link = await addReference(ctx.db, task, { publicId: crypto.randomUUID(), url: pr.url, label: referenceLabel(pr) }, now);
+    await addReference(ctx.db, task, { publicId: crypto.randomUUID(), url: pr.url, label: referenceLabel(pr) }, now);
     await ctx.db.insert("githubDiscoveredPullRequests", { workspaceId, connectionId, key, disposition: "created", taskId: task._id,
       createdAt: now });
     await ctx.db.insert("activityEvents", { workspaceId, publicId: crypto.randomUUID(), createdAt: now,
@@ -159,8 +160,8 @@ export async function applyDiscovery(ctx: MutationCtx, selected: SelectedDiscove
       target, targetPublicId: publicId, afterRevision: 1, outcome: "applied", undoEligible: false,
       reason: authored ? "You opened this pull request." : "Your review was requested on this pull request." });
     created++;
-    // Fill in review and merge status through the existing per-link refresh.
-    await queueAutomaticGithubRefresh(ctx, (await ctx.db.get(link.target.id))!, connection, repository, row._id, job.cadenceRevision);
   }
+  // Fill in review and merge status for the new tasks with one more batched read of the repository.
+  if (created) await queueRepositoryRead(ctx, connection, repository, now, true);
   return created;
 }

@@ -18,8 +18,9 @@
 
   const pageSize = 50;
 
-  // Opening the page, coming back to the app and the Refresh button each ask GitHub for every tracked
-  // pull request now. The backend reads a repository at most once a minute, so repeats are cheap.
+  // Pull requests are only checked when someone looks: opening the page, coming back to the app and the
+  // Refresh button each ask GitHub for every tracked pull request, one batched read per repository.
+  // The backend reads a repository at most once a minute, so repeats are cheap.
   let refreshing = $state(false);
   let refreshNote = $state('');
   /** An automatic check is on its way to GitHub; the status line says so. */
@@ -43,7 +44,6 @@
       if (!manual) return;
       refreshNote = result.repositories || result.recent
         ? 'Asked GitHub for updates. Changes appear here as they arrive.'
-        : result.off ? 'Turn on automatic refresh for a repository in Settings → GitHub to check it from here.'
         : 'No connected GitHub repositories to check.';
     } catch (reason) {
       if (errorCode(reason) === 'UNAUTHENTICATED') onUnauthenticated();

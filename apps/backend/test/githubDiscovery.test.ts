@@ -22,6 +22,10 @@ vi.mock("../convex/model/githubDiscoveryHttp", async importOriginal => {
   const actual = await importOriginal<typeof import("../convex/model/githubDiscoveryHttp")>();
   return { ...actual, makeGithubDiscoveryReader: () => actual.makeGithubDiscoveryReader(request => provider.fetch(request)) };
 });
+vi.mock("../convex/model/githubPrHttp", async importOriginal => {
+  const actual = await importOriginal<typeof import("../convex/model/githubPrHttp")>();
+  return { ...actual, makeGithubPrBatchReader: () => actual.makeGithubPrBatchReader(request => provider.fetch(request)) };
+});
 
 const repository = "Fixture/Planner";
 const me = 901, someoneElse = 555;
@@ -56,6 +60,8 @@ async function fixture(tokens: ProviderTokens = live(), accountId = proof.instal
     "../convex/githubDiscoveryAction.ts": () => import("../convex/githubDiscoveryAction"),
     "../convex/githubRefresh.ts": () => import("../convex/githubRefresh"),
     "../convex/githubRefreshAction.ts": () => import("../convex/githubRefreshAction"),
+    "../convex/githubPrBatch.ts": () => import("../convex/githubPrBatch"),
+    "../convex/githubPrBatchAction.ts": () => import("../convex/githubPrBatchAction"),
     "../convex/links.ts": () => import("../convex/links"),
     "../convex/pullRequests.ts": () => import("../convex/pullRequests"),
     "../convex/tasks.ts": () => import("../convex/tasks"),
@@ -77,12 +83,12 @@ async function fixture(tokens: ProviderTokens = live(), accountId = proof.instal
     return { ownerId, readerId, workspaceId, connectionId, secretId, checkpointId, binding };
   });
   const owner = t.withIdentity({ subject: h.ownerId });
-  const queue = () => t.run(async ctx => queueGithubDiscovery(ctx, (await ctx.db.get(h.connectionId))!, repository, h.checkpointId, 1));
+  const queue = () => t.run(async ctx => queueGithubDiscovery(ctx, (await ctx.db.get(h.connectionId))!, repository, h.checkpointId));
   const job = async () => {
     const discovery = (await t.run(({ db }) => db.get(h.checkpointId)))!.githubDiscovery!;
     return { checkpointId: h.checkpointId, operationId: discovery.operationId! };
   };
-  /** Queue one automatic run and execute its action to completion. */
+  /** Queue one run, as opening Pull requests does, and execute its action to completion. */
   const discover = async () => {
     expect(await queue()).toBe(true);
     await t.action(run, await job());
@@ -130,9 +136,11 @@ test("each open PR the owner wrote becomes one Inbox task with a reference link 
     expect(link).toMatchObject({ provider: "url", relationship: "reference", revision: 1 });
     expect(link.connectionId).toBeUndefined();
     expect(link.removedAt).toBeUndefined();
-    // The ordinary per-link refresh is queued under the same cadence to fill in status.
-    expect(link.githubRefreshJob).toMatchObject({ connectionId: h.connectionId, automatic: { checkpointId: h.checkpointId, cadenceRevision: 1 } });
+    expect(link.githubRefreshJob).toBeUndefined();
   }
+  // One batched read of the repository is queued to fill in the new task's status.
+  expect((await h.t.run(({ db }) => db.get(h.checkpointId)))!.githubBatch).toMatchObject({ ownerId: h.ownerId, connectionRevision: 1,
+    operationId: expect.any(String) });
   expect(links.find(link => link.githubPrKey === "fixture/planner#11")).toMatchObject({
     canonicalUrl: "https://github.com/Fixture/Planner/pull/11", label: "Fixture/Planner#11" });
   const events = await h.events();
@@ -243,7 +251,7 @@ test.each(["task archived", "link removed"] as const)("a dismissed PR (%s) is no
   if (dismissal === "task archived") expect((await h.tasks())[0].status).toBe("archived");
 });
 
-test.each(["paused", "revoked", "revision", "disabled", "cadence off", "not owner"] as const)(
+test.each(["paused", "revoked", "revision", "disabled", "legacy run", "not owner"] as const)(
   "a run whose authorization changes (%s) reads or writes nothing", async change => {
     const h = await fixture();
     provider.fetch.mockImplementation(async () => page(pr(51)));
@@ -253,8 +261,11 @@ test.each(["paused", "revoked", "revision", "disabled", "cadence off", "not owne
       if (change === "paused") await db.patch(h.connectionId, { state: "paused", revision: 2 });
       if (change === "revoked") await db.patch(h.connectionId, { state: "disconnected", revision: 2, secretRef: undefined });
       if (change === "revision") await db.patch(h.connectionId, { revision: 2 });
-      if (change === "cadence off") await db.patch(h.checkpointId, { githubCadence: { ownerId: h.ownerId, revision: 2,
-        connectionRevision: 1, intervalHours: 0 } });
+      // A run queued by the retired hourly schedule carries its revision and is not finished.
+      if (change === "legacy run") {
+        const row = (await db.get(h.checkpointId))!;
+        await db.patch(h.checkpointId, { githubDiscovery: { ...row.githubDiscovery!, cadenceRevision: 1 } });
+      }
       if (change === "not owner") {
         // The connection's user is no longer the workspace owner.
         const membership = await db.query("memberships").withIndex("by_workspace_user", q =>
@@ -268,7 +279,8 @@ test.each(["paused", "revoked", "revision", "disabled", "cadence off", "not owne
     expect(await h.tasks()).toHaveLength(0);
     expect(await h.seen()).toHaveLength(0);
     expect((await h.discovery())!.operationId).toBeUndefined();
-    expect(await h.queue()).toBe(false);
+    // A new revision or a released legacy run may be read again under the current grant.
+    expect(await h.queue()).toBe(change === "revision" || change === "legacy run");
   });
 
 test.each(["revision", "disabled"] as const)("a response arriving after a %s change publishes nothing", async change => {
@@ -404,20 +416,29 @@ test("discovery is on by default, owner-only to change, and turning it off stops
   expect(await h.queue()).toBe(true);
 });
 
-test("an automatic repository cadence queues one discovery read and stopping the cadence cancels it", async () => {
+test("opening Pull requests queues one discovery read per repository, and the new task's status arrives by a batched read", async () => {
   const h = await fixture();
   await h.t.run(({ db }) => db.delete(h.checkpointId));
-  const set = (intervalHours: number, expectedCadenceRevision: number, expectedCheckpointRevision: number) =>
-    h.owner.mutation(anyApi.connections.setGithubCadence, { workspaceId: h.workspaceId, publicId: "github", repository,
-      expectedRevision: 1, expectedCheckpointRevision, operationId: crypto.randomUUID(), intervalHours, expectedCadenceRevision });
-  await set(1, 0, 0);
+  const refresh = () => h.owner.mutation(anyApi.pullRequests.refreshNow, { workspaceId: h.workspaceId });
+  provider.fetch.mockImplementation(async (request: Request) => {
+    const { query } = await request.clone().json();
+    if (/search\(/.test(query)) return page(pr(71));
+    expect(query).toMatch(/p71: pullRequest\(number: 71\)/);
+    return Response.json({ data: { repository: { p71: { number: 71, url: "https://github.com/Fixture/Planner/pull/71",
+      updatedAt: "2026-11-30T10:00:00Z", state: "OPEN", reviewDecision: null, isDraft: false,
+      author: { __typename: "User", databaseId: me }, labels: { nodes: [] }, latestOpinionatedReviews: { nodes: [] },
+      latestReviews: { nodes: [] }, comments: { nodes: [] } } } } });
+  });
+  expect(await refresh()).toEqual({ queued: 1, repositories: 1, recent: 0, off: 0 });
   const jobs = () => h.t.run(({ db }) => db.system.query("_scheduled_functions").collect());
-  const discovery = (await jobs()).filter(job => job.name === "githubDiscoveryAction:run");
-  expect(discovery).toHaveLength(1);
-  expect(discovery[0].state.kind).toBe("pending");
-  await set(0, 1, 0);
-  expect((await jobs()).find(job => job.name === "githubDiscoveryAction:run")!.state.kind).toBe("canceled");
-  expect(provider.fetch).not.toHaveBeenCalled();
+  expect((await jobs()).map(job => job.name).sort()).toEqual(["githubDiscoveryAction:run", "githubPrBatchAction:run"]);
+  // Nothing is tracked yet, so the first batched read ends without a request; discovery then creates the task
+  // and asks for one more batched read, which fills in the status.
+  await h.t.finishAllScheduledFunctions(vi.runAllTimers);
+  const [link] = await h.links();
+  expect(link.githubPullRequest).toMatchObject({ connectionId: h.connectionId, number: 71, state: "open" });
+  expect(provider.fetch).toHaveBeenCalledTimes(2);
+  expect(await refresh()).toEqual({ queued: 0, repositories: 0, recent: 1, off: 0 });
 });
 
 test("an expired installation token is renewed once under the shared lease before reading", async () => {

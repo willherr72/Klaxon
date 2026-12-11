@@ -58,7 +58,7 @@ before(async () => {
             if (scenario === 'slow-refresh') return new Promise(resolve => {
               globalThis.finishRefresh = () => resolve({ queued: 3, repositories: 1, recent: 0, off: 0 });
             });
-            return Promise.resolve(scenario === 'refresh-off' ? { queued: 0, repositories: 0, recent: 0, off: 2 }
+            return Promise.resolve(scenario === 'no-repositories' ? { queued: 0, repositories: 0, recent: 0, off: 0 }
               : { queued: 3, repositories: 1, recent: 0, off: 0 });
           },
           onUpdate(_query, args, receive, fail) {
@@ -225,7 +225,7 @@ test('empty, failed, offline and signed-out reads each explain themselves', asyn
   await signedOut.getByRole('status', { name: 'Signed out' }).filter({ hasText: 'yes' }).waitFor();
 });
 
-test('opening the page asks GitHub for updates, and Refresh asks again or says how to turn refresh on', async t => {
+test('opening the page asks GitHub for updates, and Refresh asks again or says there is nothing to check', async t => {
   const page = await open(t);
   const calls = () => page.evaluate(() => globalThis.refreshCalls);
   await page.waitForFunction(() => globalThis.refreshCalls.length === 1);
@@ -236,9 +236,9 @@ test('opening the page asks GitHub for updates, and Refresh asks again or says h
   await page.getByRole('status').filter({ hasText: 'Asked GitHub for updates. Changes appear here as they arrive.' }).waitFor();
   assert.equal((await calls()).length, 2);
 
-  const off = await open(t, { scenario: 'refresh-off' });
-  await off.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await off.getByRole('status').filter({ hasText: 'Turn on automatic refresh for a repository in Settings → GitHub' }).waitFor();
+  const none = await open(t, { scenario: 'no-repositories' });
+  await none.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await none.getByRole('status').filter({ hasText: 'No connected GitHub repositories to check.' }).waitFor();
 
   const offline = await open(t, { scenario: 'offline' });
   assert.equal(await offline.getByRole('button', { name: 'Refresh', exact: true }).isDisabled(), true);
@@ -278,7 +278,7 @@ test('the automatic check says it is asking GitHub, then when it last asked, bes
 });
 
 test('with no repository to check the line stays empty', async t => {
-  const page = await open(t, { scenario: 'refresh-off' });
+  const page = await open(t, { scenario: 'no-repositories' });
   await page.waitForFunction(() => globalThis.refreshCalls.length === 1);
   await panel(page, 'In progress').waitFor();
   assert.equal(await page.locator('.prs .head .checked').textContent(), '');

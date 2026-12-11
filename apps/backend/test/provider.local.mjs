@@ -165,14 +165,16 @@ export async function withLocalProvider(action, apiPort = 3230,
         { force: false, errorOnExist: true });
       await cp(join(source, "test", "githubWake.fixture.ts"), join(project, "convex", "githubWakeFixture.ts"));
       await writeFile(join(models, "githubPrHttp.ts"), [
-        'import { makeGithubPrReader as reader } from "./githubPrHttpOriginal";',
+        'import { makeGithubPrBatchReader as batchReader, makeGithubPrReader as reader } from "./githubPrHttpOriginal";',
         'import { fixtureGithubFetch } from "./githubRefreshFixture";',
         'export const makeGithubPrReader = () => reader(fixtureGithubFetch);',
+        'export const makeGithubPrBatchReader = () => batchReader(fixtureGithubFetch);',
       ].join("\n"), { flag: "wx" });
       const renewalTransport = githubAuthorizationFixture
         ? 'import { syntheticGithubAuthorization as fetch } from "./model/githubAuthorizationFixture";'
         : 'const fetch: typeof globalThis.fetch = async () => { throw new Error("Installation mint transport is disabled in this fixture"); };';
       await appendFile(join(project, "convex", "githubRefreshAction.ts"), '\n' + renewalTransport + '\n');
+      await appendFile(join(project, "convex", "githubPrBatchAction.ts"), '\n' + renewalTransport + '\n');
     }
     if (linearRefreshFixture) {
       const models = join(project, "convex", "model");
