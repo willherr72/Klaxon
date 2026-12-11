@@ -171,6 +171,8 @@ export const integrationTables = {
     inactiveIssueAction: v.optional(inactiveIssueAction),
     // Linear only: keep task status and issue workflow state in step both ways. Needs the "write" scope.
     linearStatusSync: v.optional(v.literal(true)),
+    // Linear only: team ID to display name, learned whenever the owner's key is checked. Absent on older rows.
+    linearTeamNames: v.optional(v.record(v.string(), v.string())),
     linearWebhookRevision: v.optional(v.number()),
     linearWebhookClaimId: v.optional(v.id("linearWebhookClaims")),
     label: v.optional(v.string()),

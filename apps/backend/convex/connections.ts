@@ -392,7 +392,7 @@ function transition(action: "pause" | "resume" | "disconnect" | "purgePage") {
             }
             patch = { state: "disconnected", accountId: publicId, scopeIds: [], requestedScopes: undefined, grantedScopes: undefined,
               label: undefined, secretRef: undefined, githubRateLimitedUntil: undefined, purgeComplete: false,
-              linearStatusSync: undefined };
+              linearStatusSync: undefined, linearTeamNames: undefined };
             break;
           }
           case "purgePage":
