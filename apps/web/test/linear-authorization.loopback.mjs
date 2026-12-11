@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, connectionState, disconnectOpenConnection, entry, openConnection, openConnections, pageFor, root, signIn } from './planner-fixture.mjs';
 import { configureProviderFixture, openProviderConsent, recordCallbacks, saveProviderConsent } from './provider-authorization.fixture.mjs';
 
 // Only this browser context sees the simulated provider. The normal callback
@@ -31,7 +31,8 @@ async function installProviderPage(context, siteUrl, clientId) {
 }
 
 async function consentAndOpen(page) {
-  const panel = page.getByRole('region', { name: 'Integrations' });
+  // Choosing Connections again returns from an open connection to the list.
+  const panel = await openConnections(page);
   const row = await saveProviderConsent(panel, 'linear', 'technician', 'Linear team IDs', 'maintenance');
   return openProviderConsent(page, row, 'Sign in with Linear');
 }
@@ -66,9 +67,8 @@ test('Linear consent, sign-in and scheduled imports survive access rotation and 
         await page.goto(entry + '#/settings');
         await signIn(page, credentials.username, credentials.password);
         const withdrawn = await consentAndOpen(page);
-        await withdrawn.saved.getByRole('button', { name: 'Disconnect', exact: true }).click();
-        await page.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
-        await page.getByText('Disconnected', { exact: true }).waitFor();
+        await disconnectOpenConnection(page, withdrawn.saved);
+        await connectionState(withdrawn.saved, 'Disconnected').waitFor();
         await withdrawn.approve.click();
         assert.deepEqual(responses, [{ status: 400, fromCallback: true }], 'withdrawn consent must reach the callback rejection');
         await withdrawn.provider.close();
@@ -80,10 +80,10 @@ test('Linear consent, sign-in and scheduled imports survive access rotation and 
         await active.provider.reload();
         assert.deepEqual(responses[2], { status: 400, fromCallback: true });
         await active.provider.close();
-        const row = page.getByRole('article').filter({ hasText: 'Granted scopes · read' });
-        await row.waitFor();
+        // The sign-in leaves the connection's page open; its teams are listed there.
+        const row = active.saved;
+        await connectionState(row, 'Connected').waitFor();
         assert.deepEqual(await inbox(), []);
-        await row.getByRole('button', { name: 'Sync details' }).click();
         // The initial synthetic access token is valid for one second.
         await delay(1100);
         const cadenceControl = { name: 'Automatic refresh for Linear team maintenance', exact: true };
@@ -135,10 +135,10 @@ test('Linear consent, sign-in and scheduled imports survive access rotation and 
         const resumed = await pageFor(browser, site, url);
         await resumed.goto(entry + '#/settings');
         await signIn(resumed, credentials.username, credentials.password);
-        await resumed.getByRole('article').filter({ hasText: 'Granted scopes · read' }).getByRole('button', { name: 'Sync details' }).click();
+        await openConnection(resumed, 'linear');
         const refreshTeam = resumed.getByRole('button', { name: 'Refresh Linear team maintenance', exact: true });
         await refreshTeam.click();
-        await resumed.getByText(/^Refresh available after/).waitFor();
+        await resumed.getByText(/can refresh again after/).waitFor();
         const limited = await team();
         assert.equal(limited.lastCompleteScanAt, finished.lastCompleteScanAt);
         assert.equal((await owner.query('connections:get', { workspaceId, publicId: connection.publicId })).state, 'active');

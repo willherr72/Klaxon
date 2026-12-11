@@ -57,7 +57,7 @@ test("a personal API key for the consented viewer is sealed and activates the co
   // Linear authenticates personal keys bare, not as Bearer credentials.
   expect(calls).toHaveLength(1);
   expect(calls[0].authorization).toBe(apiKey);
-  expect(calls[0].body).toContain("viewer { id }");
+  expect(calls[0].body).toContain("viewer { id teams(first: 65) { nodes { id name } } }");
   const { row, secrets } = await f.saved();
   expect(row).toMatchObject({ state: "active", revision: 2, grantedScopes: ["read"], secretRef: secrets[0]._id });
   expect(secrets).toHaveLength(1);
@@ -115,4 +115,16 @@ test("only Linear personal keys are sent without the Bearer scheme", () => {
   expect(linearAuthorizationHeader(apiKey)).toBe(apiKey);
   expect(linearAuthorizationHeader("lin_oauth_synthetic")).toBe("Bearer lin_oauth_synthetic");
   expect(linearAuthorizationHeader("synthetic-access")).toBe("Bearer synthetic-access");
+});
+
+test("connecting by key learns the consented teams' names, and a reply without teams still connects", async () => {
+  const f = await fixture();
+  linear(() => Response.json({ data: { viewer: { id: "viewer-1", teams: { nodes: [
+    { id: "team-a", name: " Design " }, { id: "team-other", name: "Not consented" }] } } } }));
+  await f.connect();
+  expect((await f.saved()).row.linearTeamNames).toEqual({ "team-a": "Design" });
+  // A later check that lists no teams keeps the name already known.
+  linear(viewer("viewer-1"));
+  await f.connect({ expectedRevision: 2 });
+  expect((await f.saved()).row).toMatchObject({ state: "active", linearTeamNames: { "team-a": "Design" } });
 });

@@ -1,0 +1,195 @@
+/*
+ * Settings, from the approved "Klaxon Settings Redesign" artboards: small group labels over cards of rows, one status
+ * line per row, 32px buttons on a computer and 36px on a phone. Everything hangs off `.ks`, the Settings root, and the
+ * doubled class outranks the shell's and the older Settings rules without depending on the order styles load in.
+ * The older forms (filters, webhook, credentials) keep their own look inside a `.k-settings` wrapper.
+ */
+.ks {
+  --ks-faint: color-mix(in srgb, var(--planner-border) 60%, transparent);
+  --ks-card-shadow: var(--planner-card-shadow, 0 0 0 1px light-dark(rgb(16 24 40 / 0.05), rgb(255 255 255 / 0.06)), 0 1px 3px light-dark(rgb(16 24 40 / 0.1), rgb(0 0 0 / 0.6)));
+  --ks-raised: light-dark(#ffffff, #22242b);
+  --ks-lin: light-dark(#5b4bc4, #b3a6f5);
+  --ks-lin-bg: light-dark(#eeebfd, #2a2640);
+  --ks-gh-bg: light-dark(#eef0f3, #24272e);
+  --ks-cal: light-dark(#2f63bb, #79a8fa);
+  --ks-cal-bg: light-dark(#e4eefc, #1c2a3f);
+  --ks-on-error: light-dark(#ffffff, #2b0b0c);
+  --ks-btn: 32px;
+}
+.ks.ks [hidden] { display: none !important; }
+
+/* Page title and its one muted line. */
+.ks.ks .ks-h1 { margin: 0; color: var(--planner-text); font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 28px; overflow-wrap: anywhere; }
+.ks.ks .ks-h1:focus { outline: none; }
+.ks.ks .ks-lede { margin: 0; color: var(--planner-text-muted); font-size: 13px; line-height: 20px; }
+.ks.ks .ks-headline { display: flex; align-items: center; gap: 12px; min-inline-size: 0; }
+.ks.ks .ks-headline .ks-h1 { min-inline-size: 0; }
+.ks.ks .ks-spacer { flex: 1; }
+.ks.ks .ks-stack { display: flex; flex-direction: column; gap: 8px; min-inline-size: 0; }
+
+/* A group: its small label, with at most one action on the right, over a card of rows. */
+.ks.ks .ks-group { display: flex; align-items: center; gap: 8px; min-block-size: 28px; margin: 12px 0 0; color: var(--planner-text-muted);
+  font-size: 12px; font-weight: 600; letter-spacing: 0.02em; line-height: 20px; }
+.ks.ks .ks-group > :is(button, a) { margin-inline-start: auto; }
+.ks.ks .ks-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-radius: 10px;
+  background: var(--planner-surface); box-shadow: var(--ks-card-shadow); }
+.ks.ks .ks-row { display: flex; align-items: center; gap: 12px; box-sizing: border-box; inline-size: 100%; min-block-size: 52px; margin: 0;
+  padding: 8px 12px; border: 0; border-radius: 0; background: transparent; color: var(--planner-text); font-size: 14px; font-weight: 400;
+  line-height: 20px; text-align: start; text-decoration: none; }
+.ks.ks :is(button, a).ks-row { cursor: pointer; }
+.ks.ks .ks-list > .ks-row + .ks-row, .ks.ks .ks-list > li + li > .ks-row { border-block-start: 1px solid var(--ks-faint); }
+.ks.ks .ks-list > li { display: block; margin: 0; padding: 0; }
+.ks.ks .ks-list > li + li { border: 0; }
+.ks.ks .ks-list > :first-child:is(.ks-row), .ks.ks .ks-list > li:first-child > .ks-row { border-start-start-radius: 10px; border-start-end-radius: 10px; }
+.ks.ks .ks-list > :last-child:is(.ks-row), .ks.ks .ks-list > li:last-child > .ks-row { border-end-start-radius: 10px; border-end-end-radius: 10px; }
+.ks.ks .ks-row-wrap { flex-wrap: wrap; }
+.ks.ks .ks-row-wrap > .ks-txt { flex: 1 1 200px; }
+.ks.ks .ks-row-slim { min-block-size: 40px; }
+.ks.ks .ks-row-block { flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; }
+.ks.ks .ks-txt { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.ks.ks .ks-sub { display: block; margin: 0; color: var(--planner-text-muted); font-size: 12px; font-weight: 400; line-height: 16px; }
+.ks.ks [data-tone='success'], .ks.ks .ks-ok { color: var(--planner-success); }
+.ks.ks [data-tone='warning'], .ks.ks .ks-warn { color: var(--planner-warning); }
+.ks.ks [data-tone='error'], .ks.ks .ks-bad { color: var(--planner-error); }
+.ks.ks [data-tone='muted'] { color: var(--planner-text-muted); }
+.ks.ks .ks-chev { flex: none; inline-size: 16px; block-size: 16px; fill: none; stroke: var(--planner-text-muted); stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.ks.ks .ks-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ks.ks .ks-note { margin: 0; color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
+.ks.ks .ks-mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 12.5px; }
+
+/* The square mark in front of a connection or an agent. */
+.ks.ks .ks-tile { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; inline-size: 28px; block-size: 28px;
+  border-radius: 7px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 14px; }
+.ks.ks .ks-tile .k-icon { inline-size: 15px; block-size: 15px; stroke-width: 2; }
+.ks.ks .ks-tile[data-kind='linear'] { background: var(--ks-lin-bg); color: var(--ks-lin); }
+.ks.ks .ks-tile[data-kind='github'] { background: var(--ks-gh-bg); }
+.ks.ks .ks-tile:is([data-kind='ical'], [data-kind='outlook']) { background: var(--ks-cal-bg); color: var(--ks-cal); }
+.ks.ks .ks-tile[data-kind='dot'] { background: var(--planner-surface-active); color: var(--planner-accent); }
+
+/* Buttons. */
+.ks.ks .ks-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; box-sizing: border-box;
+  block-size: var(--ks-btn); min-block-size: var(--ks-btn); max-inline-size: 100%; padding: 0 12px; border: 1px solid var(--planner-border);
+  border-radius: 8px; background: transparent; color: var(--planner-text); font-size: 13px; font-weight: 500; line-height: 20px;
+  text-decoration: none; white-space: nowrap; cursor: pointer; }
+.ks.ks .ks-btn .k-icon { inline-size: 14px; block-size: 14px; stroke-width: 2; }
+.ks.ks .ks-btn-primary { border-color: var(--planner-accent); background: var(--planner-accent); color: var(--planner-on-accent); font-weight: 600; }
+.ks.ks .ks-btn-danger { color: var(--planner-error); }
+.ks.ks .ks-btn-danger-solid { border-color: var(--planner-error); background: var(--planner-error); color: var(--ks-on-error); font-weight: 600; }
+.ks.ks .ks-btn-icon { inline-size: var(--ks-btn); padding: 0; color: var(--planner-text-secondary); }
+.ks.ks .ks-btn-icon .k-icon { inline-size: 15px; block-size: 15px; }
+.ks.ks .ks-btn-quiet { color: var(--planner-text-muted); font-weight: 400; }
+.ks.ks .ks-btn:disabled { border-color: var(--planner-border); background: transparent; color: var(--planner-text-muted); opacity: 0.55; cursor: default; }
+.ks.ks .ks-btn-primary:disabled { background: var(--planner-accent); color: var(--planner-on-accent); }
+@media (hover: hover) {
+  .ks.ks .ks-btn:not(.ks-btn-primary, .ks-btn-danger-solid, :disabled):hover { background: var(--planner-hover); }
+  .ks.ks :is(button, a).ks-row:hover { background: color-mix(in srgb, var(--planner-hover) 55%, transparent); }
+}
+
+/* A choice from a short list: the app's own select, drawn as the quiet button in the artboards. */
+.ks.ks .ks-select { box-sizing: border-box; inline-size: auto; min-inline-size: 0; field-sizing: content; block-size: var(--ks-btn); min-block-size: var(--ks-btn); max-inline-size: 100%; padding: 0 30px 0 12px;
+  border: 1px solid var(--planner-border); border-radius: 8px; color: var(--planner-text-secondary); font-size: 13px; font-weight: 400;
+  line-height: 20px; cursor: pointer; appearance: none;
+  background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239295a4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 9px center / 14px; }
+.ks.ks .ks-select:disabled { border-color: var(--planner-border); background-color: transparent; opacity: 0.55; cursor: default; }
+.ks.ks .ks-select option { background: var(--planner-surface); color: var(--planner-text); }
+
+/* A switch: a real checkbox, drawn as the 36 by 20 track. */
+.ks.ks .ks-switch { position: relative; flex: none; box-sizing: border-box; inline-size: 36px; block-size: 20px; min-block-size: 20px; margin: 0; padding: 0;
+  border: 0; border-radius: 10px; background: var(--planner-border); cursor: pointer; appearance: none; transition: background-color 0.12s; }
+.ks.ks .ks-switch::before { content: ''; position: absolute; inset-block-start: 2px; inset-inline-start: 2px; inline-size: 16px; block-size: 16px;
+  border-radius: 50%; background: var(--planner-text-muted); transition: translate 0.12s; }
+.ks.ks .ks-switch::after { content: ''; position: absolute; inset: -12px -4px; }
+.ks.ks .ks-switch:checked, .ks.ks .ks-switch[aria-checked='true'] { background: var(--planner-accent); }
+.ks.ks .ks-switch:checked::before, .ks.ks .ks-switch[aria-checked='true']::before { background: var(--planner-on-accent); translate: 16px 0; }
+.ks.ks .ks-switch:disabled { opacity: 0.55; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .ks.ks .ks-switch, .ks.ks .ks-switch::before { transition: none; } }
+
+/* A status: a dot and a word in the status color. */
+.ks.ks .ks-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 500; line-height: 16px; white-space: nowrap; }
+.ks.ks .ks-pill::before { content: ''; inline-size: 7px; block-size: 7px; border-radius: 50%; background: currentColor; }
+
+.ks.ks .ks-seg { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--planner-hover); }
+.ks.ks .ks-seg button { flex: 1; box-sizing: border-box; block-size: 28px; min-block-size: 28px; padding: 0 12px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--planner-text-muted); font-size: 13px; font-weight: 400; white-space: nowrap; cursor: pointer; }
+.ks.ks .ks-seg button[aria-pressed='true'] { background: var(--planner-surface); color: var(--planner-text); box-shadow: var(--ks-card-shadow); }
+
+.ks.ks .ks-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ks.ks .ks-chip { display: inline-flex; align-items: center; gap: 6px; block-size: 22px; padding: 0 8px; border-radius: 6px;
+  background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 12px; white-space: nowrap; }
+.ks.ks .ks-chip svg { inline-size: 12px; block-size: 12px; fill: none; stroke: var(--planner-text-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ks.ks .ks-kbd { display: inline-flex; align-items: center; block-size: 20px; padding: 0 6px; border: 1px solid var(--planner-border); border-radius: 5px;
+  background: var(--ks-raised); color: var(--planner-text-secondary); font: inherit; font-size: 11px; font-weight: 600; }
+
+/* Something that needs attention, or went wrong. */
+.ks.ks .ks-callout { display: flex; align-items: flex-start; gap: 10px; margin: 0; padding: 10px 12px; border-radius: 10px;
+  background: color-mix(in srgb, var(--planner-warning) 12%, transparent); color: var(--planner-text); font-size: 13px; line-height: 20px; }
+.ks.ks .ks-callout > .k-icon { flex: none; inline-size: 16px; block-size: 16px; margin-block-start: 2px; color: var(--planner-warning); stroke-width: 2; }
+.ks.ks .ks-callout > :is(span, div) { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.ks.ks .ks-callout strong { font-weight: 600; }
+.ks.ks .ks-callout[data-tone='error'] { background: color-mix(in srgb, var(--planner-error) 13%, transparent); color: var(--planner-text); }
+.ks.ks .ks-callout[data-tone='error'] > .k-icon { color: var(--planner-error); }
+.ks.ks .ks-callout[data-tone='info'] { background: var(--planner-hover); }
+.ks.ks .ks-callout[data-tone='info'] > .k-icon { color: var(--planner-text-muted); }
+
+/* The way back to the page above. */
+.ks.ks .ks-back { display: inline-flex; align-items: center; align-self: flex-start; gap: 6px; box-sizing: border-box; min-block-size: 28px; padding: 0;
+  border: 0; border-radius: 6px; background: transparent; color: var(--planner-text-muted); font-size: 13px; font-weight: 400; cursor: pointer; }
+.ks.ks .ks-back .k-icon { inline-size: 16px; block-size: 16px; color: var(--planner-text); stroke-width: 2; }
+.ks.ks .ks-back:disabled { background: transparent; opacity: 0.55; }
+
+.ks.ks .ks-field { box-sizing: border-box; inline-size: 100%; block-size: 44px; min-block-size: 44px; padding: 0 12px; border: 1px solid var(--planner-border);
+  border-radius: 10px; background: var(--planner-hover); color: var(--planner-text); font-size: 14px; }
+.ks.ks .ks-only-phone { display: none; }
+/* Older forms shown inside a new page keep their own controls, in one card. */
+.ks.ks .ks-legacy.k-settings { display: block; max-inline-size: none; margin: 0; }
+.ks.ks .ks-card { display: grid; gap: 10px; min-inline-size: 0; padding: 12px; border-radius: 10px; background: var(--planner-surface);
+  box-shadow: var(--ks-card-shadow); color: var(--planner-text-secondary); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.ks.ks .ks-card :is(p, h3, h4, dl, dd, ul, ol) { margin: 0; }
+.ks.ks .ks-card :is(button, a) { justify-self: start; }
+/* A numbered step. */
+.ks.ks .ks-num { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 28px; inline-size: 28px; block-size: 28px; border-radius: 7px;
+  background: var(--planner-hover); color: var(--planner-text-muted); font-size: 13px; font-weight: 600; }
+.ks.ks .ks-dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; }
+.ks.ks .ks-dl dt { color: var(--planner-text-muted); font-size: 12px; line-height: 16px; }
+.ks.ks .ks-dl dd { margin: 0 0 6px; color: var(--planner-text); overflow-wrap: anywhere; }
+
+@media (max-width: 50rem) {
+  .ks { --ks-btn: 36px; }
+  .ks.ks .ks-btn::before { content: ''; position: absolute; inset: -4px 0; }
+  .ks.ks .ks-seg { padding: 3px; border-radius: 10px; }
+  .ks.ks .ks-seg button { block-size: 36px; min-block-size: 36px; border-radius: 8px; font-size: 14px; }
+  .ks.ks .ks-back { gap: 13px; min-block-size: 44px; margin: -16px 0 -8px -3px; padding-inline-end: 12px; }
+  .ks.ks .ks-back .k-icon { inline-size: 20px; block-size: 20px; }
+  .ks.ks .ks-row-wrap > .ks-txt { flex-basis: 100%; }
+  .ks.ks .ks-only-desktop { display: none; }
+  .ks.ks .ks-only-phone { display: revert; }
+  .ks.ks .ks-list.ks-only-phone { display: flex; }
+}
+
+/* On a computer Settings fills the page panel: its section list runs down the panel's left edge. */
+@media (min-width: 50.01rem) {
+  .planner-shell .planner-view:has(.settings-desktop) { box-sizing: border-box; max-inline-size: none; block-size: 100%; padding: 0; }
+  .planner-shell .planner-view:has(.settings-desktop) > .planner-page { block-size: 100%; }
+}
+
+/* Confirmations: the shared sheet, with the artboard's two stacked buttons on a phone and a right-aligned pair on a computer. */
+.ks-confirm .kp-sheet-body { gap: 12px; }
+.ks-confirm .kp-sheet-head .kp-iconbtn { display: none; }
+.ks-confirm p { margin: 0; color: var(--planner-text-secondary); font-size: 14px; line-height: 20px; }
+.ks-confirm .ks-confirm-actions { display: flex; flex-direction: column; gap: 12px; }
+.ks-confirm .ks-confirm-actions button { box-sizing: border-box; block-size: 44px; min-block-size: 44px; padding: 0 12px; border: 1px solid var(--planner-border);
+  border-radius: 8px; background: transparent; color: var(--planner-text); font-size: 14px; font-weight: 500; cursor: pointer; }
+.ks-confirm .ks-confirm-actions button.ks-confirm-go { border-color: var(--planner-error); background: var(--planner-error);
+  color: light-dark(#ffffff, #2b0b0c); font-weight: 600; }
+.ks-confirm .ks-confirm-actions button.ks-confirm-go[data-tone='accent'] { border-color: var(--planner-accent); background: var(--planner-accent); color: var(--planner-on-accent); }
+.ks-confirm .ks-confirm-actions button:disabled { opacity: 0.55; cursor: default; }
+.ks-confirm [role='alert'] { color: var(--planner-error); }
+@media (min-width: 50.01rem) {
+  .ks-confirm.kp-sheet { inline-size: min(420px, calc(100vw - 48px)); }
+  .ks-confirm .kp-sheet-head { padding: 20px 20px 0; }
+  .ks-confirm .kp-sheet-body { padding: 12px 20px 20px; }
+  .ks-confirm p { font-size: 13px; }
+  .ks-confirm .ks-confirm-actions { flex-direction: row-reverse; justify-content: flex-start; gap: 8px; margin-block-start: 4px; }
+  .ks-confirm .ks-confirm-actions button { block-size: 32px; min-block-size: 32px; font-size: 13px; }
+}

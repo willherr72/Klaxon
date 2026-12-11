@@ -27,6 +27,7 @@ async function markInbox(client, workspaceId, title, publicId = randomUUID()) {
 
 async function startupSettings(page) {
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-row="workspaces"]').click();
   const region = page.getByRole('region', { name: 'Startup workspace', exact: true });
   await region.getByRole('button', { name: 'Manage startup workspace' }).click();
   return region;

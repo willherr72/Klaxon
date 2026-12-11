@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, openConnection, pageFor, root, signIn } from './planner-fixture.mjs';
 
 test('signed Linear events reconcile an assigned issue without moving the polling cursor or closing local work', { timeout: 150_000 }, async t => {
   const output = await mkdtemp(join(root, '.verification-linear-webhook-'));
@@ -55,7 +55,7 @@ test('signed Linear events reconcile an assigned issue without moving the pollin
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      await settings.getByRole('button', { name: 'Sync details' }).click();
+      await openConnection(settings, 'linear');
       await settings.getByRole('button', { name: 'Manage issue webhook' }).click();
       const target = await settings.getByLabel('Callback URL', { exact: true }).inputValue();
       assert.equal(target, siteUrl + '/integrations/linear/webhook');

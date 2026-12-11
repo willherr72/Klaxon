@@ -21,15 +21,22 @@ before(async () => {
       import { ConvexError } from 'convex/values';
       import { tick } from 'svelte';
       import { createDraftRecovery } from '../src/draft-recovery';
-      import WorkspaceSettings from '../src/settings/WorkspaceSettings.svelte';
-      const reads = [], writes = [], recovery = createDraftRecovery(() => 'settings');
+      import Settings from '../src/settings/Settings.svelte';
+      import { settingsPage } from '../src/settings/settings-page.svelte';
+      // 'reads' are the Startup workspace section's own; 'shown' are the reads behind the status line on Settings' list.
+      const reads = [], shown = [], writes = [], recovery = createDraftRecovery(() => 'settings');
       function session() {
         return {
           onUpdate(ref, args, receive, reject) {
             if (getFunctionName(ref) !== 'workspaces:getStartupPreference') return () => {};
             const read = { args, receive, fail: code => reject(new ConvexError(code)), closed: false };
             reads.push(read);
-            return () => read.closed = true;
+            // Settings reads the same preference for display, through watchQuery, which asks for the cached value.
+            return Object.assign(() => read.closed = true, { getCurrentValue() {
+              const index = reads.indexOf(read);
+              if (index !== -1) shown.push(...reads.splice(index, 1));
+              return undefined;
+            } });
           },
           mutation(ref, args) {
             return new Promise((resolve, reject) => writes.push({ name: getFunctionName(ref), args, resolve,
@@ -38,18 +45,21 @@ before(async () => {
         };
       }
       let client = $state.raw(session()), workspaceId = $state('copy'), disabled = $state(false);
-      globalThis.fixture = { reads, writes, expired: 0, disable: value => disabled = value,
-        switchWorkspace: id => workspaceId = id, switchSession: () => client = session(),
+      // A remounted Settings opens on General; the tests stay on Workspaces.
+      const stay = () => { settingsPage.request = 'workspaces'; };
+      globalThis.fixture = { reads, shown, writes, expired: 0, disable: value => disabled = value,
+        switchWorkspace: id => { stay(); workspaceId = id; }, switchSession: () => { stay(); client = session(); },
         async resume() {
           const drafts = recovery.capture();
           client = null;
           await tick();
           recovery.restore(drafts);
+          stay();
           client = session();
         } };
     </script>
     {#if client}{#key client}{#key workspaceId}
-      <WorkspaceSettings {client} {workspaceId} workspacePublicId="example" workspaceName="Personal"
+      <Settings layout="desktop" {client} {workspaceId} workspacePublicId="example" workspaceName="Personal"
         legacyImport={false} {disabled} onDirtyChange={value => globalThis.fixture.dirty = value}
         onWorkspaceCreationUncertain={() => {}} onWorkspaceLink={() => {}}
         onStartupWritePending={value => globalThis.fixture.pending = value}
@@ -77,6 +87,10 @@ async function open(t) {
       path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'text/html' });
   });
   await page.goto('https://settings.test');
+  // Settings opens on General; the startup workspace is under Workspaces.
+  const nav = page.getByRole('navigation', { name: 'Settings' });
+  await nav.getByRole('button', { name: 'Workspaces', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Workspaces', exact: true }).waitFor();
   const region = page.getByRole('region', { name: 'Startup workspace' });
   const button = name => region.getByRole('button', { name, exact: true });
   const publish = (revision, isStartup, isPersonal = false) => page.evaluate(data =>
@@ -87,6 +101,8 @@ async function open(t) {
 test('opening Settings is clean, and an explicit choice waits for the confirmed preference', async t => {
   const { page, region, button, publish } = await open(t);
   assert.equal(await page.evaluate(() => globalThis.fixture.reads.length), 0);
+  // Settings itself reads the preference once, for the line under Workspaces on its list.
+  assert.deepEqual(await page.evaluate(() => globalThis.fixture.shown.map(read => read.args)), [{ workspaceId: 'copy' }]);
   await button('Manage startup workspace').click();
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.reads.map(read => read.args)), [{ workspaceId: 'copy' }]);
   await publish(0, false);

@@ -117,9 +117,17 @@
   }
 </script>
 
+<h2 class="ks-group">Instant updates</h2>
 {#if !opened}
-  <button bind:this={opener} onclick={open}>Manage issue webhook</button>
+  <div class="ks-list">
+    <div class="ks-row">
+      <span class="ks-txt">Linear webhook
+        <span class="ks-sub">Linear tells Klaxon about a change right away, without waiting for the next refresh</span></span>
+      <button class="ks-btn" bind:this={opener} aria-label="Manage issue webhook" onclick={open}>Set up</button>
+    </div>
+  </div>
 {:else}
+  <div class="k-settings ks-legacy"><div class="ks-card">
   <section aria-labelledby="linear-webhook-heading">
     <h4 bind:this={heading} id="linear-webhook-heading" tabindex="-1">Linear issue webhook</h4>
     {#if error}<p role="alert">{error}</p>{/if}
@@ -153,13 +161,13 @@
     {#if pending}<p role="status">Waiting for webhook confirmation…</p>{/if}
     <button disabled={pending} onclick={close}>{edited ? 'Discard webhook changes' : 'Close webhook settings'}</button>
   </section>
+  </div></div>
 {/if}
 
 <style>
   section, form, label { display: grid; gap: .45rem; }
-  section { padding-block: .65rem; border-block-start: 1px solid var(--planner-border, #e0e2e9); }
   h4, p, dl, dd { margin: 0; }
   dd { overflow-wrap: anywhere; }
   input { min-width: 0; }
-  button { min-height: var(--planner-target, 44px); width: fit-content; }
+  section button { min-height: var(--planner-target, 44px); width: fit-content; }
 </style>

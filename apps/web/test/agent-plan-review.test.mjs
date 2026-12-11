@@ -75,7 +75,8 @@ before(async () => {
       </script>
       <output aria-label="Draft state">{dirty ? 'Dirty' : 'Clean'}</output>
       {#key workspaceId}
-        <AgentPlanReview {client} {workspaceId} onDirtyChange={value => dirty = value} onUnauthenticated={() => expired++} />
+        <AgentPlanReview {client} {workspaceId} link={mode === 'phone' ? '#/dot' : undefined}
+          onDirtyChange={value => dirty = value} onUnauthenticated={() => expired++} />
       {/key}`),
     ]);
     const result = await build({ root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
@@ -103,6 +104,8 @@ async function open(t, mode = '') {
   page.setDefaultTimeout(2500);
   await page.clock.setFixedTime(new Date('2026-11-26T16:00:00Z'));
   await page.goto(`${origin}/?mode=${mode}`);
+  // A plan is one row until its review is opened.
+  if (mode !== 'phone') await button(page, 'Review').click();
   return page;
 }
 
@@ -111,13 +114,14 @@ const writes = page => page.evaluate(() => globalThis.fixture.writes);
 
 test('agent review shows both ends of a block spanning the repeated local hour', async t => {
   const page = await open(t, 'clock-change');
-  const move = page.getByRole('listitem').filter({ hasText: 'Move Inspect pump' });
+  const move = page.getByRole('article').getByRole('listitem').filter({ hasText: 'Move Inspect pump' });
   assert.match(await move.innerText(), /from 1:15\s*AM CDT.*1:15\s*AM CST to 2:00\s*AM CST.*3:00\s*AM CST/);
 });
 
 test('shows proposal effects and requires confirmation of the currently displayed revision', async t => {
   const page = await open(t);
-  await page.getByText('Operations agent', { exact: true }).waitFor();
+  await page.getByText('Operations agent’s plan for Thursday, Nov 26', { exact: true }).waitFor();
+  await page.getByText('Moves 1 task, carries 1 task forward, updates the briefing and leaves 1 task unscheduled', { exact: true }).waitFor();
   assert.equal(await page.getByRole('article').getByText(/Outlook availability may be out of date/).count(), 1);
   await page.getByText('Inspect the pump before testing.', {exact:true}).waitFor();
   await page.getByText('Prepare for maintenance.', {exact:true}).waitFor();
@@ -180,7 +184,7 @@ test('clears review state on authentication failure and ignores a result from a 
   await button(expired, 'Approve').click();
   await button(expired, 'Confirm approval').click();
   await expired.getByText('Sign in again to review proposals.').waitFor();
-  assert.equal(await expired.getByText('Operations agent', { exact: true }).count(), 0);
+  assert.equal(await expired.getByText(/Operations agent/).count(), 0);
   assert.equal(await expired.evaluate(() => globalThis.fixture.expired()), 1);
 
   const switched = await open(t, 'switch');
@@ -189,6 +193,14 @@ test('clears review state on authentication failure and ignores a result from a 
   await switched.evaluate(() => globalThis.fixture.switchWorkspace());
   await switched.getByText('No pending proposals.').waitFor();
   await switched.evaluate(() => globalThis.fixture.rejectOld());
-  assert.equal(await switched.getByText('Operations agent', { exact: true }).count(), 0);
+  assert.equal(await switched.getByText(/Operations agent/).count(), 0);
   assert.equal(await switched.evaluate(() => globalThis.fixture.expired()), 0);
+});
+
+test('a phone sends each waiting plan to the Dot page instead of deciding it in Settings', async t => {
+  const page = await open(t, 'phone');
+  await page.getByText('Operations agent’s plan for Thursday, Nov 26', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Review', exact: true }).getAttribute('href'), '#/dot');
+  assert.equal(await page.getByRole('article').count(), 0);
+  assert.equal(await button(page, 'Approve').count(), 0);
 });
