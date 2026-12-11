@@ -83,10 +83,18 @@ export async function refreshStatus(db: DatabaseReader, link: Link, source: Conn
     else if (current?.operationId && (source.githubRateLimitedUntil ?? 0) <= now) state = "queued";
     else state = "cooldown";
   }
-  const lastConfirmedAt = lastConfirmation(current);
+  // Opening Pull requests confirms every tracked PR in the repository at once without touching each link.
+  const batch = (await db.query("syncCheckpoints").withIndex("by_workspace_connection_stream", q => q.eq("workspaceId", source.workspaceId)
+    .eq("connectionId", source._id).eq("stream", "github:auto:" + repository)).unique())?.githubBatch;
+  const batchConfirmedAt = batch?.lastConfirmedRevision === source.revision ? batch.lastConfirmedAt : undefined;
+  const linkConfirmedAt = lastConfirmation(current);
+  const lastConfirmedAt = Math.max(linkConfirmedAt ?? 0, batchConfirmedAt ?? 0) || undefined;
+  const last = batchConfirmedAt !== undefined && batchConfirmedAt > (current?.lastResultAt ?? 0)
+    ? {lastResult: "confirmed" as const, lastResultAt: batchConfirmedAt}
+    : current?.lastResult ? {lastResult: current.lastResult, lastResultAt: current.lastResultAt} : {};
   return {connectionPublicId: source.publicId, connectionRevision: source.revision, state,
     ...((current?.failures ?? 0) >= maximumFailures && {automaticRetriesStopped: true}),
     ...(lastConfirmedAt !== undefined ? {lastConfirmedAt} : {}),
-    ...(current?.lastResult ? {lastResult: current.lastResult, lastResultAt: current.lastResultAt} : {}),
+    ...last,
     ...(state === "ready" ? {} : {retryAt})};
 }

@@ -64,9 +64,9 @@ export const list = query({
 });
 
 /**
- * Owner-only. Reads every tracked pull request now in each repository with automatic refresh on,
- * and looks for new ones. Results arrive through `list`. A repository read in the last minute is skipped.
- * `off` counts selected repositories whose automatic refresh is off; they are not read.
+ * Owner-only, called when Pull requests is opened, shown again or refreshed. Reads every tracked pull request in
+ * each selected repository with one batched request, and looks for new ones. Results arrive through `list`.
+ * A repository read in the last minute is skipped. `off` is always 0; nothing is read on a schedule any more.
  */
 export const refreshNow = mutation({
   args: { workspaceId: v.id("workspaces") },

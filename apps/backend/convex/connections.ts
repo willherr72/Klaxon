@@ -155,9 +155,9 @@ export const setGithubCadence = mutation({
       throw new ConvexError("GITHUB_REFRESH_UNAVAILABLE");
     }
     return runOperation(ctx.db, { workspace, actor: { kind: "user", userId }, origin: "app", action: "connection.setGithubCadence",
-      targetPublicId: publicId, operationId, expectedRevision, input }, async ({ now }) => {
+      targetPublicId: publicId, operationId, expectedRevision, input }, async () => {
       requireExpectedRevision(expectedRevision, connection.revision);
-      await setRepositoryCadence(ctx, connection, repository, expectedCheckpointRevision, expectedCadenceRevision, intervalHours, now);
+      await setRepositoryCadence(ctx, connection, repository, expectedCheckpointRevision, expectedCadenceRevision, intervalHours);
       return { target: { kind: "connection", id: connection._id }, targetPublicId: publicId, beforeRevision: expectedRevision, revision: expectedRevision };
     });
   },

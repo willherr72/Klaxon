@@ -1,20 +1,13 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, MutationCtx } from "../_generated/server";
-import { queueAutomaticGithubRefresh } from "../githubRefresh";
-import { authorize } from "./access";
 import { validGrantedScopes, validGithubRepositories } from "./connectionPolicy";
-import { cancelPendingJob, createRefreshCheckpoint, nextUsageCheck, prepareCadenceEdit, scheduleCadenceWake, type Cadence } from "./integrationCadenceJobs";
+import { cancelPendingJob, type Cadence } from "./integrationCadenceJobs";
+import { queueRepositoryRead } from "./githubPrBatch";
 import { requireExpectedRevision } from "./operations";
 import { queueGithubDiscovery, stopGithubDiscovery } from "./githubDiscovery";
 
 const prefix = "github:auto:";
-const hour = 3_600_000;
-const pageSize = 25;
-/** Tracked pull requests read per repository when the owner asks to refresh now. */
-const refreshNowLimit = 50;
-/** A repeated refresh-now inside this window reads nothing new. */
-export const refreshNowSpacingMs = 60_000;
 type Connection = Doc<"integrationConnections">;
 type Checkpoint = Doc<"syncCheckpoints">;
 
@@ -67,71 +60,25 @@ async function stop(ctx: MutationCtx, row: Checkpoint, fromWake = false) {
     connectionRevision: cadence.connectionRevision, ownerId: cadence.ownerId } });
 }
 
-async function advancePage(ctx: MutationCtx, connection: Connection, repository: string, checkpointId: Id<"syncCheckpoints">,
-  cursor: string | undefined, cadenceRevision: number) {
-  // Keys are <lowercase-repository>#<number>. Legacy rows use githubSync:backfillLinks.
-  const slug = repository.toLowerCase();
-  const page = await ctx.db.query("externalLinks").withIndex("by_workspace_github_pr_removed", q => q.eq("workspaceId", connection.workspaceId)
-    .gte("githubPrKey", slug + "#").lt("githubPrKey", slug + "$")).paginate({ cursor: cursor ?? null, numItems: pageSize, maximumRowsRead: pageSize + 1 });
-  for (const link of page.page) {
-    // A merged pull request cannot change again; reading it would only spend quota.
-    if (link.githubPullRequest?.state === "merged") continue;
-    await queueAutomaticGithubRefresh(ctx, link, connection, repository, checkpointId, cadenceRevision);
-  }
-  await ctx.db.patch(checkpointId, { githubCadenceCursor: page.isDone ? undefined : page.continueCursor });
-}
-
-async function schedule(ctx: MutationCtx, connection: Connection, repository: string, checkpointId: Id<"syncCheckpoints">,
-  cursor: string | undefined, cadence: Cadence, now: number, readPage: boolean, heldUntil: number | undefined) {
-  const retryAt = connection.githubRateLimitedUntil;
-  const cooling = retryAt !== undefined && retryAt > now;
-  const nextAt = heldUntil ?? (cooling ? retryAt : now + cadence.intervalHours * hour);
-  await scheduleCadenceWake(ctx, "github", checkpointId, { ...cadence, usageDeferred: heldUntil === undefined ? undefined : true }, nextAt);
-  if (readPage && heldUntil === undefined && !cooling) {
-    await advancePage(ctx, connection, repository, checkpointId, cursor, cadence.revision);
-    // One owner-PR discovery read per automatic interval, under the same cadence revision.
-    await queueGithubDiscovery(ctx, connection, repository, checkpointId, cadence.revision);
-  }
-}
-
+/**
+ * Pull request status is now read when the owner looks at it (model/githubPrBatch.ts), so a repository can only
+ * have its legacy schedule turned off. Turning one on is refused.
+ */
 export async function setRepositoryCadence(ctx: MutationCtx, connection: Connection, repository: string,
-  expectedCheckpointRevision: number, expectedCadenceRevision: number, intervalHours: Cadence["intervalHours"], now: number) {
+  expectedCheckpointRevision: number, expectedCadenceRevision: number, intervalHours: Cadence["intervalHours"]) {
   const row = await checkpointFor(ctx.db, connection, repository);
   requireExpectedRevision(expectedCheckpointRevision, row?.revision ?? 0);
   requireExpectedRevision(expectedCadenceRevision, row?.githubCadence?.revision ?? 0);
-  if (!intervalHours) {
-    if (row) await stop(ctx, row);
-    return;
-  }
-  const prior = await publicCadence(ctx.db, connection, row);
-  if (prior?.intervalHours === intervalHours) return;
-  const heldUntil = await prepareCadenceEdit(ctx, connection, row?.githubCadence, prior, now, connection.githubRateLimitedUntil);
-  const id = row?._id ?? await createRefreshCheckpoint(ctx, connection, prefix + repository, now, {});
-  await schedule(ctx, connection, repository, id, row?.githubCadenceCursor, { intervalHours,
-    revision: expectedCadenceRevision + 1, ownerId: connection.userId, connectionRevision: connection.revision }, now, !prior?.intervalHours, heldUntil);
+  if (intervalHours) throw new ConvexError("GITHUB_SCHEDULE_RETIRED");
+  if (row) await stop(ctx, row);
 }
 
+/** A wake left by the retired hourly schedule ends that schedule instead of reading. */
 export async function wakeRepositoryCadence(ctx: MutationCtx, checkpointId: Id<"syncCheckpoints">, revision: number, dueAt: number) {
   const row = await ctx.db.get("syncCheckpoints", checkpointId);
-  const cadence = row?.githubCadence, now = Date.now();
-  if (!row || !cadence?.intervalHours || cadence.revision !== revision || cadence.nextAt !== dueAt || now < dueAt) return;
-  const source = await ctx.db.get("integrationConnections", row.connectionId);
-  const repository = row.stream.slice(prefix.length);
-  if (!row.stream.startsWith(prefix) || !source || source.state !== "active" || source.userId !== cadence.ownerId ||
-      source.workspaceId !== row.workspaceId || source.revision !== cadence.connectionRevision ||
-      !(await selectedGithubRepositories(ctx.db, source)).includes(repository)) {
-    await stop(ctx, row, true);
-    return;
-  }
-  try {
-    await authorize(ctx.db, row.workspaceId, cadence.ownerId, "manage");
-  } catch (error) {
-    if (!(error instanceof ConvexError)) throw error;
-    await stop(ctx, row, true);
-    return;
-  }
-  const heldUntil = nextUsageCheck(now, source.githubRateLimitedUntil);
-  await schedule(ctx, source, repository, checkpointId, row.githubCadenceCursor, cadence, now, true, heldUntil);
+  const cadence = row?.githubCadence;
+  if (!row || !cadence?.intervalHours || cadence.revision !== revision || cadence.nextAt !== dueAt) return;
+  await stop(ctx, row, true);
 }
 
 export async function stopGithubCadences(ctx: MutationCtx, connection: Connection) {
@@ -140,27 +87,18 @@ export async function stopGithubCadences(ctx: MutationCtx, connection: Connectio
 }
 
 /**
- * Owner-requested: read every tracked open pull request in each repository with automatic refresh on,
- * and look for new ones, without moving the schedule. A repository read in the last minute is skipped.
+ * Owner-requested, by opening or refreshing Pull requests: one batched read of every tracked pull request and one
+ * look for new ones in each selected repository. A repository read in the last minute is skipped.
  */
 export async function refreshGithubRepositoriesNow(ctx: MutationCtx, connection: Connection, now: number) {
-  let queued = 0, repositories = 0, recent = 0, off = 0;
+  let queued = 0, repositories = 0, recent = 0;
   for (const repository of await selectedGithubRepositories(ctx.db, connection)) {
-    const row = await checkpointFor(ctx.db, connection, repository);
-    const cadence = row && await publicCadence(ctx.db, connection, row);
-    if (!row || !cadence?.intervalHours || cadence.stopReason || !row.githubCadence) { off++; continue; }
-    if (row.githubRefreshNowAt !== undefined && now - row.githubRefreshNowAt < refreshNowSpacingMs) { recent++; continue; }
-    await ctx.db.patch(row._id, { githubRefreshNowAt: now });
+    const result = await queueRepositoryRead(ctx, connection, repository, now);
+    if (result !== "queued") { recent++; continue; }
     repositories++;
-    const slug = repository.toLowerCase();
-    const links = await ctx.db.query("externalLinks").withIndex("by_workspace_removed_github_pr", q =>
-      q.eq("workspaceId", connection.workspaceId).eq("removedAt", undefined).gte("githubPrKey", slug + "#").lt("githubPrKey", slug + "$"))
-      .take(refreshNowLimit);
-    for (const link of links) {
-      if (link.githubPullRequest?.state === "merged") continue;
-      if (await queueAutomaticGithubRefresh(ctx, link, connection, repository, row._id, row.githubCadence.revision)) queued++;
-    }
-    await queueGithubDiscovery(ctx, connection, repository, row._id, row.githubCadence.revision);
+    queued++;
+    const row = await checkpointFor(ctx.db, connection, repository);
+    if (row) await queueGithubDiscovery(ctx, connection, repository, row._id);
   }
-  return { queued, repositories, recent, off };
+  return { queued, repositories, recent, off: 0 };
 }

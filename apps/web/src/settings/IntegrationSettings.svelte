@@ -555,11 +555,10 @@
             {:else if !repositories}
               <p role="status">Loading selected repositories…</p>
             {:else}
-              {#if repositories.length}<p>Automatic refresh checks linked pull requests even when the planner is closed.</p>{/if}
+              {#if repositories.length}<p>Linked pull requests are checked with GitHub when you open Pull requests.</p>{/if}
               {#each repositories as repo (repo.repository)}
                 <div class="stream" role="group" aria-label={'GitHub repository ' + repo.repository}>
                   <strong>{repo.repository}</strong>
-                  {@render automaticRefresh(row, repo)}
                   {#if repo.refreshState === 'cooldown' && (repo.retryAt == null || repo.retryAt > now)}
                     <p>GitHub rate limit reached.{#if repo.retryAt != null} Refresh available after <time datetime={new Date(repo.retryAt).toISOString()}>{date.format(repo.retryAt)}</time>.{/if}</p>
                   {:else if repo.refreshState === 'unavailable'}
@@ -569,8 +568,12 @@
               {:else}<p>No repositories selected.</p>{/each}
             {/if}
           {/if}
-          {#if canInspectConsent(row) && row.state === 'paused'}
+          {#if canInspectConsent(row) && row.provider === 'github' && row.state === 'paused'}
+            <p>Pull requests are not checked while GitHub is paused.</p>
+          {:else if canInspectConsent(row) && row.state === 'paused'}
             <p>Automatic refresh is off. Choose an interval again after resuming.</p>
+          {:else if canInspectConsent(row) && row.provider === 'github' && row.state === 'reauthorization_required'}
+            <p>Pull requests are not checked until GitHub is reconnected.</p>
           {:else if canInspectConsent(row) && row.state === 'reauthorization_required'}
             <p>Automatic refresh is off. Choose an interval again after reconnecting.</p>
           {/if}

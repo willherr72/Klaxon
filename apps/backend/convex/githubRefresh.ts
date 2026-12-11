@@ -50,21 +50,6 @@ async function enqueue(ctx: MutationCtx, link: Doc<"externalLinks">, source: Sel
   await ctx.scheduler.runAfter(0, runAction, {linkId: link._id, operationId});
 }
 
-export async function queueAutomaticGithubRefresh(ctx: MutationCtx, link: Doc<"externalLinks">, connection: Doc<"integrationConnections">,
-  repository: string, checkpointId: Id<"syncCheckpoints">, cadenceRevision: number): Promise<boolean> {
-  const automatic = {checkpointId, cadenceRevision};
-  if (!await cadenceAllowsRead(ctx.db, connection, repository, automatic) ||
-      !await ownsWorkspace(ctx.db, link.workspaceId, connection.userId)) return false;
-  const source = await selection(ctx.db, link, connection.userId);
-  if (!source || source.connection._id !== connection._id || source.connection.revision !== connection.revision ||
-      source.repository !== repository) return false;
-  if ((previousJob(link, source)?.failures ?? 0) >= maximumFailures) return false;
-  const now = Date.now();
-  if ((await refreshStatus(ctx.db, link, connection, repository, now)).state !== "ready") return false;
-  await enqueue(ctx, link, source, crypto.randomUUID(), now, automatic);
-  return true;
-}
-
 export const request = mutation({
   args: {workspaceId: v.id("workspaces"), taskId: v.id("tasks"), linkPublicId: v.string(), expectedRevision: v.number(),
     connectionPublicId: v.string(), expectedConnectionRevision: v.number(), operationId: v.string()},
@@ -254,14 +239,14 @@ export async function commitInstallationRenewal(db: DatabaseWriter, connection: 
   return true;
 }
 
-const refreshObservation = v.object({...prView.fields, checks: v.optional(v.union(githubChecks, v.null())), headOid: v.optional(v.string()),
+export const refreshObservation = v.object({...prView.fields, checks: v.optional(v.union(githubChecks, v.null())), headOid: v.optional(v.string()),
   lane: v.optional(githubLane)});
 
 function sameLane(a: Infer<typeof githubLane> | undefined, b: Infer<typeof githubLane> | undefined) {
   return a === b || (!!a && !!b && a.draft === b.draft && a.queued === b.queued && a.approved === b.approved && a.feedback === b.feedback);
 }
 
-function reconcileDirectRead(links: Doc<"externalLinks">[], link: Doc<"externalLinks">, connection: Doc<"integrationConnections">,
+export function reconcileDirectRead(links: Doc<"externalLinks">[], link: Doc<"externalLinks">, connection: Doc<"integrationConnections">,
   repository: string, observation: Infer<typeof refreshObservation>) {
   const row = {...normalizePrView(observation, repository), ...(observation.checks && {checks: observation.checks})};
   // Each link keeps its own direct read, but duplicate links must agree on the

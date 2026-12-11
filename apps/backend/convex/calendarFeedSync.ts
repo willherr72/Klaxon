@@ -1,5 +1,6 @@
 "use node";
 
+import { createHash } from "node:crypto";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
@@ -33,7 +34,8 @@ export const run = internalAction({
       await ctx.runMutation(internal.calendarFeed.fail, { ...args, error: "unreadable" });
       return;
     }
+    const contentHash = createHash("sha256").update(JSON.stringify(parsed.instances)).digest("base64url");
     await ctx.runMutation(internal.calendarFeed.apply, { ...args, window: prepared.window, instances: parsed.instances,
-      truncated: parsed.truncated });
+      truncated: parsed.truncated, contentHash });
   },
 });

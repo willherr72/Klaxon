@@ -147,6 +147,26 @@ test("each read updates moved events, adds new ones, removes deleted ones and le
   expect((await h.events()).filter(row => row.deletedAt !== undefined)).toHaveLength(4);
 });
 
+test("a read identical to the last one leaves the stored events unread; a change applies in full", async () => {
+  const h = await setup();
+  await h.connect();
+  await h.run();
+  const checkpoint = () => h.t.run(async ({ db }) => (await db.query("syncCheckpoints").collect())[0].icalFeed);
+  expect((await checkpoint())?.appliedHash).toMatch(/^[\w-]{43}$/);
+  // Edit a stored row behind the feed's back: an identical read must not even look at it.
+  const dentist = (await h.live()).find(row => row.title === "Dentist")!;
+  await h.t.run(db => db.db.patch(dentist._id, { title: "Edited" }));
+  vi.advanceTimersByTime(15 * minute);
+  await h.run();
+  expect((await h.live()).find(row => row._id === dentist._id)).toMatchObject({ title: "Edited", revision: 1 });
+  expect(await checkpoint()).toMatchObject({ failures: 0, eventCount: 4 });
+
+  served.text = calendar([event("dentist@google.com", "20261207T150000Z", "20261207T160000Z", "Dentist moved")]);
+  vi.advanceTimersByTime(15 * minute);
+  await h.run();
+  expect((await h.live()).map(row => row.title)).toEqual(["Dentist moved"]);
+});
+
 test("only a Google Calendar private address is accepted, and only from the workspace owner", async () => {
   const h = await setup();
   for (const url of ["https://example.org/cal.ics", address.replace("/private-", "/public-"), "nonsense"]) {

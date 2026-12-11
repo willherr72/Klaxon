@@ -28,11 +28,23 @@ const cadence = v.object({
 // One discovery read per automatic repository wake. The job is bound to the cadence and connection revision.
 const githubDiscovery = v.object({
   operationId: v.optional(v.string()), jobId: v.optional(v.id("_scheduled_functions")),
-  ownerId: v.id("users"), connectionRevision: v.number(), cadenceRevision: v.number(),
+  // Legacy: runs queued by the retired hourly schedule carried its revision.
+  ownerId: v.id("users"), connectionRevision: v.number(), cadenceRevision: v.optional(v.number()),
   started: v.optional(v.literal(true)), leaseUntil: v.optional(instant),
   lastResult: v.optional(v.union(v.literal("success"), v.literal("rate_limited"), v.literal("transient"),
     v.literal("unavailable"), v.literal("malformed"))),
   lastResultAt: v.optional(instant), lastCreated: v.optional(v.number()),
+});
+// One batched read of every tracked pull request in a repository, queued when the owner looks at them.
+const githubBatch = v.object({
+  operationId: v.optional(v.string()), jobId: v.optional(v.id("_scheduled_functions")),
+  ownerId: v.id("users"), connectionRevision: v.number(),
+  started: v.optional(v.literal(true)), leaseUntil: v.optional(instant),
+  // Another read was asked for while this one ran (a newly discovered pull request); queue it on release.
+  again: v.optional(v.literal(true)),
+  lastResult: v.optional(v.union(v.literal("success"), v.literal("rate_limited"), v.literal("transient"),
+    v.literal("unavailable"), v.literal("unauthorized"))),
+  lastResultAt: v.optional(instant), lastConfirmedAt: v.optional(instant), lastConfirmedRevision: v.optional(v.number()),
 });
 const refreshJob = v.object({
   id: v.id("_scheduled_functions"), connectionRevision: v.number(), checkpointRevision: v.number(),
@@ -248,10 +260,13 @@ export const integrationTables = {
       lastRunAt: v.optional(instant), lastSuccessAt: v.optional(instant), lastErrorAt: v.optional(instant),
       lastError: v.optional(v.string()), failures: v.optional(v.number()), eventCount: v.optional(v.number()),
       truncated: v.optional(v.literal(true)),
+      // Fingerprint of the last instances written under this connection revision; an identical read skips the event store.
+      appliedHash: v.optional(v.string()), appliedRevision: v.optional(v.number()),
     })),
     // When the owner last asked for every tracked pull request in this repository to be read now.
     githubRefreshNowAt: v.optional(instant),
     githubDiscovery: v.optional(githubDiscovery),
+    githubBatch: v.optional(githubBatch),
     linearScan: v.optional(v.object({
       connectionRevision: v.number(), inProgress: v.boolean(), lastCompleteAt: v.optional(instant),
     })),

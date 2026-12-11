@@ -2,8 +2,7 @@ import { anyApi } from "convex/server";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import schema from "../convex/schema";
-import { queueAutomaticGithubRefresh } from "../convex/githubRefresh";
-import * as cadence from "../convex/model/githubRefresh";
+import * as refreshModel from "../convex/model/githubRefresh";
 import { ensurePersonalWorkspace } from "../convex/model/access";
 import { openProviderTokens, sealProviderTokens, type ProviderTokens } from "../convex/model/providerTokens";
 import { recordVersion, taskRecord } from "./fixtures";
@@ -53,17 +52,18 @@ async function fixture(tokens: ProviderTokens = old()) {
     await db.patch(connectionId, {secretRef: secretId});
     const connection = (await db.get(connectionId))!;
     const taskId = await db.insert("tasks", taskRecord(workspaceId, "unchanged", {status: "waiting"}));
-    const checkpointId = await db.insert("syncCheckpoints", {workspaceId, ...recordVersion, connectionId, publicId: "checkpoint",
-      stream: "github:auto:" + repository, githubCadence: {ownerId, revision: 1, connectionRevision: 1, intervalHours: 6}});
     const jobs = [];
     for (const number of [34, 35]) {
       const linkId = await db.insert("externalLinks", {workspaceId, ...recordVersion, taskId, publicId: "pr-" + number,
         provider: "url", relationship: "reference", canonicalUrl: "https://github.com/Fixture/Planner/pull/" + number,
         githubPrKey: "fixture/planner#" + number});
-      expect(await queueAutomaticGithubRefresh(ctx, (await db.get(linkId))!, connection, repository, checkpointId, 1)).toBe(true);
-      jobs.push({ linkId, operationId: (await db.get(linkId))!.githubRefreshJob!.operationId! });
+      // The job an owner's Refresh on the task queues (githubRefresh:request).
+      const operationId = crypto.randomUUID();
+      await db.patch(linkId, {githubRefreshJob: {connectionId, connectionRevision: connection.revision, linkRevision: recordVersion.revision,
+        ownerId, targetKey: "fixture/planner#" + number, failures: 0, operationId, retryAt: Date.now() + 120_000}});
+      jobs.push({ linkId, operationId });
     }
-    return { connectionId, secretId, checkpointId, jobs, binding, taskId };
+    return { connectionId, secretId, jobs, binding, taskId };
   });
   const secret = () => t.run(({db}) => db.get(h.secretId));
   const connection = () => t.run(({db}) => db.get(h.connectionId));
@@ -142,18 +142,16 @@ test.each(["unauthorized", "rate_limited"] as const)(
     expect(provider.renew).not.toHaveBeenCalled();
   });
 
-test.each(["pause", "cadence", "replacement", "lost-lease", "pressure"] as const)(
+test.each(["pause", "replacement", "lost-lease"] as const)(
   "a renewal response after %s cannot publish a successor or read PR metadata", async change => {
     const h = await fixture();
     provider.renew.mockImplementationOnce(async () => {
       if (change === "pause") await h.t.run(({db}) => db.patch(h.connectionId, {state: "paused", revision: 2}));
-      if (change === "cadence") await h.t.run(({db}) => db.patch(h.checkpointId, {githubCadence: undefined}));
       if (change === "replacement") await h.t.run(async ({db}) => {
         await db.patch(h.secretId, {revision: 4, iv: "replacement", sealed: "replacement"});
         await db.patch(h.connectionId, {revision: 2});
       });
       if (change === "lost-lease") vi.setSystemTime(Date.now() + 36_000);
-      if (change === "pressure") vi.stubEnv("KLAXON_DEFER_AUTOMATIC_IMPORTS", "true");
       return next();
     });
     await h.t.action(run, h.jobs[0]);
@@ -174,8 +172,9 @@ test("a legacy expired installation without renewable proof requires fresh sign-
 test("expiry during the PR preflight renews before the first outbound read", async () => {
   const expiresAt = Date.now() + 100;
   const h = await fixture({...old(), expiresAt});
-  const original = cadence.cadenceAllowsRead;
-  const gate = vi.spyOn(cadence, "cadenceAllowsRead").mockImplementationOnce(original)
+  // The worker's first authorization check is at start; the second is the preflight just before the read.
+  const original = refreshModel.refreshSources;
+  const gate = vi.spyOn(refreshModel, "refreshSources").mockImplementationOnce(original)
     .mockImplementationOnce((...args) => {
       vi.setSystemTime(expiresAt);
       return original(...args);
@@ -191,12 +190,12 @@ test("expiry during the PR preflight renews before the first outbound read", asy
   expect((await h.link())!.githubRefreshJob?.lastResult).toBe("confirmed");
 });
 
-test.each(["at expiry", "just before expiry", "legacy", "cadence withdrawn"] as const)(
+test.each(["at expiry", "just before expiry", "legacy", "paused"] as const)(
   "a PR authorization response is evaluated against its token and current grant: %s", async scenario => {
     const expiresAt = Date.now() + 100;
     const h = await fixture({accessToken: "original", expiresAt, githubInstallation: scenario === "legacy" ? undefined : proof});
     provider.read.mockImplementationOnce(async () => {
-      if (scenario === "cadence withdrawn") await h.t.run(({db}) => db.patch(h.checkpointId, {githubCadence: undefined}));
+      if (scenario === "paused") await h.t.run(({db}) => db.patch(h.connectionId, {state: "paused", revision: 2}));
       vi.setSystemTime(scenario === "just before expiry" ? expiresAt - 1 : expiresAt);
       return {kind: "unauthorized"};
     });
@@ -205,7 +204,7 @@ test.each(["at expiry", "just before expiry", "legacy", "cadence withdrawn"] as 
     expect(provider.renew).toHaveBeenCalledTimes(renewed ? 1 : 0);
     expect(provider.read.mock.calls.map(call => call[1])).toEqual(renewed ? ["original", "successor"] : ["original"]);
     expect((await h.secret())!.revision).toBe(renewed ? 2 : 1);
-    expect((await h.connection())!.state).toBe(renewed || scenario === "cadence withdrawn" ? "active" : "reauthorization_required");
+    expect((await h.connection())!.state).toBe(renewed ? "active" : scenario === "paused" ? "paused" : "reauthorization_required");
     if (renewed) expect((await h.link())!.githubRefreshJob?.lastResult).toBe("confirmed");
   });
 
@@ -231,7 +230,7 @@ test("withdrawal between provider requests prevents the next network hop without
   vi.stubGlobal("fetch", outbound);
   provider.renew.mockImplementationOnce(async (send: typeof fetch) => {
     await send("https://fixture.invalid/installation");
-    await h.t.run(({db}) => db.patch(h.checkpointId, {githubCadence: undefined}));
+    await h.t.run(({db}) => db.patch(h.connectionId, {state: "paused", revision: 2}));
     await send("https://fixture.invalid/repositories");
     return next();
   });
@@ -239,7 +238,7 @@ test("withdrawal between provider requests prevents the next network hop without
   expect(outbound.mock.calls).toEqual([["https://fixture.invalid/installation", undefined]]);
   expect(provider.read).not.toHaveBeenCalled();
   expect((await h.secret())!.revision).toBe(1);
-  expect((await h.connection())!.state).toBe("active");
+  expect((await h.connection())!.state).toBe("paused");
 });
 
 test("a successor with different administrator proof cannot replace the original grant", async () => {
