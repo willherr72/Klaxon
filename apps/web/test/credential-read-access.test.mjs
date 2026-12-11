@@ -78,7 +78,11 @@ async function failList(page, code) {
   await page.getByText('Could not load agent credentials.').waitFor();
 }
 
+const openRow = (page, name) => page.getByRole('button', { name, exact: true }).click();
+const dialog = page => page.getByRole('dialog');
+
 async function issue(page, label = 'Test issuance', index = 0) {
+  if (!await page.getByLabel('Credential label').count()) await openRow(page, 'Create a token');
   await page.getByLabel('Credential label').fill(label);
   await page.getByRole('button', { name: 'Issue credential' }).click();
   await page.waitForFunction(index => globalThis.fixture.writes.length > index, index);
@@ -103,10 +107,11 @@ test('a denied list clears one-time disclosure and requires a fresh authorized r
 
 test('workspace loss clears the selected OAuth principal and confirmation', async t => {
   const page = await open(t);
+  await openRow(page, 'Test grant');
   await page.getByRole('button', { name: 'Enable OAuth for Test grant' }).click();
-  await page.getByText('fixture-account', { exact: true }).waitFor();
+  await dialog(page).getByText('fixture-account', { exact: true }).waitFor();
   await failList(page, 'WORKSPACE_UNAVAILABLE');
-  assert.equal(await page.getByRole('region', { name: 'Credential access confirmation' }).count(), 0);
+  assert.equal(await dialog(page).count(), 0);
   await page.evaluate(() => globalThis.fixture.publish());
   await page.getByText('Test grant', { exact: true }).waitFor();
   assert.equal(await page.getByText('fixture-account', { exact: true }).count(), 0);
@@ -115,8 +120,9 @@ test('workspace loss clears the selected OAuth principal and confirmation', asyn
 
 test('a revocation acknowledgment after list denial cannot restore a success notice', async t => {
   const page = await open(t);
+  await openRow(page, 'Test grant');
   await page.getByRole('button', { name: 'Revoke Test grant' }).click();
-  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await dialog(page).getByRole('button', { name: 'Revoke access' }).click();
   await failList(page, 'FORBIDDEN');
   await page.evaluate(() => globalThis.fixture.writes[0].succeed());
   assert.equal(await page.getByText('Credential revoked.').count(), 0);
@@ -165,22 +171,33 @@ test('transport errors preserve the issuance retry while explicit denial clears 
 
 test('a grant from Klaxon OAuth sign-in shows its app, return host and last use, and revokes like any credential', async t => {
   const page = await open(t);
-  await page.getByText('Connected through Klaxon sign-in by ChatGPT · returns to chatgpt.com').waitFor();
+  await page.getByText(/^Signed in through Klaxon · chatgpt\.com · last used \d/u).waitFor();
+  await page.getByText(/^Tasks · expires /u).waitFor();
+  // Operator setup identifiers apply only to externally issued OAuth bindings.
+  await openRow(page, 'Test grant');
+  await page.getByRole('heading', { level: 1, name: 'Test grant', exact: true }).waitFor();
+  assert.equal(await page.getByText('OAuth setup identifiers').count(), 1);
+  await page.getByText('public-workspace', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Dot and agents' }).click();
+  await openRow(page, 'ChatGPT');
+  await page.getByText('Signed in through Klaxon by ChatGPT · returns to chatgpt.com').waitFor();
   assert.equal(await page.getByText('OAuth sign-in', { exact: true }).count(), 1);
   assert.equal(await page.getByText(/^Last used/u).count(), 1);
-  // Operator setup identifiers apply only to externally issued OAuth bindings.
-  assert.equal(await page.getByText('OAuth setup identifiers').count(), 1);
+  assert.equal(await page.getByText('OAuth setup identifiers').count(), 0);
   await page.getByRole('button', { name: 'Revoke ChatGPT (OAuth sign-in)' }).click();
-  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await dialog(page).getByText('ChatGPT loses access to this workspace right away. This cannot be undone.').waitFor();
+  await dialog(page).getByRole('button', { name: 'Revoke access' }).click();
   await page.waitForFunction(() => globalThis.fixture.writes.length > 0);
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes[0].args), { workspaceId: 'workspace', publicId: 'oauth-grant-id' });
 });
 
 test('the owner opens a pairing window and copies the MCP URL to connect Dot', async t => {
   const page = await open(t);
-  const section = page.getByRole('region', { name: 'Connect Dot / ChatGPT' });
+  await page.getByText('ChatGPT, Gemini and other apps that sign in. Opens a 10-minute window.').waitFor();
+  await openRow(page, 'Connect an app');
+  const section = page.getByRole('region', { name: 'Connect an app' });
   assert.equal(await section.getByLabel('MCP URL').inputValue(), 'https://fixture.convex.site/mcp');
-  await section.getByText('Connection window closed.').waitFor();
+  await section.getByText('Closed', { exact: true }).waitFor();
   await section.getByRole('button', { name: 'Open connection window' }).click();
   await page.waitForFunction(() => globalThis.fixture.writes.length > 0);
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes[0].args), { workspaceId: 'workspace' });
@@ -189,6 +206,6 @@ test('the owner opens a pairing window and copies the MCP URL to connect Dot', a
     globalThis.fixture.snapshot.oauthPairing.armedUntil = Date.now() + 600000;
     globalThis.fixture.publish();
   });
-  await section.getByText(/^Connection window open until/u).waitFor();
+  await section.getByText(/^Open until/u).waitFor();
   await section.getByRole('button', { name: 'Restart the 10-minute window' }).waitFor();
 });

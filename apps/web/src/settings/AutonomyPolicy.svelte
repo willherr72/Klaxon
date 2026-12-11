@@ -5,7 +5,9 @@
   import { errorCode, pageSize } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { watchQuery } from '../watch-query';
-  import StatusPill from './StatusPill.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import './settings.css';
+  import './ks.css';
   import { projectsApi, type Page, type Project } from '../projects/contracts';
 
   type Item = { publicId: string; name: string };
@@ -24,6 +26,8 @@
   const update = makeFunctionReference<'mutation', Save, { revision: number }>('autonomy:update');
   const searchTasks = makeFunctionReference<'query', { workspaceId: string; title: string }, Item[]>('autonomy:searchTasks');
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+  const shortDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
 
   let { client, workspaceId, disabled, onDirtyChange, onUnauthenticated }: {
     client: ConvexClient;
@@ -186,6 +190,62 @@
     return end && result === 0 ? 1440 : result;
   }
 
+  function count(amount: number, word: string) {
+    return `${amount} ${word}${amount === 1 ? '' : 's'}`;
+  }
+
+  /** "All tasks, except 1 project and 2 tasks". */
+  function scopeSummary(policy: Policy) {
+    const scope = policy.scope;
+    const base = scope.kind === 'projects'
+      ? scope.projectPublicIds.length ? `Only ${count(scope.projectPublicIds.length, 'project')}` : 'No projects selected'
+      : scope.kind === 'all' ? 'All tasks' : scope.kind === 'work' ? 'Work projects' : 'Personal projects';
+    const except = [
+      policy.excludedProjectPublicIds.length ? count(policy.excludedProjectPublicIds.length, 'project') : '',
+      policy.excludedTaskPublicIds.length ? count(policy.excludedTaskPublicIds.length, 'task') : '',
+    ].filter(Boolean);
+    return except.length ? `${base}, except ${except.join(' and ')}` : base;
+  }
+
+  /** "Mon to Fri" for a run of days, "Mon, Wed" for separate ones. */
+  function dayRuns(weekdays: number[]) {
+    const sorted = [...new Set(weekdays)].sort((a, b) => a - b);
+    const parts: string[] = [];
+    for (let index = 0; index < sorted.length;) {
+      let end = index;
+      while (sorted[end + 1] === sorted[end] + 1) end++;
+      if (end - index >= 2) parts.push(`${shortDays[sorted[index]]} to ${shortDays[sorted[end]]}`);
+      else for (let day = index; day <= end; day++) parts.push(shortDays[sorted[day]]);
+      index = end + 1;
+    }
+    return parts.join(', ');
+  }
+
+  function zoneName(timezone: string) {
+    try {
+      const name = new Intl.DateTimeFormat(undefined, { timeZone: timezone, timeZoneName: 'longGeneric' })
+        .formatToParts(Date.now()).find(part => part.type === 'timeZoneName')?.value;
+      return name ? name.replace(/ Time$/, ' time') : timezone;
+    } catch {
+      return timezone;
+    }
+  }
+
+  /** "Mon to Fri, 9:00 AM to 5:00 PM · Central time". */
+  function hoursSummary(schedule: Window[], timezone: string) {
+    if (!schedule.length) return 'Any time';
+    const groups = new Map<string, Window[]>();
+    for (const window of schedule) {
+      const key = `${window.startMinute}-${window.endMinute}`;
+      groups.set(key, [...groups.get(key) ?? [], window]);
+    }
+    const text = groups.size <= 2
+      ? [...groups.values()].map(windows => `${dayRuns(windows.map(window => window.weekday))}, ${
+        clock.format(windows[0].startMinute * 60_000)} to ${clock.format(windows[0].endMinute * 60_000)}`).join('; ')
+      : `${count(schedule.length, 'window')} on ${count(new Set(schedule.map(window => window.weekday)).size, 'day')}`;
+    return `${text} · ${zoneName(timezone)}`;
+  }
+
   async function save(event: SubmitEvent) {
     event.preventDefault();
     if (!snapshot || !draft || disabled || busy || (stale && !attempt) || savedRevision !== undefined) return;
@@ -241,29 +301,22 @@
   </label>
 {/snippet}
 
-<section class="k-settings-section settings" aria-labelledby="autonomy-heading">
-  <div class="k-settings-row">
-    <div class="k-settings-row-text">
-      <h2 class="k-settings-title" id="autonomy-heading">Planning autonomy</h2>
-      <p class="k-settings-desc">{snapshot && !draft && !loadError
-        ? snapshot.policy.planApplication === 'automatic' ? 'Authorized agents may apply plans automatically.' : 'Agent plans require owner approval.'
-        : 'Decide when Dot and other authorized agents may change your plan.'}</p>
-    </div>
+<section class="ks policy" aria-labelledby="autonomy-heading">
+  <div class="policy-group">
+    <h2 class="ks-group policy-label" id="autonomy-heading">What Dot may do on its own</h2>
     {#if !loadError && snapshot && !draft}
-      <div class="k-settings-row-control">
-        <StatusPill tone={snapshot.policy.planApplication === 'automatic' ? 'success' : 'waiting'}
-          label={snapshot.policy.planApplication === 'automatic' ? 'Applies automatically' : 'Owner approval'} />
-        <button type="button" disabled={disabled} onclick={edit}>Edit planning policy</button>
-      </div>
+      <button type="button" class="ks-btn" aria-label="Edit planning policy" disabled={disabled} onclick={edit}>Edit</button>
     {/if}
   </div>
-  <div class="k-settings-body">
   {#if loadError}
-    <p role="alert">Could not load the planning policy.</p>
-    <button type="button" disabled={disabled} onclick={() => refresh++}>Retry loading policy</button>
+    <p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>Could not load the planning policy.</span></p>
+    <button type="button" class="ks-btn policy-start" disabled={disabled} onclick={() => refresh++}>Retry loading policy</button>
   {:else if !snapshot}
-    <p role="status">Loading planning policy…</p>
+    <p class="ks-note" role="status">Loading planning policy…</p>
   {:else if draft}
+    <div class="k-settings ks-legacy">
+      <div class="k-settings-section">
+        <div class="k-settings-body">
     <form onsubmit={save}>
       <fieldset disabled={editingDisabled || savedRevision !== undefined}>
         <legend>Agent planning policy</legend>
@@ -357,15 +410,29 @@
         <button type="button" disabled={busy || savedRevision !== undefined} onclick={cancelEdit}>Cancel</button>
       </div>
     </form>
+        </div>
+      </div>
+    </div>
+  {:else}
+    <div class="ks-list">
+      <div class="ks-row"><span class="ks-txt">When Dot has a new plan<span class="ks-sub">{
+        snapshot.policy.planApplication === 'automatic' ? 'Apply it' : 'Ask me first'}</span></span></div>
+      <div class="ks-row"><span class="ks-txt">Tasks Dot may plan<span class="ks-sub">{scopeSummary(snapshot.policy)}</span></span></div>
+      <div class="ks-row"><span class="ks-txt">Hours Dot may run on its own<span class="ks-sub">{
+        hoursSummary(snapshot.policy.schedule, snapshot.timezone)}</span></span></div>
+    </div>
   {/if}
-  {#if snapshot && notice}<p role="status">{notice}</p>{/if}
-  </div>
+  {#if snapshot && notice}<p class="ks-note" role="status">{notice}</p>{/if}
 </section>
 
 <style>
+  .policy { display: flex; flex-direction: column; gap: 8px; min-inline-size: 0; }
+  .policy-group { display: flex; align-items: center; gap: 8px; margin-block-start: 12px; }
+  .policy .policy-group h2.policy-label { flex: 1; min-inline-size: 0; margin: 0; }
+  .policy-start { align-self: flex-start; }
   form, fieldset { display: grid; gap: .75rem; min-inline-size: 0; }
-  label { display: grid; gap: .25rem; }
-  select, input, button { min-height: var(--planner-target, 44px); max-width: 100%; }
+  form label { display: grid; gap: .25rem; }
+  form :is(select, input, button) { min-height: var(--planner-target, 44px); max-width: 100%; }
   .actions, .window { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; }
   .selection { display: grid; gap: .25rem; margin: 0; padding: 0; list-style: none; }
   .selection li { display: flex; justify-content: space-between; gap: .5rem; align-items: center; overflow-wrap: anywhere; }
