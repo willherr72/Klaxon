@@ -8,15 +8,23 @@ export async function configureProviderFixture(url, adminKey, variables) {
   assert.ok(response.ok, 'configure disposable provider fixture');
 }
 
+/** Saves consent from the Connections list, then opens the new connection's page, where its sign-in controls are. */
 export async function saveProviderConsent(panel, provider, accountId, resourceLabel, resourceId) {
-  await panel.getByRole('button', { name: 'Add connection', exact: true }).click();
+  await panel.getByRole('button', { name: 'Connect another way', exact: true }).click();
   const form = panel.getByRole('region', { name: 'Connection consent', exact: true });
   await form.getByLabel('Provider', { exact: true }).selectOption(provider);
   await form.getByLabel('Account ID', { exact: true }).fill(accountId);
   await form.getByLabel(resourceLabel, { exact: true }).fill(resourceId);
   await form.getByRole('button', { name: 'Review consent', exact: true }).click();
   await panel.getByRole('button', { name: 'Save consent', exact: true }).click();
-  return panel.getByRole('article').filter({ hasText: 'Sign-in required' });
+  return openPendingConnection(panel, provider);
+}
+
+/** Opens the connection that is waiting for its provider sign-in and returns the panel showing it. */
+export async function openPendingConnection(panel, provider) {
+  await panel.locator(`ul:not([aria-label="Disconnected"]) [data-connection="${provider}"]`).filter({ hasText: 'Needs you to sign in' }).click();
+  await panel.locator('.conn-head .ks-pill').filter({ hasText: /^Needs you to sign in$/ }).waitFor();
+  return panel;
 }
 
 export async function openProviderConsent(page, row, buttonName) {

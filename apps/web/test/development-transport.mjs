@@ -180,6 +180,8 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
   const outlookCalendarReads = messages();
   const linearTeamReads = messages();
   const githubRepositoryReads = messages();
+  const filterReads = messages();
+  const discoveryReads = messages();
   const exportReads = messages();
   const restoreWrites = messages();
   const rehearsalWrites = messages();
@@ -194,7 +196,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
   const fixture = {
     nativeGrant: { userId: tokens.userId, accessToken: tokens.accessToken },
     sockets, queryAdded, taskRequested, writes, undoWrites, captureQueries, captureReads, captureWrites, agendaRequested, upcomingRequested, agentWrites,
-    connectionReads, outlookCalendarReads, linearTeamReads, githubRepositoryReads, connectionWrites, exportReads, restoreWrites, rehearsalWrites,
+    connectionReads, outlookCalendarReads, linearTeamReads, githubRepositoryReads, filterReads, discoveryReads, calendarFeeds: [], connectionWrites, exportReads, restoreWrites, rehearsalWrites,
     signOuts: 0, httpRequests: 0,
   };
   t.after(() => assert.deepEqual(unexpected, [], 'unexpected Convex traffic'));
@@ -417,7 +419,24 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 taskQueries.add(queryId);
                 updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value: {
                   publicId: modification.args[0].publicId, revision: 1, enabled: false, canWrite: false, pending: 0 } });
-              } else if (['connectionFilters:get', 'connections:consentDetails'].includes(modification.udfPath)) {
+              } else if (modification.udfPath === 'connectionFilters:get') {
+                // What a Linear connection imports: read when the connection is opened, and shared with its editor.
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                filterReads.push({ name: modification.udfPath, args: modification.args[0],
+                  respond: value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]) });
+              } else if (modification.udfPath === 'githubDiscovery:status') {
+                // "Find my pull requests": on, with no result yet, until a test says otherwise.
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                discoveryReads.push({ args: modification.args[0],
+                  respond: value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]) });
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value: { enabled: true, repositories: [] } });
+              } else if (modification.udfPath === 'calendarFeed:status') {
+                assert.deepEqual(modification.args[0], { workspaceId: personal._id });
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value: fixture.calendarFeeds });
+              } else if (modification.udfPath === 'connections:consentDetails') {
                 assert.equal(modification.args[0].workspaceId, personal._id);
                 taskQueries.add(queryId);
                 connectionReads.push({ name: modification.udfPath, args: modification.args[0],
@@ -579,7 +598,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   transition();
                 },
               });
-            } else if (message.udfPath.startsWith('connections:') || message.udfPath === 'connectionFilters:update') {
+            } else if (message.udfPath.startsWith('connections:') || ['connectionFilters:update', 'githubDiscovery:setEnabled'].includes(message.udfPath)) {
               assert.equal(args.workspaceId, personal._id);
               connectionWrites.push({ name: message.udfPath, args,
                 fail(errorData) { send({ ...common, success: false, result: 'Synthetic response failure', errorData }); },
@@ -590,7 +609,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                     transition();
                     return;
                   }
-                  const streamChange = ['connections:refreshOutlook', 'connections:cancelOutlookWindow',
+                  const streamChange = ['githubDiscovery:setEnabled', 'connections:refreshOutlook', 'connections:cancelOutlookWindow',
                     'connections:setOutlookCadence', 'connections:refreshLinearTeam', 'connections:setLinearCadence', 'connections:setGithubCadence'].includes(message.udfPath);
                   const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
                   succeed({ targetPublicId: args.publicId, revision }); transition();

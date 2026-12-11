@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, openConnection, pageFor, root, signIn } from './planner-fixture.mjs';
 
 // Observe scheduled wakeups and provider reads independently of the status that Settings presents.
 // This read-only query runs on the disposable backend and returns no job arguments.
@@ -56,11 +56,7 @@ test('Settings slows one calendar from hourly to daily Outlook reads, then switc
         await signIn(page, credentials.username, credentials.password);
         return page;
       }
-      async function showIntegrations(page) {
-        const region = page.getByRole('region', { name: 'Integrations' });
-        await region.getByRole('button', { name: 'Sync details' }).click();
-        return region;
-      }
+      const showIntegrations = page => openConnection(page, 'outlook');
       const settings = await openPlanner('settings');
       const integrations = await showIntegrations(settings);
       await integrations.getByRole('button', { name: 'Refresh calendar ' + selected, exact: true }).waitFor();

@@ -8,7 +8,8 @@
   type Target = { workspaceId: string; publicId: string };
   type InactiveIssueAction = 'keep'|'waiting';
   type Snapshot = { publicId: string; revision: number; consentedTeamIds: string[]; selectedTeamIds: string[]|null;
-    excludedIssueIds: string[]; globalFiltersApplied: boolean; inactiveIssueAction?: InactiveIssueAction };
+    excludedIssueIds: string[]; globalFiltersApplied: boolean; inactiveIssueAction?: InactiveIssueAction;
+    teamNames?: Record<string, string> };
   type Write = Target & { expectedRevision: number; operationId: string; selectedTeamIds: string[]|null;
     excludedIssueIds: string[]; inactiveIssueAction?: InactiveIssueAction };
   type Draft = { revision: number; all: boolean; teams: string[]; excluded: string; inactiveIssueAction: InactiveIssueAction };
@@ -106,7 +107,7 @@
       <label><input type="checkbox" bind:checked={draft.all} onchange={() => edited = true} /> All consented teams</label>
       {#if !draft.all}
         {#each current.consentedTeamIds as team (team)}
-          <label><input type="checkbox" value={team} bind:group={draft.teams} onchange={() => edited = true} /> {team}</label>
+          <label><input type="checkbox" value={team} bind:group={draft.teams} onchange={() => edited = true} /> {current.teamNames?.[team] ?? team}</label>
         {/each}
         {#if !draft.teams.length}<p>No teams selected. Future imports will skip all teams.</p>{/if}
       {/if}
@@ -125,7 +126,7 @@
       <p role="alert">The connection changed while editing.</p>
       <button onclick={() => { if (current) load(current); }}>Discard edits and load current filters</button>
     {:else if !attempt}
-      {#if edited}<p id="linear-refresh-after-save">Saving turns off any automatic refresh for this connection. Choose team intervals again in Sync details.</p>{/if}
+      {#if edited}<p id="linear-refresh-after-save">Saving turns off any automatic refresh for this connection. Choose each team’s interval again afterward.</p>{/if}
       <button disabled={locked || !edited} aria-describedby={edited ? 'linear-refresh-after-save' : undefined} onclick={save}>Save filters</button>
     {/if}
   {/if}

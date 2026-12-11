@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, connectionState, disconnectOpenConnection, entry, openConnections, pageFor, root, signIn } from './planner-fixture.mjs';
 import { configureProviderFixture, openProviderConsent, recordCallbacks, saveProviderConsent } from './provider-authorization.fixture.mjs';
 
 const calendarId = 'cadence-calendar';
@@ -110,7 +110,7 @@ test('local Outlook token expiry preserves both selected calendars until each sa
           currentMailbox: () => mailbox, privateKey });
         await settings.goto(entry + '#/settings');
         await signIn(settings, credentials.username, credentials.password);
-        const panel = settings.getByRole('region', { name: 'Integrations' });
+        const panel = await openConnections(settings);
         const saved = await saveProviderConsent(panel, 'outlook', mailbox, 'Outlook calendar IDs', calendarIds.join('\n'));
         const consent = async row => {
           const popup = await openProviderConsent(settings, row, 'Sign in with Microsoft');
@@ -122,8 +122,9 @@ test('local Outlook token expiry preserves both selected calendars until each sa
         // The OAuth fixture issues the first bearer for 20 seconds. Use the completed callback
         // as a conservative upper bound so the subsequent click truly follows local expiry.
         const expiredBy = Date.now() + 20_050;
-        const active = panel.getByRole('article').filter({ hasText: 'Granted scopes · Calendars.ReadBasic' });
-        await active.getByRole('button', { name: 'Sync details' }).click();
+        // The sign-in leaves the connection's page open; its calendars are listed there.
+        const active = panel;
+        await connectionState(active, 'Connected').waitFor();
         const refresh = i => active.getByRole('button', { name: 'Refresh calendar ' + calendarIds[i], exact: true }).click();
         const positions = async () => {
           const data = await admin.query('_system/cli/tableData', { table: 'syncCheckpoints', order: 'asc',
@@ -177,7 +178,8 @@ test('local Outlook token expiry preserves both selected calendars until each sa
           paths.map(path => ['first', 'GET', path]));
         await delay(Math.max(0, expiredBy - Date.now()));
         await refresh(0);
-        const signInRequired = panel.getByRole('article').filter({ hasText: 'Sign-in required' });
+        const signInRequired = panel;
+        await connectionState(signInRequired, 'Needs you to sign in').waitFor();
         await signInRequired.getByRole('button', { name: 'Sign in with Microsoft', exact: true }).waitFor();
         await checkFreshness(true);
         assert.deepEqual(reads, firstReads);
@@ -185,7 +187,7 @@ test('local Outlook token expiry preserves both selected calendars until each sa
         assert.deepEqual(savedPositions(await positions()), savedPositions(initial));
         await configureProviderFixture(url, adminKey, { KLAXON_FIXTURE_OUTLOOK_REAUTHORIZATION: 'yes' });
         await consent(signInRequired);
-        await active.getByText('Active', { exact: true }).waitFor();
+        await connectionState(active, 'Connected').waitFor();
         assert.deepEqual(savedPositions(await positions()), savedPositions(initial));
         await checkFreshness(true);
         for (const [i, cursor] of confirmed.entries()) {
@@ -232,20 +234,20 @@ test('a verified Microsoft sign-in imports busy-only events and a renewed grant 
           currentMailbox: () => signedMailbox, privateKey });
         await page.goto(entry + '#/settings');
         await signIn(page, credentials.username, credentials.password);
-        const panel = page.getByRole('region', { name: 'Integrations' });
+        const panel = page.locator('section[aria-label="Connections"]');
+        // Choosing Connections again returns from an open connection to the list, where consent starts.
         const connect = async () => openProviderConsent(page,
-          await saveProviderConsent(panel, 'outlook', mailbox, 'Outlook calendar IDs', calendarId), 'Sign in with Microsoft');
+          await saveProviderConsent(await openConnections(page), 'outlook', mailbox, 'Outlook calendar IDs', calendarId), 'Sign in with Microsoft');
         const mismatch = await connect();
         await mismatch.approve.click();
         assert.deepEqual(responses, [{ status: 400, fromCallback: true }], 'a freshly signed ID for a different mailbox must fail');
         await mismatch.provider.close();
-        await mismatch.saved.getByText('Sign-in required', { exact: true }).waitFor();
-        assert.equal(await panel.getByText('Granted scopes · Calendars.ReadBasic', { exact: true }).count(), 0);
+        await connectionState(mismatch.saved, 'Needs you to sign in').waitFor();
+        assert.equal(await connectionState(panel, 'Connected').count(), 0);
         signedMailbox = mailbox;
         const pending = await openProviderConsent(page, mismatch.saved, 'Sign in with Microsoft');
-        await pending.saved.getByRole('button', { name: 'Disconnect', exact: true }).click();
-        await panel.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
-        await panel.getByText('Disconnected', { exact: true }).waitFor();
+        await disconnectOpenConnection(page, pending.saved);
+        await connectionState(panel, 'Disconnected').waitFor();
         await pending.approve.click();
         assert.deepEqual(responses[1], { status: 400, fromCallback: true });
         await pending.provider.close();
@@ -256,9 +258,9 @@ test('a verified Microsoft sign-in imports busy-only events and a renewed grant 
         await confirmed.provider.reload();
         assert.deepEqual(responses[3], { status: 400, fromCallback: true });
         await confirmed.provider.close();
-        const active = panel.getByRole('article').filter({ hasText: 'Granted scopes · Calendars.ReadBasic' });
-        await active.getByText(/Busy time only/).waitFor();
-        await active.getByRole('button', { name: 'Sync details' }).click();
+        const active = panel;
+        await connectionState(active, 'Connected').waitFor();
+        await active.getByText(/reads busy times only/).waitFor();
         await active.getByRole('button', { name: 'Refresh calendar ' + calendarId, exact: true }).click();
         await active.getByText(/^Saved window in UTC/).waitFor();
 
@@ -309,7 +311,8 @@ test('a verified Microsoft sign-in imports busy-only events and a renewed grant 
         assert.equal(await stale.count(), 0);
 
         await refresh.click();
-        const signInRequired = panel.getByRole('article').filter({ hasText: 'Sign-in required' });
+        const signInRequired = panel;
+        await connectionState(signInRequired, 'Needs you to sign in').waitFor();
         await signInRequired.getByRole('button', { name: 'Sign in with Microsoft', exact: true }).waitFor();
         await stale.waitFor();
         assert.ok(await empty.isVisible());
@@ -323,7 +326,7 @@ test('a verified Microsoft sign-in imports busy-only events and a renewed grant 
         await reconnect.approve.click();
         assert.deepEqual(responses[4], { status: 200, fromCallback: true });
         await reconnect.provider.close();
-        await active.getByText('Active', { exact: true }).waitFor();
+        await connectionState(active, 'Connected').waitFor();
         const signedInAgain = await owner.query('connections:get', { workspaceId, publicId: connection.publicId });
         assert.equal(signedInAgain.state, 'active');
         assert.deepEqual(signedInAgain.grantedScopes, [permission]);

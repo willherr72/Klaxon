@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, openConnection, openConnections, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 async function setPressure(url, adminKey, value) {
   const response = await fetch(new URL('/api/update_environment_variables', url), {
@@ -74,16 +74,18 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       const planner = await pageFor(browser, site, url);
       await planner.goto(entry + '#/settings');
       await signIn(planner, credentials.username, credentials.password);
-      const integrations = planner.getByRole('region', { name: 'Integrations' });
+      // The hold is announced above the list of connections; each team's own line repeats it.
+      const integrations = await openConnections(planner);
       const banner = integrations.getByText('Automatic provider refreshes are on hold to reduce deployment usage.', { exact: true });
       await banner.waitFor();
-      const details = integrations.getByRole('button', { name: 'Sync details' });
-      await details.click();
+      await openConnection(planner, 'linear');
+      // A team's line gives its next check the way Settings formats a time on another day.
+      const shown = time => planner.evaluate(value => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(value), time);
       const group = planner.getByRole('group', { name: 'Linear team ' + teamId, exact: true });
       const cadence = group.getByRole('combobox', { name: 'Automatic refresh for Linear team ' + teamId });
       const refresh = group.getByRole('button', { name: 'Refresh Linear team ' + teamId, exact: true });
       const continuation = group.getByRole('button', { name: 'Load next page for Linear team ' + teamId });
-      const deferred = group.getByText('Automatic refresh deferred to reduce deployment usage.', { exact: true });
+      const deferred = group.getByText(/on hold, next check at /);
       assert.equal(await cadence.inputValue(), '0');
       await refresh.click();
       await continuation.waitFor();
@@ -100,8 +102,7 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       assert.equal(enrolled.cadence.intervalHours, 1);
       assert.ok(enrolled.cadence.nextAt >= enrolledAt + 86_400_000);
       assert.equal(await cadence.inputValue(), '1');
-      const nextCheck = group.getByText(/^Next automatic check/).locator('time');
-      assert.equal(await nextCheck.getAttribute('datetime'), new Date(enrolled.cadence.nextAt).toISOString());
+      assert.ok((await deferred.innerText()).endsWith('on hold, next check at ' + await shown(enrolled.cadence.nextAt)));
       assert.ok(await continuation.isEnabled());
       assert.deepEqual(await checkpoint(), firstPage);
       assert.deepEqual(await providerReads(url, adminKey), manualReads);
@@ -115,7 +116,7 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       }
       assert.ok(deferredWake.cadence?.nextAt >= dueAt + 86_400_000);
       assert.equal(deferredWake.cadence.intervalHours, 1);
-      await group.locator('time[datetime="' + new Date(deferredWake.cadence.nextAt).toISOString() + '"]').waitFor();
+      await group.getByText('on hold, next check at ' + await shown(deferredWake.cadence.nextAt)).waitFor();
       assert.ok(await deferred.isVisible());
       assert.ok(await continuation.isEnabled());
       assert.deepEqual(await checkpoint(), firstPage);
@@ -141,7 +142,7 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       await planner.getByRole('listitem').filter({ hasText: reminderTitle }).getByText('Overdue', { exact: true }).waitFor();
 
       await planner.getByRole('link', { name: 'Settings', exact: true }).click();
-      await details.click();
+      await openConnection(planner, 'linear');
       await deferred.waitFor();
       assert.equal(await cadence.inputValue(), '1');
       assert.deepEqual(await providerReads(url, adminKey), manualReads);
@@ -149,6 +150,8 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       const resumeAt = await bringForward(deferredWake.cadence.nextAt);
       await refresh.waitFor();
       await deferred.waitFor({ state: 'detached' });
+      await integrations.locator('.ks-back').click();
+      await integrations.getByRole('button', { name: 'Connect another way', exact: true }).waitFor();
       await banner.waitFor({ state: 'detached' });
       const resumed = await team();
       assert.equal(resumed.cadence.intervalHours, 1);

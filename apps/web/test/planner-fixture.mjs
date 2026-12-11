@@ -144,6 +144,34 @@ export async function signIn(page, username, password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+/** Opens Connections in Settings and returns its panel. Choosing it again returns to the list of connections. */
+export async function openConnections(page) {
+  await page.locator('[data-row="connections"]').click();
+  const panel = page.locator('section[aria-label="Connections"]');
+  await panel.getByRole('button', { name: 'Connect another way', exact: true }).waitFor();
+  return panel;
+}
+
+/** Opens the page of the connected (not disconnected) Linear, GitHub, Outlook or iCal connection. */
+export async function openConnection(page, kind) {
+  const panel = await openConnections(page);
+  await panel.locator(`ul:not([aria-label="Disconnected"]) [data-connection="${kind}"]`).click();
+  await panel.locator('.conn-head').waitFor();
+  return panel;
+}
+
+/** The state shown beside an open connection's name: Connected, Paused, Needs you to sign in, or Disconnected. */
+export function connectionState(panel, state) {
+  return panel.locator('.conn-head .ks-pill').filter({ hasText: new RegExp('^' + state + '$') });
+}
+
+/** Disconnects the open connection and waits for the confirmation that it is gone. */
+export async function disconnectOpenConnection(page, panel) {
+  await panel.locator('.conn-head').getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await panel.getByText('Connection disconnected.', { exact: true }).waitFor();
+}
+
 export async function disconnectPlanner(page, connection) {
   connection.offline = true;
   await page.context().setOffline(true);

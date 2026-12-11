@@ -7,8 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
-import { configureProviderFixture, openProviderConsent, recordCallbacks, saveProviderConsent } from './provider-authorization.fixture.mjs';
+import { assets, connectionState, disconnectOpenConnection, entry, openConnections, pageFor, root, signIn } from './planner-fixture.mjs';
+import { configureProviderFixture, openPendingConnection, openProviderConsent, recordCallbacks, saveProviderConsent } from './provider-authorization.fixture.mjs';
 
 async function githubConsentPage(context, siteUrl, clientId) {
   const redirect = siteUrl + '/integrations/github/callback';
@@ -61,7 +61,7 @@ test('a closed planner renews an expired installation token for a scheduled pull
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const panel = settings.getByRole('region', { name: 'Integrations' });
+      const panel = await openConnections(settings);
       const pending = await saveProviderConsent(panel, 'github', '832', 'GitHub repositories', repository);
       const responses = await githubConsentPage(settings.context(), siteUrl, clientId);
       const consentPage = await openProviderConsent(settings, pending, 'Sign in with GitHub');
@@ -72,7 +72,7 @@ test('a closed planner renews an expired installation token for a scheduled pull
       assert.deepEqual(responses, [{ status: 200, fromCallback: true }]);
       assert.ok(Date.now() < expiresAt, 'the callback accepted the first token before its expiry');
       await consentPage.provider.close();
-      await panel.getByText('Active', { exact: true }).waitFor();
+      await connectionState(panel, 'Connected').waitFor();
       const connection = async () => (await owner.query('connections:list', { workspaceId, paginationOpts })).page[0];
       const original = await connection();
       const rows = (await admin.query('_system/cli/tableData', { table: 'integrationConnections', order: 'asc', paginationOpts })).page;
@@ -86,7 +86,7 @@ test('a closed planner renews an expired installation token for a scheduled pull
       };
       const originalSecretRevision = await secretRevision();
       const schedule = async () => (await owner.query('connections:githubRepositories', { workspaceId, publicId: original.publicId }))[0];
-      await panel.getByRole('button', { name: 'Sync details' }).click();
+      // The repository list is on the connection's own page, which the sign-in left open.
       await panel.getByRole('combobox', { name: 'Automatic refresh for GitHub repository ' + repository }).selectOption('1');
       await panel.getByText(/Next automatic refresh/).waitFor();
       const hourly = (await schedule()).cadence;
@@ -177,8 +177,8 @@ test('Settings records reviewed GitHub consent and the matching installation ena
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const panel = settings.getByRole('region', { name: 'Integrations' });
-      await panel.getByRole('button', { name: 'Add connection', exact: true }).click();
+      const panel = await openConnections(settings);
+      await panel.getByRole('button', { name: 'Connect another way', exact: true }).click();
       const form = panel.getByRole('region', { name: 'Connection consent', exact: true });
       await form.waitFor();
       await form.getByRole('combobox', { name: 'Provider', exact: true }).selectOption('github');
@@ -190,7 +190,7 @@ test('Settings records reviewed GitHub consent and the matching installation ena
       assert.ok((await panel.innerText()).includes(repository));
       assert.deepEqual(await connections(), []);
       await panel.getByRole('button', { name: 'Save consent', exact: true }).click();
-      const pending = panel.getByRole('article').filter({ hasText: 'Sign-in required' });
+      const pending = panel.locator('[data-connection="github"]').filter({ hasText: 'Needs you to sign in' });
       await pending.waitFor();
       const [row] = await records('integrationConnections');
       assert.equal(row.state, 'reauthorization_required');
@@ -205,14 +205,18 @@ test('Settings records reviewed GitHub consent and the matching installation ena
       const reopened = await pageFor(browser, site, url);
       await reopened.goto(entry + '#/settings');
       await signIn(reopened, credentials.username, credentials.password);
-      const saved = reopened.getByRole('region', { name: 'Integrations' });
-      const inspect = saved.getByRole('button', { name: 'Review saved consent', exact: true });
+      const saved = await openConnections(reopened);
+      await openPendingConnection(saved, 'github');
+      const inspect = saved.locator('[data-open="access"]');
       await inspect.waitFor();
       assert.equal((await saved.innerText()).includes(consent.accountId), false);
       await inspect.click();
       const selected = saved.getByRole('region', { name: 'Saved connection consent', exact: true });
       await selected.getByText(consent.accountId, { exact: true }).waitFor();
       await selected.getByText(repository, { exact: true }).waitFor();
+      // Sign-in and Disconnect are on the connection's page, one step back from Access.
+      await selected.getByRole('button', { name: 'Close saved consent', exact: true }).click();
+      await selected.waitFor({ state: 'detached' });
 
       const detail = await pageFor(browser, site, url);
       await detail.goto(entry + '#/tasks/' + publicId);
@@ -227,7 +231,7 @@ test('Settings records reviewed GitHub consent and the matching installation ena
       }
       assert.deepEqual(await records('integrationSecrets'), []);
       const responses = await githubConsentPage(reopened.context(), siteUrl, clientId);
-      const begin = () => openProviderConsent(reopened, saved.getByRole('article').filter({ hasText: 'Sign-in required' }), 'Sign in with GitHub');
+      const begin = () => openProviderConsent(reopened, saved, 'Sign in with GitHub');
       const unprivileged = await begin();
       await unprivileged.approve.click();
       assert.deepEqual(responses, [{ status: 400, fromCallback: true }]);
@@ -240,7 +244,7 @@ test('Settings records reviewed GitHub consent and the matching installation ena
       await privileged.provider.reload();
       assert.deepEqual(responses[2], { status: 400, fromCallback: true });
       await privileged.provider.close();
-      await saved.getByText('Active', { exact: true }).waitFor();
+      await connectionState(saved, 'Connected').waitFor();
       const refresh = links.getByRole('button', { name: 'Refresh pull request for ' + repository, exact: true });
       await refresh.waitFor();
       assert.equal(await links.getByRole('button', { name: /Refresh pull request/ }).count(), 1);
@@ -248,10 +252,8 @@ test('Settings records reviewed GitHub consent and the matching installation ena
       await links.getByText('Review the task after merge.', { exact: true }).waitFor();
       assert.deepEqual((await connections())[0].grantedScopes, consent.requestedScopes);
       assert.deepEqual(await owner.query('tasks:get', { workspaceId, publicId }), task);
-      await saved.getByRole('button', { name: 'Disconnect', exact: true }).click();
-      await saved.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
-      await saved.getByText('Disconnected', { exact: true }).waitFor();
-      await selected.waitFor({ state: 'detached' });
+      await disconnectOpenConnection(reopened, saved);
+      await connectionState(saved, 'Disconnected').waitFor();
       assert.equal(await inspect.count(), 0);
       assert.equal((await saved.innerText()).includes(consent.accountId), false);
       assert.equal(await owner.query('connections:consentDetails', { workspaceId, publicId: row.publicId }), null);

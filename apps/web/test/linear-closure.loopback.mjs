@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, openConnection, pageFor, root, signIn } from './planner-fixture.mjs';
 
 test('closing a Linear issue refreshes its source details and leaves personal verification open', { timeout: 180_000 }, async t => {
   const output = await mkdtemp(join(root, '.verification-linear-closure-'));
@@ -91,7 +91,7 @@ test('closing a Linear issue refreshes its source details and leaves personal ve
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const integrations = settings.getByRole('region', { name: 'Integrations' });
+      const integrations = await openConnection(settings, 'linear');
       await integrations.getByRole('button', { name: 'Edit import filters' }).click();
       const editor = settings.getByRole('region', { name: 'Linear import filters' });
       const policy = editor.getByRole('combobox');
