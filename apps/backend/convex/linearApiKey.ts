@@ -46,23 +46,36 @@ export const prepare = internalQuery({
   },
 });
 
+// Status sync asks Linear for write access on top of read. The key is sealed for the scopes it is stored under.
+function scopesFor(current: string[] | undefined, statusSync: boolean | undefined) {
+  return statusSync ? ["read", "write"] : [...(current ?? [])].sort();
+}
+
 export const finish = internalMutation({
-  args: { ...connectionArgs, expectedSecretRevision: v.number(), iv: v.string(), sealed: v.string() },
+  args: { ...connectionArgs, expectedSecretRevision: v.number(), iv: v.string(), sealed: v.string(),
+    statusSync: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { row } = await loadConnection(ctx, args);
+    const requestedScopes = scopesFor(row.requestedScopes, args.statusSync);
+    if (requestedScopes.join(" ") !== [...(row.requestedScopes ?? [])].sort().join(" ")) {
+      // Same transaction as the credential: the new consent and the key sealed for it land together or not at all.
+      if (row.revision !== args.expectedRevision) throw new ConvexError({ code: "REVISION_CONFLICT" });
+      await ctx.db.patch("integrationConnections", row._id, { requestedScopes });
+    }
     await storeProviderCredential(ctx, { workspaceId: args.workspaceId, connectionId: row._id,
       expectedConnectionRevision: args.expectedRevision, expectedSecretRevision: args.expectedSecretRevision,
-      provider: "linear", accountId: row.accountId, grantedScopes: row.requestedScopes ?? [], iv: args.iv, sealed: args.sealed });
+      provider: "linear", accountId: row.accountId, grantedScopes: requestedScopes, iv: args.iv, sealed: args.sealed });
+    if (args.statusSync) await ctx.db.patch("integrationConnections", row._id, { linearStatusSync: true });
     return null;
   },
 });
 
 export function defineLinearApiKeyConnect(send: typeof fetch) {
   return action({
-    args: { workspaceId, publicId: v.string(), expectedRevision: v.number(), apiKey: v.string() },
+    args: { workspaceId, publicId: v.string(), expectedRevision: v.number(), apiKey: v.string(), statusSync: v.optional(v.boolean()) },
     returns: v.null(),
-    handler: async (ctx, { workspaceId, publicId, expectedRevision, apiKey }) => {
+    handler: async (ctx, { workspaceId, publicId, expectedRevision, apiKey, statusSync }) => {
       if (!(await ctx.auth.getUserIdentity())) throw new ConvexError("UNAUTHENTICATED");
       checkPublicId(publicId);
       const key = apiKey.trim();
@@ -74,8 +87,10 @@ export function defineLinearApiKeyConnect(send: typeof fetch) {
       if (viewer.kind !== "viewer") throw new ConvexError({ code: "LINEAR_API_KEY_UNVERIFIED" });
       // Bind the key to the account the owner consented to import, as the OAuth callback does.
       if (viewer.id !== binding.accountId) throw new ConvexError({ code: "LINEAR_API_KEY_ACCOUNT_MISMATCH" });
-      const envelope = await sealProviderTokens(binding, secretRevision + 1, { accessToken: key });
-      await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope });
+      const envelope = await sealProviderTokens({ ...binding, requestedScopes: scopesFor(binding.requestedScopes, statusSync) },
+        secretRevision + 1, { accessToken: key });
+      await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope,
+        ...(statusSync && { statusSync }) });
       return null;
     },
   });
@@ -120,9 +135,9 @@ function errorCode(error: unknown) {
 // A key for an account that is already connected replaces that connection's credential.
 export function defineLinearApiKeySetup(send: typeof fetch) {
   return action({
-    args: { workspaceId, operationId: v.string(), apiKey: v.string() },
+    args: { workspaceId, operationId: v.string(), apiKey: v.string(), statusSync: v.optional(v.boolean()) },
     returns: v.object({ publicId: v.string(), teams: v.number(), moreTeams: v.boolean(), created: v.boolean() }),
-    handler: async (ctx, { workspaceId, operationId, apiKey }): Promise<{ publicId: string; teams: number; moreTeams: boolean; created: boolean }> => {
+    handler: async (ctx, { workspaceId, operationId, apiKey, statusSync }): Promise<{ publicId: string; teams: number; moreTeams: boolean; created: boolean }> => {
       if (!(await ctx.auth.getUserIdentity())) throw new ConvexError("UNAUTHENTICATED");
       const key = apiKey.trim();
       if (!linearApiKeyPattern.test(key)) throw new ConvexError({ code: "LINEAR_API_KEY_INVALID" });
@@ -153,8 +168,10 @@ export function defineLinearApiKeySetup(send: typeof fetch) {
       const { binding, secretRevision } = await ctx.runQuery(internal.linearApiKey.prepare, address);
       // The key is sealed only for the account Linear reported for it, as the older connect action checks.
       if (binding.accountId !== account.id) return unavailable();
-      const envelope = await sealProviderTokens(binding, secretRevision + 1, { accessToken: key });
-      await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope });
+      const envelope = await sealProviderTokens({ ...binding, requestedScopes: scopesFor(binding.requestedScopes, statusSync) },
+        secretRevision + 1, { accessToken: key });
+      await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope,
+        ...(statusSync && { statusSync }) });
       // A retry that completes a connection whose first attempt stopped after its consent still made it.
       const fresh = created || secretRevision === 0;
       return { publicId: existing.publicId, teams: binding.scopeIds.length, moreTeams: fresh && account.moreTeams, created: fresh };

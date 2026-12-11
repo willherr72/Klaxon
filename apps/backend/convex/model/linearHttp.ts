@@ -11,7 +11,7 @@ const query = `query KlaxonAssignedIssues($first: Int!, $after: String, $filter:
         id identifier title updatedAt archivedAt completedAt canceledAt priority dueDate url
         team { id }
         assignee { id }
-        state { name }
+        state { name type }
       }
       pageInfo { hasNextPage endCursor }
     }

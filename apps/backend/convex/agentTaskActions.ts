@@ -55,7 +55,7 @@ export const search = internalQuery({
 
 export const write = internalMutation({
   args: { ...authFields, command: taskAction, origin: v.optional(v.literal("mcp")) },
-  handler: async ({db}, { command, origin, ...auth }) => {
+  handler: async ({db, scheduler}, { command, origin, ...auth }) => {
     const { workspace, actor } = await authorizeAgent(db, auth, "tasks:write");
     const { operationId, publicId } = command;
     const agentReason = checkedReason(command.reason);
@@ -106,7 +106,7 @@ export const write = internalMutation({
             patch: command.kind === "step.complete" ? { completed: true } : { title: command.title } };
         }
       }
-      const { createdSuccessor, ...updated } = await applyTaskDomainCommand(db, workspace._id, change);
+      const { createdSuccessor, ...updated } = await applyTaskDomainCommand(db, workspace._id, change, { linearScheduler: scheduler });
       if (updated.target.kind === "task" && command.kind !== "task.move") {
         const after = await db.get("tasks", updated.target.id);
         if (!after) throw new Error("Updated task is unavailable");

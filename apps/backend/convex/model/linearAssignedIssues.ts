@@ -40,6 +40,7 @@ export function assignedIssue(value: unknown, viewerId: string, teamId: string) 
     kind: "issue" as const, issueId: string(node.id), teamId, assigneeId: viewerId,
     active: lifecycle.every(field => field === null), sourceUpdatedAt: linearSourceInstant(node.updatedAt),
     identifier: string(node.identifier), title: string(node.title), state: string(object(node.state).name),
+    ...(typeof object(node.state).type === "string" && { stateType: object(node.state).type as string }),
     priority: priorities[priority], url: string(node.url),
     ...(node.dueDate === null ? {} : { deadlineDate: string(node.dueDate) }),
   };

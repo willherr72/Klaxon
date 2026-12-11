@@ -29,7 +29,7 @@ test.each([null, 'a+/=" }]'])("sends one fixed viewer query with the saved curso
   expect(selection).toContain("viewer { id assignedIssues(first: $first, after: $after, filter: $filter, includeArchived: true)");
   expect(selection).toContain("pageInfo { hasNextPage endCursor }");
   for (const field of ["id", "identifier", "title", "updatedAt", "archivedAt", "completedAt", "canceledAt",
-    "priority", "dueDate", "url", "assignee { id }", "team { id }", "state { name }"]) {
+    "priority", "dueDate", "url", "assignee { id }", "team { id }", "state { name type }"]) {
     expect(selection).toContain(field);
   }
   expect(query).not.toMatch(/mutation|fixture-|description|comments/);

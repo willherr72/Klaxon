@@ -154,7 +154,8 @@ export async function createAgentTask(db: Writer, { workspace, actor }: Grant,
 }
 
 export async function updateAgentTask(db: Writer, { workspace, actor }: Grant,
-  { operationId, publicId, reason, expectedRevision, patch }: Infer<typeof updateAgentTaskArgs>, origin: "api" | "mcp" = "api") {
+  { operationId, publicId, reason, expectedRevision, patch }: Infer<typeof updateAgentTaskArgs>, origin: "api" | "mcp" = "api",
+  linearScheduler?: MutationCtx["scheduler"]) {
   const agentReason = checkedReason(reason);
   if (!Object.values(patch).some(value => value !== undefined)) invalid("patch");
   const result = await runOperation(db, {
@@ -172,7 +173,7 @@ export async function updateAgentTask(db: Writer, { workspace, actor }: Grant,
     if (lanePublicId !== undefined) {
       command.patch.laneId = lanePublicId === null ? null : await laneId(db, workspace._id, lanePublicId);
     }
-    const { createdSuccessor, ...change } = await applyTaskDomainCommand(db, workspace._id, command);
+    const { createdSuccessor, ...change } = await applyTaskDomainCommand(db, workspace._id, command, { linearScheduler });
     const after = await db.get("tasks", before._id);
     if (!after) throw new Error("Updated task is unavailable");
     await checkAgentTaskChange(db, before, after, now);
