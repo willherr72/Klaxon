@@ -186,10 +186,39 @@ async function signIn(page, password = 'inert-password', username = 'test-owner'
 async function signOut(page) {
   const hash = new URL(page.url()).hash;
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
-  await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+  await page.getByRole('heading', { level: 1, name: 'General', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   await page.evaluate(value => { globalThis.location.hash = value; }, hash);
+}
+
+/** Settings lists its sections (beside the open one on a computer); this opens one by its key: general, connections,
+ *  agents, tags, workspaces or backup. Sections stay mounted while another is open, so a draft survives the visit. */
+async function openSettings(page, key) {
+  await page.locator(`[data-row="${key}"]`).click();
+}
+
+/** The Connections section. Its list opens one connection at a time, in place. */
+const connectionsSection = page => page.locator('section[aria-label="Connections"]');
+
+/** Signs in at Settings, opens Connections and returns its first list read. */
+async function openConnections(t, options = {}) {
+  const { page, transport } = await openDevelopment(t, { hash: '#/settings', ...options });
+  await signIn(page);
+  await openSettings(page, 'connections');
+  const section = connectionsSection(page);
+  const feed = await transport.connectionReads.next();
+  assert.equal(feed.name, 'connections:list');
+  return { page, transport, section, feed, button: name => section.getByRole('button', { name, exact: true }) };
+}
+
+/** Opens one listed connection and returns its sync history read, which starts with the page. */
+async function openConnection(transport, section, publicId) {
+  await section.locator(`[data-connection-id="${publicId}"]`).click();
+  const history = await transport.connectionReads.next();
+  assert.equal(history.name, 'connections:checkpoints');
+  assert.equal(history.args.publicId, publicId);
+  return history;
 }
 
 test('Settings handles a denied export and cancels a pending export on navigation', { timeout: 60_000 }, async t => {
@@ -197,6 +226,7 @@ test('Settings handles a denied export and cancels a pending export on navigatio
   const downloads = [];
   page.on('download', file => downloads.push(file.suggestedFilename()));
   await signIn(page);
+  await openSettings(page, 'backup');
   const section = page.getByRole('region', { name: 'Workspace backup' });
   const button = section.getByRole('button', { name: 'Export workspace' });
   await button.click();
@@ -216,6 +246,7 @@ test('Settings handles a denied export and cancels a pending export on navigatio
 test('Settings retains an unconfirmed restore only for its owner and retries the original archive', { timeout: 90_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
   await signIn(page);
+  await openSettings(page, 'backup');
   const file = page.getByLabel('Workspace backup file');
   const name = 'synthetic-workspace.json';
   await file.setInputFiles({ name, mimeType:'application/json', buffer:Buffer.alloc(1280 * 1024 + 1) });
@@ -228,6 +259,8 @@ test('Settings retains an unconfirmed restore only for its owner and retries the
   const first = await transport.restoreWrites.next();
   assert.equal(first.args.archive, archive);
   assert.match(first.args.operationId, /^[a-f0-9-]{36}$/i);
+  // The restore waits behind Workspaces: its section stays mounted, so the retry is still held.
+  await openSettings(page, 'workspaces');
   await page.getByRole('button', {name:'Browse workspaces'}).click();
   await page.getByRole('link', {name:/Prior copy/}).click();
   await page.getByText('Save or discard your draft before leaving this view.').waitFor();
@@ -236,11 +269,13 @@ test('Settings retains an unconfirmed restore only for its owner and retries the
   await page.getByRole('button', {name:'Stay signed in'}).click();
   transport.expire();
   await signIn(page, 'inert-password', 'test-other');
+  await openSettings(page, 'backup');
   await file.waitFor();
   assert.equal(await page.getByText(name, {exact:true}).count(), 0);
   assert.equal(await page.getByRole('button', { name:'Retry restore' }).count(), 0);
   await page.getByRole('button', { name:'Sign out' }).click();
   await signIn(page);
+  await openSettings(page, 'backup');
   await page.getByRole('button', { name:'Retry restore' }).click();
   const retry = await transport.restoreWrites.next();
   assert.deepEqual(retry.args, first.args);
@@ -256,18 +291,19 @@ test('Settings retains an unconfirmed restore only for its owner and retries the
 });
 
 async function openConnectionConsent(t) {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  (await transport.connectionReads.next()).respond([]);
-  const integrations = page.getByRole('region', { name: 'Integrations' });
-  const button = name => integrations.getByRole('button', { name, exact: true });
-  await button('Add connection').click();
+  const { page, transport, section: integrations, feed, button } = await openConnections(t);
+  feed.respond([]);
+  // The longer way round: Microsoft sign-in, a GitHub App, or teams picked by hand.
+  await button('Connect another way').click();
+  await integrations.getByRole('heading', { level: 1, name: 'Connect another way', exact: true }).waitFor();
   return { page, transport, integrations, button };
 }
 
 test('Settings connection consent clears provider selections and restores least-privilege defaults', async t => {
   const { integrations, button, transport } = await openConnectionConsent(t);
-  await integrations.getByRole('heading', { name: 'Connection consent', exact: true }).and(integrations.locator(':focus')).waitFor();
+  // The page's own title takes focus; the form is below it.
+  await integrations.getByRole('heading', { level: 1, name: 'Connect another way', exact: true }).and(integrations.locator(':focus')).waitFor();
+  await integrations.getByRole('heading', { name: 'Connection consent', exact: true }).waitFor();
   const provider = integrations.getByRole('combobox', { name: 'Provider', exact: true });
   const account = integrations.getByLabel('Account ID', { exact: true });
   const checks = integrations.getByLabel('Include check status');
@@ -310,7 +346,7 @@ test('Settings connection consent clears provider selections and restores least-
   await button('Edit selection').click();
   await button('Cancel').click();
   await button('Discard edits').click();
-  await button('Add connection').and(integrations.locator(':focus')).waitFor();
+  await button('Connect another way').and(integrations.locator(':focus')).waitFor();
   assert.equal(transport.connectionWrites.count, 0);
 });
 
@@ -348,14 +384,17 @@ test('Settings connection consent requires review and retries the original reque
   transport.expire();
   await page.getByText(/session expired/i).waitFor();
   await signIn(page, 'inert-password', 'test-other');
+  await openSettings(page, 'connections');
   (await transport.connectionReads.next()).respond([]);
-  await button('Add connection').waitFor();
+  await button('Connect another way').waitFor();
   assert.equal(await button('Retry consent').count(), 0);
   assert.ok(!(await integrations.innerText()).includes('calendar-owner'));
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await signIn(page);
+  await openSettings(page, 'connections');
   const ownerConnections = await transport.connectionReads.next();
-  await integrations.getByText('Loading connections…').waitFor();
+  // The form comes back open for its owner, but offers no retry until the connections have loaded.
+  await integrations.getByRole('heading', { level: 1, name: 'Connect another way', exact: true }).waitFor();
   assert.equal(await button('Retry consent').count(), 0);
   assert.ok(!(await integrations.innerText()).includes('calendar-owner'));
   ownerConnections.respond([]);
@@ -364,7 +403,7 @@ test('Settings connection consent requires review and retries the original reque
   assert.equal(retry.name, first.name);
   assert.deepEqual(retry.args, first.args);
   retry.succeed();
-  await button('Add connection').waitFor();
+  await button('Connect another way').waitFor();
   await integrations.getByRole('status').filter({ hasText: /sign.in|authoriz/i }).waitFor();
 });
 
@@ -397,14 +436,11 @@ test('Settings connection consent lets an owner correct a duplicate GitHub accou
   assert.equal(updated.args.accountId, 'different-account');
   assert.deepEqual(updated.args.requestedScopes, ['pull_requests:read']);
   updated.succeed();
-  await button('Add connection').waitFor();
+  await button('Connect another way').waitFor();
 });
 
 test('Settings reads saved consent only for the chosen row and hides its selectors on switch or disconnect', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const integrations = page.getByRole('region', { name: 'Integrations' });
-  const feed = await transport.connectionReads.next();
+  const { page, transport, section: integrations, feed, button } = await openConnections(t);
   const github = { publicId: 'github-choice-1', revision: 2, state: 'active', provider: 'github',
     metadataPolicy: 'minimal', resourceCount: 1, requestedScopes: ['pull_requests:read'], grantedScopes: ['pull_requests:read'],
     updatedAt: 1700000000000, purgeComplete: false };
@@ -413,20 +449,33 @@ test('Settings reads saved consent only for the chosen row and hides its selecto
   const savedOutlook = { accountId: 'calendar-account', scopeIds: ['private-calendar'], requestedScopes: outlook.requestedScopes,
     metadataPolicy: 'busy_only' };
   feed.respond([github, outlook]);
-  const row = name => integrations.getByRole('article').filter({ has: page.getByRole('heading', { name }) });
-  const githubButton = row(/GitHub/).getByRole('button', { name: 'Review saved consent' });
-  const outlookButton = row(/Outlook/).getByRole('button', { name: 'Review saved consent' });
+  // Saved consent is behind Access, on the page of the one connection that was opened.
+  const access = integrations.locator('[data-open="access"]');
   const details = integrations.getByRole('region', { name: 'Saved connection consent' });
-  await outlookButton.waitFor();
+  const toList = async () => {
+    await button('Connections').click();
+    await integrations.locator('[data-connection="github"]').waitFor();
+  };
+  await integrations.locator('[data-connection="outlook"]').waitFor();
+  await integrations.getByText('Outlook calendar needs you to sign in.', { exact: true }).waitFor();
   assert.equal(transport.connectionReads.count, 1);
+  (await openConnection(transport, integrations, outlook.publicId)).respond([]);
+  await integrations.getByRole('heading', { level: 1, name: 'Outlook calendar', exact: true }).waitFor();
   assert.equal(await details.count(), 0);
-  await outlookButton.click();
+  assert.equal(transport.connectionReads.count, 2);
+  await access.click();
   const first = await transport.connectionReads.next();
   assert.equal(first.name, 'connections:consentDetails');
   assert.deepEqual(first.args, { workspaceId: 'personal-workspace', publicId: outlook.publicId });
   first.respond(savedOutlook);
   await details.getByText('private-calendar', { exact: true }).waitFor();
-  await githubButton.click();
+  // Back to the connection, then to the list, and on to the other connection.
+  await button('Outlook calendar').click();
+  await access.and(integrations.locator(':focus')).waitFor();
+  assert.equal(await details.count(), 0);
+  await toList();
+  (await openConnection(transport, integrations, github.publicId)).respond([]);
+  await access.click();
   const next = await transport.connectionReads.next();
   assert.equal(next.name, 'connections:consentDetails');
   assert.deepEqual(next.args, { workspaceId: 'personal-workspace', publicId: github.publicId });
@@ -439,59 +488,73 @@ test('Settings reads saved consent only for the chosen row and hides its selecto
   assert.ok(!(await details.innerText()).includes('repository-account'));
   await details.getByRole('button', { name: 'Close saved consent' }).click();
   await details.waitFor({ state: 'hidden' });
-  await githubButton.and(integrations.locator(':focus')).waitFor();
+  await access.and(integrations.locator(':focus')).waitFor();
   assert.ok(!(await integrations.innerText()).includes('repository-account'));
-  await outlookButton.click();
+  await toList();
+  (await openConnection(transport, integrations, outlook.publicId)).respond([]);
+  await access.click();
   const reopened = await transport.connectionReads.next();
   reopened.respond(savedOutlook);
   await details.getByText('private-calendar', { exact: true }).waitFor();
   await page.context().setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
   await details.waitFor({ state: 'hidden' });
-  assert.ok(await outlookButton.isDisabled());
+  assert.ok(await access.isDisabled());
   await page.context().setOffline(false);
   await page.getByText('Offline. Task changes are paused.').waitFor({ state: 'hidden' });
   assert.equal(await details.count(), 0);
   assert.ok(!(await integrations.innerText()).includes('private-calendar'));
-  await outlookButton.click();
+  await access.click();
   (await transport.connectionReads.next()).respond(savedOutlook);
   await details.getByText('private-calendar', { exact: true }).waitFor();
   feed.respond([github, { ...outlook, state: 'disconnected', revision: 3, resourceCount: 0, requestedScopes: [] }]);
   await details.waitFor({ state: 'hidden' });
-  assert.equal(await outlookButton.count(), 0);
   assert.ok(!(await integrations.innerText()).includes('private-calendar'));
+  // A disconnected connection has no saved consent to review.
+  await button('Outlook calendar').click();
+  await integrations.locator('[data-open="history"]').waitFor();
+  assert.equal(await access.count(), 0);
   assert.equal(transport.connectionWrites.count, 0);
 });
 
 test('Settings shows bounded connection health and separates disconnect from confirmed metadata purge', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  const button = name => section.getByRole('button', { name, exact: true });
-  await section.waitFor();
-  const feed = await transport.connectionReads.next();
+  const { page, transport, section, feed, button } = await openConnections(t);
+  const dialog = page.getByRole('dialog');
   assert.deepEqual(feed.args.paginationOpts, { cursor: null, numItems: 10 });
   const row = { publicId: 'sample-connector', provider: 'linear', revision: 3, state: 'active',
     resourceCount: 2, grantedScopes: ['read'], requestedScopes: ['read'], updatedAt: 1700000000000, purgeComplete: false,
     accountId: 'never-render-account', secretRef: 'never-render-secret' };
+  const listed = section.locator('[data-connection-id="sample-connector"]');
   const hold = section.getByText('Automatic provider refreshes are on hold to reduce deployment usage.', { exact: true });
   feed.respond([row], 'next-page', { automaticImportsDeferred: true });
   await hold.waitFor();
   feed.respond([row], 'next-page');
   await hold.waitFor({ state: 'detached' });
+  assert.equal(await section.getByRole('list', { name: 'Work', exact: true }).getByRole('button').count(), 1);
+  assert.match(await listed.innerText(), /Linear\s+Connected · 2 teams/);
+  // Linear is connected, so only the other providers are offered.
+  assert.deepEqual(await section.getByRole('list', { name: 'Add', exact: true }).getByRole('button').evaluateAll(
+    all => all.map(element => element.getAttribute('aria-label'))),
+  ['Connect GitHub', 'Connect Google Calendar', 'Connect Outlook calendar', 'Connect another way']);
   await button('Next connections').click();
   const next = await transport.connectionReads.next();
   assert.equal(next.args.paginationOpts.cursor, 'next-page');
   next.respond([]);
+  await section.getByText('No connections on this page.', { exact: true }).waitFor();
+  // The first page is still held by Settings for its own status line, so going back asks for nothing new.
   await button('Previous connections').click();
-  const first = await transport.connectionReads.next();
-  first.respond([row]);
-  await button('Sync details').click();
-  const health = await transport.connectionReads.next();
-  assert.equal(health.args.publicId, row.publicId);
+  await listed.waitFor();
+  assert.equal(transport.connectionReads.count, 2);
+  const health = await openConnection(transport, section, row.publicId);
+  await section.getByRole('heading', { level: 1, name: 'Linear', exact: true }).waitFor();
   const stream = { publicId: 'sample-checkpoint', revision: 7, state: 'exhausted', retryAt: null,
     hasError: true, lastSuccessAt: 1700000000000, lastErrorAt: 1700000001000, cursor: 'never-render-cursor' };
   health.respond([{ ...stream, retryAt: Date.now() + 600_000 }]);
+  // The connection's page says in one line whether its history needs a look; the streams are behind it.
+  const history = section.locator('[data-open="history"]');
+  await history.getByText('1 of 1 needs attention', { exact: true }).waitFor();
+  await history.click();
+  await section.getByRole('heading', { level: 1, name: 'Sync history', exact: true }).waitFor();
   await button('Reset retry limit').waitFor();
   assert.ok(await button('Reset retry limit').isDisabled());
   health.respond([stream]);
@@ -502,8 +565,9 @@ test('Settings shows bounded connection health and separates disconnect from con
   assert.equal(reset.args.expectedRevision, 3);
   reset.succeed();
   await section.getByText('Retry limit reset. The saved sync position was preserved.').waitFor();
+  await button('Linear').click();
   assert.equal(await button('Pause').isDisabled(), true);
-  first.respond([{ ...row, revision: 4 }]);
+  feed.respond([{ ...row, revision: 4 }]);
   await button('Pause').click();
   const pause = await transport.connectionWrites.next();
   assert.equal(pause.name, 'connections:pause');
@@ -512,43 +576,57 @@ test('Settings shows bounded connection health and separates disconnect from con
   const retry = await transport.connectionWrites.next();
   assert.deepEqual(retry.args, pause.args);
   retry.succeed();
-  first.respond([{ ...row, revision: 5, state: 'paused' }]);
+  feed.respond([{ ...row, revision: 5, state: 'paused' }]);
   await button('Resume').click();
   const resume = await transport.connectionWrites.next();
   assert.equal(resume.name, 'connections:resume');
   resume.succeed();
-  first.respond([{ ...row, revision: 6 }]);
+  feed.respond([{ ...row, revision: 6 }]);
+  // Disconnect asks first, and Cancel sends nothing.
   await button('Disconnect').click();
-  await button('Confirm disconnect').click();
+  await dialog.getByRole('heading', { name: 'Disconnect Linear?', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(transport.connectionWrites.count, 4);
+  await button('Disconnect').click();
+  await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
   const disconnect = await transport.connectionWrites.next();
   assert.equal(disconnect.name, 'connections:disconnect');
+  assert.equal(disconnect.args.expectedRevision, 6);
   disconnect.succeed();
-  first.respond([{ ...row, state: 'disconnected', revision: 7 }]);
-  await button('Remove imported metadata').click();
-  await button('Cancel').click();
-  await button('Remove imported metadata').click();
-  await button('Confirm removal').click();
+  feed.respond([{ ...row, state: 'disconnected', revision: 7 }]);
+  // Removing what was imported is a second, separate confirmation: from the list or from the connection's own page.
+  await section.getByText(/Its imported data is still stored$/).waitFor();
+  await button('Remove imported data').waitFor();
+  await button('Connections').click();
+  const gone = section.getByRole('list', { name: 'Disconnected', exact: true });
+  await gone.getByText('Disconnected · its imported data is still stored', { exact: true }).waitFor();
+  await gone.getByRole('button', { name: 'Remove imported data for Linear', exact: true }).click();
+  await dialog.getByRole('heading', { name: 'Remove imported Linear data?', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(transport.connectionWrites.count, 5);
+  await gone.getByRole('button', { name: 'Remove imported data for Linear', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
   const purge = await transport.connectionWrites.next();
   assert.equal(purge.name, 'connections:purgePage');
   assert.equal(purge.args.expectedRevision, 7);
   purge.succeed();
-  first.respond([{ ...row, state: 'disconnected', revision: 8, purgeComplete: true }]);
-  await section.getByText('Imported metadata removed.').waitFor();
+  feed.respond([{ ...row, state: 'disconnected', revision: 8, purgeComplete: true }]);
+  await gone.getByText('Disconnected · imported data removed', { exact: true }).waitFor();
+  assert.equal(await gone.getByRole('button', { name: 'Remove imported data for Linear', exact: true }).count(), 0);
   assert.ok(!(await section.innerText()).includes('never-render-'));
 });
 
 test('Settings shows an expired Outlook sync position until the calendar refresh completes', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  const feed = await transport.connectionReads.next();
+  const { transport, section, feed } = await openConnections(t);
   feed.respond([{ publicId: 'outlook-connection', revision: 1, provider: 'outlook', state: 'active',
     resourceCount: 1, requestedScopes: ['Calendars.Read'], grantedScopes: ['Calendars.Read'], purgeComplete: false }]);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  const health = await transport.connectionReads.next();
+  const health = await openConnection(transport, section, 'outlook-connection');
   const stream = { publicId: 'calendar-stream', revision: 2, state: 'resync_required', retryAt: null,
     lastSuccessAt: Date.UTC(2023, 5, 7), lastErrorAt: Date.UTC(2024, 5, 7), hasError: true };
   health.respond([stream]);
+  await section.locator('[data-open="history"]').click();
   const refresh = section.getByText('Calendar refresh required', { exact: true });
   const explanation = section.getByText(/last confirmed meetings.*visible.*complete calendar refresh/i);
   const lastSuccess = section.getByText(/^Last successful sync/);
@@ -582,17 +660,13 @@ test('Settings shows an expired Outlook sync position until the calendar refresh
 });
 
 test('Settings requests the chosen Outlook calendar and respects per-calendar refresh eligibility', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  const feed = await transport.connectionReads.next();
+  const { transport, section, feed, button } = await openConnections(t);
   const row = { publicId: 'outlook-owner', revision: 3, provider: 'outlook', state: 'active',
     resourceCount: 2, requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false };
   feed.respond([row]);
-  await section.getByText('Active', { exact: true }).waitFor();
+  await section.locator('[data-connection="outlook"]').getByText('Connected · 2 calendars', { exact: true }).waitFor();
   assert.equal(transport.outlookCalendarReads.count, 0);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  const history = await transport.connectionReads.next();
+  const history = await openConnection(transport, section, row.publicId);
   const stream = { publicId: 'work-checkpoint', revision: 8, state: 'resync_required', retryAt: null,
     lastSuccessAt: null, lastErrorAt: null, hasError: true };
   history.respond([stream]);
@@ -621,16 +695,19 @@ test('Settings requests the chosen Outlook calendar and respects per-calendar re
   assert.deepEqual(retry.args, first.args);
   retry.succeed();
   await section.getByText('Calendar refresh requested.').waitFor();
-  assert.ok(await section.getByRole('heading', { name: 'Integrations' }).evaluate(node => node === globalThis.document.activeElement));
+  assert.ok(await section.getByRole('heading', { level: 1, name: 'Outlook calendar', exact: true }).evaluate(node => node === globalThis.document.activeElement));
   for (const refreshState of ['queued', 'exhausted', 'unavailable']) {
     calendars.respond([fresh, { ...work, refreshState }]);
     await section.getByText(new RegExp('^refresh[^.]*' + refreshState, 'i')).waitFor();
     assert.ok(await refresh(work.calendarId).isDisabled());
     assert.ok(await refresh(fresh.calendarId).isEnabled());
     if (refreshState === 'exhausted') {
+      // The retry limit is reset from Sync history, where the stream carries its calendar's name.
       history.respond([{ ...stream, retryExhausted: true }]);
+      await section.locator('[data-open="history"]').click();
       await section.getByRole('group', { name: 'Sync history for work-selected', exact: true })
         .getByRole('button', { name: 'Reset retry limit' }).waitFor();
+      await button('Outlook calendar').click();
     }
   }
   calendars.respond([{ ...work, refreshState: 'deferred', retryAt: Date.now() + 1300 }]);
@@ -648,15 +725,11 @@ test('Settings requests the chosen Outlook calendar and respects per-calendar re
 });
 
 test('Settings changes automatic refresh for one selected Outlook calendar and shows its next run', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
+  const { page, transport, section, feed: connections } = await openConnections(t);
   const connection = { publicId: 'outlook-automatic', revision: 4, provider: 'outlook', state: 'active', resourceCount: 2,
     requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false };
-  const connections = await transport.connectionReads.next();
   connections.respond([connection]);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  (await transport.connectionReads.next()).respond([]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   const calendars = await transport.outlookCalendarReads.next();
   const work = { calendarId: 'work', checkpointRevision: 3, recovery: false, refreshState: 'ready', retryAt: null };
   const other = { ...work, calendarId: 'personal' };
@@ -682,9 +755,10 @@ test('Settings changes automatic refresh for one selected Outlook calendar and s
   const enabled = { ...work, checkpointRevision: 4, cadence: { revision: 1, intervalHours: 6, nextAt } };
   calendars.respond([enabled, other]);
   await section.getByText(/Next automatic refresh/).waitFor();
+  // A hold on every automatic import shows on the calendar as a deferred refresh.
   connections.respond([connection], null, { automaticImportsDeferred: true });
-  await section.getByText('Automatic provider refreshes are on hold to reduce deployment usage.').waitFor();
   await section.getByText(/Next automatic check/).waitFor();
+  await section.getByText('Automatic refresh deferred to reduce deployment usage.', { exact: true }).waitFor();
   calendars.respond([{ ...enabled, cadence: { ...enabled.cadence, usageDeferred: true } }, other]);
   connections.respond([connection]);
   const deferred = section.getByText('Automatic refresh deferred to reduce deployment usage.', { exact: true });
@@ -727,13 +801,10 @@ test('Settings changes automatic refresh for one selected Outlook calendar and s
 });
 
 test('Settings explains a saved automatic refresh failure when the owner opens the calendar later', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  (await transport.connectionReads.next()).respond([{ publicId: 'outlook-automatic', revision: 4, provider: 'outlook', state: 'active',
+  const { transport, section, feed } = await openConnections(t);
+  feed.respond([{ publicId: 'outlook-automatic', revision: 4, provider: 'outlook', state: 'active',
     resourceCount: 1, requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false }]);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  (await transport.connectionReads.next()).respond([]);
+  (await openConnection(transport, section, 'outlook-automatic')).respond([]);
   const calendars = await transport.outlookCalendarReads.next();
   const work = { calendarId: 'work', checkpointRevision: 4, recovery: false, refreshState: 'ready', retryAt: null };
   calendars.respond([{ ...work, lastRefreshFailed: true, cadence: { revision: 3, intervalHours: 0, stopReason: 'read_failed' } }]);
@@ -750,14 +821,11 @@ test('Settings explains a saved automatic refresh failure when the owner opens t
 });
 
 test('Settings restores an ambiguous automatic refresh change for the original owner only', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
+  const { page, transport, section, feed } = await openConnections(t);
   const connection = { publicId: 'outlook-automatic', revision: 4, provider: 'outlook', state: 'active', resourceCount: 1,
     requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false };
-  (await transport.connectionReads.next()).respond([connection]);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  (await transport.connectionReads.next()).respond([]);
+  feed.respond([connection]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   (await transport.outlookCalendarReads.next()).respond([{ calendarId: 'work', checkpointRevision: 9, recovery: false,
     refreshState: 'ready', retryAt: null, cadence: { revision: 5, intervalHours: 0 } }]);
   await section.getByRole('combobox', { name: 'Automatic refresh for work', exact: true }).selectOption('1');
@@ -771,13 +839,16 @@ test('Settings restores an ambiguous automatic refresh change for the original o
   transport.expire();
   await page.getByRole('alert').getByText(/session expired/i).waitFor();
   await signIn(page, 'inert-password', 'test-other');
+  await openSettings(page, 'connections');
   (await transport.connectionReads.next()).respond([]);
-  await section.getByText('No connections on this page.').waitFor();
+  await section.getByText('Nothing connected yet.').waitFor();
   assert.equal(await retry.count(), 0);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   await signIn(page);
+  await openSettings(page, 'connections');
   (await transport.connectionReads.next()).respond([{ ...connection, revision: 5 }]);
+  await section.getByRole('alert').filter({ hasText: 'The last change is unconfirmed. Retry to check its result.' }).waitFor();
   await retry.click();
   const replay = await transport.connectionWrites.next();
   assert.equal(replay.name, 'connections:setOutlookCadence');
@@ -787,14 +858,11 @@ test('Settings restores an ambiguous automatic refresh change for the original o
 });
 
 test('Settings refreshes the upcoming Outlook week and keeps the saved dates until the new week finishes', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
+  const { page, transport, section, feed: list } = await openConnections(t);
   const connection = { publicId: 'outlook-weeks', revision: 4, provider: 'outlook', state: 'active', resourceCount: 5,
     requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false };
-  (await transport.connectionReads.next()).respond([connection]);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  (await transport.connectionReads.next()).respond([]);
+  list.respond([connection]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   const feed = await transport.outlookCalendarReads.next();
   const savedWindow = { startAt: Date.UTC(2028, 9, 29, 5), endAt: Date.UTC(2028, 10, 5, 5) };
   const nextWindow = { startAt: Date.UTC(2028, 10, 3, 5), endAt: Date.UTC(2028, 10, 10, 6) };
@@ -848,14 +916,11 @@ test('Settings refreshes the upcoming Outlook week and keeps the saved dates unt
 });
 
 test('Settings can keep the saved Outlook week after a failed refresh and preserve the retry delay', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
+  const { page, transport, section, feed: list } = await openConnections(t);
   const connection = { publicId: 'outlook-weeks', revision: 4, provider: 'outlook', state: 'active', resourceCount: 1,
     requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false };
-  (await transport.connectionReads.next()).respond([connection]);
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  (await transport.connectionReads.next()).respond([]);
+  list.respond([connection]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   const feed = await transport.outlookCalendarReads.next();
   const saved = { calendarId: 'work', checkpointRevision: 8, recovery: false, refreshState: 'queued', retryAt: null,
     savedWindow: { startAt: Date.UTC(2028, 10, 1), endAt: Date.UTC(2028, 10, 8) } };
@@ -887,12 +952,14 @@ test('Settings can keep the saved Outlook week after a failed refresh and preser
   transport.expire();
   await page.getByRole('alert').getByText(/session expired/i).waitFor();
   await signIn(page, 'inert-password', 'test-other');
+  await openSettings(page, 'connections');
   (await transport.connectionReads.next()).respond([]);
-  await section.getByText('No connections on this page.').waitFor();
+  await section.getByText('Nothing connected yet.').waitFor();
   assert.equal(await retry.count(), 0);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   await signIn(page);
+  await openSettings(page, 'connections');
   (await transport.connectionReads.next()).respond([connection]);
   await retry.click();
   const replay = await transport.connectionWrites.next();
@@ -900,14 +967,13 @@ test('Settings can keep the saved Outlook week after a failed refresh and preser
   assert.deepEqual(replay.args, first.args);
   replay.succeed();
   await section.getByRole('status').filter({ hasText: /saved week.*retry/i }).waitFor();
-  await section.getByRole('button', { name: 'Sync details' }).click();
-  (await transport.connectionReads.next()).respond([]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   await page.clock.install({ time: new Date(retryAt - 3_000) });
   const deferred = { ...saved, refreshState: 'deferred', retryAt, advanceAvailableAt: retryAt, checkpointRevision: 10 };
   (await transport.outlookCalendarReads.next()).respond([deferred,
     { ...deferred, calendarId: 'blocked', refreshState: 'unavailable' },
     { ...deferred, calendarId: 'out-of-retries', refreshState: 'exhausted' }]);
-  const work = section.locator('.stream').filter({ has: page.getByRole('button', { name: 'Refresh calendar work', exact: true }) });
+  const work = section.getByRole('group', { name: 'Outlook calendar work', exact: true });
   await work.getByText(/saved window in UTC.*2028-11-01.*excluding 2028-11-08/i).waitFor();
   assert.equal(await keep.count(), 0);
   assert.equal(await section.getByText(/upcoming window in UTC/i).count(), 0);
@@ -927,14 +993,11 @@ test('Settings can keep the saved Outlook week after a failed refresh and preser
 
 for (const upcomingWeek of [false, true]) {
   test('Settings restores an ambiguous ' + (upcomingWeek ? 'upcoming week' : 'first') + ' Outlook refresh for the original owner only', async t => {
-    const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-    await signIn(page);
-    const section = page.getByRole('region', { name: 'Integrations' });
+    const { page, transport, section, feed } = await openConnections(t);
     const connection = { publicId: 'outlook-pair', revision: 2, provider: 'outlook', state: 'active',
       resourceCount: 1, requestedScopes: ['Calendars.ReadBasic'], grantedScopes: ['Calendars.ReadBasic'], purgeComplete: false };
-    (await transport.connectionReads.next()).respond([connection]);
-    await section.getByRole('button', { name: 'Sync details' }).click();
-    (await transport.connectionReads.next()).respond([]);
+    feed.respond([connection]);
+    (await openConnection(transport, section, connection.publicId)).respond([]);
     const calendar = { calendarId: 'chosen', checkpointRevision: 0, recovery: false, refreshState: 'ready', retryAt: null };
     (await transport.outlookCalendarReads.next()).respond([upcomingWeek ? { ...calendar, canAdvanceWindow: true,
       checkpointRevision: 6, savedWindow: { startAt: Date.UTC(2028, 0, 1), endAt: Date.UTC(2028, 0, 8) } } : calendar]);
@@ -948,12 +1011,14 @@ for (const upcomingWeek of [false, true]) {
     transport.expire();
     await page.getByRole('alert').getByText(/session expired/i).waitFor();
     await signIn(page, 'inert-password', 'test-other');
+    await openSettings(page, 'connections');
     (await transport.connectionReads.next()).respond([]);
-    await section.getByText('No connections on this page.').waitFor();
+    await section.getByText('Nothing connected yet.').waitFor();
     assert.equal(await retry.count(), 0);
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
     await signIn(page);
+    await openSettings(page, 'connections');
     (await transport.connectionReads.next()).respond([{ ...connection, revision: 3 }]);
     await retry.click();
     const replay = await transport.connectionWrites.next();
@@ -965,33 +1030,42 @@ for (const upcomingWeek of [false, true]) {
 }
 
 test('Settings requests one selected Linear page and preserves its operation ID during retry', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  const button = name => section.getByRole('button', { name, exact: true });
+  const { page, transport, section, feed, button } = await openConnections(t);
   const row = { publicId: 'linear-owner', revision: 3, provider: 'linear', state: 'active',
     resourceCount: 2, requestedScopes: ['read'], grantedScopes: ['read'], purgeComplete: false };
-  const feed = await transport.connectionReads.next();
   feed.respond([row]);
-  await button('Sync details').waitFor();
+  await section.locator('[data-connection="linear"]').waitFor();
   assert.equal(transport.linearTeamReads.count, 0);
-  await button('Sync details').click();
-  (await transport.connectionReads.next()).respond([]);
+  (await openConnection(transport, section, row.publicId)).respond([]);
   const teams = await transport.linearTeamReads.next();
   assert.deepEqual(teams.args, { workspaceId: 'personal-workspace', publicId: row.publicId });
   const first = { teamId: 'team-a', checkpointRevision: 0, refreshState: 'ready', hasNextPage: false };
   const other = { ...first, teamId: 'team-b', refreshState: 'unavailable' };
+  // The connection's page has one short line for each team; the dates of its last page and last full scan are in Sync history.
   const team = section.getByRole('group', { name: 'Linear team team-a', exact: true });
-  const pageStatus = team.getByText(/^Last successful page/);
-  const scanStatus = team.getByText(/^Last complete team scan/);
-  const saved = team.getByText(/next page pending/i);
+  const line = team.locator('.ks-sub');
+  const recorded = section.locator('.ks-row').filter({ hasText: 'team-a' });
+  const pageStatus = recorded.getByText(/^Last successful page/);
+  const scanStatus = recorded.getByText(/^Last complete team scan/);
+  const openHistory = async () => {
+    await section.locator('[data-open="history"]').click();
+    await section.getByRole('heading', { level: 1, name: 'Sync history', exact: true }).waitFor();
+  };
+  const closeHistory = async () => {
+    await button('Linear').click();
+    await team.waitFor();
+  };
   const refresh = button('Refresh Linear team team-a');
   const next = button('Load next page for Linear team team-a');
   teams.respond([first, other]);
   await refresh.waitFor();
+  assert.equal(await line.innerText(), 'Not refreshed yet');
+  await section.getByRole('group', { name: 'Linear team team-b', exact: true }).getByText('Refresh unavailable for this team', { exact: true }).waitFor();
+  assert.equal(await button('Refresh Linear team team-b').count(), 0);
+  await openHistory();
   assert.match(await pageStatus.innerText(), /none recorded/i);
   assert.match(await scanStatus.innerText(), /not yet confirmed/i);
-  assert.equal(await button('Refresh Linear team team-b').count(), 0);
+  await closeHistory();
   await page.context().setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
   assert.ok(await refresh.isDisabled());
@@ -1008,24 +1082,31 @@ test('Settings requests one selected Linear page and preserves its operation ID 
   const retry = await transport.connectionWrites.next();
   assert.deepEqual(retry.args, start.args);
   retry.succeed();
+  await section.getByText('Team refresh requested.', { exact: true }).waitFor();
   const continued = { ...first, checkpointRevision: 7, hasNextPage: true, lastSuccessAt: Date.UTC(2025, 1, 3) };
   teams.respond([{ ...continued, refreshState: 'queued' }, other]);
-  await section.getByText(/refresh queued/i).waitFor();
+  await team.getByText(/^Refreshed .* · refresh queued$/).waitFor();
   assert.equal(await refresh.count(), 0);
-  assert.ok(await saved.isVisible());
+  assert.equal(await next.count(), 0);
+  await openHistory();
   assert.match(await scanStatus.innerText(), /not yet confirmed/i);
+  await closeHistory();
   const priorScan = { ...continued, lastCompleteScanAt: Date.UTC(2025, 1, 1) };
   teams.respond([{ ...priorScan, refreshState: 'exhausted' }, other]);
-  await section.getByText(/retries exhausted/i).waitFor();
+  await team.getByText('Retries used up. Reset the retry limit in Sync history, then pick an interval.', { exact: true }).waitFor();
   assert.equal(await next.count(), 0);
-  assert.ok(await saved.isVisible());
+  await openHistory();
   assert.equal(await scanStatus.locator('time').getAttribute('datetime'), '2025-02-01T00:00:00.000Z');
+  await closeHistory();
   teams.respond([{ ...priorScan, refreshState: 'deferred', retryAt: Date.now() + 1500 }, other]);
-  await section.getByText(/available after/i).waitFor();
+  await team.getByText(/can refresh again after/i).waitFor();
   assert.equal(await next.count(), 0);
-  assert.ok(await saved.isVisible());
+  // Once the delay has passed, the page still to load is offered.
   await next.waitFor();
+  await team.getByText(/^Refreshed .* · more issues to load$/).waitFor();
+  await openHistory();
   assert.equal(await pageStatus.locator('time').getAttribute('datetime'), '2025-02-03T00:00:00.000Z');
+  await closeHistory();
   assert.equal(transport.connectionWrites.count, 2);
   await next.click();
   const continuation = await transport.connectionWrites.next();
@@ -1035,27 +1116,25 @@ test('Settings requests one selected Linear page and preserves its operation ID 
   continuation.succeed();
   teams.respond([{ ...first, checkpointRevision: 8, lastSuccessAt: Date.UTC(2025, 1, 5), lastCompleteScanAt: Date.UTC(2025, 1, 5) }, other]);
   await refresh.waitFor();
+  assert.equal(await team.getByText(/more issues to load/).count(), 0);
+  await openHistory();
   assert.equal(await scanStatus.locator('time').getAttribute('datetime'), '2025-02-05T00:00:00.000Z');
-  assert.equal(await saved.count(), 0);
   teams.respond([{ ...first, checkpointRevision: 8, lastSuccessAt: Date.UTC(2025, 1, 5) }, other]);
-  await team.getByText(/Last complete team scan.*not yet confirmed/i).waitFor();
+  await recorded.getByText(/Last complete team scan.*not yet confirmed/i).waitFor();
+  await closeHistory();
   feed.respond([{ ...row, state: 'paused', revision: 4 }]);
   await teams.removed();
   assert.equal(await next.count(), 0);
+  assert.equal(await refresh.count(), 0);
 });
 
 test('Settings schedules one selected Linear team, blocks offline changes and replays an uncertain interval change', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  const button = name => section.getByRole('button', { name, exact: true });
+  const { page, transport, section, feed, button } = await openConnections(t);
   const select = id => section.getByRole('combobox', { name: 'Automatic refresh for Linear team ' + id, exact: true });
   const connection = { publicId: 'linear-automatic', revision: 5, provider: 'linear', state: 'active', resourceCount: 2,
     requestedScopes: ['read'], grantedScopes: ['read'], purgeComplete: false };
-  const feed = await transport.connectionReads.next();
   feed.respond([connection]);
-  await button('Sync details').click();
-  (await transport.connectionReads.next()).respond([]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   const teams = await transport.linearTeamReads.next();
   const work = { teamId: 'maintenance', checkpointRevision: 8, refreshState: 'ready', hasNextPage: true };
   const other = { teamId: 'docs', checkpointRevision: 0, refreshState: 'ready', hasNextPage: false };
@@ -1064,7 +1143,9 @@ test('Settings schedules one selected Linear team, blocks offline changes and re
   await interval.waitFor();
   assert.equal(await interval.inputValue(), '0');
   assert.deepEqual(await interval.getByRole('option').allTextContents(), ['Off', 'Every hour', 'Every 6 hours', 'Every 24 hours']);
-  await section.getByText(/one page of assigned issues.*planner is closed/i).waitFor();
+  const team = section.getByRole('group', { name: 'Linear team maintenance', exact: true });
+  await team.getByText('Not refreshed yet · more issues to load', { exact: true }).waitFor();
+  await section.getByText(/issues assigned to you, one page per refresh, even when the app is closed/i).waitFor();
   await page.context().setOffline(true);
   await page.getByText('Offline. Task changes are paused.').waitFor();
   assert.ok(await interval.isDisabled());
@@ -1087,12 +1168,13 @@ test('Settings schedules one selected Linear team, blocks offline changes and re
   const nextAt = Date.UTC(2028, 0, 3, 14);
   const enabled = { ...work, checkpointRevision: 9, cadence: { revision: 1, intervalHours: 6, nextAt } };
   teams.respond([{ ...enabled, cadence: { ...enabled.cadence, usageDeferred: true } }, other]);
-  await section.getByText('Automatic refresh deferred to reduce deployment usage.', { exact: true }).waitFor({ timeout: 3000 });
+  // Held back to reduce usage: the team's line says so in place of its next run.
+  await team.getByText(/ · on hold, next check at /).waitFor({ timeout: 3000 });
   assert.equal(await interval.inputValue(), '6');
   assert.ok(await button('Load next page for Linear team maintenance').isEnabled());
   teams.respond([enabled, other]);
-  await section.getByText(/Next automatic refresh/).waitFor();
-  assert.equal(await section.locator('time[datetime="2028-01-03T14:00:00.000Z"]').count(), 1);
+  await team.getByText(/ · next at .*2028/).waitFor();
+  assert.equal(await team.getByText(/on hold/).count(), 0);
   assert.equal(await interval.inputValue(), '6');
   assert.equal(await select('docs').inputValue(), '0');
   assert.ok(await button('Load next page for Linear team maintenance').isEnabled());
@@ -1102,9 +1184,9 @@ test('Settings schedules one selected Linear team, blocks offline changes and re
     expectedCadenceRevision: 1, intervalHours: 0 });
   off.succeed();
   teams.respond([{ ...work, cadence: { revision: 2, intervalHours: 0 } }, other]);
-  await section.getByText(/Next automatic refresh/).waitFor({ state: 'detached' });
+  await team.getByText(/next at /).waitFor({ state: 'detached' });
   teams.respond([{ ...work, cadence: { revision: 4, intervalHours: 0, stopReason: 'read_failed' } }, other]);
-  await section.getByText(/automatic refresh stopped.*scheduled read failed/i).waitFor();
+  await team.getByText('Stopped after a failed read. Pick an interval to start again.', { exact: true }).waitFor();
   assert.equal(await interval.inputValue(), '0');
   assert.ok(await interval.isEnabled());
   feed.respond([{ ...connection, state: 'paused', revision: 6 }]);
@@ -1113,27 +1195,25 @@ test('Settings schedules one selected Linear team, blocks offline changes and re
 });
 
 test('Settings lists selected GitHub repositories, which are checked when Pull requests opens', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const section = page.getByRole('region', { name: 'Integrations' });
-  const button = name => section.getByRole('button', { name, exact: true });
+  const { page, transport, section, feed } = await openConnections(t);
   const connection = { publicId: 'github-automatic', revision: 4, provider: 'github', state: 'active',
     resourceCount: 2, requestedScopes: ['pull_requests:read'], grantedScopes: ['pull_requests:read'], purgeComplete: false };
-  const feed = await transport.connectionReads.next();
   feed.respond([connection]);
+  await section.locator('[data-connection="github"]').getByText('Connected · 2 repositories', { exact: true }).waitFor();
   assert.equal(transport.githubRepositoryReads.count, 0);
-  await button('Sync details').click();
-  (await transport.connectionReads.next()).respond([]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
   const read = await transport.githubRepositoryReads.next();
   assert.deepEqual(read.args, { workspaceId: 'personal-workspace', publicId: 'github-automatic' });
   const repo = { repository: 'sample/planner', refreshState: 'ready', checkpointRevision: 2 };
   const other = { repository: 'sample/notes', refreshState: 'unavailable', checkpointRevision: 0 };
   read.respond([repo, other]);
   await section.getByRole('group', { name: 'GitHub repository sample/planner' }).waitFor();
-  await section.getByText('Linked pull requests are checked with GitHub when you open Pull requests.', { exact: true }).waitFor();
+  await section.getByRole('heading', { name: 'Repositories · 2', exact: true }).waitFor();
+  await section.getByText('Checked when you open Pull requests', { exact: false }).waitFor();
+  await section.getByText('There is no background schedule. Each check adds at most 10 per repository.', { exact: true }).waitFor();
   // There is no schedule to pick any more.
   assert.equal(await section.getByRole('combobox', { name: /Automatic refresh for GitHub repository/ }).count(), 0);
-  await section.getByRole('group', { name: 'GitHub repository sample/notes' }).getByText('Refresh unavailable for this repository.').waitFor();
+  await section.getByRole('group', { name: 'GitHub repository sample/notes' }).getByText('Klaxon can’t read this repository with the saved token', { exact: true }).waitFor();
   const nextAt = Date.UTC(2028, 0, 3, 14);
   await page.clock.install({ time: new Date(nextAt - 3_000) });
   read.respond([{ ...repo, refreshState: 'cooldown', retryAt: nextAt, checkpointRevision: 3 }, other]);
@@ -1145,24 +1225,111 @@ test('Settings lists selected GitHub repositories, which are checked when Pull r
   await read.removed();
 });
 
+test('Settings turns Find my pull requests off and on, retries an unconfirmed change and shows what each repository found', async t => {
+  const { transport, section, feed, button } = await openConnections(t);
+  const connection = { publicId: 'github-discovery', revision: 4, provider: 'github', state: 'active',
+    resourceCount: 2, requestedScopes: ['pull_requests:read'], grantedScopes: ['pull_requests:read'], purgeComplete: false };
+  feed.respond([connection]);
+  (await openConnection(transport, section, connection.publicId)).respond([]);
+  const status = await transport.discoveryReads.next();
+  assert.deepEqual(status.args, { workspaceId: 'personal-workspace', publicId: connection.publicId });
+  (await transport.githubRepositoryReads.next()).respond([
+    { repository: 'sample/planner', refreshState: 'ready', checkpointRevision: 2 },
+    { repository: 'sample/notes', refreshState: 'ready', checkpointRevision: 0 }]);
+  const toggle = section.getByRole('switch', { name: 'Find my pull requests', exact: true });
+  const shows = checked => section.getByRole('switch', { name: 'Find my pull requests', exact: true, checked }).waitFor();
+  const repository = name => section.getByRole('group', { name: 'GitHub repository ' + name, exact: true });
+  const alert = section.getByRole('alert');
+  // The switch shows what the backend has.
+  await shows(true);
+  status.respond({ enabled: false, repositories: [] });
+  await shows(false);
+  assert.equal(await repository('sample/planner').locator('.ks-sub').count(), 0);
+
+  // A refused change says so, and the switch goes back to what is saved.
+  await toggle.click();
+  const refused = await transport.connectionWrites.next();
+  assert.equal(refused.name, 'githubDiscovery:setEnabled');
+  assert.match(refused.args.operationId, /^[0-9a-f-]{36}$/i);
+  assert.deepEqual(refused.args, { workspaceId: 'personal-workspace', publicId: connection.publicId,
+    operationId: refused.args.operationId, expectedRevision: 4, enabled: true });
+  assert.ok(await toggle.isDisabled());
+  refused.fail({ code: 'REVISION_CONFLICT' });
+  await alert.filter({ hasText: 'The connection changed. Try again.' }).waitFor();
+  await shows(false);
+  assert.ok(await toggle.isEnabled());
+  assert.equal(await button('Retry change').count(), 0);
+
+  // A change with no answer is held, and Retry sends the same operation again.
+  await toggle.click();
+  const lost = await transport.connectionWrites.next();
+  assert.notEqual(lost.args.operationId, refused.args.operationId);
+  assert.deepEqual(lost.args, { ...refused.args, operationId: lost.args.operationId });
+  lost.fail();
+  await alert.filter({ hasText: 'The change is unconfirmed. Retry to check its result.' }).waitFor();
+  assert.ok(await toggle.isDisabled());
+  await button('Retry change').click();
+  const retry = await transport.connectionWrites.next();
+  assert.equal(retry.name, lost.name);
+  assert.deepEqual(retry.args, lost.args);
+  retry.succeed();
+  await alert.waitFor({ state: 'detached' });
+  assert.equal(await button('Retry change').count(), 0);
+
+  // Each repository row carries the result of its last check.
+  status.respond({ enabled: true, repositories: [
+    { repository: 'sample/planner', running: false, lastResult: 'success', lastResultAt: Date.now() - 60_000, lastCreated: 2 },
+    { repository: 'sample/notes', running: true }] });
+  await shows(true);
+  assert.ok(await toggle.isEnabled());
+  await repository('sample/planner').getByText(/^Checked .+ · 2 pull requests added$/).waitFor();
+  await repository('sample/notes').getByText('Checking now…', { exact: true }).waitFor();
+  status.respond({ enabled: true, repositories: [
+    { repository: 'sample/planner', running: false, lastResult: 'success', lastResultAt: Date.now() - 30_000, lastCreated: 0 },
+    { repository: 'sample/notes', running: false, lastResult: 'rate_limited', lastResultAt: Date.now() - 30_000 }] });
+  await repository('sample/notes').getByText(/^GitHub rate limit reached at .+\. Klaxon tries again next time\.$/).waitFor();
+  assert.match(await repository('sample/planner').locator('.ks-sub').innerText(), /^Checked [^·]+$/);
+
+  // Turning it off is one more write, as a new operation.
+  await toggle.click();
+  const off = await transport.connectionWrites.next();
+  assert.notEqual(off.args.operationId, lost.args.operationId);
+  assert.deepEqual(off.args, { ...refused.args, operationId: off.args.operationId, enabled: false });
+  off.succeed();
+  status.respond({ enabled: false, repositories: [] });
+  await shows(false);
+  assert.equal(await alert.count(), 0);
+  assert.equal(transport.connectionWrites.count, 4);
+});
+
 test('Settings Linear filters narrow selected teams, reject duplicate exclusions and preserve an uncertain save', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
-  const feed = await transport.connectionReads.next();
+  const { page, transport, section, feed } = await openConnections(t);
   const row = { publicId: 'linear-filter-connection', revision: 3, provider: 'linear', state: 'paused', resourceCount: 2,
     requestedScopes: ['read'], grantedScopes: ['read'], purgeComplete: false };
   feed.respond([row]);
-  await page.getByRole('button', { name: 'Edit import filters' }).click();
-  const read = await transport.connectionReads.next();
+  await section.locator('[data-connection="linear"]').getByText('Paused · 2 teams', { exact: true }).waitFor();
+  // Opening the connection reads its filters once, for the summary; the editor uses the same read.
+  (await openConnection(transport, section, row.publicId)).respond([]);
+  const read = await transport.filterReads.next();
+  assert.equal(read.name, 'connectionFilters:get');
   assert.deepEqual(read.args, { workspaceId: 'personal-workspace', publicId: row.publicId });
   const saved = { publicId: row.publicId, revision: 3, consentedTeamIds: ['team-a', 'team-b'],
     selectedTeamIds: null, excludedIssueIds: [], globalFiltersApplied: true };
+  await section.getByText('Loading what gets imported…', { exact: true }).waitFor();
   read.respond(saved);
+  const summary = term => section.locator('dl .ks-txt').filter({ has: page.getByText(term, { exact: true }) }).locator('dd');
+  await summary('Teams').waitFor();
+  assert.equal(await summary('Teams').innerText(), 'All 2 teams');
+  assert.equal(await summary('Issues to skip').innerText(), 'None');
+  assert.equal(await summary('When an issue closes or is unassigned').innerText(), 'Keep the task’s status');
+  await section.getByText('Workspace import filters also apply.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Edit import filters', exact: true }).click();
+  assert.equal(transport.filterReads.count, 1);
   const editor = page.getByRole('region', { name: 'Linear import filters' });
   const action = editor.getByRole('combobox', { name: 'When an assigned issue closes or becomes unassigned' });
   assert.equal(await action.inputValue(), 'keep');
   await action.selectOption('waiting');
-    await editor.getByText('Saving turns off any automatic refresh for this connection. Choose team intervals again in Sync details.').waitFor();
+  await editor.getByText('Saving turns off any automatic refresh for this connection. Choose each team’s interval again afterward.').waitFor();
   await editor.getByLabel('All consented teams').uncheck();
   await editor.getByLabel('team-b', { exact: true }).uncheck();
   const exclusions = editor.getByLabel('Excluded issue IDs');
@@ -1182,17 +1349,22 @@ test('Settings Linear filters narrow selected teams, reject duplicate exclusions
   transport.expire();
   await page.getByRole('alert').getByText(/session expired/i).waitFor();
   await signIn(page, 'inert-password', 'test-other');
+  await openSettings(page, 'connections');
   (await transport.connectionReads.next()).respond([]);
-  await page.getByText('No connections on this page.').waitFor();
+  await page.getByText('Nothing connected yet.').waitFor();
   assert.equal(await editor.count(), 0);
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   await signIn(page);
-  for (let i = 0; i < 2; i++) {
-    const query = await transport.connectionReads.next();
-    if (query.name === 'connectionFilters:get') query.respond({ ...saved, revision: 4 });
-    else query.respond([{ ...row, revision: 4 }]);
-  }
+  await openSettings(page, 'connections');
+  const list = await transport.connectionReads.next();
+  assert.equal(list.name, 'connections:list');
+  list.respond([{ ...row, revision: 4 }]);
+  // The connection comes back open on its unsaved filters, so its history and its filters are read again.
+  const reopened = await transport.connectionReads.next().catch(() => undefined);
+  assert.equal(reopened?.name, 'connections:checkpoints', 'the connection reopens on its unconfirmed filter change for its owner');
+  reopened.respond([]);
+  (await transport.filterReads.next()).respond({ ...saved, revision: 4 });
   await editor.getByRole('button', { name: 'Retry filter change' }).waitFor();
   assert.equal(await action.inputValue(), 'waiting');
   assert.ok(await action.isDisabled());
@@ -1200,20 +1372,24 @@ test('Settings Linear filters narrow selected teams, reject duplicate exclusions
   const retry = await transport.connectionWrites.next();
   assert.deepEqual(retry.args, first.args);
   retry.succeed();
-  await page.getByRole('region', { name: 'Integrations' }).getByText('Import filters saved.').waitFor();
+  await section.getByRole('status').filter({ hasText: 'Import filters saved.' }).waitFor();
+  await page.getByRole('button', { name: 'Edit import filters', exact: true }).waitFor();
 });
 
 test('Settings Linear filters preserve the current inactive issue action across conflicts and filter-only saves', async t => {
-  const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
-  await signIn(page);
+  const { page, transport, section, feed } = await openConnections(t);
   const row = { publicId: 'linear-inactive-policy', revision: 3, provider: 'linear', state: 'active', resourceCount: 1,
     requestedScopes: ['read'], grantedScopes: ['read'], purgeComplete: false };
-  (await transport.connectionReads.next()).respond([row]);
-  await page.getByRole('button', { name: 'Edit import filters' }).click();
-  const read = await transport.connectionReads.next();
+  feed.respond([row]);
+  (await openConnection(transport, section, row.publicId)).respond([]);
+  const read = await transport.filterReads.next();
   const saved = { publicId: row.publicId, revision: 3, consentedTeamIds: ['team-a'], selectedTeamIds: null,
     excludedIssueIds: [], globalFiltersApplied: false, inactiveIssueAction: 'waiting' };
   read.respond(saved);
+  await section.getByText('Your 1 team', { exact: true }).waitFor();
+  await section.getByText('Move the task to Waiting', { exact: true }).waitFor();
+  assert.equal(await section.getByText('Workspace import filters also apply.', { exact: true }).count(), 0);
+  await page.getByRole('button', { name: 'Edit import filters', exact: true }).click();
   const editor = page.getByRole('region', { name: 'Linear import filters' });
   const action = editor.getByRole('combobox');
   const save = editor.getByRole('button', { name: 'Save filters' });
@@ -1234,8 +1410,12 @@ test('Settings Linear filters preserve the current inactive issue action across 
   assert.equal(filterOnly.args.expectedRevision, 4);
   filterOnly.succeed();
   await page.getByText('Import filters saved.').waitFor();
-  await page.getByRole('button', { name: 'Edit import filters' }).click();
-  (await transport.connectionReads.next()).respond({ ...saved, revision: 5, excludedIssueIds: ['skip-1'] });
+  // The summary and the editor share one read, so reopening the editor asks for nothing new.
+  read.respond({ ...saved, revision: 5, excludedIssueIds: ['skip-1'] });
+  await section.locator('dl').getByText('skip-1', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Edit import filters', exact: true }).click();
+  assert.equal(await editor.getByLabel('Excluded issue IDs').inputValue(), 'skip-1');
+  assert.equal(transport.filterReads.count, 1);
   await action.selectOption('keep');
   await save.click();
   const optOut = await transport.connectionWrites.next();
@@ -1248,8 +1428,14 @@ test('Settings Linear filters preserve the current inactive issue action across 
 test('Settings issues only a bearer hash, retries the same issuance and clears one-time disclosure across sessions', async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
   await signIn(page);
-  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+  await page.getByRole('heading', { level: 1, name: 'General', exact: true }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'Settings', exact: true }).getAttribute('aria-current'), 'page');
+  await openSettings(page, 'agents');
+  await page.getByRole('heading', { level: 1, name: 'Dot and agents', exact: true }).waitFor();
+  const dialog = page.getByRole('dialog');
+  const toList = () => page.locator('button.ks-back', { hasText: 'Dot and agents' }).click();
+  await page.getByText('No agents have access.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Create a token', exact: true }).click();
   await page.getByLabel('Credential label').fill('Task helper');
   await page.getByRole('button', { name: 'Issue credential' }).click();
   const issue = await transport.agentWrites.next();
@@ -1275,30 +1461,43 @@ test('Settings issues only a bearer hash, retries the same issuance and clears o
     ...Object.values(globalThis.localStorage), ...Object.values(globalThis.sessionStorage), globalThis.history.state,
   ]);
   assert.ok(!JSON.stringify(stored).includes(bearer));
+  // Hiding the token returns to the list, where the new agent is a row that opens its own page.
   await page.getByRole('button', { name: 'Hide token' }).click();
   await disclosure.waitFor({ state: 'detached' });
-  await page.getByText('OAuth setup identifiers', { exact: true }).click();
+  await page.getByRole('button', { name: 'Task helper', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Task helper', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'OAuth setup identifiers', exact: true }).waitFor();
   await page.getByText('personal-public', { exact: true }).waitFor();
   await page.getByText(row.publicId, { exact: true }).waitFor();
   assert.equal(await page.getByText(issue.args.tokenHash, { exact: true }).count(), 0);
   assert.equal(await page.getByText(issue.args.workspaceId, { exact: true }).count(), 0);
   await page.getByRole('button', { name: 'Enable OAuth for Task helper' }).click();
-  const review = page.getByRole('region', { name: 'Credential access confirmation' });
-  for (const value of Object.values(principal)) await review.getByText(value, { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Confirm OAuth access' }).click();
+  await dialog.getByRole('heading', { name: 'Enable OAuth for Task helper?', exact: true }).waitFor();
+  for (const value of Object.values(principal)) await dialog.getByText(value, { exact: true }).waitFor();
+  // Cancel sends nothing.
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(transport.agentWrites.count, 2);
+  await page.getByRole('button', { name: 'Enable OAuth for Task helper' }).click();
+  await dialog.getByRole('button', { name: 'Enable OAuth', exact: true }).click();
   const grant = await transport.agentWrites.next();
   assert.equal(grant.name, 'agentCredentials:bindOAuth');
   assert.deepEqual(grant.args, { workspaceId: issue.args.workspaceId, publicId: row.publicId, expectedPrincipal: principal });
   grant.succeed({ ...row, oauthBound: true });
-  await page.getByText('OAuth enabled', { exact: true }).waitFor();
+  const pill = page.locator('.agents-headline .ks-pill');
+  await pill.getByText('OAuth enabled', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Revoke Task helper' }).click();
-  await page.getByRole('button', { name: 'Confirm revocation' }).click();
+  await dialog.getByRole('heading', { name: 'Revoke Task helper?', exact: true }).waitFor();
+  await dialog.getByRole('button', { name: 'Revoke access', exact: true }).click();
   const revoke = await transport.agentWrites.next();
   assert.equal(revoke.name, 'agentCredentials:revoke');
   assert.equal(revoke.args.publicId, row.publicId);
   revoke.succeed({ ...row, oauthBound: false, revokedAt: Date.now() });
-  await page.getByText('Revoked', { exact: true }).waitFor();
+  await pill.getByText('Revoked', { exact: true }).waitFor();
   assert.equal(await page.getByText('OAuth enabled', { exact: true }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Revoke Task helper' }).count(), 0);
+  await toList();
+  await page.getByRole('button', { name: 'Create a token', exact: true }).click();
   await page.getByLabel('Credential label').fill('Pending credential');
   await page.getByRole('checkbox', { name: 'Read planning' }).check();
   await page.getByLabel('Preview plans', { exact: true }).check();
@@ -1309,8 +1508,12 @@ test('Settings issues only a bearer hash, retries the same issuance and clears o
   transport.expire();
   await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor();
   await signIn(page, 'inert-password', 'test-other');
-  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+  await page.getByRole('heading', { level: 1, name: 'General', exact: true }).waitFor();
+  await openSettings(page, 'agents');
+  await page.getByText('No agents have access.', { exact: true }).waitFor();
   late.succeed({ ...row, label: late.args.label, publicId: 'credential-2' });
+  await page.getByRole('button', { name: 'Create a token', exact: true }).click();
+  await page.getByLabel('Credential label').waitFor();
   assert.equal(await disclosure.count(), 0);
   assert.equal(await page.getByText('Task helper', { exact: true }).count(), 0);
   assert.equal(await page.getByText('Pending credential', { exact: true }).count(), 0);
@@ -3347,12 +3550,12 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
   await snap('dot');
   // Its last row opens the matching page of Settings, and Back shows the Settings list.
   await page.getByRole('link', { name: /^What Dot may do on its own/ }).click();
-  await page.getByRole('heading', { level: 1, name: 'What Dot may do on its own', exact: true }).waitFor();
+  await page.getByRole('heading', { level: 1, name: 'Dot and agents', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/settings');
   await page.getByRole('button', { name: 'Back to Settings', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
   assert.equal(await page.getByRole('group', { name: 'Theme' }).getByRole('button', { pressed: true }).count(), 1);
-  for (const name of ['Linear', 'GitHub', 'Outlook calendar', 'Agent access', 'Workspaces', 'Backup and restore']) {
+  for (const name of ['Connections', 'Dot and agents', 'Tags', 'Workspaces', 'Backup and restore']) {
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 1, name);
   }
   assert.equal(await page.getByRole('link', { name: 'Activity', exact: true }).getAttribute('href'), '#/activity');
@@ -3362,8 +3565,8 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, 'Settings');
   await snap('settings');
   // The back button closes what is open before it leaves a page: a Settings page, then the More sheet.
-  await page.getByRole('button', { name: 'Linear', exact: true }).click();
-  await page.getByRole('heading', { level: 1, name: 'Linear', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Connections', exact: true }).waitFor();
   await page.goBack();
   await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
   assert.equal(new URL(page.url()).hash, '#/settings');
@@ -3392,8 +3595,12 @@ test('turning a wide phone keeps the phone page while it holds unsaved work', { 
   await signIn(page);
   // Settings is one of the pages with a layout of its own on phones: a list that opens one page at a time.
   const phoneBack = page.getByRole('button', { name: 'Back to Settings', exact: true });
-  const desktopOnly = page.getByRole('region', { name: 'Keyboard shortcuts', exact: true });
-  await page.getByRole('button', { name: /^What Dot may do on its own/ }).click();
+  // A computer lists the sections beside the open one, and General there holds the shortcut list.
+  const desktopOnly = page.getByRole('navigation', { name: 'Settings', exact: true });
+  const shortcuts = page.getByRole('region', { name: 'Keyboard shortcuts', exact: true });
+  await page.getByRole('heading', { level: 1, name: 'Settings', exact: true }).waitFor();
+  await page.getByRole('list', { name: 'Planner', exact: true }).getByRole('button', { name: 'Dot and agents', exact: true }).click();
+  await page.getByRole('heading', { level: 1, name: 'Dot and agents', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Edit planning policy', exact: true }).click();
   const application = page.getByRole('combobox', { name: 'Plan application' });
   const other = await application.evaluate(select => [...select.options].find(option => !option.selected).value);
@@ -3404,10 +3611,14 @@ test('turning a wide phone keeps the phone page while it holds unsaved work', { 
   assert.equal(await application.inputValue(), other);
   assert.equal(await phoneBack.count(), 1);
   assert.equal(await desktopOnly.count(), 0);
-  // Once the draft is gone the desktop page takes over.
+  assert.equal(await shortcuts.count(), 0);
+  // Once the draft is gone the desktop page takes over, on the section that was open.
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await desktopOnly.waitFor();
   assert.equal(await phoneBack.count(), 0);
+  assert.equal(await desktopOnly.getByRole('button', { name: 'Dot and agents', exact: true }).getAttribute('aria-current'), 'page');
+  await desktopOnly.getByRole('button', { name: 'General', exact: true }).click();
+  await shortcuts.waitFor();
   // Without unsaved work the swap is immediate, both ways.
   await page.setViewportSize({ width: 390, height: 844 });
   await desktopOnly.waitFor({ state: 'detached' });
@@ -3626,6 +3837,7 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   const { page, transport } = await openDevelopment(t, { hash: '#/settings' });
   await signIn(page);
   const button = name => page.getByRole('button', { name, exact: true });
+  await openSettings(page, 'backup');
   const unloadGuarded = () => page.evaluate(() =>
     !globalThis.dispatchEvent(new Event('beforeunload', { cancelable: true })));
   const { legacyImportFixture } = await import('../../backend/test/legacyImportFixture.ts');
@@ -3642,11 +3854,13 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   assert.ok(await unloadGuarded(), 'closing or reloading at the sign-in screen would discard the suspended retry');
 
   await signIn(page, 'inert-password', 'test-other');
+  await openSettings(page, 'backup');
   await page.getByLabel('Legacy export files').waitFor();
   assert.equal(await button('Retry rehearsal').count(), 0);
   await openRoute(page, 'Inbox');
   await page.waitForURL('**/#/inbox');
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await openSettings(page, 'workspaces');
   await button('Browse workspaces').click();
   const prior = page.url();
   const [dialogType] = await Promise.all([
@@ -3660,6 +3874,7 @@ test('a suspended rehearsal guards document unload until its owner recovers the 
   assert.equal(page.url(), prior);
   await button('Sign out').click();
   await signIn(page);
+  await openSettings(page, 'backup');
   await button('Retry rehearsal').click();
   const retry = await transport.rehearsalWrites.next();
   assert.match(first.args.operationId, /^[a-f0-9-]{36}$/);
@@ -3689,15 +3904,20 @@ test('the desktop top bar holds search, New task and Settings; signing out and t
     ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, `planner-${name}-desktop.png`) }) : undefined;
   await snap('top-bar');
   await controls.getByRole('link', { name: 'Settings', exact: true }).click();
+  // Settings opens on General, which holds the shortcut list: one line for each shortcut.
+  await page.getByRole('heading', { level: 1, name: 'General', exact: true }).waitFor();
+  assert.equal(await page.getByRole('navigation', { name: 'Settings', exact: true }).getByRole('button', { name: 'General', exact: true })
+    .getAttribute('aria-current'), 'page');
   const shortcuts = page.getByRole('region', { name: 'Keyboard shortcuts', exact: true });
-  for (const name of ['Search and commands', 'Complete the open task', 'Save a capture']) {
+  for (const name of ['Search and commands', 'Complete the open task, or save a capture', 'Undo completing a task']) {
     assert.equal(await shortcuts.getByText(name, { exact: true }).count(), 1, name);
   }
   // The Windows hotkey is listed only in the Windows app.
   assert.equal(await shortcuts.getByText('Quick capture from any app', { exact: true }).count(), 0);
   await snap('settings-shortcuts');
-  const account = page.getByRole('region', { name: 'Account', exact: true });
-  assert.match(await account.innerText(), /Klaxon Planner \d+\.\d+\.\d+/);
+  // Sign out and the version sit at the foot of the section list.
+  const account = page.locator('.settings-side .settings-foot');
+  assert.match(await account.innerText(), /Klaxon \d+\.\d+\.\d+/);
   await account.scrollIntoViewIfNeeded();
   await snap('settings-account');
   await account.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -3708,23 +3928,30 @@ test('the desktop top bar holds search, New task and Settings; signing out and t
 test('Settings Appearance chooses Dark, Light or the system theme and the whole planner follows it', async t => {
   const { page } = await openDevelopment(t, { hash: '#/settings' });
   await signIn(page);
-  const select = page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' });
+  // General is the section Settings opens on; Theme is three buttons, one of them pressed.
+  const theme = page.getByRole('group', { name: 'Theme', exact: true });
+  const choose = name => theme.getByRole('button', { name, exact: true }).click();
+  const chosen = () => theme.getByRole('button', { pressed: true }).allTextContents();
   const scheme = () => page.getByRole('main').evaluate(element => globalThis.getComputedStyle(element).colorScheme);
-  assert.equal(await select.inputValue(), 'dark');
-  await select.selectOption('light');
+  await theme.waitFor();
+  assert.deepEqual(await theme.getByRole('button').allTextContents(), ['Dark', 'Light', 'System']);
+  assert.deepEqual(await chosen(), ['Dark']);
+  await choose('Light');
+  assert.deepEqual(await chosen(), ['Light']);
   assert.equal(await scheme(), 'light');
   // The top bar has no theme button: Settings is the one place that changes it.
   assert.equal(await page.getByRole('button', { name: /^Switch to (light|dark) theme$/ }).count(), 0);
-  await select.selectOption('dark');
+  await choose('Dark');
   assert.equal(await scheme(), 'dark');
   await page.emulateMedia({ colorScheme: 'light' });
-  await select.selectOption('system');
+  await choose('System');
   assert.equal(await scheme(), 'light');
   await page.emulateMedia({ colorScheme: 'dark' });
   assert.equal(await scheme(), 'dark');
   await page.reload();
   await signIn(page).catch(() => {});
-  assert.equal(await page.getByRole('region', { name: 'Appearance' }).getByRole('combobox', { name: 'Theme' }).inputValue(), 'system');
+  await theme.waitFor();
+  assert.deepEqual(await chosen(), ['System']);
 });
 
 test('a workspace without saved planning preferences adopts this device timezone once', async t => {
