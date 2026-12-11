@@ -72,6 +72,7 @@ test('Settings resumes an interrupted discard and preserves the source and compl
         const page = await pageFor(browser, site, url, connection);
         await page.goto(entry + '#/settings');
         await signIn(page, credentials.username, credentials.password);
+        await page.locator('[data-row="backup"]').click();
         await page.getByRole('button', { name: 'Find unfinished rehearsals' }).click();
         const row = page.getByRole('listitem').filter({ hasText: job.workspacePublicId });
         await row.waitFor();
