@@ -2,11 +2,13 @@ import { makeFunctionReference } from "convex/server";
 import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type DatabaseReader, type DatabaseWriter, type QueryCtx } from "./_generated/server";
+import { internalMutation, internalQuery, type DatabaseReader, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { recordCheckpoint } from "./integrationSync";
 import { addLocalDays } from "./model/calendarTime";
 import { providerTitleDigest } from "./model/connectionPolicy";
 import { assignedIssuesPage } from "./model/linearAssignedIssues";
+import { klaxonStatusForLinear } from "./model/linearStatus";
+import { canSyncLinearStatus, klaxonStatusWins } from "./model/linearStatusQueue";
 import { linearWebhookProof, requireCurrentLinearWebhook } from "./model/linearWebhookBinding";
 import type { UsageCheck } from "./model/integrationCadenceJobs";
 import { applyTaskDomainCommand } from "./model/taskDomain";
@@ -16,7 +18,7 @@ import { priority } from "./model/values";
 const identity = { issueId: v.string(), teamId: v.string(), sourceUpdatedAt: v.number() };
 const issue = v.object({
   ...identity, kind: v.literal("issue"), assigneeId: v.union(v.string(), v.null()), active: v.boolean(),
-  identifier: v.string(), title: v.string(), state: v.string(), priority: v.optional(priority),
+  identifier: v.string(), title: v.string(), state: v.string(), stateType: v.optional(v.string()), priority: v.optional(priority),
   deadlineDate: v.optional(v.string()), url: v.optional(v.string()),
 });
 const change = v.union(v.object({ ...identity, kind: v.literal("deleted") }), issue);
@@ -50,6 +52,7 @@ export function validateLinearChange(change: Change, teamId: string) {
     if (!value.trim() || value.length > maximum || /[\x00-\x1f\x7f]/u.test(value)) throw new ConvexError("INVALID_LINEAR_CHANGE");
   }
   if (change.assigneeId !== null && !id.test(change.assigneeId)) throw new ConvexError("INVALID_LINEAR_CHANGE");
+  if (change.stateType !== undefined && !/^[a-z]{1,32}$/u.test(change.stateType)) throw new ConvexError("INVALID_LINEAR_CHANGE");
   if (change.deadlineDate !== undefined) addLocalDays(change.deadlineDate, 0);
   if (change.url !== undefined) {
     if (change.url.length > 2048 || !/^https:\/\/linear\.app\/[^\s\\?#]+$/u.test(change.url)) throw new ConvexError("INVALID_LINEAR_URL");
@@ -98,7 +101,8 @@ function sameMetadata(left: Metadata, right: Metadata) {
     left.cached?.priority === right.cached?.priority && left.cached?.deadlineDate === right.cached?.deadlineDate;
 }
 
-async function reconcile(db: DatabaseWriter, connection: Doc<"integrationConnections">, change: Change) {
+async function reconcile(ctx: Pick<MutationCtx, "db" | "scheduler">, connection: Doc<"integrationConnections">, change: Change) {
+  const { db } = ctx;
   const { workspaceId, _id: connectionId } = connection;
   const externalObjectId = change.issueId;
   const version = await db.query("linearIssueVersions").withIndex("by_workspace_connection_issue", q =>
@@ -154,7 +158,24 @@ async function reconcile(db: DatabaseWriter, connection: Doc<"integrationConnect
     await db.insert("activityEvents", { ...event, publicId: crypto.randomUUID(), action: "linear.mirror_created",
       target: { kind: "external_link", id }, targetPublicId: publicId, afterRevision: 1 });
   }
-  if (connection.inactiveIssueAction === "waiting" && version?.disposition === "assigned" && disposition === "inactive" &&
+  // Status sync: a workflow state change in Linear moves the task, unless Klaxon's own newer change is on its way.
+  let followed = false;
+  if (link && task && change.kind === "issue" && assigned && change.stateType !== undefined && canSyncLinearStatus(connection) &&
+      link.removedAt === undefined && link.cached?.status !== undefined && link.cached.status !== change.state &&
+      !(await klaxonStatusWins(db, link, change.sourceUpdatedAt))) {
+    const status = klaxonStatusForLinear({ name: change.state, type: change.stateType });
+    if (status && status !== task.status && task.status !== "archived" && !(status === "ready" && task.status === "inbox")) {
+      const reason = `Linear moved ${change.identifier} to ${change.state}.`;
+      const command = { kind: "task.update", publicId: task.publicId, expectedRevision: task.revision, patch: { status } } as const;
+      const applied = await applyTaskDomainCommand(db, workspaceId, command, { fromLinear: true, scheduler: ctx });
+      const eventId = await db.insert("activityEvents", { ...event, publicId: crypto.randomUUID(), action: "linear.task_status",
+        target: applied.target, targetPublicId: task.publicId, beforeRevision: task.revision, afterRevision: applied.revision,
+        patch: [{ field: "status" }], reason, undoEligible: true });
+      await db.insert("taskUndoChanges", { workspaceId, eventId, ...taskInverse(task, command, applied.revision)! });
+      followed = true;
+    }
+  }
+  if (!followed && connection.inactiveIssueAction === "waiting" && version?.disposition === "assigned" && disposition === "inactive" &&
       link?.removedAt === undefined && task?.source?.kind === "integration" && task.source.connectionId === connectionId &&
       task.status === "inbox" && task.revision === 1) {
     const reason = "The Linear issue is no longer active or assigned to this account.";
@@ -186,7 +207,7 @@ export const applyPage = internalMutation({
     for (const item of args.changes) {
       validateLinearChange(item, args.teamId);
       if (filters.some(f => (f.scopeIds && !f.scopeIds.includes(item.teamId)) || f.excludedObjectIds?.includes(item.issueId))) continue;
-      await reconcile(ctx.db, connection, item);
+      await reconcile(ctx, connection, item);
     }
     return { revision };
   },
@@ -205,7 +226,7 @@ export const applyWebhook = internalMutation({
     if (change.kind === "issue" && change.assigneeId !== connection.accountId) {
       throw new ConvexError("INVALID_LINEAR_CHANGE");
     }
-    await reconcile(ctx.db, connection, change);
+    await reconcile(ctx, connection, change);
     return true;
   },
 });

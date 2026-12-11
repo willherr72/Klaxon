@@ -412,6 +412,11 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 reads.push({ args: modification.args[0], removed: () => removals.next(),
                   respond: value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]) });
                 updates.push({ type: 'QueryUpdated', queryId, value: [], journal: null, logLines: [] });
+              } else if (modification.udfPath === 'linearStatusSync:get') {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value: {
+                  publicId: modification.args[0].publicId, revision: 1, enabled: false, canWrite: false, pending: 0 } });
               } else if (['connectionFilters:get', 'connections:consentDetails'].includes(modification.udfPath)) {
                 assert.equal(modification.args[0].workspaceId, personal._id);
                 taskQueries.add(queryId);

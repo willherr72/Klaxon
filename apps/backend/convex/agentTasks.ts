@@ -45,8 +45,8 @@ export const create = internalMutation({
 
 export const update = internalMutation({
   args: { ...credentialArgs, ...updateAgentTaskArgs.fields, ...originArg },
-  handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId, origin, ...args }) => {
+  handler: async ({ db, scheduler }, { tokenHash, verifiedOAuth, workspacePublicId, origin, ...args }) => {
     const grant = await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:write");
-    return updateAgentTask(db, grant, args, origin);
+    return updateAgentTask(db, grant, args, origin, scheduler);
   },
 });

@@ -274,6 +274,8 @@ export const consent = mutation({
     metadataPolicy: v.optional(v.union(v.literal("minimal"), v.literal("busy_only"))) },
   handler: async (ctx, { workspaceId, operationId, provider, accountId, scopeIds, requestedScopes, metadataPolicy }) => {
     const { workspace, userId } = await owner(ctx, workspaceId);
+    // A new connection only reads. Linear write access is granted later, with the key, when the owner turns on status sync.
+    if (requestedScopes.includes("write")) throw new ConvexError({ code: "INVALID_CONNECTION_CONSENT" });
     const policy = consentPolicy(provider, accountId, scopeIds, requestedScopes, metadataPolicy);
     return runOperation(ctx.db, { workspace, actor: { kind: "user", userId }, origin: "app",
       action: "connection.consent", operationId, input: { provider, ...policy } }, async ({ db, now }) => {
@@ -294,7 +296,7 @@ export const consent = mutation({
 // Detached user references retain their URL; source-owned mirrors and cached provider fields are removed.
 async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
   const max = 32;
-  const [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs, discovered] = await Promise.all([
+  const [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs, discovered, statusPushes] = await Promise.all([
     ctx.db.query("calendarEvents").withIndex("by_workspace_connection_external_id", q =>
       q.eq("workspaceId", row.workspaceId).eq("connectionId", row._id)).take(max + 1),
     ctx.db.query("externalLinks").withIndex("by_workspace_connection_external_id", q =>
@@ -311,7 +313,11 @@ async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
       q.eq("workspaceId", row.workspaceId).eq("githubRefreshJob.connectionId", row._id)).take(max + 1) : [],
     row.provider === "github" ? ctx.db.query("githubDiscoveredPullRequests").withIndex("by_workspace_connection", q =>
       q.eq("workspaceId", row.workspaceId).eq("connectionId", row._id)).take(max + 1) : [],
+    row.provider === "linear" ? ctx.db.query("linearStatusPushes").withIndex("by_workspace_connection_updated", q =>
+      q.eq("workspaceId", row.workspaceId).eq("connectionId", row._id)).take(max + 1) : [],
   ]);
+  // A queued push finds its row gone and stops.
+  for (const push of statusPushes.slice(0, max)) await ctx.db.delete(push._id);
   for (const event of events.slice(0, max)) await ctx.db.delete(event._id);
   for (const checkpoint of checkpoints.slice(0, max)) await ctx.db.delete(checkpoint._id);
   for (const issue of issues.slice(0, max)) await ctx.db.delete(issue._id);
@@ -345,7 +351,8 @@ async function purgeMetadata(ctx: MutationCtx, row: Connection, now: number) {
     } else await ctx.db.patch(link._id, { connectionId: undefined, cached: undefined, refreshedAt: undefined,
       revision: link.revision + 1, updatedAt: now });
   }
-  return [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs, discovered].every(page => page.length <= max);
+  return [events, links, checkpoints, issues, meetings, pullRequests, refreshJobs, discovered, statusPushes]
+    .every(page => page.length <= max);
 }
 
 function transition(action: "pause" | "resume" | "disconnect" | "purgePage") {
@@ -384,7 +391,8 @@ function transition(action: "pause" | "resume" | "disconnect" | "purgePage") {
               if (attempt) await db.delete(attempt._id);
             }
             patch = { state: "disconnected", accountId: publicId, scopeIds: [], requestedScopes: undefined, grantedScopes: undefined,
-              label: undefined, secretRef: undefined, githubRateLimitedUntil: undefined, purgeComplete: false };
+              label: undefined, secretRef: undefined, githubRateLimitedUntil: undefined, purgeComplete: false,
+              linearStatusSync: undefined };
             break;
           }
           case "purgePage":

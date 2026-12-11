@@ -157,6 +157,8 @@ export const integrationTables = {
     ),
     metadataPolicy: v.optional(v.union(v.literal("minimal"), v.literal("busy_only"))),
     inactiveIssueAction: v.optional(inactiveIssueAction),
+    // Linear only: keep task status and issue workflow state in step both ways. Needs the "write" scope.
+    linearStatusSync: v.optional(v.literal(true)),
     linearWebhookRevision: v.optional(v.number()),
     linearWebhookClaimId: v.optional(v.id("linearWebhookClaims")),
     label: v.optional(v.string()),
@@ -201,6 +203,24 @@ export const integrationTables = {
     disposition: v.union(v.literal("assigned"), v.literal("inactive"), v.literal("deleted")),
     inactiveAssigned: v.optional(v.boolean()),
   }).index("by_workspace_connection_issue", ["workspaceId", "connectionId", "externalObjectId"]),
+
+  // One row per mirrored Linear issue: the latest Klaxon status change still to send, and the last one sent.
+  linearStatusPushes: defineTable({
+    workspaceId: v.id("workspaces"),
+    connectionId: v.id("integrationConnections"),
+    linkId: v.id("externalLinks"),
+    taskId: v.id("tasks"),
+    state: v.union(v.literal("pending"), v.literal("done"), v.literal("skipped"), v.literal("failed")),
+    requestedAt: instant,
+    attempts: v.number(),
+    jobId: v.optional(v.id("_scheduled_functions")),
+    outcome: v.optional(v.string()),
+    linearState: v.optional(v.string()),
+    // Linear's updatedAt for the issue after Klaxon's last write. Older or equal observations are Klaxon's own echo.
+    pushedSourceUpdatedAt: v.optional(instant),
+    updatedAt: instant,
+  }).index("by_link", ["linkId"])
+    .index("by_workspace_connection_updated", ["workspaceId", "connectionId", "updatedAt"]),
 
   outlookEventVersions: defineTable({
     workspaceId: v.id("workspaces"),

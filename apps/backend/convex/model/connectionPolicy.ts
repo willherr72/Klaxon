@@ -8,7 +8,7 @@ export async function providerTitleDigest(title: string) {
 }
 
 const scopePolicy = {
-  linear: ["read"],
+  linear: ["read", "write"],
   outlook: ["Calendars.ReadBasic"],
   github: ["pull_requests:read", "checks:read"],
   ical: ["calendar:read"],

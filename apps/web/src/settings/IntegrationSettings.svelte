@@ -10,6 +10,7 @@
   import LinearIssueWebhook from './LinearIssueWebhook.svelte';
   import ProviderSignIn from './ProviderSignIn.svelte';
   import LinearApiKey from './LinearApiKey.svelte';
+  import LinearStatusSync from './LinearStatusSync.svelte';
   import GithubToken from './GithubToken.svelte';
   import QuickConnect from './QuickConnect.svelte';
   import CalendarFeedStatus from './CalendarFeedStatus.svelte';
@@ -488,6 +489,9 @@
             <button disabled={rowBlocked(row) || !!confirmation} onclick={e => ask(row, 'purgePage', e.currentTarget)}>Remove imported metadata</button>
           {/if}
         </div>
+        {#if row.provider === 'linear' && (row.state === 'active' || row.state === 'paused') && row.grantedScopes.includes('read')}
+          <LinearStatusSync {client} {workspaceId} publicId={row.publicId} disabled={rowBlocked(row) || !!confirmation} {onUnauthenticated} />
+        {/if}
         {#if !disabled && canInspectConsent(row) && savedConsentId === row.publicId}
           <SavedConnectionConsent {client} {workspaceId} publicId={row.publicId} provider={row.provider}
             onClose={closeSavedConsent} {onUnauthenticated} />
