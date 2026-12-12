@@ -411,16 +411,37 @@
   // the planner is in view and the device is online, a connection that stays down this long is opened again on the same
   // sign-in, keeping drafts as a session renewal does. Each further attempt waits longer, until one connects.
   const stalledConnectionDelaysMs = [20_000, 60_000, 120_000, 300_000];
+  // Coming back to the app with the socket down asks the client to retry now rather than wait out its backoff, which
+  // grows to 16 seconds while the app is in the background. If that has not connected after this long, reopen it.
+  const returnedReconnectDelayMs = 4_000;
+  // A socket that drops usually comes back within a moment. Only then does the planner say it is reconnecting.
+  const reconnectNoticeDelayMs = 3_000;
   let reconnectAttempts = 0;
+  let returnedDisconnected = $state(0);
+  let reconnectNoticeDue = $state(false);
   const socketDown = $derived(connection?.isWebSocketConnected === false);
   $effect(() => {
-    if (connection?.isWebSocketConnected) reconnectAttempts = 0;
+    if (connection?.isWebSocketConnected) {
+      reconnectAttempts = 0;
+      returnedDisconnected = 0;
+    }
+  });
+  $effect(() => {
+    reconnectNoticeDue = false;
+    if (!socketDown) return;
+    const timer = setTimeout(() => { reconnectNoticeDue = true; }, reconnectNoticeDelayMs);
+    return () => clearTimeout(timer);
   });
   $effect(() => {
     const active = session;
+    const returned = returnedDisconnected;
     if (!active || !socketDown || !pageVisible || !networkAvailable || signingIn || signingOut || accountBusy) return;
-    const delay = stalledConnectionDelaysMs[Math.min(reconnectAttempts, stalledConnectionDelaysMs.length - 1)];
-    const timer = setTimeout(() => reconnectSession(active), delay);
+    const delay = returned ? returnedReconnectDelayMs
+      : stalledConnectionDelaysMs[Math.min(reconnectAttempts, stalledConnectionDelaysMs.length - 1)];
+    const timer = setTimeout(() => {
+      returnedDisconnected = 0;
+      reconnectSession(active);
+    }, delay);
     return () => clearTimeout(timer);
   });
 
@@ -436,8 +457,18 @@
 
   function visibilityChanged() {
     pageVisible = document.visibilityState !== 'hidden';
+    if (pageVisible) returnedToApp();
+  }
+
+  // Phones report a return as a visibility change. A desktop window can come back without one, after the computer
+  // sleeps or from behind other windows, so focus and pageshow count too.
+  function returnedToApp() {
+    if (document.visibilityState === 'hidden') return;
     // The online and offline events can be missed while the app is in the background; ask again on return.
-    if (pageVisible) browserOnline = navigator.onLine;
+    browserOnline = navigator.onLine;
+    if (!session || !socketDown || !browserOnline) return;
+    session.reconnectNow();
+    returnedDisconnected = Date.now();
   }
 
   $effect(() => {
@@ -1230,7 +1261,7 @@
 </script>
 
 <svelte:window ononline={() => { browserOnline = true; }} onoffline={() => { browserOnline = false; }}
-  onpopstate={historyChanged} onhashchange={historyChanged} />
+  onfocus={returnedToApp} onpageshow={returnedToApp} onpopstate={historyChanged} onhashchange={historyChanged} />
 <svelte:document onvisibilitychange={visibilityChanged} />
 
 {#snippet tasksView()}
@@ -1656,7 +1687,8 @@
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id === 'capture' ? 'dayNotes' : primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
     counts={shellCounts} {dotPending} {remindersDue} workspace={workspace ? workspaceCard : undefined}
-    sync={!workspace ? undefined : offline ? { label: 'Offline', tone: 'offline' }
+    sync={!workspace ? undefined : !networkAvailable ? { label: 'Offline', tone: 'offline' }
+      : offline && reconnectNoticeDue ? { label: 'Reconnecting…', tone: 'offline' }
       : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
     {#snippet assistant()}
       <a class="k-assistant-card" href="#/settings"><b><span class="assistant-dot" aria-hidden="true"></span>Dot · Chief of staff</b>
@@ -1669,7 +1701,8 @@
       {#if selectedPublicId !== null || startupSelection?.publicId || (workspaceError && !personalEntry)}
         <a class="personal-link" href={personalHref} onclick={guardWorkspaceLink}>Return to personal workspace</a>
       {/if}
-      {#if offline}<p class="connection" role="status">Offline. Task changes are paused.</p>{/if}
+      {#if !networkAvailable}<p class="connection" role="status">Offline. Task changes are paused.</p>
+      {:else if offline && reconnectNoticeDue}<p class="connection" role="status">Reconnecting. Task changes are paused.</p>{/if}
       {#if shareMessage}<p class="route-warning" role="status">{shareMessage}</p>{/if}
       {#if routeWarning}<p class="route-warning" role="alert">{routeWarning}</p>{/if}
       {#if signingOut}

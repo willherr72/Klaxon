@@ -251,6 +251,12 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
       void socket.close();
       return;
     }
+    // A refused socket closes as soon as it opens, before any sync, so the SDK keeps backing off.
+    if (fixture.refuseSockets) {
+      fixture.refusedSockets = (fixture.refusedSockets ?? 0) + 1;
+      void socket.close();
+      return;
+    }
     let version = { querySet: 0, identity: 0, ts: timestamp(0) };
     let authenticated = false;
     const queries = new Set();
