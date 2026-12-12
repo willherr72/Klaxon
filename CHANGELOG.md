@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Coming back to the app reconnects right away.** After the app sat in the background on a phone, or on Windows behind other windows or while the computer slept, returning to it often showed "Offline. Task changes are paused." for up to 20 seconds. The connection retries more slowly the longer it is away, and the app waited out that delay even with the network up. Returning to the app, by opening it, focusing its window or waking the computer, now retries at once. If that has not connected within 4 seconds, the app opens a new connection on the same sign-in. "Offline" now means the device has no network. When the network is up but the connection takes longer than 3 seconds to come back, the bar says "Reconnecting. Task changes are paused." instead.
+
 ## [2.0.21] — 2026-12-11
 
 ### Klaxon Planner

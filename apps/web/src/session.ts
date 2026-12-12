@@ -272,6 +272,21 @@ function createSession(
     expire,
     dispose,
     /**
+     * Retry a dropped socket now instead of after the client's backoff. Convex does this itself on the browser's online
+     * event, but not when the app returns from the background with the network up. The method is internal to the
+     * client (convex 1.51), so a missing one leaves the backoff and the stalled-connection reopen to recover.
+     */
+    reconnectNow() {
+      if (!active || signingOut) return;
+      try {
+        const manager = (client.client as unknown as { webSocketManager?: { tryReconnectImmediately?: () => void } })
+          .webSocketManager;
+        manager?.tryReconnectImmediately?.();
+      } catch {
+        // A closed client has nothing to reconnect.
+      }
+    },
+    /**
      * A new connection on the same sign-in, for a socket that stopped recovering by itself: the effect of reopening the
      * app, without asking the provider to resume. Start the new session and dispose of this one.
      */
