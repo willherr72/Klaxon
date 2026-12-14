@@ -262,6 +262,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
         })
         .build();
     builder
+        .manage(crate::planner_update::Updates::default())
         .manage(crate::legacy_backup::StagedBackups::default())
         .plugin(notes)
         .plugin(plugin)
@@ -282,6 +283,9 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             local_revoke,
             take_android_share,
             take_android_task_link,
+            crate::planner_update::planner_check_update,
+            crate::planner_update::planner_download_update,
+            crate::planner_update::planner_install_update,
             crate::legacy_backup::legacy_backup_begin,
             crate::legacy_backup::legacy_backup_chunk,
             crate::legacy_backup::legacy_backup_convert

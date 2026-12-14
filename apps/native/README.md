@@ -209,6 +209,14 @@ After signing the approved input with APK Signature Schemes v2 and v3 (v1 and v4
 
 The unsigned pair is retained for one day. If environment approval arrives after it expires, start a fresh build. A successful nonpublishing signing rehearsal retains the verification report with the final digests. Its signed files expire with the runner. For publication, the workflow downloads all three files from the new draft and compares them before making the prerelease visible. It then records the selected Planner release and the latest v1 release.
 
+## Update Planner from Settings
+
+In the installed Planner app, open **Settings → General** on Windows or **More → Settings** on Android. Select **Check for updates** and download the offered version. Save any edits before installing. Windows shows setup progress and reopens Planner. On Android, allow installs from Klaxon Planner if prompted, return to Settings, and tap **Install update** again to confirm with Android. You can cancel the system prompt and retry. Keep the existing installation and its data in place.
+
+Versions through 2.0.22 need a one-time manual upgrade to a newer Planner prerelease with these controls. The browser and deployment-specific test apps have no update controls.
+
+The native app contacts the public GitHub releases API on request, without a GitHub token or workspace data. It selects a strictly newer numeric version from published Planner prereleases. It verifies the deployment, package identity, expected asset name, size and SHA-256 against GitHub and the release manifest. The Windows installer relies on the repository and GitHub's HTTPS delivery for authenticity. Android additionally checks the APK's signing identity. The downloaded file is checked again before handing it to the operating system.
+
 ## Inspect the two owner candidates together
 
 After building the Windows owner NSIS installer and unsigned Android arm64 owner APK for the same origin, run this on the Windows builder from the repository root. It uses 7-Zip, Python and Android SDK build-tools 36.0.0.

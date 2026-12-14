@@ -16,13 +16,14 @@ fn main() {
             .filter(|value| value.len() <= 63)
             .expect("KLAXON_PLANNER_ORIGIN requires a canonical HTTPS Convex deployment origin");
         println!("cargo:rustc-env=KLAXON_PLANNER_ORIGIN={origin}");
+        println!("cargo:rerun-if-env-changed=KLAXON_PLANNER_SIDE_BY_SIDE");
+        let side_by_side = match std::env::var("KLAXON_PLANNER_SIDE_BY_SIDE").as_deref() {
+            Ok("1") => true,
+            Ok("0") | Err(std::env::VarError::NotPresent) => false,
+            _ => panic!("KLAXON_PLANNER_SIDE_BY_SIDE must be 0 or 1"),
+        };
+        println!("cargo:rustc-env=KLAXON_PLANNER_SIDE_BY_SIDE={side_by_side}");
         if target == "windows" {
-            println!("cargo:rerun-if-env-changed=KLAXON_PLANNER_SIDE_BY_SIDE");
-            let side_by_side = match std::env::var("KLAXON_PLANNER_SIDE_BY_SIDE").as_deref() {
-                Ok("1") => true,
-                Ok("0") | Err(std::env::VarError::NotPresent) => false,
-                _ => panic!("KLAXON_PLANNER_SIDE_BY_SIDE must be 0 or 1"),
-            };
             let (identifier, scheme, session_dir) = if side_by_side {
                 ("com.klaxon.planner".to_owned(), "klaxon-planner", format!("owner-session-for-{slug}"))
             } else {
