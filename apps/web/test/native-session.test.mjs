@@ -53,6 +53,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   const context = await browser.newContext({ serviceWorkers: 'block' });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
+  transport.androidOwner = owner && platform === 'android';
   await serveBundle(context, entry, bundle);
 
   const slot = { available: true, saved: true, commands: new Set() };
@@ -263,6 +264,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     t.after(() => context.close());
     const transport = await interceptDevelopment(context, t, url, origin);
+    transport.androidOwner = ownerPlatform === 'android';
     await serveBundle(context, url, source);
     const commands = [];
     const alertPlans = [];
