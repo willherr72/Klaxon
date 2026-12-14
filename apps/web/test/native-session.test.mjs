@@ -198,6 +198,7 @@ test('Android Settings reports a document saved only after the picker confirms t
   await backup.waitFor({ state: 'detached' });
   result.resolve(true);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.locator('[data-row="backup"]').click();
   await backup.waitFor();
   assert.equal(await backup.getByText('Workspace backup saved.').count(), 0);
   assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
