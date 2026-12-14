@@ -1,4 +1,5 @@
 <script lang="ts">
+  import QuickButton from '../quick-edit/QuickButton.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
@@ -754,7 +755,7 @@
 {/snippet}
 
 {#snippet taskCard(task: Row, finished: boolean)}
-  <li class="kp-card" class:projects-done={finished}>
+  <li class="kp-card" class:projects-done={finished} data-quick-task={archived || task.status === 'archived' ? undefined : task.publicId}>
     <div class="kp-card-row">
       {#if finished}
         <span class="kp-check kp-check-on" aria-hidden="true"><Icon name="check" /></span>
@@ -763,6 +764,7 @@
           data-check={task.publicId} onclick={() => complete(task)}></button>
       {/if}
       <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+      {#if !archived && task.status !== 'archived'}<QuickButton title={task.title} disabled={locked} />{/if}
       {#if !finished && openLanes?.length && !archived}
         <!-- In a list the control names the lane. On a board the column does, and the control is the arrow that moves the card. -->
         <span class="projects-mover" title="Move to another lane">

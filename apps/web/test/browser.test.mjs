@@ -3751,3 +3751,126 @@ test('a workspace without saved planning preferences adopts this device timezone
     new Promise(resolve => setTimeout(() => resolve('none'), 800))]);
   assert.equal(extra, 'none');
 });
+
+test('Quick edit updates only the deadline or status, keeps time, and undoes the latest change', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 },
+    timezoneId: 'America/Chicago', now: '2026-12-14T19:00:00Z' });
+  let item = { ...task('release', 'Review release notes', 'ready'), plannedDate: '2026-12-14',
+    deadline: { kind: 'instant', at: Date.parse('2026-12-15T22:00:00Z'), timezone: 'America/Chicago' } };
+  transport.board = args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: [item] }] });
+  await signIn(page);
+  const title = page.getByRole('button', { name: item.title, exact: true }).first();
+  await title.waitFor();
+  assert.equal(transport.taskRequested.count, 0);
+  await title.click({ button: 'right' });
+  const dialog = page.getByRole('dialog', { name: 'Quick edit' });
+  const read = await transport.taskRequested.next();
+  assert.equal(read.args.publicId, item.publicId);
+  read.respond(item);
+  const button = name => dialog.getByRole('button', { name });
+  await button(/^Tomorrow/).waitFor();
+  assert.equal(await button(/^Tomorrow/).getAttribute('aria-pressed'), 'true');
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'quick-desktop.png') });
+
+  async function write(patch) {
+    const sent = await transport.writes.next();
+    assert.deepEqual(sent.args.command, { kind: 'task.update', publicId: item.publicId, expectedRevision: item.revision, patch });
+    item = { ...item, ...patch, revision: item.revision + 1 };
+    if (!item.deadline) delete item.deadline;
+    read.respond(item);
+    sent.succeed([], { revision: item.revision, activityEventId: 'edit-' + item.revision });
+    await button('Undo').waitFor();
+  }
+
+  await button(/^Next Mon/).click();
+  await write({ deadline: { ...item.deadline, at: Date.parse('2026-12-21T22:00:00Z') } });
+  await button('In progress').click();
+  await write({ status: 'in_progress' });
+  await button('Undo').click();
+  const undo = await transport.undoWrites.next();
+  assert.equal(undo.args.eventId, 'edit-6');
+  assert.equal(undo.args.expectedRevision, 6);
+  item = { ...item, status: 'ready', revision: 7 };
+  read.respond(item);
+  undo.succeed();
+  await dialog.getByText('Change undone').waitFor();
+  await button('Clear date').click();
+  await write({ deadline: null });
+  await button('Pick date & time').click();
+  await button('Next month').click();
+  await button('January 4, 2027').click();
+  await button('Add time').click();
+  await dialog.getByLabel('Due time').fill('11:30');
+  await button('Set date').click();
+  await write({ deadline: { kind: 'instant', at: Date.parse('2027-01-04T17:30:00Z'), timezone: 'America/Chicago' } });
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(new URL(page.url()).hash, '#/board');
+});
+
+test('Quick edit guards a changed task and pauses offline without losing the selected task', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { timezoneId: 'UTC', now: '2026-12-31T22:00:00Z' });
+  await signIn(page);
+  await transport.queryAdded.next();
+  const item = task('new-year', 'Schedule follow-up');
+  transport.publish([item]);
+  await page.getByRole('link', { name: item.title }).press('Shift+F10');
+  const read = await transport.taskRequested.next();
+  read.respond(item);
+  const dialog = page.getByRole('dialog', { name: 'Quick edit' });
+  await dialog.getByText('Pick date & time').click();
+  read.respond({ ...item, title: 'New title', revision: 5 });
+  await dialog.getByText('New title').waitFor();
+  await dialog.getByText('Set date').click();
+  await dialog.getByRole('alert').filter({ hasText: 'changed' }).waitFor();
+  assert.equal(transport.writes.count, 0);
+  await page.context().setOffline(true);
+  await dialog.getByText('Reconnect to edit this task.').waitFor();
+  const tomorrow = dialog.getByRole('button', { name: /^Tomorrow/ });
+  assert.ok(await tomorrow.isDisabled());
+  await page.context().setOffline(false);
+  await tomorrow.click();
+  const write = await transport.writes.next();
+  assert.deepEqual(write.args.command, { kind: 'task.update', publicId: item.publicId, expectedRevision: 5,
+    patch: { deadline: { kind: 'date', date: '2027-01-01' } } });
+  write.fail({ code: 'REVISION_CONFLICT', currentRevision: 6 });
+  await dialog.getByRole('alert').filter({ hasText: 'another device' }).waitFor();
+  await page.mouse.click(2, 2);
+  await dialog.waitFor({ state: 'detached' });
+});
+
+test('Quick edit on a phone opens by hold or menu, ignores swipes and handles repeating tasks', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', touch: true, viewport: { width: 390, height: 844 } });
+  const item = { ...task('repeat', 'Write weekly update', 'ready'), repeat: 'weekly', plannedDate: '2026-12-14' };
+  transport.board = args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: [item] }] });
+  await signIn(page);
+  const title = page.getByRole('button', { name: item.title, exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Quick edit' });
+  const finger = (type, x) => title.dispatchEvent(type, { pointerType: 'touch', pointerId: 2, isPrimary: true, clientX: x, clientY: 250 });
+  await finger('pointerdown', 100);
+  await finger('pointermove', 80);
+  await page.waitForTimeout(550);
+  await finger('pointerup', 80);
+  assert.equal(await dialog.count(), 0);
+  await finger('pointerdown', 100);
+  const read = await transport.taskRequested.next();
+  await finger('pointerup', 100);
+  read.respond(item);
+  await dialog.getByRole('button', { name: 'Done', exact: true }).waitFor();
+  const bounds = await dialog.boundingBox();
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'quick-phone.png') });
+  assert.ok(bounds.x >= 0 && bounds.width <= 390 && bounds.y + bounds.height <= 845);
+  await dialog.getByRole('button', { name: 'Done', exact: true }).tap();
+  const sent = await transport.writes.next();
+  assert.deepEqual(sent.args.command.patch, { status: 'done' });
+  read.respond({ ...item, status: 'done', revision: 5, repeatSuccessorPublicId: 'next' });
+  sent.succeed([], { revision: 5 });
+  await dialog.getByText(/Next occurrence added/).waitFor();
+  assert.equal(await dialog.getByRole('button', { name: 'Undo' }).count(), 0);
+  await page.goBack();
+  await dialog.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Quick edit ' + item.title }).tap();
+  await dialog.waitFor();
+  await dialog.getByRole('button', { name: 'Close quick edit' }).tap();
+  await dialog.waitFor({ state: 'detached' });
+});

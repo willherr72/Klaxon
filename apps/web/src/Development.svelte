@@ -1,4 +1,5 @@
 <script lang="ts">
+  import QuickButton from './quick-edit/QuickButton.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
@@ -11,6 +12,8 @@
   } from './contracts';
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
+  import { quickEdit, type QuickTarget } from './quick-edit/trigger';
+  import QuickEdit from './quick-edit/QuickEdit.svelte';
   import BoardView from './board/BoardView.svelte';
   import { queries as overviewQueries, type NavCounts } from './overview/queries';
   import Icon from './ui/Icon.svelte';
@@ -103,6 +106,7 @@
   let signingOut = $state(false);
   let confirmSignOut = $state(false);
   let signOutError = $state('');
+  let quickTarget = $state.raw<QuickTarget>();
   let browserOnline = $state(navigator.onLine);
   let pageVisible = $state(document.visibilityState !== 'hidden');
   // ADB reverse reaches loopback even when Android reports no default network.
@@ -537,6 +541,7 @@
     stopTaskPage();
     clearWorkspaceDrafts();
     workspace = undefined;
+    quickTarget = undefined;
     workspaceError = 'This workspace is no longer available.';
   }
 
@@ -595,6 +600,7 @@
     routeWarning = '';
     shareMessage = '';
     childRecovery.restore();
+    quickTarget = undefined;
     route = next;
     if (previous.view.id !== next.view.id) {
       if (next.view.id === 'inbox') {
@@ -782,6 +788,7 @@
     session = undefined;
     connection = undefined;
     workspace = undefined;
+    quickTarget = undefined;
     workspaceError = '';
     workspaceLoading = false;
     page = undefined;
@@ -1379,7 +1386,7 @@
           {@const source = sourceCaption(task)}
           {@const sourceId = source ? 'inbox-task-source-' + i : undefined}
           {@const origin = rowOrigin(task)}
-          <li data-status={task.status}>
+          <li data-status={task.status} data-quick-task={task.status === 'archived' ? undefined : task.publicId}>
             <span class="row-mark"><StatusMark status={task.status} /></span>
             <div class="task-summary">
               <a class="task-title" data-task-link={task.publicId} href={taskHref(task.publicId)}
@@ -1389,6 +1396,7 @@
               {#if sourceId}<small class="sr-only" id={sourceId}>{source}</small>{/if}
             </div>
             {#if task.status !== 'archived'}
+              <QuickButton title={task.title} disabled={!readyToEdit || editDirty} />
               <button class="row-action" data-task-id={task.publicId} aria-label={'Edit ' + task.title} title="Rename or change status"
                 onclick={() => startEdit(task)} disabled={!readyToEdit || editDirty || task.publicId === editing?.publicId}><svg
                   viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 19.5h4l10-10a2.83 2.83 0 0 0-4-4l-10 10v4ZM13.5 6.5l4 4" /></svg></button>
@@ -1704,7 +1712,9 @@
         <button onclick={() => loadWorkspace()} disabled={!connected}>Retry opening workspace</button>
       </div>
     {:else if workspace}
-      <div class="planner-page" hidden={signingOut || Boolean(signOutError)}>
+      <div class="planner-page" hidden={signingOut || Boolean(signOutError)} use:quickEdit={target => {
+        if (!accountBusy && !detailId && !editDirty && !pending && !quickTarget) quickTarget = target;
+      }}>
         {#if primaryView.kind === 'board'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
@@ -1727,6 +1737,12 @@
       </div>
       {#key [active, workspace._id]}
         {@const selectedWorkspace = workspace}
+        {#if quickTarget && !accountBusy && !detailId}
+          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget}
+            connectionCount={connected ? connection?.connectionCount : undefined}
+            onClose={() => { quickTarget = undefined; }} onUnauthenticated={active.expire}
+            onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
+        {/if}
         <NewTaskDialog client={active.client} workspaceId={selectedWorkspace._id} {connected} open={newTaskOpen}
           onClose={() => { newTaskOpen = false; }} onStateChange={state => { newTaskState = state; }}
           onCreated={created => { toast = created; }} onUnauthenticated={active.expire}

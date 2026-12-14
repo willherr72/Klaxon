@@ -1,4 +1,5 @@
 <script lang="ts">
+  import QuickButton from '../quick-edit/QuickButton.svelte';
   import TagChips from '../tags/TagChips.svelte';
   import Icon from '../ui/Icon.svelte';
   import { taskOrigin } from '../ui/task-origin';
@@ -23,7 +24,7 @@
     ? (task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting') : undefined);
 </script>
 
-<article class="board-card" class:board-card-done={done} data-task={task.publicId}
+<article class="board-card" class:board-card-done={done} data-task={task.publicId} data-quick-task={busy ? undefined : task.publicId}
   draggable={!disabled && !done && Boolean(onDragStart)}
   ondragstart={event => onDragStart?.(event, task)} ondragend={() => onDragEnd?.()}>
   <div class="board-card-row">
@@ -35,6 +36,7 @@
       <span class="board-duration"><span aria-hidden="true">{formatMinutes(task.estimateMinutes)}</span><span
         class="board-sr">, estimated {spokenMinutes(task.estimateMinutes)}</span></span>
     {/if}
+    <QuickButton title={task.title} disabled={disabled || busy} />
   </div>
   {#if timeLabel || carryLabel || task.reference || origin || priority || status || deadlineLabel || task.repeats || task.tags?.length}
     <div class="board-card-meta">

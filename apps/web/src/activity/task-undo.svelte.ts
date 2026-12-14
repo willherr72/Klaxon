@@ -12,7 +12,7 @@ export type Completion = { publicId: string; title: string; eventId: string; rev
 /** What a page says about a completion or its undo. `open` names a task the message offers to open. */
 export type UndoNotice = { message: string; spoken?: string; tone?: 'error'; undo?: Completion; open?: string; focus?: boolean };
 
-const undoChange = makeFunctionReference<'mutation',
+export const undoChange = makeFunctionReference<'mutation',
   { workspaceId: string; eventId: string; expectedRevision: number; operationId: string }, { revision: number }>('activity:undo');
 
 /** The control the keyboard is on. A pointer's click leaves focus on a button too, without the keyboard's ring. */

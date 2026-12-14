@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Quick edit for tasks** (2026-12-14). Right-click a task, press Shift+F10, or use the three dots. On a phone, hold a task to open the same controls. Choose a due date, add or clear a time, and change status without opening task details. Changing a deadline leaves the planned day alone. Undo is available for the last change unless completing a repeating task created the next occurrence.
+
 ## [2.0.21] — 2026-12-11
 
 ### Klaxon Planner

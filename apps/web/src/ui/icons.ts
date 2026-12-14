@@ -4,6 +4,8 @@
  * surrounding control or text must carry the accessible name.
  */
 export const iconPaths = {
+  bolt: 'M13.5 2 4 14h7l-.5 8L20 10h-7z',
+  progress: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 6v12a6 6 0 0 0 0-12',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M2 8l2-3m18 3-2-3',
   home: 'm3 10 9-7 9 7v10H3zM9 20v-7h6v7',
   board: 'M5 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM16 3h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z',
