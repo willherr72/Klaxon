@@ -56,6 +56,24 @@ Open a project to see tasks grouped by **Inbox**, **Ready**, **In progress** and
 
 In **Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
 
+### Review a project timeline
+
+Open **Projects**, choose a project, then select **Timeline**. On desktop, scroll across weeks, use the arrows to move one week, pick a date from the calendar, or select **Today**. On a phone, dated events are listed by week. Open a row or milestone to see task details. **Show finished tasks** includes done and archived work.
+
+**One due date is enough.** Set it once in Quick edit or open a task and choose **Due date**. The timeline follows changes to the same deadline. If Linear already supplies the deadline, there is no need to enter a local copy. Use **Planned date** only to set aside a day to work on the task.
+
+A planned day, a local deadline and a linked Linear deadline are separate events. Linear dates come from the last authorized sync and are read-only. Date-only values stay on their recorded days. Timed deadlines use their saved time zone, falling back to the workspace zone. **Unscheduled** holds work with no dates.
+
+Planner has no dedicated task dependency or project schedule fields. Timeline recognizes the following optional metadata in existing task tags. It never adds tags or derives them from titles.
+
+| Tag | Timeline display |
+| --- | --- |
+| `workstream:Firmware` | Groups the row under Firmware. Without a single explicit workstream, Timeline uses the assigned lane or **Unassigned**. |
+| `start:YYYY-MM-DD` and `end:YYYY-MM-DD` | Shows an inclusive bar only for a valid pair. A single endpoint is a point. A planned day and a deadline never form a bar. |
+| `end:due` | With a start, explicitly uses the current Planner deadline as the end. Moving or clearing the deadline updates the span without saving a second end date. |
+| `milestone` | Highlights the task title with its deadline, or the recorded end or source date when there is no local deadline. |
+| `depends-on:<task-public-id>` | Shows **After** with the referenced task's name when loaded in the same project. Missing references stay unresolved. |
+
 ### Keep a day note
 
 Open **Notes** for today's note in your planner time zone, and choose another day from the week strip or the calendar button. The note saves by itself a moment after you stop typing. Search and commands also finds note text. Select the date in its results to read the full note, including notes imported from v1.

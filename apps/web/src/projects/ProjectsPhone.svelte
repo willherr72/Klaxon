@@ -9,6 +9,7 @@
   import { editableStatuses, errorCode, taskStatuses, titleLimit, type TaskStatus } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { addDays, localDate, queries } from '../overview/queries';
+  import ProjectTimeline from './ProjectTimeline.svelte';
   import StatusMark from '../planner-shell/StatusMark.svelte';
   import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
@@ -108,6 +109,7 @@
   let inFlight = $state.raw<Attempt>();
   let showArchived = $state(false);
   let showFinished = $state(false);
+  let timeline = $state(false);
   let layout = $state<Layout>(readPreference('klaxon.projects.layout', ['list', 'board'] as const, 'list'));
   let wide = $state(typeof window !== 'undefined' && window.matchMedia(desktopQuery).matches);
   let toast = $state.raw<UndoNotice & { key: number }>();
@@ -390,7 +392,7 @@
   const custom = $derived(grouping === 'lanes' && Boolean(openLanes?.length));
   const tasksReady = $derived(grouping === 'status' || openLanes !== undefined || Boolean(errors.lanes));
   const loadingTasks = $derived(openTasks !== undefined && openTasks.pages <= taskCursors.length);
-  const board = $derived(Boolean(selectedId) && wide && layout === 'board');
+  const board = $derived(!timeline && Boolean(selectedId) && wide && layout === 'board');
   const taskGroups = $derived.by((): TaskGroup[] => {
     const rows = openTasks?.open ?? [];
     if (!custom) {
@@ -475,6 +477,7 @@
   });
 
   function openProject(project: Project) {
+    timeline = false;
     openId = project._id;
     taskCursors = [];
     showFinished = false;
@@ -750,6 +753,7 @@
   }
 
   function chooseLayout(next: Layout) {
+    timeline = false;
     layout = next;
     writePreference('klaxon.projects.layout', next);
   }
@@ -816,6 +820,14 @@
   </li>
 {/snippet}
 
+{#snippet layouts()}
+  <div class="kp-seg projects-layout" role="group" aria-label="Layout">
+    <button aria-pressed={!timeline && !board} onclick={() => chooseLayout('list')}>List</button>
+    {#if wide}<button aria-pressed={board} onclick={() => chooseLayout('board')}>Board</button>{/if}
+    <button aria-pressed={timeline} onclick={() => { timeline = true; }}>Timeline</button>
+  </div>
+{/snippet}
+
 {#snippet projectRow(project: Project)}
   <li>
     <button class="kp-nav" class:projects-archived={project.archivedAt !== undefined} data-project={project._id} onclick={() => openProject(project)}>
@@ -826,7 +838,7 @@
   </li>
 {/snippet}
 
-<section class="kp projects" class:projects-board={board} class:projects-list={!selected} aria-labelledby="projects-heading" bind:this={root}
+<section class="kp projects" class:projects-board={board} class:projects-timeline={timeline && Boolean(selected)} class:projects-list={!selected} aria-labelledby="projects-heading" bind:this={root}
   {@attach swipeViews({ index: () => tabs.findIndex(tab => tab.value === shown), count: () => tabs.length,
     onSwipe: index => { filter = tabs[index].value; }, panel: () => listPanel, enabled: () => !selected && !sheetMode })}>
   {#if selected}
@@ -835,7 +847,7 @@
     <div class="kp-back projects-top">
       <button class="kp-iconbtn" aria-label="Back to Projects" onclick={back}><Icon name="left" /></button>
       <span class="projects-crumb" aria-hidden="true">Projects</span>
-      {#if openLanes?.length}
+      {#if !timeline && openLanes?.length}
         <label class="projects-grouping">
           {#if wide}Group by{/if}
           <select class="kp-sm" aria-label="Group by" value={grouping}
@@ -845,14 +857,11 @@
           </select>
         </label>
       {/if}
-      {#if wide}
-        <div class="kp-seg projects-layout" role="group" aria-label="Layout">
-          <button aria-pressed={layout === 'list'} onclick={() => chooseLayout('list')}>List</button>
-          <button aria-pressed={layout === 'board'} onclick={() => chooseLayout('board')}>Board</button>
-        </div>
+      {#if wide}{@render layouts()}{/if}
+      {#if !timeline}
+        <button class="kp-iconbtn projects-more" aria-label="Project options" aria-haspopup="dialog" disabled={locked}
+          onclick={() => showSheet('options')}><Icon name="more" /></button>
       {/if}
-      <button class="kp-iconbtn projects-more" aria-label="Project options" aria-haspopup="dialog" disabled={locked}
-        onclick={() => showSheet('options')}><Icon name="more" /></button>
     </div>
     <header class="kp-head projects-name">
       <div class="kp-title">
@@ -861,13 +870,17 @@
       </div>
     </header>
 
+    {#if !wide}{@render layouts()}{/if}
+
     {#if staleAt !== undefined}
       <p class="kp-note" role="status">{offline ? 'Offline.' : 'Checking for updates…'} Last confirmed
         <time datetime={new Date(staleAt).toISOString()}>{clockTime.format(staleAt)}</time>.</p>
     {/if}
     {#if !sheetMode}{@render retryNotice()}{/if}
 
-    {#if archived}
+    {#if timeline}
+      {#if drafts[project._id]?.trim()}<p class="kp-note">Your unsaved task is in List.</p>{/if}
+    {:else if archived}
       <div class="projects-notice">
         <p>This project is archived. Restore it to add tasks, add lanes or move its tasks.</p>
         <button class="kp-sm" disabled={locked || Boolean(busy)} onclick={restore}>Restore project</button>
@@ -884,39 +897,46 @@
 
     {@render readFailure(`tasks/${project._id}`)}
     {@render readFailure('lanes')}
-    {#if !tasksReady || !openTasks}
+    {#if (!timeline && !tasksReady) || !openTasks}
       {#if !errors[`tasks/${project._id}`]}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading tasks…'}</p>{/if}
     {:else}
-      {#if custom && lanesPartial && openLanes}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
-      {#if !taskGroups.length}<p class="kp-empty">No open tasks in this project.</p>{/if}
-      <div class="projects-groups">
-        {#each taskGroups as group (group.key)}
-          <div class="projects-group">
-            <h2 class="kp-group">
-              {#if group.status}<StatusMark status={group.status} decorative />{/if}{group.label}{#if board || group.status}
-                <span class="projects-count"><span class="kp-sr">,</span> {group.items.length}</span>{/if}
-            </h2>
-            {#if group.items.length}
-              <ul class="kp-list" aria-label={group.label}>
-                {#each group.items as task (task.publicId)}{@render taskCard(task)}{/each}
-              </ul>
-            {:else}
-              <p class="projects-none">No open tasks</p>
-            {/if}
-          </div>
-        {/each}
-        {#if custom && board && !archived}
-          <div class="projects-group">
-            <button class="kp-sm projects-newlane" aria-haspopup="dialog" disabled={locked} onclick={() => showSheet('options', 'lane')}>
-              <Icon name="plus" />New lane</button>
-          </div>
+      {#if timeline}
+        {#key project._id}
+          <ProjectTimeline {client} {workspaceId} {timezone} {today} {wide} {onOpenTask} {refuse} {showFinished}
+            tasks={openTasks.open} finished={openTasks.finished} lanes={openLanes ?? []} partial={openTasks.more} />
+        {/key}
+      {:else}
+        {#if custom && lanesPartial && openLanes}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
+        {#if !taskGroups.length}<p class="kp-empty">No open tasks in this project.</p>{/if}
+        <div class="projects-groups">
+          {#each taskGroups as group (group.key)}
+            <div class="projects-group">
+              <h2 class="kp-group">
+                {#if group.status}<StatusMark status={group.status} decorative />{/if}{group.label}{#if board || group.status}
+                  <span class="projects-count"><span class="kp-sr">,</span> {group.items.length}</span>{/if}
+              </h2>
+              {#if group.items.length}
+                <ul class="kp-list" aria-label={group.label}>
+                  {#each group.items as task (task.publicId)}{@render taskCard(task)}{/each}
+                </ul>
+              {:else}
+                <p class="projects-none">No open tasks</p>
+              {/if}
+            </div>
+          {/each}
+          {#if custom && board && !archived}
+            <div class="projects-group">
+              <button class="kp-sm projects-newlane" aria-haspopup="dialog" disabled={locked} onclick={() => showSheet('options', 'lane')}>
+                <Icon name="plus" />New lane</button>
+            </div>
+          {/if}
+        </div>
+        {#if custom && showFinished && openTasks.finished.length}
+          <h2 class="kp-group">Finished</h2>
+          <ul class="kp-list" aria-label="Finished">
+            {#each openTasks.finished as task (task.publicId)}{@render taskCard(task)}{/each}
+          </ul>
         {/if}
-      </div>
-      {#if custom && showFinished && openTasks.finished.length}
-        <h2 class="kp-group">Finished</h2>
-        <ul class="kp-list" aria-label="Finished">
-          {#each openTasks.finished as task (task.publicId)}{@render taskCard(task)}{/each}
-        </ul>
       {/if}
       <!-- A long project lists its finished tasks too, so open ones can sit past the first page. -->
       <AutoLoadMore more={openTasks.more} loading={loadingTasks} cursor={loadingTasks ? undefined : openTasks.next}
@@ -1169,6 +1189,7 @@
     .projects-name { margin-block-start: 0; }
     .projects .kp-card-title { font-size: 14px; line-height: 20px; }
     .projects .projects-more :global(.k-icon) { inline-size: 18px; block-size: 18px; }
+    .projects-layout button { flex: none; padding-inline: 12px; }
     .projects-layout { flex: none; margin-inline-end: 4px; }
     .projects .projects-move { block-size: 24px; min-block-size: 24px; margin-block: -2px; font-size: 12px; }
     .projects-notice, .projects-retry { border-radius: 8px; }
@@ -1176,7 +1197,7 @@
     .projects-rename .kp-sm { margin-block-end: 2px; }
 
     /* Lanes side by side fill the window instead of the centred column; the title and Add task keep the column's width. */
-    .projects.projects.projects-board { max-inline-size: none; }
+    .projects.projects.projects-board, .projects.projects.projects-timeline { max-inline-size: none; }
     .projects-board > :is(:global(.bc), .projects-notice, .projects-retry) { max-inline-size: 760px; }
     .projects-board .projects-groups { display: flex; align-items: flex-start; gap: 20px; margin: 0 -4px; padding: 2px 4px 8px; overflow-x: auto; }
     .projects-board .projects-group { display: flex; flex: 1 0 260px; flex-direction: column; gap: 6px; min-inline-size: 0; max-inline-size: 340px; }
