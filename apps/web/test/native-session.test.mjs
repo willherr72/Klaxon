@@ -54,7 +54,8 @@ async function serveBundle(context, url, bundle) {
   });
 }
 
-async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate, viewport } = {}) {
+async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate,
+  viewport, update, offline = false } = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block', viewport });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
@@ -70,7 +71,8 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 'planner_check_update':
       case 'planner_download_update':
       case 'planner_install_update':
-        return slot.update(command, args);
+        if (!update) unexpected.push(command);
+        return update?.(command, args);
       case 'local_resume':
         if (resumeGate) await resumeGate;
         slot.resumes = (slot.resumes ?? 0) + 1;
@@ -126,6 +128,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         throw new Error('Unexpected native command');
     }
   });
+  if (offline) await context.addInitScript(() => Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false }));
   await context.addInitScript(({ origin, platform, owner }) => {
     if (owner) {
       globalThis.__KLAXON_NATIVE_OWNER_SESSION__ = Object.freeze({ origin, platform });
@@ -143,14 +146,119 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
 }
 
 for (const platform of ['windows', 'android']) {
-  test(platform + ' Planner downloads on request and only installs a verified update on a separate click', async t => {
-    const origin = 'https://offline-proof-v2.convex.cloud';
-    const bundle = await buildOwnerAssets(platform, origin, true);
-    const phone = platform === 'android';
-    const viewport = phone ? { width: 360, height: 800 } : undefined;
-    const { page, slot, transport } = await openPlanner(t, platform, { origin, bundle, owner: true, viewport });
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const phone = platform === 'android';
+  const viewport = phone ? { width: 360, height: 800 } : undefined;
+  const release = { version: '9.1.0', size: 12_500_000 };
+  let bundle;
+  async function installed(t, update, offline = false) {
+    bundle ??= await buildOwnerAssets(platform, origin, true);
+    const planner = await openPlanner(t, platform, { origin, bundle, owner: true, viewport, update, offline });
+    await planner.transport.queryAdded.next();
+    planner.transport.publish([]);
+    await planner.page.getByLabel('New task title').waitFor();
+    return planner;
+  }
+
+  function foreground(page) {
+    return page.evaluate(phone => {
+      if (phone) globalThis.document.dispatchEvent(new Event('visibilitychange'));
+      else globalThis.dispatchEvent(new Event('focus'));
+    }, phone);
+  }
+
+  test(platform + ' Planner quietly discovers updates on launch and foreground, with guarded navigation', async t => {
+    const first = Promise.withResolvers();
+    const calls = [];
+    let reply = first.promise;
+    const { page, transport } = await installed(t, command => {
+      calls.push(command);
+      return reply;
+    });
+    const offer = page.getByRole('link', { name: 'Planner update available · 9.1.0' });
+    const updates = page.getByRole('region', { name: 'App updates' });
+    await foreground(page);
+    await page.evaluate(() => globalThis.dispatchEvent(new Event('pageshow')));
+    assert.deepEqual(calls, ['planner_check_update']);
+    assert.equal(await offer.count(), 0);
+    await openRoute(page, 'Settings');
+    await updates.getByRole('progressbar').waitFor();
+    assert.ok(await updates.getByRole('button', { name: 'Check for updates' }).isDisabled());
+    first.reject('network');
+    await updates.getByRole('progressbar').waitFor({ state: 'detached' });
+    assert.doesNotMatch(await updates.innerText(), /internet connection|up to date/);
+    await foreground(page);
+    assert.equal(calls.length, 1);
+
+    reply = null;
+    await page.evaluate(() => {
+      Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, value: 'hidden' });
+      globalThis.document.dispatchEvent(new Event('visibilitychange'));
+      globalThis.dispatchEvent(new Event('offline'));
+      globalThis.dispatchEvent(new Event('online'));
+    });
+    assert.equal(calls.length, 1);
+    await page.evaluate(() => { delete globalThis.document.visibilityState; });
+    await foreground(page);
+    await updates.getByText(/up to date/).waitFor();
+    await foreground(page);
+    assert.equal(calls.length, 2);
+    await openRoute(page, 'Inbox');
     await transport.queryAdded.next();
-    if (phone) await page.locator('.planner-more').waitFor();
+    transport.publish([]);
+    const draft = page.getByLabel('New task title');
+    await draft.fill('Keep my work');
+    reply = release;
+    await page.clock.setFixedTime(new Date(Date.now() + 5 * 3_600_000));
+    await foreground(page);
+    await offer.waitFor();
+    if (phone) assert.ok((await offer.boundingBox()).height >= 44);
+    assert.deepEqual(calls, Array(3).fill('planner_check_update'));
+    assert.equal(await draft.evaluate(el => el.ownerDocument.activeElement === el), true);
+    await offer.click();
+    await page.getByText('Save or discard your draft before leaving this view.').waitFor();
+    assert.equal(await draft.inputValue(), 'Keep my work');
+    await draft.fill('');
+    await offer.click();
+    await updates.getByText('Available 9.1.0 · 12.5 MB').waitFor();
+    await page.locator('#app-updates:focus').waitFor();
+    assert.ok(await updates.evaluate(node => node.getBoundingClientRect().bottom <= globalThis.innerHeight));
+    assert.equal(await offer.count(), 0);
+    assert.equal(calls.length, 3);
+
+    // Failed background refreshes keep the last known offer, without a warning.
+    const refresh = Promise.withResolvers();
+    reply = refresh.promise;
+    await page.clock.setFixedTime(new Date(Date.now() + 10 * 3_600_000));
+    await foreground(page);
+    await updates.getByRole('progressbar').waitFor();
+    refresh.reject('verify');
+    await updates.getByRole('progressbar').waitFor({ state: 'detached' });
+    assert.doesNotMatch(await updates.innerText(), /Could not verify/);
+    assert.ok(await updates.getByRole('button', { name: 'Download update' }).isEnabled());
+    assert.deepEqual(calls, Array(4).fill('planner_check_update'));
+  });
+
+  test(platform + ' Planner defers offline startup discovery until online', async t => {
+    const calls = [];
+    const { page } = await installed(t, command => { calls.push(command); return release; }, true);
+    await foreground(page);
+    assert.deepEqual(calls, []);
+    await page.evaluate(() => {
+      delete globalThis.navigator.onLine;
+      globalThis.dispatchEvent(new Event('online'));
+    });
+    await page.getByRole('link', { name: 'Planner update available · 9.1.0' }).waitFor();
+    assert.deepEqual(calls, ['planner_check_update']);
+  });
+
+  test(platform + ' Planner downloads on request and only installs a verified update on a separate click', async t => {
+    const calls = [];
+    let reply = null;
+    const { page, slot } = await installed(t, (command, args) => {
+      calls.push([command, args]);
+      return typeof reply === 'string' ? Promise.reject(reply) : reply;
+    });
     await openRoute(page, 'Settings');
     const updates = page.getByRole('region', { name: 'App updates' });
     const button = name => updates.getByRole('button', { name, exact: true });
@@ -161,15 +269,6 @@ for (const platform of ['windows', 'android']) {
     assert.equal(await page.locator('.settings').getAttribute('data-layout'), phone ? 'phone' : 'desktop');
     const current = JSON.parse(readFileSync(new URL('../../native/package.json', import.meta.url), 'utf8')).version;
     assert.ok((await updates.innerText()).includes('Current version ' + current));
-    assert.equal([...slot.commands].some(command => command.startsWith('planner_')), false);
-    const release = { version: '9.1.0', size: 12_500_000 };
-    const calls = [];
-    let reply = null;
-    slot.update = (command, args) => {
-      calls.push([command, args]);
-      return typeof reply === 'string' ? Promise.reject(reply) : reply;
-    };
-    await check.click();
     await updates.getByText(/up to date/).waitFor();
     assert.deepEqual(calls, [['planner_check_update', undefined]]);
     reply = release;
@@ -234,7 +333,9 @@ for (const platform of ['windows', 'android']) {
     // The user can cancel in the system installer. Return to the verified download and retry.
     await openRoute(page, 'Inbox');
     await updates.waitFor({ state: 'detached' });
-    await openRoute(page, 'Settings');
+    await page.clock.setFixedTime(new Date(Date.now() + 5 * 3_600_000));
+    await foreground(page);
+    await page.getByRole('link', { name: 'Planner update ready to install · 9.1.0' }).click();
     await install.click();
     await updates.getByText(/Installer opened/).waitFor();
     assert.deepEqual(calls.slice(4), Array(phone ? 3 : 2).fill(['planner_install_update', { version: release.version }]));

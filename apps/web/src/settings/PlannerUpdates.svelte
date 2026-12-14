@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { nativeInvoke } from '../native-development';
+  import { nativeInvoke, plannerUpdates } from '../native-development';
 
   type Release = { version: string; size: number };
   // The native download belongs to the app. Keep its progress and verification across Settings visits.
@@ -8,6 +8,22 @@
   let progress = $state('');
   let notice = $state('');
   let failed = $state(false);
+  let nextCheck = 0;
+  let retryWhenOnline = false;
+
+  export function updateSummary() {
+    return release && `Planner update ${verified ? 'ready to install' : 'available'} · ${release.version}`;
+  }
+
+  // Focus, visibility and pageshow can arrive together. All checks share the same
+  // lock as the Settings actions. Keep a staged installer until the user acts.
+  export function discoverPlannerUpdate(reconnected = false) {
+    if (!plannerUpdates || verified || progress || !navigator.onLine) return;
+    // Connectivity can return while the window is still in the tray.
+    if (reconnected && retryWhenOnline) nextCheck = 0;
+    if (document.visibilityState === 'hidden' || Date.now() < nextCheck) return;
+    void check(true);
+  }
 
   function downloadSize(bytes: number) {
     if (bytes < 1000) return `${bytes} B`;
@@ -48,12 +64,28 @@
     }
   }
 
-  function check() {
-    return run('Checking for updates…', async () => {
+  async function check(quiet = false) {
+    if (progress || verified) return;
+    progress = 'Checking for updates…';
+    try {
       release = await nativeInvoke<Release | null>('planner_check_update');
-      verified = false;
-      if (!release) notice = 'Klaxon Planner is up to date.';
-    });
+      nextCheck = Date.now() + 4 * 60 * 60_000;
+      retryWhenOnline = false;
+      failed = false;
+      notice = release ? '' : 'Klaxon Planner is up to date.';
+    } catch (reason) {
+      nextCheck = Date.now() + 5 * 60_000;
+      retryWhenOnline = reason === 'network';
+      // An unsuccessful background refresh says nothing about an earlier offer.
+      if (quiet) {
+        if (!failed) notice = '';
+      } else {
+        failed = true;
+        notice = failure(reason);
+      }
+    } finally {
+      progress = '';
+    }
   }
 
   function download() {
@@ -79,7 +111,7 @@
   }
 </script>
 
-<section class="ks-stack" aria-labelledby="updates-heading">
+<section class="ks-stack" aria-labelledby="updates-heading" tabindex="-1" id="app-updates">
   <h2 class="ks-group" id="updates-heading">App updates</h2>
   <div class="ks-list">
     <div class="ks-row ks-row-wrap">
@@ -105,7 +137,7 @@
       {:else if release}
         <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress)} onclick={download}>Download update</button>
       {:else}
-        <button class="ks-btn" aria-describedby="update-status" disabled={Boolean(progress)} onclick={check}>Check for updates</button>
+        <button class="ks-btn" aria-describedby="update-status" disabled={Boolean(progress)} onclick={() => check()}>Check for updates</button>
       {/if}
     </div>
   </div>

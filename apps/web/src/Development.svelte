@@ -56,6 +56,7 @@
   import { openNativeSession, signIn, SignInError, type Session } from './session';
   import PublicAccountForm from './PublicAccountForm.svelte';
   import Settings from './settings/Settings.svelte';
+  import { discoverPlannerUpdate, updateSummary } from './settings/PlannerUpdates.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
   import './development.css';
@@ -318,6 +319,7 @@
   });
 
   onMount(() => {
+    discoverPlannerUpdate();
     const windows = nativeSession?.platform === 'windows';
     const launchLink = nativeDevelopment?.platform === 'windows' && location.hash.startsWith('#taskLink=')
       ? new URLSearchParams(location.hash.slice(1)).get('taskLink') : null;
@@ -470,6 +472,7 @@
   function returnedToApp() {
     if (document.visibilityState === 'hidden') return;
     // The online and offline events can be missed while the app is in the background; ask again on return.
+    discoverPlannerUpdate(!browserOnline);
     browserOnline = navigator.onLine;
     if (!session || !socketDown || !browserOnline) return;
     session.reconnectNow();
@@ -670,6 +673,18 @@
     const position = positionFor(next);
     writeHistory(next, position, false);
     commitRoute(next, position);
+  }
+
+  function openUpdates(event: MouseEvent) {
+    event.preventDefault();
+    navigate('#/settings');
+    if (route.view.id !== 'settings') return;
+    // Let the shell reset its scroll position and focus the page first.
+    requestAnimationFrame(() => {
+      const updates = document.getElementById('app-updates');
+      updates?.focus({ preventScroll: true });
+      updates?.scrollIntoView({ block: 'center' });
+    });
   }
 
   function quickCreate(kind: 'task'|'capture') {
@@ -1268,7 +1283,7 @@
   }
 </script>
 
-<svelte:window ononline={() => { browserOnline = true; }} onoffline={() => { browserOnline = false; }}
+<svelte:window ononline={() => { browserOnline = true; discoverPlannerUpdate(true); }} onoffline={() => { browserOnline = false; }}
   onfocus={returnedToApp} onpageshow={returnedToApp} onpopstate={historyChanged} onhashchange={historyChanged} />
 <svelte:document onvisibilitychange={visibilityChanged} />
 
@@ -1698,6 +1713,10 @@
       {#if workspace}<button onclick={openNewTask} disabled={accountBusy} aria-haspopup="dialog"><Icon name="plus" />New task</button>{/if}
     {/snippet}
     {#snippet status()}
+      {@const update = updateSummary()}
+      {#if workspace && update && primaryView.id !== 'settings'}
+        <a class="update-link" href="#/settings" onclick={openUpdates}>{update}</a>
+      {/if}
       {#if selectedPublicId !== null || startupSelection?.publicId || (workspaceError && !personalEntry)}
         <a class="personal-link" href={personalHref} onclick={guardWorkspaceLink}>Return to personal workspace</a>
       {/if}
@@ -2029,6 +2048,8 @@
 
   .connection, .route-warning { margin-block: 0.25rem; }
   .personal-link { color: var(--planner-accent); }
+  .update-link { display: inline-flex; align-items: center; min-block-size: var(--planner-target); font-weight: 550; }
+  .update-link:only-child { margin-block: -8px; }
   .connection { color: var(--planner-warning); }
   .route-warning, .account-confirm p { color: var(--planner-error); }
   .account-confirm p { margin-block: 0.5rem; }
