@@ -9,6 +9,7 @@
   import { editableStatuses, errorCode, taskStatuses, titleLimit, type TaskStatus } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { addDays, localDate, queries } from '../overview/queries';
+  import { workstreamOf } from './workstreams';
   import ProjectTimeline from './ProjectTimeline.svelte';
   import StatusMark from '../planner-shell/StatusMark.svelte';
   import AutoLoadMore from '../ui/AutoLoadMore.svelte';
@@ -66,7 +67,7 @@
     /** The task this completes, so the message can offer Undo. Completing a repeating task adds its next occurrence. */
     completed?: { publicId: string; title: string; addedNext: boolean };
     /** What follows a saved change: which form to clear, whether to leave the sheet or the project. */
-    then?: { close?: true; leave?: true; showArea?: Filter; clearTask?: { projectId: string; title: string }; clearLane?: true;
+    then?: { close?: true; leave?: true; showArea?: Filter; clearTask?: { projectId: string; title: string }; clearLane?: true; clearWorkstream?: true;
       focusMove?: string };
   };
   const areas = [['work', 'Work'], ['personal', 'Personal']] as const;
@@ -99,6 +100,7 @@
   let editOther = $state(false);
   let editAreaName = $state('');
   let laneName = $state('');
+  let streamName = $state('');
   let confirming = $state(false);
   let sheetError = $state('');
   let errors = $state<Record<string, string>>({});
@@ -126,6 +128,7 @@
   let heading = $state<HTMLHeadingElement>();
   let sheet = $state<HTMLDialogElement>();
   let nameInput = $state<HTMLInputElement>();
+  let streamInput = $state<HTMLInputElement>();
   let laneInput = $state<HTMLInputElement>();
   let archiveButton = $state<HTMLButtonElement>();
   let confirmButton = $state<HTMLButtonElement>();
@@ -388,13 +391,35 @@
   const lanesPartial = $derived(Boolean(lanes && lanes.projectId === selectedId && lanes.value.partial));
   // Imported workspace lanes can appear on every project, even when no task uses them.
   const groupingKey = $derived(`klaxon.projects.grouping.${workspaceId}.${selectedId}`);
-  let grouping = $derived(readPreference(groupingKey, ['status', 'lanes'] as const, 'status'));
+  let grouping = $derived(readPreference(groupingKey, ['status', 'workstream', 'lanes'] as const, 'status'));
   const custom = $derived(grouping === 'lanes' && Boolean(openLanes?.length));
-  const tasksReady = $derived(grouping === 'status' || openLanes !== undefined || Boolean(errors.lanes));
+  const workstreams = $derived(selected?.workstreams ?? []);
+  const hasStreams = $derived(Boolean(workstreams.length || openTasks?.open.some(task => workstreamOf(task))
+    || openTasks?.finished.some(task => workstreamOf(task))));
+  const byStream = $derived(grouping === 'workstream' && hasStreams);
+  const newStream = $derived(streamName.trim().replace(/\s+/g, ' '));
+  const streamProblem = $derived(newStream.toLowerCase() === 'unassigned' ? 'Unassigned is reserved for tasks without a workstream.'
+    : workstreams.some(name => name.toLowerCase() === newStream.toLowerCase()) ? 'This workstream already exists.' : '');
+  const tasksReady = $derived(grouping !== 'lanes' || openLanes !== undefined || Boolean(errors.lanes));
   const loadingTasks = $derived(openTasks !== undefined && openTasks.pages <= taskCursors.length);
   const board = $derived(!timeline && Boolean(selectedId) && wide && layout === 'board');
   const taskGroups = $derived.by((): TaskGroup[] => {
     const rows = openTasks?.open ?? [];
+    if (byStream) {
+      const groups = new SvelteMap<string, TaskGroup>();
+      for (const name of workstreams) groups.set(name.toLowerCase(), { key: name, label: name, items: [] });
+      const unassigned: TaskGroup = { key: '', label: 'Unassigned', items: [] };
+      for (const task of showFinished && openTasks ? [...rows, ...openTasks.finished] : rows) {
+        const name = workstreamOf(task);
+        const key = name.toLowerCase();
+        if (!name || key === 'unassigned') { unassigned.items.push(task); continue; }
+        if (!groups.has(key)) groups.set(key, { key: name, label: name, items: [] });
+        groups.get(key)!.items.push(task);
+      }
+      const sections = [...groups.values()].filter(group => board || group.items.length);
+      if (unassigned.items.length) sections.push(unassigned);
+      return sections;
+    }
     if (!custom) {
       const byStatus = (status: TaskStatus, tasks: Row[]) => ({
         key: status, status, label: taskStatuses[status], items: tasks.filter(task => task.status === status),
@@ -444,13 +469,13 @@
   const dirty = $derived(Boolean(selectedId && drafts[selectedId]?.trim())
     || Boolean(unconfirmed || inFlight)
     || (sheetMode === 'create' && Boolean(newName.trim()))
-    || (sheetMode === 'options' && (Boolean(laneName.trim()) || (selected !== undefined && (editName.trim() !== selected.name
+    || (sheetMode === 'options' && (Boolean(laneName.trim() || streamName.trim()) || (selected !== undefined && (editName.trim() !== selected.name
       || (editOther && editAreaName.trim() !== (areaOf(selected) === 'all' ? selected.area?.trim() ?? '' : '')))))));
 
   // What is typed, and a change that waits to be retried, come back after signing in again.
   const restored = recoverDraft(untrack(() => JSON.stringify(['projects', workspaceId])), () => dirty ? {
     filter, openId, taskCursors: $state.snapshot(taskCursors), projectCursors: $state.snapshot(projectCursors), drafts: $state.snapshot(drafts),
-    sheetMode, newName, newArea, newAreaName, editName, editOther, editAreaName, laneName, unconfirmed: unconfirmed ?? inFlight, showArchived, showFinished,
+    sheetMode, newName, newArea, newAreaName, editName, editOther, editAreaName, laneName, streamName, unconfirmed: unconfirmed ?? inFlight, showArchived, showFinished,
   } : undefined);
   if (restored) {
     filter = restored.filter;
@@ -466,6 +491,7 @@
     editOther = restored.editOther;
     editAreaName = restored.editAreaName;
     laneName = restored.laneName;
+    streamName = restored.streamName;
     unconfirmed = restored.unconfirmed;
     showArchived = restored.showArchived;
     showFinished = restored.showFinished;
@@ -555,6 +581,10 @@
     inFlight = undefined;
     const { then } = attempt;
     if (then?.clearTask && (drafts[then.clearTask.projectId] ?? '').trim() === then.clearTask.title) drafts[then.clearTask.projectId] = '';
+    if (then?.clearWorkstream) {
+      streamName = '';
+      void tick().then(() => streamInput?.focus());
+    }
     if (then?.clearLane) {
       if (attempt.write.fn === 'lane' && attempt.write.args.projectId === selectedId) chooseGrouping('lanes');
       laneName = '';
@@ -671,6 +701,14 @@
         command: { kind: 'project.update', publicId: project.publicId, expectedRevision: project.revision, patch: { area: area || null } } } } });
   }
 
+  function addWorkstream() {
+    const project = selected;
+    if (!project || archived || !newStream || streamProblem || workstreams.length >= 64) return;
+    void perform({ what: 'workstream', failed: 'Could not add the workstream.', then: { clearWorkstream: true },
+      write: { fn: 'change', args: { ...operation(), command: { kind: 'project.update', publicId: project.publicId,
+        expectedRevision: project.revision, patch: { workstreams: [...workstreams, newStream] } } } } });
+  }
+
   function addLane() {
     const project = selected;
     const name = laneName.trim();
@@ -712,6 +750,7 @@
     editOther = selected !== undefined && areaOf(selected) === 'all';
     editAreaName = selected && areaOf(selected) === 'all' ? selected.area?.trim() ?? '' : '';
     laneName = '';
+    streamName = '';
     confirming = false;
     sheetError = '';
     sheetMode = mode;
@@ -726,6 +765,7 @@
     newName = '';
     editName = '';
     laneName = '';
+    streamName = '';
     editOther = false;
     confirming = false;
     void tick().then(() => {
@@ -747,7 +787,7 @@
     void tick().then(() => (ask ? confirmButton : archiveButton)?.focus());
   }
 
-  function chooseGrouping(next: 'status' | 'lanes') {
+  function chooseGrouping(next: 'status' | 'workstream' | 'lanes') {
     grouping = next;
     writePreference(groupingKey, next);
   }
@@ -783,8 +823,8 @@
 
 {#snippet taskCard(task: Row)}
   {@const finished = task.status === 'done' || task.status === 'archived'}
-  {@const progress = custom && task.status === 'in_progress'}
-  {@const waiting = task.status === 'waiting' && (custom || task.waitingPerson)}
+  {@const progress = (custom || byStream) && task.status === 'in_progress'}
+  {@const waiting = task.status === 'waiting' && (custom || byStream || task.waitingPerson)}
   <li class="kp-card" class:projects-done={finished} data-quick-task={archived || task.status === 'archived' ? undefined : task.publicId}>
     <div class="kp-card-row">
       {#if finished}
@@ -808,11 +848,12 @@
         </span>
       {/if}
     </div>
-    {#if finished && custom}
+    {#if finished && (custom || byStream)}
       <div class="kp-meta"><span>{taskStatuses[task.status]}</span></div>
-    {:else if !finished && (task.plannedDate || progress || waiting)}
+    {:else if !finished && (task.plannedDate || progress || waiting || byStream)}
       <div class="kp-meta">
         {#if task.plannedDate}<span>{dayLabel(task.plannedDate)}</span>{/if}
+        {#if byStream && !progress && !waiting}<span>{taskStatuses[task.status]}</span>{/if}
         {#if progress}<span data-tone="progress">{taskStatuses.in_progress}</span>{/if}
         {#if waiting}<span data-tone="warning">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : taskStatuses.waiting}</span>{/if}
       </div>
@@ -847,13 +888,14 @@
     <div class="kp-back projects-top">
       <button class="kp-iconbtn" aria-label="Back to Projects" onclick={back}><Icon name="left" /></button>
       <span class="projects-crumb" aria-hidden="true">Projects</span>
-      {#if !timeline && openLanes?.length}
+      {#if !timeline && (openLanes?.length || hasStreams)}
         <label class="projects-grouping">
           {#if wide}Group by{/if}
-          <select class="kp-sm" aria-label="Group by" value={grouping}
-            onchange={event => chooseGrouping(event.currentTarget.value === 'lanes' ? 'lanes' : 'status')}>
+          <select class="kp-sm" aria-label="Group by" value={byStream ? 'workstream' : custom ? 'lanes' : 'status'}
+            onchange={event => chooseGrouping(event.currentTarget.value as typeof grouping)}>
             <option value="status">Status</option>
-            <option value="lanes">Custom lanes</option>
+            {#if hasStreams}<option value="workstream">Workstream</option>{/if}
+            {#if openLanes?.length}<option value="lanes">Custom lanes</option>{/if}
           </select>
         </label>
       {/if}
@@ -903,7 +945,7 @@
       {#if timeline}
         {#key project._id}
           <ProjectTimeline {client} {workspaceId} {timezone} {today} {wide} {onOpenTask} {refuse} {showFinished}
-            tasks={openTasks.open} finished={openTasks.finished} lanes={openLanes ?? []} partial={openTasks.more} />
+            tasks={openTasks.open} finished={openTasks.finished} lanes={openLanes ?? []} {workstreams} partial={openTasks.more} />
         {/key}
       {:else}
         {#if custom && lanesPartial && openLanes}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
@@ -912,7 +954,7 @@
           {#each taskGroups as group (group.key)}
             <div class="projects-group">
               <h2 class="kp-group">
-                {#if group.status}<StatusMark status={group.status} decorative />{/if}{group.label}{#if board || group.status}
+                {#if group.status}<StatusMark status={group.status} decorative />{/if}{group.label}{#if board || group.status || byStream}
                   <span class="projects-count"><span class="kp-sr">,</span> {group.items.length}</span>{/if}
               </h2>
               {#if group.items.length}
@@ -1061,6 +1103,26 @@
         </div>
         {#if !archived}
           <div class="projects-field">
+            <span class="projects-label" id="projects-streams-label">Workstreams</span>
+            <p class="kp-note">Group tasks by type, such as Mechanical or Firmware. Assign one in Quick edit or task details.</p>
+            {#if workstreams.length}
+              <ul class="projects-lanes" aria-labelledby="projects-streams-label">
+                {#each workstreams as name (name)}<li>{name}</li>{/each}
+              </ul>
+            {/if}
+            {#if workstreams.length < 64}
+              <form class="projects-rename" onsubmit={event => { event.preventDefault(); addWorkstream(); }}>
+                <label class="projects-field"><span class="kp-sr">New workstream</span>
+                  <input bind:this={streamInput} bind:value={streamName} maxlength="64" autocomplete="off" placeholder="New workstream"
+                    disabled={locked || busy === 'workstream'} /></label>
+                <button class="kp-sm" disabled={locked || Boolean(busy || streamProblem) || !newStream}>Add workstream</button>
+              </form>
+              {#if streamProblem && busy !== 'workstream' && !unconfirmed}<p class="kp-note" role="status">{streamProblem}</p>{/if}
+            {:else}
+              <p class="kp-note">This project has reached 64 workstreams.</p>
+            {/if}
+          </div>
+          <div class="projects-field">
             <span class="projects-label" id="projects-lanes-label">Custom lanes</span>
             {#if openLanes?.length}
               <ul class="projects-lanes" aria-labelledby="projects-lanes-label">
@@ -1168,7 +1230,7 @@
     border: 1px solid var(--planner-border); border-radius: 8px; background: transparent; }
   .projects-field .projects-id { color: var(--planner-text-secondary); font-family: ui-monospace, monospace; font-size: 12px; }
   .projects-lanes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .projects-lanes li { padding: 2px 8px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 12px; }
+  .projects-lanes li { overflow-wrap: anywhere; padding: 2px 8px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 12px; }
   .projects-field .kp-note, .projects-field .kp-error { margin: 0; }
   .projects-submit, .projects-archive { align-self: flex-start; }
   .projects-confirm p { margin: 0; }

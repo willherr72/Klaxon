@@ -1,9 +1,9 @@
 import { addDays, localDate } from '../overview/queries';
+import { workstreamOf } from './workstreams';
 import type { Lane, ProjectTask } from './contracts';
 
 export type TimelineTask = ProjectTask & {
   _id?: string;
-  tags?: string[];
   plannedDate?: string;
   deadline?: { kind: 'date'; date: string } | { kind: 'instant'; at: number; timezone?: string };
 };
@@ -25,15 +25,14 @@ function valid(date: string) {
 }
 
 export function timelineRows(tasks: TimelineTask[], lanes: Lane[], timezone: string,
-  sources: ReadonlyMap<string, SourceDate[]>, all: TimelineTask[]): TimelineRow[] {
+  sources: ReadonlyMap<string, SourceDate[]>, all: TimelineTask[], workstreams: string[]): TimelineRow[] {
   const names = new Map(all.map(task => [task.publicId, task.title]));
   const laneNames = new Map(lanes.map(lane => [lane._id, lane.name]));
   return tasks.map(task => {
     const tags = task.tags ?? [];
     const values = (prefix: string) => tags.filter(tag => tag.toLowerCase().startsWith(prefix))
       .map(tag => tag.slice(prefix.length).trim()).filter(Boolean);
-    const streams = values('workstream:');
-    const group = streams.length === 1 ? streams[0] : task.laneId ? laneNames.get(task.laneId) ?? 'Other lanes' : 'Unassigned';
+    const group = workstreamOf(task, workstreams) || (task.laneId ? laneNames.get(task.laneId) ?? 'Other lanes' : 'Unassigned');
     const after = values('depends-on:').filter(id => id !== task.publicId).map(id => names.get(id) ?? 'Task outside this selection');
     const marks: Mark[] = [];
     let warning: string | undefined;

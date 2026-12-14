@@ -38,15 +38,18 @@ export type TaskDetail = Task & {
   waitingPerson?: string;
   followUpDate?: string;
   projectId?: string;
+  workstream?: string;
+  projectWorkstreams?: string[];
+  projectArchived?: boolean;
   laneId?: string;
   tags?: string[];
 };
 export type Step = { publicId: string; title: string; rank: number; completed: boolean; revision: number };
-export type Project = { _id: string; name: string; archivedAt?: number };
+export type Project = { _id: string; name: string; archivedAt?: number; workstreams?: string[] };
 
 type TaskCorePatch = Partial<Pick<TaskDetail, 'title' | 'priority' | 'rank'>>;
 type TaskOptionalKey = 'description' | 'plannedDate' | 'repeat' | 'deadline' | 'estimateMinutes'
-  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'tags';
+  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'workstream' | 'tags';
 export type DetailPatch = TaskCorePatch & {
   [Key in TaskOptionalKey]?: NonNullable<TaskDetail[Key]> | null;
 } & { status?: Exclude<TaskStatus, 'archived'> };

@@ -2,6 +2,8 @@
   import type { Snippet } from 'svelte';
   import { editableStatuses, taskStatuses, titleLimit } from '../contracts';
   import { taskHref } from '../planner-route';
+  import WorkstreamSelect from '../projects/WorkstreamSelect.svelte';
+  import { assignWorkstream, workstreamOf } from '../projects/workstreams';
   import Icon from '../ui/Icon.svelte';
   import { canEditRepeat, priorities, repeatOptions, type Project, type TaskDetail } from './detail-contract';
   import { cleanTagName, listedTag, tagInputLimit, tagKey, tagState } from '../tags/tags.svelte';
@@ -34,6 +36,15 @@
   const fieldId = $props.id();
   const repeatEditable = $derived(canEditRepeat(task));
   const projectMissing = $derived(Boolean(draft.projectId && !projects.some(project => project._id === draft.projectId)));
+  const project = $derived(projects.find(item => item._id === draft.projectId));
+  const sameProject = $derived(draft.projectId === task.projectId);
+  const choices = $derived((sameProject ? task.projectWorkstreams : undefined) ?? project?.workstreams ?? []);
+  const workstream = $derived(workstreamOf({ workstream: draft.workstream, tags: draftTags(draft) }, choices));
+  function setWorkstream(name: string) {
+    const patch = assignWorkstream({ tags: draftTags(draft) }, name);
+    draft.workstream = name;
+    if ('tags' in patch) draft.tags = patch.tags?.join('\n') ?? '';
+  }
   const usesExtendedYear = $derived(/^[-+]|^0000-/.test(draft.deadlineTime));
   const waitingShown = $derived(draft.status === 'waiting' || Boolean(draft.waitingPerson || draft.waitingReason || draft.followUpDate));
 
@@ -214,7 +225,7 @@
         </label>
         <div class="task-detail-row">
           <label class="task-detail-label" for={fieldId}>Project</label>
-          <select id={fieldId} bind:value={draft.projectId} disabled={Boolean(projectError) || projectsLoading}>
+          <select id={fieldId} bind:value={draft.projectId} onchange={() => setWorkstream('')} disabled={Boolean(projectError) || projectsLoading}>
             <option value="">No project</option>
             {#if projectMissing}<option value={draft.projectId}>Current project</option>{/if}
             {#each projects as project (project._id)}
@@ -236,6 +247,13 @@
             <p class="task-detail-hint">Changing the project clears this task’s current lane.</p>
           {/if}
         </div>
+        {#if draft.projectId && (choices.length || workstream)}
+          <label class="task-detail-row">
+            <span class="task-detail-label">Workstream</span>
+            <WorkstreamSelect {choices} value={workstream} onChange={setWorkstream}
+              disabled={Boolean(sameProject && task.projectArchived) || project?.archivedAt !== undefined} />
+          </label>
+        {/if}
         {#if repeatEditable || task.repeat || task.repeatSuccessorPublicId}
           <div class="task-detail-row">
             <label class="task-detail-label" for={fieldId + '-repeat'}>Repeat</label>

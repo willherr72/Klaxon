@@ -1256,3 +1256,41 @@ test('Add task is a composer at the bottom of the screen that adds to the open p
   assert.equal(await composer.count(), 0);
   assert.equal(await page.locator('section.projects').evaluate(element => element.style.paddingBlockEnd), '');
 });
+
+test('workstreams can be defined without custom lanes and grouping is saved per project', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  await page.getByRole('button', { name: 'Project options' }).click();
+  const options = page.getByRole('dialog', { name: 'Project options' });
+  const field = options.getByLabel('New workstream');
+  const add = options.getByRole('button', { name: 'Add workstream' });
+  await field.fill('  Firmware  ');
+  await add.click();
+  await options.getByRole('list', { name: 'Workstreams' }).getByText('Firmware').waitFor();
+  await field.fill('firmware');
+  assert.ok(await add.isDisabled());
+  await field.fill('Unassigned');
+  assert.ok(await add.isDisabled());
+  await field.fill('Mechanical');
+  await field.press('Enter');
+  await options.getByText('Mechanical', { exact: true }).waitFor();
+  await shot(page, 'workstream-options.png');
+  await page.keyboard.press('Escape');
+  const grouping = page.getByRole('combobox', { name: 'Group by' });
+  assert.equal(await grouping.inputValue(), 'status');
+  assert.deepEqual(await grouping.locator('option').allTextContents(), ['Status', 'Workstream']);
+  await grouping.selectOption('workstream');
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Unassigned, 6']);
+  await page.getByRole('button', { name: 'Show finished tasks' }).click();
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Unassigned, 8']);
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await card(page, 'p-maintenance').click();
+  assert.equal(await grouping.inputValue(), 'status');
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await openKlaxon(page);
+  assert.equal(await grouping.inputValue(), 'workstream');
+  assert.deepEqual((await sentWrites(page)).map(([, args]) => args.command), [
+    { kind: 'project.update', publicId: 'klaxon', expectedRevision: 4, patch: { workstreams: ['Firmware'] } },
+    { kind: 'project.update', publicId: 'klaxon', expectedRevision: 5, patch: { workstreams: ['Firmware', 'Mechanical'] } },
+  ]);
+});

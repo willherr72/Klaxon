@@ -10,7 +10,7 @@ Completing a task on the Board, on Tasks or in a project shows **Completed** wit
 
 On a phone the bottom bar holds **Today**, **Calendar**, **Backlog**, **PRs** and **More**. Calendar opens a week strip over the chosen day's hour grid: to give a task a time, tap it under **To schedule**, then tap the grid or type a start time; tap a time block to open its task or remove it. Backlog opens the Inbox and Waiting tasks with a button to plan each one. The Schedule card on Today still lists the day's meetings and time blocks.
 
-Behind **More**, Tasks shows everything beyond today (Upcoming, Waiting, No date), Projects lists your projects and each one's open tasks by lane or status, Notes keeps one note per day that saves by itself, and Reminders shows what is due with **Done**, **In 1 hour**, **Tomorrow** and a custom snooze, with **History** at the foot of the page. More is a short list: search, Tasks, Projects, Notes, Reminders, Dot and Settings, with Sign out at the foot. The Inbox and Capture open from the Backlog sheet.
+Behind **More**, Tasks shows everything beyond today (Upcoming, Waiting, No date), Projects lists your projects and each one's open tasks by status, workstream or lane, Notes keeps one note per day that saves by itself, and Reminders shows what is due with **Done**, **In 1 hour**, **Tomorrow** and a custom snooze, with **History** at the foot of the page. More is a short list: search, Tasks, Projects, Notes, Reminders, Dot and Settings, with Sign out at the foot. The Inbox and Capture open from the Backlog sheet.
 
 **Dot** shows today's briefing and each plan Dot wants approved, with the times it would block and anything it could not place. **Approve** or **Reject** decides in one tap. **Settings** is a short list on a phone: the theme, your Linear, GitHub and Outlook connections with their state, what Dot may do on its own, agent access, workspaces, Activity, backup and import. Tap a row to open it and **Settings** to go back; anything you were typing stays.
 
@@ -54,6 +54,10 @@ Open a project to see tasks grouped by **Inbox**, **Ready**, **In progress** and
 
 **Project options** (the three dots at the top) lets you rename or archive the project, change its area, add a custom lane or copy the project ID. If you have custom lanes, choose **Group by → Custom lanes** to see them and move tasks between them. Adding a lane opens that view. Planner remembers the grouping for each project on this device. Switching views keeps task statuses and lane assignments intact. If a change cannot be confirmed, the page keeps it and offers **Try again**, which sends the same change once more.
 
+In **Project options → Workstreams**, add the types of work you track in that project. Choose one in **Quick edit** or **Task details → More options → Workstream**. Choose **Unassigned** to clear it. Moving a task to another project clears its old assignment. Workstreams leave the task’s dates, status and custom lane alone.
+
+Choose **Group by → Workstream** for List or Board. Timeline groups tasks by workstream automatically, falling back to the assigned lane or **Unassigned**. You can add up to 64 names per project. Existing names stay available to tasks, including those on other pages.
+
 In **Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
 
 ### Review a project timeline
@@ -68,7 +72,7 @@ Planner has no dedicated task dependency or project schedule fields. Timeline re
 
 | Tag | Timeline display |
 | --- | --- |
-| `workstream:Firmware` | Groups the row under Firmware. Without a single explicit workstream, Timeline uses the assigned lane or **Unassigned**. |
+| `workstream:Firmware` | An existing single tag supplies the workstream until you assign or clear it in Planner. Other tags stay in place. |
 | `start:YYYY-MM-DD` and `end:YYYY-MM-DD` | Shows an inclusive bar only for a valid pair. A single endpoint is a point. A planned day and a deadline never form a bar. |
 | `end:due` | With a start, explicitly uses the current Planner deadline as the end. Moving or clearing the deadline updates the span without saving a second end date. |
 | `milestone` | Highlights the task title with its deadline, or the recorded end or source date when there is no local deadline. |

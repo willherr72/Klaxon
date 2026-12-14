@@ -32,7 +32,12 @@ export const get = query({
   args: { workspaceId: v.id("workspaces"), publicId: v.string() },
   handler: async (ctx, { workspaceId, publicId }) => {
     await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
-    return taskByPublicId(ctx.db, workspaceId, publicId);
+    const task = await taskByPublicId(ctx.db, workspaceId, publicId);
+    if (!task?.projectId) return task;
+    // Quick edit also opens outside Projects, including projects beyond the first page.
+    const project = await ctx.db.get("projects", task.projectId);
+    if (project?.workspaceId !== workspaceId) return task;
+    return { ...task, projectWorkstreams: project.workstreams, projectArchived: project.archivedAt !== undefined };
   },
 });
 

@@ -5,6 +5,8 @@
   import { undoChange } from '../activity/task-undo.svelte';
   import { conflictRevision, editableStatuses, errorCode, taskPlanReviewLimitMessage, taskStatuses } from '../contracts';
   import { addDays } from '../overview/queries';
+  import WorkstreamSelect from '../projects/WorkstreamSelect.svelte';
+  import { assignWorkstream, workstreamOf } from '../projects/workstreams';
   import { detailApi, type DetailPatch, type TaskDetail } from '../task-detail/detail-contract';
   import { localDateTime, taskDraft, taskPatch } from '../task-detail/draft';
   import { backLayer } from '../ui/back-layer.svelte';
@@ -48,6 +50,7 @@
   let calendar = $state.raw<TaskDetail>();
   let undo = $state.raw<FunctionArgs<typeof undoChange>>();
   let alive = true;
+  const workstream = $derived(task && workstreamOf(task, task.projectWorkstreams));
   const due = $derived(task?.deadline);
   const date = $derived(due?.kind === 'instant' ? localDateTime(due.at).split('T')[0] : due?.date);
   const time = $derived(due?.kind === 'instant' ? localDateTime(due.at).split('T')[1] : '');
@@ -136,7 +139,9 @@
       if (patch.status === 'done' && current.repeat && !current.repeatSuccessorPublicId) {
         message = 'Done · Next occurrence added';
       } else {
-        message = patch.status ? 'Moved to ' + taskStatuses[patch.status] : patch.deadline ? 'Due date saved' : 'Due date cleared';
+        message = patch.status ? 'Moved to ' + taskStatuses[patch.status]
+          : 'workstream' in patch ? (patch.workstream ? 'Workstream saved' : 'Workstream cleared')
+          : patch.deadline ? 'Due date saved' : 'Due date cleared';
         undo = { workspaceId, eventId: result.activityEventId, expectedRevision: result.revision, operationId: crypto.randomUUID() };
       }
     } catch (reason) {
@@ -219,6 +224,13 @@
             {#if due}<button disabled={!ready} onclick={() => change({ deadline: null })}>Clear date</button>{/if}
           </div>
         </section>
+        {#if task.projectId && (task.projectWorkstreams?.length || workstream)}
+          <label class="workstream">
+            Workstream
+            <WorkstreamSelect choices={task.projectWorkstreams ?? []} value={workstream ?? ''}
+              disabled={!ready || task.projectArchived} onChange={name => task && change(assignWorkstream(task, name))} />
+          </label>
+        {/if}
         <section class="statuses" aria-label="Move to">
           <div class="label">Move to</div>
           {#each editableStatuses as status (status)}
@@ -268,6 +280,10 @@
   .days button[aria-pressed='true'] small { color: inherit; }
   .body button[aria-pressed='true'] { color: var(--planner-accent); background: var(--planner-surface-active); font-weight: 560; }
   .dates { margin: 7px -5px -4px; justify-content: space-between; gap: 0; }
+  .workstream { display: flex; align-items: center; gap: 12px; padding: 10px 14px; color: var(--planner-text-secondary);
+    border-top: 1px solid var(--planner-border); font-size: 12px; font-weight: 590; }
+  .workstream :global(select) { flex: 1; min-height: 34px; padding-inline: 8px; border-radius: 6px;
+    background: var(--planner-surface-raised); color: var(--planner-text); border: 1px solid var(--planner-control-border); }
   .statuses, footer { border-top: 1px solid var(--planner-border); padding: 12px 9px 9px; }
   .statuses .label { margin: 0 6px 6px; }
   .statuses button { width: 100%; padding: 0 10px; min-height: 34px; gap: 10px; font-size: 13px; font-weight: 460; color: var(--planner-text); }
@@ -287,6 +303,7 @@
     header { touch-action: none; padding-top: 8px; }
     header::before { content: ''; display: block; width: 35px; height: 4px; border-radius: 4px; margin: 0 auto; background: var(--planner-control-border); }
     .body button { min-height: 44px; }
+    .workstream :global(select) { min-height: 44px; }
     .statuses button { font-size: 14px; }
   }
 </style>

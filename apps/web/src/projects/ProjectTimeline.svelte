@@ -9,8 +9,8 @@
   import TimelineSource from './TimelineSource.svelte';
   import { day, daysBetween, monday, timelineRows, type SourceDate, type TimelineRow, type TimelineTask } from './timeline';
 
-  let { client, workspaceId, tasks, finished, showFinished, lanes, timezone, today, wide, onOpenTask, refuse, partial }: {
-    client: ConvexClient; workspaceId: string; tasks: TimelineTask[]; finished: TimelineTask[]; lanes: Lane[];
+  let { client, workspaceId, tasks, finished, showFinished, lanes, workstreams, timezone, today, wide, onOpenTask, refuse, partial }: {
+    client: ConvexClient; workspaceId: string; tasks: TimelineTask[]; finished: TimelineTask[]; lanes: Lane[]; workstreams: string[];
     showFinished: boolean; timezone: string; today: string; wide: boolean; partial: boolean;
     onOpenTask: (publicId: string) => void; refuse: (error: unknown) => boolean;
   } = $props();
@@ -20,7 +20,7 @@
   const sources = new SvelteMap<string, SourceDate[]>();
   const errors = new SvelteMap<string, boolean>();
   let retry = $state(0);
-  const rows = $derived(timelineRows(shown, lanes, timezone, sources, all).map(row => {
+  const rows = $derived(timelineRows(shown, lanes, timezone, sources, all, workstreams).map(row => {
     const task = row.task;
     if (task.source?.kind !== 'integration' || sources.has(task.publicId)) return row;
     return { ...row, warning: !task._id || errors.has(task.publicId) ? 'Source dates unavailable' : 'Checking source dates…' };

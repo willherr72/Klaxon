@@ -96,6 +96,7 @@ export const workTables = {
     areaBucket: v.optional(projectAreaBucket),
     rank: v.number(),
     archivedAt: v.optional(instant),
+    workstreams: v.optional(v.array(v.string())),
     board: v.optional(v.object({ laneIds: v.array(v.id("lanes")) })),
   })
     .index("by_workspace_rank", ["workspaceId", "rank"])
@@ -128,6 +129,7 @@ export const workTables = {
     rankTieBreak: v.optional(v.number()),
     projectId: v.optional(v.id("projects")),
     laneId: v.optional(v.id("lanes")),
+    workstream: v.optional(v.string()),
     plannedDate: v.optional(localDate),
     repeat: v.optional(taskRepeat),
     repeatSuccessorPublicId: v.optional(v.string()),
