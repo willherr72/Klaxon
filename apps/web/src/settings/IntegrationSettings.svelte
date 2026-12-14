@@ -646,7 +646,7 @@
         {/if}
       </div>
     </header>
-    <p class="ks-lede"><span class="ks-only-phone" data-tone={tone}>{state}</span><span class="ks-only-phone">{' · '}</span>{live ? [resources(row), reads(row)].filter(Boolean).join(' · ')
+    <p class="ks-lede"><span class="ks-only-phone" data-tone={tone}>{state}</span> <span class="ks-only-phone">·</span> {live ? [resources(row), reads(row)].filter(Boolean).join(' · ')
       : row.purgeComplete ? 'Imported data removed' : 'Its imported data is still stored'}</p>
     {@render messages()}
 

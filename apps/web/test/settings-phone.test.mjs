@@ -1004,6 +1004,12 @@ test('a locked page still opens every row and changes nothing', async t => {
   assert.equal(await page.getByRole('combobox', { name: 'Automatic refresh for Linear team ENG' }).isDisabled(), true);
   assert.equal(await page.locator('[data-open="access"]').isDisabled(), true);
   assert.equal(await page.locator('[data-open="history"]').isEnabled(), true);
+  // Read-only sections still take one Back step each.
+  await page.goBack();
+  await title(page, 'Connections').waitFor();
+  await page.goBack();
+  await title(page, 'Settings').waitFor();
+  assert.equal(await focused(row(page, 'connections')), true);
   assert.equal(await output(page, 'Mutations'), '[]');
 });
 

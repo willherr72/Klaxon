@@ -111,8 +111,8 @@
             <span class="ks-chip" role="listitem">{task}<Icon name="swap" /><span class="status-sync-and">and</span>{issue}</span>
           {/each}
         </div>
-        <p class="ks-note">Inbox and Archived tasks don’t change Linear.{#if current.enabled && current.pending}
-          {' '}Sending {current.pending} {current.pending === 1 ? 'change' : 'changes'} to Linear…{/if}</p>
+        <p class="ks-note">Inbox and Archived tasks don’t change Linear.
+          {#if current.enabled && current.pending}Sending {current.pending} {current.pending === 1 ? 'change' : 'changes'} to Linear…{/if}</p>
         {#if current.problem}<p class="ks-note ks-warn" role="status">Last problem · {current.problem.text}</p>{/if}
       </div>
     </div>

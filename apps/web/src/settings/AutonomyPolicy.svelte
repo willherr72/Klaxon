@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy, untrack } from 'svelte';
+  import { SvelteMap } from 'svelte/reactivity';
   import { errorCode, pageSize } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { watchQuery } from '../watch-query';
@@ -234,7 +235,7 @@
   /** "Mon to Fri, 9:00 AM to 5:00 PM · Central time". */
   function hoursSummary(schedule: Window[], timezone: string) {
     if (!schedule.length) return 'Any time';
-    const groups = new Map<string, Window[]>();
+    const groups = new SvelteMap<string, Window[]>();
     for (const window of schedule) {
       const key = `${window.startMinute}-${window.endMinute}`;
       groups.set(key, [...groups.get(key) ?? [], window]);

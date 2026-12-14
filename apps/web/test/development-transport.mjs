@@ -397,13 +397,13 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   eventId:'event-local',actor:'You',origin:'app',action:'task.update',createdAt:1700000000000,
                   targetKind:'task',targetPublicId:'primer-id',revision:2,undoEligible:true,
                 }],isDone:true,continueCursor:'end'}});
-              } else if (modification.udfPath === 'agentPlans:pending' || modification.udfPath === 'autonomy:get') {
-                assert.equal(modification.args[0].workspaceId, personal._id);
+              } else if (['agentPlans:pending', 'deadlineProposals:pending', 'autonomy:get'].includes(modification.udfPath)) {
+                assert.deepEqual(modification.args, [{ workspaceId: personal._id }]);
                 taskQueries.add(queryId);
-                const value = modification.udfPath === 'agentPlans:pending' ? [] : {
+                const value = modification.udfPath === 'autonomy:get' ? {
                   revision: 0, timezone: 'UTC', taskNames: [], projectNames: [],
                   policy: { planApplication:'automatic', scope:{kind:'all'}, excludedTaskPublicIds:[], excludedProjectPublicIds:[], schedule:[] },
-                };
+                } : [];
                 updates.push({ type:'QueryUpdated', queryId, journal:null, logLines:[], value });
               } else if (['connections:outlookCalendars', 'connections:linearTeams', 'connections:githubRepositories'].includes(modification.udfPath)) {
                 assert.equal(modification.args[0].workspaceId, personal._id);

@@ -201,7 +201,8 @@
   }
 
   // The back button returns from a page to the list. Anything a page has opened over itself takes the back button first.
-  backLayer(() => !desktop && page !== undefined && !disabled, back);
+  // Read-only sections still open and close, even if the connection drops while one is open.
+  backLayer(() => !desktop && page !== undefined, back);
 
   /** Returns to the list and puts focus back on the row that was opened. */
   function back() {

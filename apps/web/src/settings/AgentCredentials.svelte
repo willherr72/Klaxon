@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy, tick, untrack } from 'svelte';
+  import { SvelteDate } from 'svelte/reactivity';
   import { errorCode } from '../contracts';
   import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -176,7 +177,7 @@
 
   /** "9:14 AM" today, "yesterday", then the date. */
   function lastUsed(at: number) {
-    const today = new Date(now).setHours(0, 0, 0, 0);
+    const today = new SvelteDate(now).setHours(0, 0, 0, 0);
     return at >= today ? timeOnly.format(at) : at >= today - 86_400_000 ? 'yesterday' : shortDate(at);
   }
 
