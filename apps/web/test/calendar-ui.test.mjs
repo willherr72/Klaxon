@@ -306,7 +306,7 @@ before(async () => {
           <header class="planner-header">
             <span class="planner-brand planner-header-brand">Klaxon</span>
             <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
-              {#each ['Board', 'Tasks', 'Calendar', 'Pull requests', 'Notes'] as name (name)}
+              {#each ['Board', 'Projects', 'Calendar', 'Pull requests', 'Notes'] as name (name)}
                 <a href={'#/' + name.toLowerCase()} aria-current={name === 'Calendar' ? 'page' : undefined}>{name}</a>
               {/each}
             </div></nav></div>

@@ -1634,7 +1634,7 @@
 {#snippet taskDetail()}
   {#if session && workspace && detailId}
     <div hidden={signingOut || Boolean(signOutError)}>
-      <TaskDetail client={session.client} workspaceId={workspace._id} publicId={detailId}
+      <TaskDetail client={session.client} workspaceId={workspace._id} publicId={detailId} showWorkstreams={primaryView.id === 'projects'}
         connectionCount={connected ? connection?.connectionCount : undefined}
         taskLink={nativeSession ? nativeTaskLink(workspace.publicId, detailId, taskLinkScheme) : undefined}
         disabled={!connected || accountBusy} onClose={closeTask}
@@ -1787,7 +1787,8 @@
       {#key [active, workspace._id]}
         {@const selectedWorkspace = workspace}
         {#if quickTarget && !accountBusy}
-          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget} alreadyOpen={quickTarget.publicId === detailId}
+          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget} showWorkstreams={primaryView.id === 'projects'}
+            alreadyOpen={quickTarget.publicId === detailId}
             connectionCount={connected ? connection?.connectionCount : undefined}
             onClose={() => { quickTarget = undefined; }} onUnauthenticated={active.expire}
             onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />

@@ -594,9 +594,10 @@
                   <div class="scopes">
                     {#each availableScopes as scope (scope)}
                       <label><input type="checkbox" bind:group={selectedScopes} value={scope}
-                        aria-describedby={scope === 'planning:read' ? 'planning-access' : undefined} /> {scopeLabels[scope]}</label>
+                        aria-describedby={scope === 'planning:read' ? 'planning-access' : scope.startsWith('tasks:') ? 'task-access' : undefined} /> {scopeLabels[scope]}</label>
                     {/each}
                   </div>
+                  <small id="task-access">Read tasks includes projects and workstreams. Write tasks includes editing project workstreams and task timelines.</small>
                   <small id="planning-access">Read planning includes calendar events, time blocks, reminders, and planning preferences.</small>
                 </fieldset>
                 <div class="row-actions">

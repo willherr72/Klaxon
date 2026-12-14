@@ -2,7 +2,7 @@ import { ConvexError, v, type Infer, type Validator } from "convex/values";
 import { storedAutonomyPolicy } from "./autonomyValues";
 import { normalizedWindows } from "./calendarStore";
 import { hasReferenceCredential } from "./referenceUrl";
-import { deadline, mutableFields, priority, provider, taskRepeat, taskStatus, unarchivedTaskStatus, weekday } from "./values";
+import { deadline, mutableFields, priority, provider, taskRepeat, taskStatus, unarchivedTaskStatus, validWorkstreams, weekday } from "./values";
 
 // Portable records include revision, source and scheduling fields added by the v1 importer.
 export const MAX_BACKUP_BYTES = 1280 * 1024;
@@ -37,7 +37,7 @@ const timeBlockFields = {
 const collections = {
   projects: v.array(v.object({
     ...mutableFields, name: text, area: optionalText, rank: number, archivedAt: optionalNumber,
-    board: v.optional(v.object({ laneIds: texts })),
+    workstreams: optionalTexts, board: v.optional(v.object({ laneIds: texts })),
   })),
   lanes: v.array(v.object({
     ...mutableFields, name: text, area: optionalText, projectId: optionalText, rank: number,
@@ -45,7 +45,7 @@ const collections = {
   })),
   tasks: v.array(v.object({
     ...mutableFields, title: text, description: optionalText, status: taskStatus, priority, rank: number,
-    rankTieBreak: optionalNumber, projectId: optionalText, laneId: optionalText, plannedDate: optionalText,
+    rankTieBreak: optionalNumber, projectId: optionalText, laneId: optionalText, workstream: optionalText, plannedDate: optionalText,
     repeat: v.optional(taskRepeat), repeatSuccessorPublicId: optionalText,
     deadline: v.optional(deadline), estimateMinutes: optionalNumber, source: optionalSource, tags: optionalTexts,
     waitingReason: optionalText, waitingPerson: optionalText, followUpDate: optionalText,
@@ -290,14 +290,16 @@ function validateRecords(payload: BackupPayload) {
   validateTaskSeries(tasks);
   const captures = index(payload.captures);
   const plans = index(payload.dayPlans);
-  for (const { board, publicId } of payload.projects) {
+  for (const { board, publicId, workstreams } of payload.projects) {
+    if (workstreams && !validWorkstreams(workstreams)) backupError("BACKUP_INVALID");
     const laneIds = board?.laneIds ?? [];
     if (laneIds.length > 64 || new Set(laneIds).size !== laneIds.length) backupError("BACKUP_RELATIONSHIP");
     for (const laneId of laneIds) requireProjectLane(lanes, laneId, publicId);
   }
   for (const { projectId } of payload.lanes) lookup(projects, projectId);
   for (const task of payload.tasks) {
-    lookup(projects, task.projectId);
+    const project = lookup(projects, task.projectId);
+    if (task.workstream !== undefined && !project?.workstreams?.includes(task.workstream)) backupError("BACKUP_RELATIONSHIP");
     requireProjectLane(lanes, task.laneId, task.projectId);
     if (task.deadline?.kind === "date") checkDate(task.deadline.date);
     if (task.deadline?.kind === "instant") {

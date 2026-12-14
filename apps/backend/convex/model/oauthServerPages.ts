@@ -5,8 +5,8 @@ import { serverRoutes } from "./oauthServerConfig";
 // inline event handlers; the one stylesheet is allowed by a per-response nonce.
 
 export const scopeDescriptions: Record<AgentScope, string> = {
-  "tasks:read": "See your tasks, their steps and their links",
-  "tasks:write": "Create, edit, complete and reschedule tasks",
+  "tasks:read": "See your tasks, steps, links, projects and workstreams",
+  "tasks:write": "Create, edit, complete and reschedule tasks, and edit project workstreams",
   "planning:read": "See a day's planning context: calendar events, time blocks, reminders and planning preferences",
   "planning:preview": "Propose day plans for you to review",
   "planning:apply": "Apply its day plans when your autonomy policy allows",

@@ -123,7 +123,7 @@ test('Deferring automatic imports preserves a Linear continuation, manual tasks 
       assert.deepEqual(await providerReads(url, adminKey), manualReads);
 
       const taskTitle = 'Review pump log';
-      await planner.getByRole('link', { name: 'Tasks', exact: true }).click();
+      await openRoute(planner, 'Tasks');
       await planner.getByLabel('New task title').fill(taskTitle);
       await planner.getByRole('button', { name: 'Add task' }).click();
       await planner.getByText('Task added.', { exact: true }).waitFor();

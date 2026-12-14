@@ -8,7 +8,7 @@ import type { TaskDomainCommand } from "./taskDomainCommands";
 import { followTaskReminders, type ReminderScheduler } from "./taskReminders";
 import { queueLinearStatusPush, type PushScheduler } from "./linearStatusQueue";
 import { adoptTags } from "./taskTags";
-import { classifyProjectArea } from "./values";
+import { classifyProjectArea, validWorkstreams } from "./values";
 
 export { taskDomainCommand, type TaskDomainCommand } from "./taskDomainCommands";
 
@@ -65,7 +65,7 @@ function checkedRank(rank: number) {
   return rank;
 }
 
-function checkedDate(value: string, field: string) {
+export function checkedDate(value: string, field: string) {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T00:00:00.000Z`) : NaN;
   if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== value) invalid(field);
   return value;
@@ -137,7 +137,7 @@ async function requireWorkspaceRef(row: Promise<{ workspaceId: WorkspaceId } | n
   if ((await row)?.workspaceId !== workspaceId) unavailable();
 }
 
-async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatch, current?: Task, undo = false) {
+async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatch, current?: Task, undo = false, recurring = false) {
   const patch: Partial<Pick<Task, keyof TaskPatch>> = {};
   if (fields.title !== undefined) patch.title = requiredText(fields.title, "title", 512);
   if (fields.status !== undefined) {
@@ -179,17 +179,25 @@ async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatc
   if (fields.followUpDate !== undefined) {
     patch.followUpDate = clearable(fields.followUpDate, value => checkedDate(value, "followUpDate"));
   }
-  if (fields.projectId !== undefined) {
-    if (fields.projectId !== null) await requireWorkspaceRef(db.get("projects", fields.projectId), workspaceId);
-    patch.projectId = fields.projectId ?? undefined;
+  const projectId = fields.projectId === undefined ? current?.projectId : fields.projectId ?? undefined;
+  if (fields.projectId !== undefined || fields.workstream !== undefined) {
+    const project = projectId ? await db.get("projects", projectId) : null;
+    if (projectId && project?.workspaceId !== workspaceId) unavailable();
+    if (fields.projectId !== undefined) patch.projectId = projectId;
+    if (fields.workstream !== undefined && project?.archivedAt !== undefined && !undo && !recurring) invalidState();
+    if (fields.workstream != null) {
+      if (!project?.workstreams?.includes(fields.workstream)) invalid("workstream");
+      patch.workstream = fields.workstream;
+    } else if (fields.workstream === null || (current?.workstream && projectId !== current.projectId)) {
+      patch.workstream = undefined;
+    }
   }
   if (fields.laneId !== undefined) {
     patch.laneId = fields.laneId ?? undefined;
   }
   if (fields.projectId !== undefined || fields.laneId !== undefined) {
     const laneId = fields.laneId === undefined ? current?.laneId : fields.laneId;
-    const projectId = fields.projectId === undefined ? current?.projectId : fields.projectId;
-    if (laneId) await requireLane(db, workspaceId, laneId, projectId ?? undefined);
+    if (laneId) await requireLane(db, workspaceId, laneId, projectId);
   }
   return patch;
 }
@@ -201,16 +209,29 @@ async function requireLane(db: Writer, workspaceId: WorkspaceId, laneId: Generic
   if (lane.projectId !== undefined && lane.projectId !== projectId) invalid("laneId");
 }
 
-async function projectFields(db: Writer, workspaceId: WorkspaceId, fields: ProjectPatch, projectId?: GenericId<"projects">) {
+async function projectFields(db: Writer, workspaceId: WorkspaceId, fields: ProjectPatch, project?: Project) {
   const patch: Partial<Pick<Project, keyof ProjectPatch>> = {};
   if (fields.name !== undefined) patch.name = requiredText(fields.name, "name", 512);
   if (fields.rank !== undefined) patch.rank = checkedRank(fields.rank);
   if (fields.area !== undefined) patch.area = clearable(fields.area, value => boundedText(value, "area", 512));
+  if (fields.workstreams !== undefined) {
+    if (project?.archivedAt !== undefined) invalidState();
+    const names = fields.workstreams.map(name => name.trim().replace(/\s+/g, " "));
+    if (!validWorkstreams(names)) invalid("workstreams");
+    // Include finished and archived tasks, even beyond the pages visible in Projects.
+    if (project) for (const name of project.workstreams ?? []) {
+      if (names.includes(name)) continue;
+      const assigned = await db.query("tasks").withIndex("by_workspace_project_workstream", q =>
+        q.eq("workspaceId", workspaceId).eq("projectId", project._id).eq("workstream", name)).first();
+      if (assigned) throw new ConvexError({ code: "WORKSTREAM_IN_USE" });
+    }
+    patch.workstreams = names;
+  }
   if (fields.board !== undefined) {
     if (fields.board !== null) {
       const { laneIds } = fields.board;
       if (laneIds.length > 64 || new Set(laneIds).size !== laneIds.length) invalid("board.laneIds");
-      await Promise.all(laneIds.map(id => requireLane(db, workspaceId, id, projectId)));
+      await Promise.all(laneIds.map(id => requireLane(db, workspaceId, id, project?._id)));
     }
     patch.board = fields.board ?? undefined;
   }
@@ -236,9 +257,9 @@ function checkPatch(patch: object) {
 }
 
 async function createTask(db: Writer, workspaceId: WorkspaceId, now: number,
-  { publicId, title, ...details }: Extract<TaskDomainCommand, { kind: "task.create" }>) {
+  { publicId, title, ...details }: Extract<TaskDomainCommand, { kind: "task.create" }>, recurring = false) {
   const core = await newFields(db, "tasks", workspaceId, publicId, now);
-  const fields = await taskFields(db, workspaceId, details);
+  const fields = await taskFields(db, workspaceId, details, undefined, false, recurring);
   const status = fields.status ?? "inbox";
   const id = await db.insert("tasks", {
     ...core, ...fields, status, title: requiredText(title, "title", 512),
@@ -256,10 +277,10 @@ async function createRepeatSuccessor(db: Writer, task: Task, now: number) {
   if (!task.repeat || task.repeatSuccessorPublicId) return;
   if (!task.plannedDate || task.source?.kind === "integration") invalidState();
   const plannedDate = addLocalDays(task.plannedDate, task.repeat === "daily" ? 1 : 7);
-  const { title, description, priority, rank, tags, projectId, laneId, estimateMinutes, repeat } = task;
+  const { title, description, priority, rank, tags, projectId, laneId, workstream, estimateMinutes, repeat } = task;
   const { target } = await createTask(db, task.workspaceId, now, { kind: "task.create",
     publicId: crypto.randomUUID(), status: "ready", title, description, priority, rank, tags,
-    projectId, laneId, estimateMinutes, plannedDate, repeat });
+    projectId, laneId, workstream, estimateMinutes, plannedDate, repeat }, true);
   return (await db.get("tasks", target.id))!;
 }
 
@@ -337,7 +358,7 @@ export async function applyTaskDomainCommand(
       const project = await existing(find.projects(db, workspaceId, publicId), command.expectedRevision);
       let patch: Partial<Project>;
       if (command.kind === "project.update") {
-        patch = await projectFields(db, workspaceId, command.patch, project._id);
+        patch = await projectFields(db, workspaceId, command.patch, project);
         checkPatch(patch);
       } else {
         if ((project.archivedAt !== undefined) === (command.kind === "project.archive")) invalidState();

@@ -140,3 +140,17 @@ test("agent create and update reject repeat configuration", async () => {
   expect(await t.run(({db}) => db.query("tasks").collect())).toHaveLength(3);
   expect(await t.run(({db}) => db.query("operationReceipts").first())).toBeNull();
 });
+
+test("workstream lists, assignments and timeline edits obey the owner's organization policy", async () => {
+  const { t, update, mode } = await setup();
+  const define = (projectPublicId: string) => t.mutation(anyApi.agentTasks.setProjectWorkstreams, {
+    ...auth, projectPublicId, workstreams: ["Firmware"], reason, operationId: crypto.randomUUID(), expectedRevision: 1,
+  });
+  await expect(define("work")).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
+  await mode("automatic");
+  await expect(define("personal")).rejects.toThrow("AUTONOMY_OUT_OF_SCOPE");
+  expect(await define("work")).toMatchObject({ revision: 2 });
+  await mode("review");
+  await expect(update({ workstream: "Firmware" })).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
+  await expect(update({ timeline: { milestone: true } })).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
+});

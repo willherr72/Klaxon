@@ -29,6 +29,7 @@ export const taskDomainCommand = v.union(
     description: v.optional(description),
     projectId: v.optional(projectId),
     laneId: v.optional(laneId),
+    workstream: v.optional(v.string()),
     plannedDate: v.optional(localDate),
     repeat: v.optional(taskRepeat),
     deadline: v.optional(deadline),
@@ -45,6 +46,7 @@ export const taskDomainCommand = v.union(
       description: clearable(description),
       projectId: clearable(projectId),
       laneId: clearable(laneId),
+      workstream: clearable(v.string()),
       plannedDate: clearable(localDate),
       repeat: clearable(taskRepeat),
       deadline: clearable(deadline),
@@ -61,12 +63,14 @@ export const taskDomainCommand = v.union(
   v.object({
     kind: v.literal("project.create"), publicId, name: v.string(),
     area: v.optional(v.string()), rank: v.optional(v.number()), board: v.optional(board),
+    workstreams: v.optional(v.array(v.string())),
   }),
   v.object({
     kind: v.literal("project.update"), publicId, expectedRevision,
     patch: v.object({
       name: v.optional(v.string()), area: clearable(v.string()),
       rank: v.optional(v.number()), board: clearable(board),
+      workstreams: v.optional(v.array(v.string())),
     }),
   }),
   v.object({ kind: v.literal("project.archive"), publicId, expectedRevision }),

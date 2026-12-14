@@ -98,3 +98,10 @@ export const diagnostic = v.object({
   code: v.string(),
   message: v.optional(v.string()),
 });
+
+// Names are the project-local keys, including in portable backups.
+export function validWorkstreams(names: string[]) {
+  const keys = new Set(names.map(name => name.toLowerCase()));
+  return names.length <= 64 && keys.size === names.length && !keys.has("unassigned")
+    && names.every(name => name.length > 0 && name.length <= 64 && name === name.trim().replace(/\s+/g, " "));
+}

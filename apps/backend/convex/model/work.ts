@@ -96,6 +96,7 @@ export const workTables = {
     areaBucket: v.optional(projectAreaBucket),
     rank: v.number(),
     archivedAt: v.optional(instant),
+    workstreams: v.optional(v.array(v.string())),
     board: v.optional(v.object({ laneIds: v.array(v.id("lanes")) })),
   })
     .index("by_workspace_rank", ["workspaceId", "rank"])
@@ -128,6 +129,7 @@ export const workTables = {
     rankTieBreak: v.optional(v.number()),
     projectId: v.optional(v.id("projects")),
     laneId: v.optional(v.id("lanes")),
+    workstream: v.optional(v.string()),
     plannedDate: v.optional(localDate),
     repeat: v.optional(taskRepeat),
     repeatSuccessorPublicId: v.optional(v.string()),
@@ -158,6 +160,7 @@ export const workTables = {
     .index("by_workspace_deadline_at", ["workspaceId", "deadline.at"])
     // Board reads and relative moves must agree on ties, including Convex's final creation-time key.
     .index("by_workspace_project_rank", ["workspaceId", "projectId", "rank", "rankTieBreak"])
+    .index("by_workspace_project_workstream", ["workspaceId", "projectId", "workstream"])
     .index("by_workspace_project_lane_rank", ["workspaceId", "projectId", "laneId", "rank", "rankTieBreak"])
     .index("by_workspace_lane_rank", ["workspaceId", "laneId", "rank", "rankTieBreak"])
     .index("by_workspace_status_follow_up_date", ["workspaceId", "status", "followUpDate"])

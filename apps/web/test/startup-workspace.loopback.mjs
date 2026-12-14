@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { assets, disconnectPlanner, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { assets, disconnectPlanner, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 async function enroll(admin, url) {
   const credentials = { username: 'startup-' + randomUUID(), password: randomBytes(24).toString('base64url') };
@@ -77,7 +77,7 @@ test('Settings saves an account startup workspace across sign-ins and keeps expl
         return page;
       }
       async function checkInbox(page, title) {
-        await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+        await openRoute(page, 'Tasks');
         await page.getByRole('link', { name: title, exact: true }).waitFor();
       }
       async function returnToPersonal(page) {
@@ -167,7 +167,6 @@ test('Browser Back keeps the signed-in workspace and its draft after an account 
     try {
       const connection = { offline: false };
       const page = await pageFor(browser, site, url, connection);
-      const inbox = page.getByRole('link', { name: 'Tasks', exact: true });
       const detail = page.getByRole('region', { name: 'Task details' });
       async function expireFirstOwnerSession() {
         await disconnectPlanner(page, connection);
@@ -181,7 +180,7 @@ test('Browser Back keeps the signed-in workspace and its draft after an account 
       await page.goto(entry);
       const documentTime = await page.evaluate(() => performance.timeOrigin);
       await signIn(page, first.credentials.username, first.credentials.password);
-      await inbox.click();
+      await openRoute(page, 'Tasks');
       await page.getByRole('link', { name: copyTask, exact: true }).click();
       const title = detail.getByLabel('Title', { exact: true });
       assert.equal(await title.inputValue(), copyTask);
@@ -192,7 +191,7 @@ test('Browser Back keeps the signed-in workspace and its draft after an account 
       assert.equal(await title.inputValue(), 'First owner unsaved edit');
       assert.equal(page.url(), explicitUrl);
       await title.fill(copyTask);
-      await inbox.click();
+      await openRoute(page, 'Tasks');
       await page.getByRole('link', { name: copyTask, exact: true }).click();
       assert.equal(await title.inputValue(), copyTask);
       assert.equal(new URL(page.url()).searchParams.get('workspace'), copy.workspacePublicId);
@@ -231,7 +230,7 @@ test('Browser Back keeps the signed-in workspace and its draft after an account 
       await markInbox(first.client, first.personal._id, firstPersonal, publicId);
       await page.getByRole('link', { name: personalTask, exact: true }).click();
       assert.equal(await title.inputValue(), personalTask);
-      await inbox.click();
+      await openRoute(page, 'Tasks');
       await page.getByRole('button', { name: 'Sign out', exact: true }).click();
       await signIn(page, first.credentials.username, first.credentials.password);
       await page.getByRole('link', { name: firstPersonal, exact: true }).waitFor();

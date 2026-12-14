@@ -29,10 +29,15 @@ export const list = query({
 });
 
 export const get = query({
-  args: { workspaceId: v.id("workspaces"), publicId: v.string() },
-  handler: async (ctx, { workspaceId, publicId }) => {
+  args: { workspaceId: v.id("workspaces"), publicId: v.string(), includeProjectWorkstreams: v.optional(v.boolean()) },
+  handler: async (ctx, { workspaceId, publicId, includeProjectWorkstreams }) => {
     await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
-    return taskByPublicId(ctx.db, workspaceId, publicId);
+    const task = await taskByPublicId(ctx.db, workspaceId, publicId);
+    if (!includeProjectWorkstreams || !task?.projectId) return task;
+    // The project may be outside the first page of the task editor’s project picker.
+    const project = await ctx.db.get("projects", task.projectId);
+    if (project?.workspaceId !== workspaceId) return task;
+    return { ...task, projectWorkstreams: project.workstreams, projectArchived: project.archivedAt !== undefined };
   },
 });
 

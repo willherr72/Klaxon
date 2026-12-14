@@ -29,7 +29,7 @@ export function taskDraft(task: TaskDetail) {
     deadlineTimezone: deadline?.kind === 'instant' ? deadline.timezone ?? '' : '',
     estimateMinutes: task.estimateMinutes === undefined ? '' : String(task.estimateMinutes),
     waitingPerson: task.waitingPerson ?? '', waitingReason: task.waitingReason ?? '',
-    followUpDate: task.followUpDate ?? '', projectId: task.projectId ?? '',
+    followUpDate: task.followUpDate ?? '', projectId: task.projectId ?? '', workstream: task.workstream ?? '',
     // One tag per line, so the draft compares like every other field.
     tags: (task.tags ?? []).join('\n'),
   } as const;
@@ -40,7 +40,7 @@ const deadlineFields = ['deadlineType', 'deadlineDate', 'deadlineTime', 'deadlin
 const descriptions = {
   title: 'Title', status: 'Status', description: 'Description / notes', priority: 'Priority', rank: 'Rank',
   plannedDate: 'Planned date', repeat: 'Repeat', deadlineType: 'Deadline', estimateMinutes: 'Estimate (minutes)',
-  waitingPerson: 'Waiting for', waitingReason: 'Waiting reason', followUpDate: 'Follow-up date', projectId: 'Project',
+  waitingPerson: 'Waiting for', waitingReason: 'Waiting reason', followUpDate: 'Follow-up date', projectId: 'Project', workstream: 'Workstream',
   tags: 'Tags',
 } as const;
 type DraftField = keyof typeof descriptions;
@@ -151,6 +151,8 @@ function fieldPatch(field: DraftField, task: TaskDetail, draft: TaskDraft): Deta
     case 'projectId':
       // Assignments to project-specific lanes are invalid under a different project.
       return { projectId: draft.projectId || null, ...(task.laneId ? { laneId: null } : {}) };
+    case 'workstream':
+      return { workstream: draft.workstream || null };
     case 'description':
       return { description: draft.description || null };
     case 'waitingPerson':
@@ -203,6 +205,10 @@ export function savedTask(task: TaskDetail, patch: DetailPatch, revision: number
     if (value === null) delete saved[key];
     else saved[key] = value;
   }
+  if ('projectId' in patch) {
+    delete saved.projectWorkstreams;
+    delete saved.projectArchived;
+  }
   return saved as TaskDetail;
 }
 
@@ -246,5 +252,9 @@ export function rebaseTaskDraft(base: TaskDetail, draft: TaskDraft, latest: Task
     .filter(field => fieldEdited(field, base, draft) || !fieldChanged(field, before, server))
     .filter(field => field !== 'repeat' || canEditRepeat(latest))
     .flatMap(field => field === 'deadlineType' ? deadlineFields : [field]);
-  return Object.assign(taskDraft(latest), Object.fromEntries(carried.map(field => [field, draft[field]])));
+  const rebased: TaskDraft = Object.assign(taskDraft(latest), Object.fromEntries(carried.map(field => [field, draft[field]])));
+  // A concurrent project move must never carry an assignment into the other project.
+  if (rebased.projectId !== draft.projectId) rebased.workstream = server.workstream;
+  else if (rebased.projectId !== server.projectId) rebased.workstream = draft.workstream;
+  return rebased;
 }

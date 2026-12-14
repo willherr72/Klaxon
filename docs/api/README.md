@@ -51,9 +51,9 @@ operation ID returns `OPERATION_ID_CONFLICT`.
 
 Create requires `task.title`. Create and update accept `title`, `description`,
 `status`, `priority`, `plannedDate`, `deadline`, `estimateMinutes`, `tags`,
-`waitingReason`, `waitingPerson`, `followUpDate`, `projectPublicId` and
-`lanePublicId`. Updates change only fields present in `patch`. Use `null` to
-clear a value other than `title`, `status`, or `priority`.
+`waitingReason`, `waitingPerson`, `followUpDate`, `projectPublicId`,
+`lanePublicId`, `workstream` and `timeline`. Updates change only fields present in `patch`. Use `null` to
+clear a value other than `title`, `status`, `priority` or the `timeline` object.
 
 Task reads include the owner-configured `repeat` cadence (`daily` or `weekly`) when present. Completing a repeating task can create one Ready successor. The agent must be authorized for both changes. After completion, `repeatSuccessorPublicId` identifies the existing next occurrence, including after reopening the earlier one. Set or remove the cadence in the planner’s Task details.
 
@@ -62,6 +62,23 @@ Priorities are `none`, `low`, `normal`, `high` and `urgent`. A deadline is
 `{ "kind": "date", "date": "2026-12-01" }` or an object with
 `"kind": "instant"`, an `at` value in UTC epoch milliseconds and an optional
 IANA `timezone`. `tags` is an array of strings.
+
+## Project workstreams and Timeline
+
+Use `list_projects` to find a project's public ID, revision and ordered workstream names. To change the list, send `set_project_workstreams` the complete new list and the current project revision. Names are unique ignoring case, with at most 64 names of up to 64 characters. **Unassigned** is reserved. A name assigned to any task, including archived work, must stay in the list. To replace it, add the new name, reassign tasks, then remove the unused name. These changes follow the owner's organization policy.
+
+Use `create_task` or `update_task` to set `workstream` to an exact project choice. Send `null` to clear the assignment. Moving a task to another project clears the previous assignment unless you specify a new choice. A single older `workstream:` tag remains readable until the assignment is replaced or cleared.
+
+The optional `timeline` object updates only the supplied fields in the task’s existing tags. For example, this patch uses the task’s current deadline as the end of the range. It keeps the planned day, deadline, custom lane and other tags.
+
+```json
+{
+  "workstream": "Firmware",
+  "timeline": { "start": "2027-03-10", "end": "due", "milestone": true, "dependsOn": ["review"] }
+}
+```
+
+Use local `YYYY-MM-DD` dates for `start` and `end`, or `null` to remove either. Use `false` to clear the milestone flag. `dependsOn` replaces the explicit predecessor task public IDs. An empty array clears them. Existing tag count and length limits apply. A separate `tags` patch replaces all tags before the Timeline fields are applied. Task reads expose the resulting `timeline` metadata and original tags. Ambiguous date tags stay in `tags`. Use the existing planned-date and deadline tools for those commitments. Linear source dates remain read-only.
 
 ## Errors
 
@@ -74,7 +91,7 @@ includes `error.currentRevision`. Versioned JSON responses use `Cache-Control: n
 | 401 | `AGENT_UNAUTHORIZED` |
 | 403 | `FORBIDDEN` |
 | 404 | `NOT_FOUND` |
-| 409 | `ALREADY_EXISTS`, `INVALID_STATE`, `OPERATION_ID_CONFLICT`, `REVISION_CONFLICT`, `TASK_PLAN_REVIEW_LIMIT` |
+| 409 | `ALREADY_EXISTS`, `INVALID_STATE`, `OPERATION_ID_CONFLICT`, `REVISION_CONFLICT`, `TASK_PLAN_REVIEW_LIMIT`, `WORKSTREAM_IN_USE`, `TAG_LIMIT` |
 | 413 | `PAYLOAD_TOO_LARGE` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |
 | 429 | `AGENT_RATE_LIMITED` |
@@ -154,6 +171,8 @@ Clients can use the annotations from `tools/list` to explain an operation before
 
 | Tools | HTTPS paths | Permission and contract |
 |---|---|---|
+| `list_projects` | `projects/list` | Task read. Paged public IDs, names, revisions, archive state and workstreams. Accepts `cursor` and `limit`. |
+| `set_project_workstreams` | `projects/workstreams` | Task write. Supply `projectPublicId`, `workstreams`, `expectedRevision`, a UUID operation ID and a reason. |
 | `list_tags` | `tags/list` | Task read. The owner's task tags (such as `code` or `hw`) with their colors, in the owner's order. Tasks carry these names in `tags`. A `tags` value on `create_task` or `update_task` replaces the task's tags; names match the list without regard to case and take its spelling, and a new name joins the list. |
 | `search_tasks`, `list_waiting` | `tasks/search`, `tasks/waiting` | Task read. Search accepts text and an optional title or description field. Waiting lists tasks with follow-up information. Both accept a cursor and limit. |
 | `complete_task`, `reopen_task`, `move_task` | `tasks/complete`, `tasks/reopen`, `tasks/move` | Task write, task public ID and expected revision. Move takes the destination lane public ID or null. An optional beforePublicId identifies a neighbor in that project and lane. Omit it to append. |

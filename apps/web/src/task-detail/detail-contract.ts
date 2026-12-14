@@ -9,6 +9,7 @@ export type DetailProps = {
   publicId: string;
   connectionCount: number | undefined;
   disabled?: boolean;
+  showWorkstreams?: boolean;
   onClose: () => void;
   taskLink?: string;
   onDirtyChange?: (dirty: boolean) => void;
@@ -38,15 +39,18 @@ export type TaskDetail = Task & {
   waitingPerson?: string;
   followUpDate?: string;
   projectId?: string;
+  workstream?: string;
+  projectWorkstreams?: string[];
+  projectArchived?: boolean;
   laneId?: string;
   tags?: string[];
 };
 export type Step = { publicId: string; title: string; rank: number; completed: boolean; revision: number };
-export type Project = { _id: string; name: string; archivedAt?: number };
+export type Project = { _id: string; name: string; archivedAt?: number; workstreams?: string[] };
 
 type TaskCorePatch = Partial<Pick<TaskDetail, 'title' | 'priority' | 'rank'>>;
 type TaskOptionalKey = 'description' | 'plannedDate' | 'repeat' | 'deadline' | 'estimateMinutes'
-  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'tags';
+  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'workstream' | 'tags';
 export type DetailPatch = TaskCorePatch & {
   [Key in TaskOptionalKey]?: NonNullable<TaskDetail[Key]> | null;
 } & { status?: Exclude<TaskStatus, 'archived'> };
@@ -72,7 +76,7 @@ export function canEditRepeat(task: TaskDetail) {
 }
 
 export const detailApi = {
-  task: makeFunctionReference<'query', WorkspaceArgs & { publicId: string }, TaskDetail | null>('tasks:get'),
+  task: makeFunctionReference<'query', WorkspaceArgs & { publicId: string; includeProjectWorkstreams?: boolean }, TaskDetail | null>('tasks:get'),
   steps: makeFunctionReference<'query', PageArgs & { taskId: string },
     Page<Step> & { pageStatus?: 'SplitRecommended' | 'SplitRequired' | null }>('steps:list'),
   projects: makeFunctionReference<'query', PageArgs, Page<Project>>('projects:list'),

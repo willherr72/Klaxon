@@ -102,3 +102,23 @@ test("undo restores a repeat rule that the owner cleared at completion", async (
   expect(await t.run(({db}) => db.get(id))).toMatchObject({ status: "ready", repeat: "weekly", revision: 3 });
   expect(await t.run(({db}) => db.query("tasks").collect())).toHaveLength(1);
 });
+
+test("task reads include project choices and Undo restores the assignment after a project move", async () => {
+  const { t, alice, workspaceId } = await activityFixture();
+  const apply = (command: object) => alice.mutation(anyApi.tasks.apply, { workspaceId, operationId: crypto.randomUUID(), command });
+  await apply({ kind: "project.create", publicId: "p", name: "Project", workstreams: ["Mechanical", "Firmware"] });
+  const projectId = await t.run(async ({db}) => (await db.query("projects").unique())!._id);
+  const publicId = "build";
+  const read = () => alice.query(anyApi.tasks.get, { workspaceId, publicId, includeProjectWorkstreams: true });
+  await apply({ kind: "task.create", publicId, title: "Build", projectId, workstream: "Mechanical" });
+  const changed = await apply({ kind: "task.update", publicId, expectedRevision: 1, patch: { workstream: "Firmware" } });
+  expect(await read()).toMatchObject({ workstream: "Firmware", projectWorkstreams: ["Mechanical", "Firmware"] });
+  const undo = (eventId: string, expectedRevision: number) => alice.mutation(anyApi.activity.undo,
+    { workspaceId, eventId, expectedRevision, operationId: crypto.randomUUID() });
+  await undo(changed.activityEventId, 2);
+  expect(await read()).toMatchObject({ workstream: "Mechanical" });
+  const moved = await apply({ kind: "task.update", publicId, expectedRevision: 3, patch: { projectId: null } });
+  expect(await read()).not.toHaveProperty("workstream");
+  await undo(moved.activityEventId, 4);
+  expect(await read()).toMatchObject({ projectId, workstream: "Mechanical" });
+});

@@ -177,7 +177,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
       assert.notEqual(copyDownload.suggestedFilename(), download.suggestedFilename());
       const baselineRecord = await verifyDownload(copy.publicId, copyDownload, copyBytes);
       assert.equal(baselineRecord.sha256, sourceRecord.sha256);
-      await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+      await openRoute(page, 'Tasks');
       await copiedTask.click();
       const titleInput = page.getByRole('region', { name: 'Task details' }).getByLabel('Title', { exact: true });
       await titleInput.fill('Reviewed restored copy');
@@ -241,7 +241,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
 });
 
 async function reconnectTaskChildren(writer, observer, connection) {
-  await observer.getByRole('link', { name: 'Tasks', exact: true }).click();
+  await openRoute(observer, 'Tasks');
   await observer.getByRole('link', { name: 'Review fixture estimate', exact: true }).click();
   const detail = writer.getByRole('region', { name: 'Task details' });
   const other = observer.getByRole('region', { name: 'Task details' });
@@ -382,7 +382,7 @@ test(
           await observer.getByRole('button', { name: 'Promote to task' }).click();
           await observer.getByLabel('Promoted task title').fill('Review fixture estimate');
           await observer.getByRole('button', { name: 'Create task', exact: true }).click();
-          await writer.getByRole('link', { name: 'Tasks', exact: true }).click();
+          await openRoute(writer, 'Tasks');
           await reconnectUnchangedInbox(writer, connection, 'Review fixture estimate');
           await writer.getByRole('link', { name: 'Review fixture estimate', exact: true }).click();
           const detail = writer.getByRole('region', { name: 'Task details' });
