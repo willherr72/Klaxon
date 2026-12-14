@@ -53,6 +53,10 @@ def main():
         subprocess.run([*compiler, "-d", links, candidate / "ExternalLink.kt", candidate / "test/ExternalLinkTest.kt"], check=True)
         subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (links, layoutlib, api, kotlin / "lib/kotlin-stdlib.jar"))),
                         "dev.klaxon.v2.links.ExternalLinkTestKt"], check=True)
+        updates = work / "update-test.jar"
+        subprocess.run([*compiler, "-d", updates, candidate / "PlannerUpdate.kt", candidate / "test/PlannerUpdateTest.kt"], check=True)
+        subprocess.run([jdk / "java", "-cp", os.pathsep.join(map(str, (updates, layoutlib, kotlin / "lib/kotlin-stdlib.jar"))),
+                        "dev.klaxon.v2.ownercandidate.PlannerUpdateTestKt"], check=True)
         intents = work / "intents-test.jar"
         subprocess.run([*compiler, "-d", intents, candidate.parent / "android-development/PlannerIntents.kt",
                         candidate.parent / "android-development/ShareSlot.kt", candidate / "test/PlannerIntentsTest.kt"], check=True)

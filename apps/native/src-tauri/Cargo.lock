@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "klaxon-v2"
-version = "2.0.22"
+version = "2.0.23"
 dependencies = [
  "base64 0.22.1",
  "form_urlencoded",
@@ -2049,8 +2049,10 @@ dependencies = [
  "regex",
  "reqwest",
  "rustls",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",

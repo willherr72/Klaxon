@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alertPermissions, androidOwnerPackage, ownerAndroidManifest } from "./package-android-planner.mjs";
+import { alertPermissions, androidOwnerPackage, ownerAndroidManifest, plannerUpdatePaths } from "./package-android-planner.mjs";
+
+test("only the installed Planner can request installation and share its cached updates", () => {
+  const template = '<application android:usesCleartextTraffic="true"><activity android:launchMode="singleTask"></activity></application>';
+  const origin = "https://offline-proof-v2.convex.cloud";
+  const stable = ownerAndroidManifest(template, androidOwnerPackage(origin, { sideBySide: true }));
+  const candidate = ownerAndroidManifest(template, androidOwnerPackage(origin));
+  const install = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />';
+  assert.equal(stable.split(install).length, 2);
+  assert.ok(stable.indexOf(install) < stable.indexOf("<application"));
+  assert.match(stable, /<queries>\s*<intent>\s*<action android:name="android.intent.action.VIEW" \/>\s*<data android:mimeType="application\/vnd.android.package-archive" \/>/);
+  assert.doesNotMatch(candidate, /REQUEST_INSTALL_PACKAGES|application\/vnd.android.package-archive/);
+  assert.equal(plannerUpdatePaths.replace(/\s+</g, "<"), '<paths><cache-path name="updates" path="planner-updates/" /></paths>');
+});
 
 test("the owner planner keeps the phone launcher and omits the template's Android TV registration", () => {
   const template = `<manifest xmlns:android="http://schemas.android.com/apk/res/android">

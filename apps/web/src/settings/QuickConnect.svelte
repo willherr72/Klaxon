@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy, onMount } from 'svelte';
+  import { blockInstallWhile } from './install-guard';
   import { errorCode } from '../contracts';
   import BottomComposer from '../ui/BottomComposer.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -71,6 +72,7 @@
   const uid = $props.id();
   const text = $derived(copy[provider]);
   let secret = $state(''), busy = $state(false), error = $state('');
+  blockInstallWhile(() => busy || Boolean(secret));
   let input = $state<HTMLInputElement>();
   /** One operation per attempt, kept while its outcome is unknown so a retry cannot record a second consent. */
   let operationId: string | undefined;

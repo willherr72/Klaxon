@@ -119,6 +119,34 @@ async fn android_save_workspace_document(
     crate::android_document::save(&intents.0, &filename, &contents).await
 }
 
+// Only the native downloader can request installation. Kotlin reconstructs the
+// path from its own cache directory and verifies the archive with Android.
+pub(super) async fn install_update(
+    window: &WebviewWindow,
+    path: &std::path::Path,
+) -> Result<(), &'static str> {
+    if !trusted_window(window) {
+        return Err("install");
+    }
+    let cache = window.path().app_cache_dir().map_err(|_| "install")?;
+    let filename = path.file_name().and_then(|s| s.to_str()).ok_or("install")?;
+    if path != cache.join("planner-updates").join(filename) {
+        return Err("install");
+    }
+    let reply: Vec<String> = window
+        .try_state::<OwnerIntents>()
+        .ok_or("install")?
+        .0
+        .run_mobile_plugin_async("installUpdate", serde_json::json!({ "filename": filename }))
+        .await
+        .map_err(|_| "install")?;
+    match reply.as_slice() {
+        [] => Ok(()),
+        [reason] if reason == "permission" => Err("permission"),
+        _ => Err("install"),
+    }
+}
+
 #[tauri::command]
 async fn android_open_obsidian_note(
     window: WebviewWindow,
@@ -262,6 +290,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
         })
         .build();
     builder
+        .manage(crate::planner_update::Updates::default())
         .manage(crate::legacy_backup::StagedBackups::default())
         .plugin(notes)
         .plugin(plugin)
@@ -282,6 +311,9 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             local_revoke,
             take_android_share,
             take_android_task_link,
+            crate::planner_update::planner_check_update,
+            crate::planner_update::planner_download_update,
+            crate::planner_update::planner_install_update,
             crate::legacy_backup::legacy_backup_begin,
             crate::legacy_backup::legacy_backup_chunk,
             crate::legacy_backup::legacy_backup_convert

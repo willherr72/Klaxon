@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -16,12 +17,16 @@ async function buildAssets(mode) {
     mode, logLevel: 'silent', build: { write: false } });
   return new Map(result.output.map(file => [file.fileName, file.source ?? file.code]));
 }
-async function buildOwnerAssets(platform, origin) {
+async function buildOwnerAssets(platform, origin, sideBySide = false) {
+  const previousSideBySide = process.env.KLAXON_PLANNER_SIDE_BY_SIDE;
   const previous = process.env.KLAXON_PLANNER_ORIGIN;
   try {
     process.env.KLAXON_PLANNER_ORIGIN = origin;
+    process.env.KLAXON_PLANNER_SIDE_BY_SIDE = sideBySide ? '1' : '0';
     return await buildAssets('native-' + platform + '-owner');
   } finally {
+    if (previousSideBySide === undefined) delete process.env.KLAXON_PLANNER_SIDE_BY_SIDE;
+    else process.env.KLAXON_PLANNER_SIDE_BY_SIDE = previousSideBySide;
     if (previous === undefined) delete process.env.KLAXON_PLANNER_ORIGIN;
     else process.env.KLAXON_PLANNER_ORIGIN = previous;
   }
@@ -49,8 +54,8 @@ async function serveBundle(context, url, bundle) {
   });
 }
 
-async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate } = {}) {
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate, viewport } = {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
   transport.androidOwner = owner && platform === 'android';
@@ -62,6 +67,10 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   await context.exposeFunction('invokeNative', async (command, args) => {
     slot.commands.add(command);
     switch (command) {
+      case 'planner_check_update':
+      case 'planner_download_update':
+      case 'planner_install_update':
+        return slot.update(command, args);
       case 'local_resume':
         if (resumeGate) await resumeGate;
         slot.resumes = (slot.resumes ?? 0) + 1;
@@ -110,7 +119,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 'android_reminder_session': return [];
       case 'android_save_workspace_document': return slot.saveDocument(args);
       case 'windows_capture_ready': return false;
-      case 'windows_alerts': return alertsReply(args);
+      case 'windows_alerts': return args.action === 'set' ? slot.saveAlerts(args) : alertsReply(args);
       case 'android_alerts': return androidAlertsReply(args);
       default:
         unexpected.push(command);
@@ -131,6 +140,126 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   page.setDefaultTimeout(5000);
   await page.goto(entry + '#/inbox');
   return { page, context, transport, slot };
+}
+
+for (const platform of ['windows', 'android']) {
+  test(platform + ' Planner downloads on request and only installs a verified update on a separate click', async t => {
+    const origin = 'https://offline-proof-v2.convex.cloud';
+    const bundle = await buildOwnerAssets(platform, origin, true);
+    const phone = platform === 'android';
+    const viewport = phone ? { width: 360, height: 800 } : undefined;
+    const { page, slot, transport } = await openPlanner(t, platform, { origin, bundle, owner: true, viewport });
+    await transport.queryAdded.next();
+    if (phone) await page.locator('.planner-more').waitFor();
+    await openRoute(page, 'Settings');
+    const updates = page.getByRole('region', { name: 'App updates' });
+    const button = name => updates.getByRole('button', { name, exact: true });
+    const check = button('Check for updates');
+    const download = button('Download update');
+    const install = button(phone ? 'Install update' : 'Install and restart');
+    await check.waitFor();
+    assert.equal(await page.locator('.settings').getAttribute('data-layout'), phone ? 'phone' : 'desktop');
+    const current = JSON.parse(readFileSync(new URL('../../native/package.json', import.meta.url), 'utf8')).version;
+    assert.ok((await updates.innerText()).includes('Current version ' + current));
+    assert.equal([...slot.commands].some(command => command.startsWith('planner_')), false);
+    const release = { version: '9.1.0', size: 12_500_000 };
+    const calls = [];
+    let reply = null;
+    slot.update = (command, args) => {
+      calls.push([command, args]);
+      return typeof reply === 'string' ? Promise.reject(reply) : reply;
+    };
+    await check.click();
+    await updates.getByText(/up to date/).waitFor();
+    assert.deepEqual(calls, [['planner_check_update', undefined]]);
+    reply = release;
+    await check.click();
+    await updates.getByText('Available 9.1.0 · 12.5 MB').waitFor();
+    assert.equal(calls.length, 2);
+    const gate = Promise.withResolvers();
+    reply = gate.promise;
+    await download.click();
+    const progress = updates.getByRole('progressbar');
+    await progress.waitFor();
+    assert.equal(await progress.getAttribute('value'), null);
+    assert.equal(await download.isDisabled(), true);
+    assert.equal(await install.count(), 0);
+    await t.waitFor(() => assert.equal(calls.length, 3));
+    gate.reject('verify');
+    await updates.getByText(/Could not verify/).waitFor();
+    assert.equal(await install.count(), 0);
+    reply = undefined;
+    await download.click();
+    await install.waitFor();
+    assert.deepEqual(calls.slice(2), Array(2).fill(['planner_download_update', { version: release.version }]));
+    assert.ok(await updates.evaluate(node => node.scrollWidth <= node.clientWidth));
+    if (phone) {
+      await page.locator('[data-row="tags"]').click();
+      const newTag = page.getByRole('textbox', { name: 'New tag', exact: true });
+      await newTag.fill('draft');
+      await page.getByRole('button', { name: 'Back to Settings' }).click();
+      assert.equal(await install.isDisabled(), true);
+      await page.locator('[data-row="tags"]').click();
+      await newTag.fill('');
+      await page.getByRole('button', { name: 'Back to Settings' }).click();
+      reply = 'permission';
+      await install.click();
+      await updates.getByText(/allow installs from this source/).waitFor();
+      reply = undefined;
+    } else {
+      const saving = Promise.withResolvers();
+      slot.saveAlerts = () => saving.promise;
+      await page.getByRole('switch', { name: 'Alert on this device' }).click();
+      assert.equal(await install.isDisabled(), true);
+      saving.resolve({ ...alertsReply({ action: 'state' }), enabled: false });
+      await updates.getByText(/Save or discard edits/).waitFor({ state: 'hidden' });
+      await page.locator('[data-row="agents"]').click();
+      await page.getByRole('button', { name: 'Edit planning policy' }).click();
+      await page.locator('[data-row="general"]').click();
+      await updates.getByText(/Save or discard edits/).waitFor();
+      assert.equal(await install.isDisabled(), true);
+      await page.locator('[data-row="agents"]').click();
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await page.getByRole('button', { name: 'Create a token', exact: true }).click();
+      const label = page.getByLabel('Credential label');
+      await label.fill('My app');
+      await page.locator('[data-row="general"]').click();
+      assert.equal(await install.isDisabled(), true);
+      await page.locator('[data-row="agents"]').click();
+      await label.fill('');
+      await page.locator('[data-row="general"]').click();
+    }
+    await install.click();
+    await updates.getByText(/Installer opened/).waitFor();
+    // The user can cancel in the system installer. Return to the verified download and retry.
+    await openRoute(page, 'Inbox');
+    await updates.waitFor({ state: 'detached' });
+    await openRoute(page, 'Settings');
+    await install.click();
+    await updates.getByText(/Installer opened/).waitFor();
+    assert.deepEqual(calls.slice(4), Array(phone ? 3 : 2).fill(['planner_install_update', { version: release.version }]));
+    reply = 'install';
+    await install.click();
+    await updates.getByText(/Could not open the installer/).waitFor();
+    reply = 'changed';
+    await install.click();
+    await updates.getByText(/release changed/).waitFor();
+    await check.waitFor();
+    assert.equal(await install.count(), 0);
+    reply = 'network';
+    await check.click();
+    await updates.getByText(/internet connection/).waitFor();
+    reply = release;
+    await check.click();
+    await download.waitFor();
+    reply = 'storage';
+    await download.click();
+    await updates.getByText(/Free up space/).waitFor();
+    reply = 'busy';
+    await download.click();
+    await updates.getByText(/Another update is in progress/).waitFor();
+    assert.equal(await install.count(), 0);
+  });
 }
 
 test('Windows explains a slow clock during saved-session recovery and allows retry', async t => {
@@ -494,6 +623,8 @@ async function checkOwnerBridge(t, ownerPlatform) {
   await rotated;
   // The top bar holds search, New task and Settings only; Sign out is on the Settings page.
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('heading', { name: 'General', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Check for updates' }).count(), 0, 'no updater in the original owner app');
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
   await password.waitFor();
   assert.equal(transport.httpRequests, 0, 'password and refresh flow stay native');

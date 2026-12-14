@@ -41,6 +41,9 @@ export const nativeOwner = ownerPlatform && ownerOrigin
 export const nativeSession: Settings | undefined = nativeOwner ?? nativeDevelopment;
 export const nativeServerLabel = nativeOwner?.origin ?? (pinnedPlatform ? expectedOrigin : 'the local Klaxon server');
 
+export const plannerUpdates = nativeOwner && import.meta.env.KLAXON_NATIVE_STORAGE_SCOPE === nativeOwner.origin
+  ? nativeOwner.platform : undefined;
+
 const ownerCommands = nativeOwner
   ? [`${ownerPlatform}_sign_in`, `${ownerPlatform}_session_owner`, 'local_resume', 'local_access', 'local_revoke',
     `${ownerPlatform}_open_obsidian_note`,
@@ -50,6 +53,7 @@ const ownerCommands = nativeOwner
     'open_external'] : [];
 if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_capture_ready', 'windows_take_task_link', 'windows_window');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');
+if (plannerUpdates) ownerCommands.push('planner_check_update', 'planner_download_update', 'planner_install_update');
 // Reminder alerts: the planner's side of the native schedule (src/alerts).
 if (nativeOwner) ownerCommands.push(`${ownerPlatform}_alerts`);
 

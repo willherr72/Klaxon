@@ -2,9 +2,11 @@ package dev.klaxon.v2.ownercandidate
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.webkit.WebView
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -18,6 +20,7 @@ import dev.klaxon.v2.intents.signalPlannerIntentReady
 import dev.klaxon.v2.links.openExternalLink
 import dev.klaxon.v2.notes.openMappedObsidianNote
 import java.lang.ref.WeakReference
+import kotlin.concurrent.thread
 
 class MainActivity : TauriActivity() {
     internal val workspaceDocuments = WorkspaceDocuments(this)
@@ -57,6 +60,40 @@ class ShareActivity : TextShareActivity(MainActivity::class.java)
 
 @TauriPlugin
 class OwnerIntentsPlugin(private val host: Activity) : Plugin(host) {
+    @Command
+    fun installUpdate(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val filename = args.opt("filename") as? String
+        if (host.packageName != PLANNER_ID || args.length() != 1 || filename == null) return invoke.reject("install")
+        // Reading the archive and checking its signing certificate can take time.
+        thread(name = "planner-update") {
+            try {
+                val apk = plannerApk(host.cacheDir, filename)
+                val pm = host.packageManager
+                verifyPlannerUpdate(pm, apk)
+                val allowed = pm.canRequestPackageInstalls()
+                val uri = if (allowed) FileProvider.getUriForFile(host, "$PLANNER_ID.fileprovider", apk) else null
+                val intent = plannerUpdateIntent(uri)
+                if (allowed) {
+                    // Give only a system installer access to this one APK.
+                    val flags = PackageManager.MATCH_DEFAULT_ONLY or PackageManager.MATCH_SYSTEM_ONLY
+                    val installer = pm.queryIntentActivities(intent, flags).first { it.activityInfo.exported }.activityInfo
+                    intent.setClassName(installer.packageName, installer.name)
+                }
+                host.runOnUiThread {
+                    try {
+                        host.startActivity(intent)
+                        invoke.resolveObject(if (allowed) emptyArray<String>() else arrayOf("permission"))
+                    } catch (_: RuntimeException) {
+                        invoke.reject("install")
+                    }
+                }
+            } catch (_: Exception) {
+                invoke.reject("install")
+            }
+        }
+    }
+
     @Command
     fun saveWorkspaceDocument(invoke: Invoke) = (host as MainActivity).workspaceDocuments.save(invoke)
 

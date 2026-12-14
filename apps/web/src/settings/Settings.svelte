@@ -2,6 +2,7 @@
   import { tick, untrack, type Snippet } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
+  import { plannerUpdates } from '../native-development';
   import { errorCode } from '../contracts';
   import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -17,12 +18,14 @@
   import MoveIntoPlanner from './MoveIntoPlanner.svelte';
   import LegacyRehearsal from './LegacyRehearsal.svelte';
   import OwnedWorkspaces from './OwnedWorkspaces.svelte';
+  import PlannerUpdates from './PlannerUpdates.svelte';
   import StartupWorkspace from './StartupWorkspace.svelte';
   import WorkspaceExport from './WorkspaceExport.svelte';
   import TagSettings from '../tags/TagSettings.svelte';
   import { tagState, watchTags } from '../tags/tags.svelte';
   import AlertSettings from '../alerts/AlertSettings.svelte';
   import { nativeAlerts, type AlertState } from '../alerts/alert-contract';
+  import { createInstallGuard } from './install-guard';
   import { settingsPage, type SettingsPage } from './settings-page.svelte';
   import '../ui/phone-pages.css';
   import './settings.css';
@@ -33,7 +36,7 @@
    * same sections as a short list that opens one page at a time. Every section stays mounted behind the one on screen,
    * so what is typed in one survives a visit to another.
    */
-  let { layout, client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, account, version, onDirtyChange,
+  let { layout, client, workspaceId, workspacePublicId, workspaceName, legacyImport, disabled, account, version, installBlocked, onDirtyChange,
     onWorkspaceCreationUncertain, onStartupWritePending, onWorkspaceLink, onUnauthenticated }: {
     layout: 'desktop' | 'phone';
     client: ConvexClient;
@@ -46,6 +49,7 @@
     account?: Snippet;
     /** The app version, shown after "Klaxon Planner". */
     version?: string;
+    installBlocked: boolean;
     onDirtyChange: (dirty: boolean) => void;
     onWorkspaceCreationUncertain: (uncertain: boolean) => void;
     onStartupWritePending?: (pending: boolean) => void;
@@ -71,6 +75,7 @@
   const signInScope: Record<string, string> = { linear: 'read', github: 'pull_requests:read', outlook: 'Calendars.ReadBasic' };
   const desktop = $derived(layout === 'desktop');
 
+  const hasLocalEdits = createInstallGuard();
   let credentialDirty = $state(false);
   let reviewDirty = $state(false);
   let policyDirty = $state(false);
@@ -237,6 +242,12 @@
   <Icon name="right" class="ks-chev" />
 {/snippet}
 
+{#snippet updates()}
+  {#if plannerUpdates && version}
+    <PlannerUpdates {version} platform={plannerUpdates} blocked={installBlocked || hasLocalEdits()} />
+  {/if}
+{/snippet}
+
 {#snippet foot()}
   <footer class="settings-foot">
     <span class="settings-version">{desktop ? 'Klaxon' : 'Klaxon Planner'}{version ? ` ${version}` : ''}</span>
@@ -307,6 +318,7 @@
               {/each}
             </ul>
           {/each}
+          {@render updates()}
           {@render foot()}
         </div>
       {/if}
@@ -322,6 +334,7 @@
             <h2 class="ks-group">This device</h2>
             <div class="k-settings ks-legacy"><AlertSettings onState={state => alertState = state} /></div>
           {/if}
+          {@render updates()}
           <KeyboardShortcuts />
         </div>
       {:else if nativeAlerts}

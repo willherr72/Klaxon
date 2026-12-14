@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ConvexClient } from 'convex/browser';
+  import { blockInstallWhile } from '../settings/install-guard';
   import { errorCode } from '../contracts';
   import {
     cleanTagName, tagColorNames, tagColors, tagInputLimit, tagKey, tagListLimit, tagsApi, tagState, watchTags,
@@ -21,6 +22,8 @@
   let message = $state('');
   /** The tag waiting for its delete to be confirmed. */
   let deleting = $state<string>();
+
+  blockInstallWhile(() => Boolean(newName || newColor || busy));
 
   async function send(key: string, command: TagCommand) {
     if (disabled || busy) return false;

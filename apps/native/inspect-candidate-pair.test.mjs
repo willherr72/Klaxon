@@ -142,13 +142,33 @@ test('the arm64 candidate must match the selected Windows version and deployment
 test('side-by-side inspection requires the separate package, label and deployment scheme together', () => {
   const stable = { ...profile, applicationId: 'com.klaxon.planner', taskScheme: 'klaxon-planner-offline-proof-v2' };
   const stableBadging = badging.replace(profile.applicationId, stable.applicationId).replaceAll('Klaxon Planner Candidate', 'Klaxon Planner');
-  const stableManifest = manifest.replaceAll(profile.taskScheme, stable.taskScheme);
+  const permission = '    E: uses-permission (line=3)\n      A: android:name(0x01010003)="android.permission.REQUEST_INSTALL_PACKAGES"';
+  const provider = [
+    '      E: provider (line=26)',
+    '        A: android:name(0x01010003)="androidx.core.content.FileProvider"',
+    '        A: android:exported(0x01010010)=(type 0x12)0x0',
+    '        A: android:authorities(0x01010018)="com.klaxon.planner.fileprovider"',
+    '        A: android:grantUriPermissions(0x0101001b)=(type 0x12)0xffffffff',
+    '        E: meta-data (line=27)',
+    '          A: android:name(0x01010003)="android.support.FILE_PROVIDER_PATHS"',
+    '          A: android:resource(0x01010025)=@0x7f120000',
+  ].join('\n');
+  const withInstall = manifest.replace('    E: application', permission + '\n    E: application');
+  assert.throws(() => checkAndroidIdentity(badging, withInstall, profile, '0.1.0'), /REQUEST_INSTALL_PACKAGES/);
+  const stableManifest = withInstall.replaceAll(profile.taskScheme, stable.taskScheme) + '\n' + provider;
   assert.equal(checkAndroidIdentity(stableBadging, stableManifest, stable, '0.1.0').applicationId, stable.applicationId);
+  for (const changed of [stableManifest.replace(permission, ''),
+    stableManifest.replace(permission, permission + '\n      A: android:maxSdkVersion(0x01010271)=(type 0x10)0x20'),
+    stableManifest.replace(provider, ''), stableManifest.replace('com.klaxon.planner.fileprovider', 'com.klaxon.app.fileprovider'),
+    stableManifest.replace(provider, provider.replace(')0x0', ')0xffffffff')),
+    stableManifest.replace(provider, provider.replace(')0xffffffff', ')0x0'))]) {
+    assert.throws(() => checkAndroidIdentity(stableBadging, changed, stable, '0.1.0'), /REQUEST_INSTALL_PACKAGES|FileProvider/);
+  }
   for (const wrong of [badging, stableBadging.replace('com.klaxon.planner', 'com.klaxon.app'),
     stableBadging.replace("application-label:'Klaxon Planner'", "application-label:'Klaxon Planner Candidate'")]) {
     assert.throws(() => checkAndroidIdentity(wrong, stableManifest, stable, '0.1.0'));
   }
-  assert.throws(() => checkAndroidIdentity(stableBadging, manifest, stable, '0.1.0'));
+  assert.throws(() => checkAndroidIdentity(stableBadging, withInstall + '\n' + provider, stable, '0.1.0'), /scheme/);
 });
 
 test('the phone launcher must open the named planner with its own label', () => {
