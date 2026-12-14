@@ -54,10 +54,25 @@ ${alertRearmActions.map(action => `                <action android:name="android
             </intent-filter>
         </receiver>`;
 
+// Tauri's generated FileProvider defaults to the entire cache and external storage.
+export const plannerUpdatePaths = `<paths>
+    <cache-path name="updates" path="planner-updates/" />
+</paths>`;
+
 export function ownerAndroidManifest(manifest, profile) {
   assert.match(manifest, /android:usesCleartextTraffic="[^"]+"/);
   assert.match(manifest, /<application\b/);
   assert.equal(manifest.split("</application>").length, 2);
+  if (profile.applicationId === "com.klaxon.planner") {
+    manifest = manifest.replace(/<application\b/, `<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
+    <application`);
+  }
   return plannerIntentFilters(manifest
     .replace("</application>", `    ${alertReceiver}\n    </application>`)
     .replace(/<application\b/, alertPermissions.join("\n    ") + "\n    <application")
@@ -103,6 +118,7 @@ async function build(root, profile, target, sdk, java, { sideBySide, skipRelease
   const main = join(gradle, "app/src/main");
   for (const [source, pkg] of [
     ["apps/native/android-owner-session/MainActivity.kt", "dev/klaxon/v2/ownercandidate"],
+    ["apps/native/android-owner-session/PlannerUpdate.kt", "dev/klaxon/v2/ownercandidate"],
     ["apps/native/android-development/ObsidianNote.kt", "dev/klaxon/v2/notes"],
     ["apps/native/android-owner-session/ExternalLink.kt", "dev/klaxon/v2/links"],
     ["apps/native/android-development/WorkspaceDocuments.kt", "dev/klaxon/v2/documents"],
@@ -149,6 +165,9 @@ dependencies {
   const manifestPath = join(main, "AndroidManifest.xml");
   const manifest = await readFile(manifestPath, "utf8");
   await writeFile(manifestPath, ownerAndroidManifest(manifest, profile));
+  if (sideBySide) {
+    await writeFile(join(main, "res/xml/file_paths.xml"), plannerUpdatePaths);
+  }
   await writeFile(join(main, "res/values/klaxon_task.xml"),
     `<resources><string name="klaxon_task_scheme" translatable="false">${profile.taskScheme}</string></resources>`);
   // The status bar icon of a reminder's notification.

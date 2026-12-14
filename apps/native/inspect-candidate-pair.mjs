@@ -101,6 +101,21 @@ export function checkAndroidIdentity(badging, manifest, profile, version, androi
   const application = root.children.find(node => node.tag === 'application');
   assert.equal(application?.attributes.allowBackup, '(type 0x12)0x0', 'Expected Android application backups disabled');
   assert.equal(application.attributes.usesCleartextTraffic, '(type 0x12)0x0', 'Expected Android cleartext traffic disabled');
+  const installs = requests.filter(node => node.attributes.name === 'android.permission.REQUEST_INSTALL_PACKAGES');
+  if (profile.applicationId === 'com.klaxon.planner') {
+    assert.equal(installs.length, 1, 'Expected one REQUEST_INSTALL_PACKAGES permission');
+    const { maxSdkVersion, requiredFeature, requiredNotFeature } = installs[0].attributes;
+    assert.ok([maxSdkVersion, requiredFeature, requiredNotFeature].every(value => value === undefined),
+      'Expected REQUEST_INSTALL_PACKAGES on all supported devices');
+    const provider = application.children.find(node => node.tag === 'provider' &&
+      node.attributes.authorities === 'com.klaxon.planner.fileprovider');
+    assert.ok(provider?.attributes.name === 'androidx.core.content.FileProvider' &&
+      provider.attributes.exported === '(type 0x12)0x0' && provider.attributes.grantUriPermissions === '(type 0x12)0xffffffff' &&
+      provider.children.some(node => node.tag === 'meta-data' && node.attributes.name === 'android.support.FILE_PROVIDER_PATHS' &&
+        node.attributes.resource), 'Expected a private Planner FileProvider with URI grants');
+  } else {
+    assert.equal(installs.length, 0, 'Candidates must not request REQUEST_INSTALL_PACKAGES');
+  }
   checkAndroidReleaseFlags(manifest);
   const schemes = Array.from(manifest.matchAll(/android:scheme\(\w+\)="([^"]+)"/g), match => match[1]);
   assert.deepEqual(schemes, [profile.taskScheme], 'Candidate task scheme mismatch');
