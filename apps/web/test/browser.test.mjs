@@ -1624,6 +1624,44 @@ for (const [width, height] of [[1440, 900], [3440, 1380]]) {
   }
 }
 
+test('on phones only the task tray can scroll sideways in Calendar', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '', touch: true, viewport: { width: 384, height: 820 }, now: '2026-12-02T10:40:00Z' });
+  const week = workingWeek();
+  transport.answer = (path, args) => {
+    const data = week(path, args);
+    if (path === 'agenda:board') {
+      for (const day of data.columns) {
+        for (const item of day.tasks) item.title += ' with extra details for the upcoming release';
+      }
+    }
+    if (path === 'calendar:list') {
+      for (const event of data.events) if (event.allDay) event.title = 'ReleaseFreeze'.repeat(8);
+    }
+    return data;
+  };
+  await signIn(page);
+  await page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('link', { name: 'Calendar' }).tap();
+  const tray = page.getByRole('region', { name: 'To schedule' }).getByRole('list');
+  await tray.getByRole('button', { name: /Renew parking permit.*15 minutes/ }).waitFor();
+  await page.getByText('Daily standup', { exact: true }).waitFor();
+  const workspace = page.locator('.planner-workspace');
+  // The document can fit perfectly while the workspace above the tab bar still scrolls sideways.
+  for (const width of [384, 430, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.deepEqual(await workspace.evaluate(el => [el.clientWidth, el.scrollWidth]), [width, width]);
+    assert.ok(await tray.evaluate(el => el.scrollWidth > el.clientWidth));
+  }
+  await drag(page, { x: 280, y: 360 }, { x: 40, y: 360 });
+  assert.equal(await workspace.evaluate(el => el.scrollLeft), 0);
+  const box = await tray.boundingBox();
+  const y = box.y + box.height / 2;
+  await drag(page, { x: 280, y }, { x: 40, y });
+  await t.waitFor(async () => assert.ok(await tray.evaluate(el => el.scrollLeft > 0)));
+  await drag(page, { x: 160, y: 490 }, { x: 160, y: 260 });
+  await t.waitFor(async () => assert.ok(await workspace.evaluate(el => el.scrollTop > 0)));
+  assert.equal(await workspace.evaluate(el => el.scrollLeft), 0);
+});
+
 for (const theme of ['dark', 'light']) {
   test(`a phone keeps its Projects and Calendar pages, with nothing wider than the ${theme} screen`, { timeout: 120_000 }, async t => {
     const { page, transport } = await openDevelopment(t, { hash: '#/calendar', viewport: { width: 390, height: 844 }, theme, now: '2026-12-02T10:40:00Z' });

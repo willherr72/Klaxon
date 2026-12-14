@@ -381,7 +381,7 @@
 <style>
   .kp-cal { min-block-size: calc(100dvh - 120px); }
   .kp-cal-allday { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  .kp-cal-allday li { padding: 2px 8px; border-radius: 4px; background: var(--planner-hover); font-size: 12px; }
+  .kp-cal-allday li { padding: 2px 8px; border-radius: 4px; background: var(--planner-hover); font-size: 12px; overflow-wrap: anywhere; }
   .kp-cal-grid { position: relative; margin: 16px 0 16px -8px; }
   .kp-cal-target { cursor: copy; }
   .kp-cal-hour { position: absolute; inset-inline: 0; display: flex; gap: 8px; align-items: flex-start; pointer-events: none; }
@@ -406,7 +406,9 @@
     padding: 8px 16px 12px; border-block-start: 1px solid color-mix(in srgb, var(--planner-border) 70%, transparent); background: var(--planner-background); }
   .kp-cal-trayhead { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; color: var(--planner-text-muted); font-size: 12px; }
   .kp-cal-traytitle { flex: 0 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; letter-spacing: 0.02em; }
-  .kp-cal-picks { display: flex; gap: 8px; margin: 0 -16px; padding: 2px 16px; list-style: none; overflow-x: auto; scrollbar-width: none; }
+  /* Keep absolutely positioned screen-reader durations inside the scrolling task list. */
+  .kp-cal-picks { position: relative; display: flex; gap: 8px; margin: 0 -16px; padding: 2px 16px; list-style: none;
+    overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
   .kp-cal-pick { display: flex; align-items: center; gap: 10px; block-size: 44px; min-block-size: 44px; padding: 0 12px; border: 0; border-radius: 10px;
     background: var(--kp-card); box-shadow: var(--kp-shadow); color: var(--planner-text); font-weight: 400; white-space: nowrap; cursor: pointer; }
   .kp-cal-dur { padding: 0 6px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 11px; font-weight: 600; line-height: 18px; }
