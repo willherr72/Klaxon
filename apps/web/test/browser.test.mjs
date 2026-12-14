@@ -1784,38 +1784,48 @@ test('a connection the SDK stopped recovering opens again on the same sign-in an
   assert.equal(transport.signOuts, 0);
 });
 
-test('returning to the app reconnects at once instead of waiting out the backoff', { timeout: 120_000 }, async t => {
-  const { page, transport } = await openDevelopment(t);
-  await signIn(page);
-  const selected = (await transport.queryAdded.next()).args;
-  const original = task('returned-inbox', 'Confirmed before the app slept');
-  transport.publish([original]);
-  await page.getByRole('link', { name: original.title }).waitFor();
-  const requests = transport.httpRequests;
+for (const signal of ['focus', 'visibilitychange']) {
+  test(`returning via ${signal} reconnects at once without flashing the banner`, { timeout: 120_000 }, async t => {
+    const { page, transport } = await openDevelopment(t);
+    await signIn(page);
+    const selected = (await transport.queryAdded.next()).args;
+    const original = task('returned-inbox', 'Confirmed before the app slept');
+    transport.publish([original]);
+    await page.getByRole('link', { name: original.title }).waitFor();
+    const requests = transport.httpRequests;
 
-  // While the app is away, each attempt fails and the SDK waits longer before the next: after three, four to twelve
-  // seconds, longer than both the return reopen and this test's wait below.
-  transport.refuseSockets = true;
-  await [...transport.sockets][0].disconnect();
-  await page.getByText('Reconnecting. Task changes are paused.').waitFor();
-  while ((transport.refusedSockets ?? 0) < 3) await new Promise(resolve => setTimeout(resolve, 50));
-  await new Promise(resolve => setTimeout(resolve, 200));
-  const refused = transport.refusedSockets;
-  transport.refuseSockets = false;
+    // While the app is away, each attempt fails and the SDK waits longer before the next: after three, four to twelve
+    // seconds, longer than both the return reopen and this test's wait below.
+    const notice = page.getByText('Reconnecting. Task changes are paused.');
+    const visibility = state => page.evaluate(value => {
+      Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, value });
+      globalThis.document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+    if (signal === 'visibilitychange') await visibility('hidden');
+    transport.refuseSockets = true;
+    await [...transport.sockets][0].disconnect();
+    if (signal === 'focus') await notice.waitFor();
+    while ((transport.refusedSockets ?? 0) < 3) await new Promise(resolve => setTimeout(resolve, 50));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const refused = transport.refusedSockets;
+    transport.refuseSockets = false;
 
-  // A desktop window comes back with focus; a phone with a visibility change. Either retries now.
-  const returned = Date.now();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  assert.deepEqual((await transport.queryAdded.next()).args, selected);
-  assert.ok(Date.now() - returned < 2_000, `reconnected ${Date.now() - returned} ms after the return`);
-  transport.publish([original]);
-  await page.getByText('Reconnecting. Task changes are paused.').waitFor({ state: 'hidden', timeout: 2_500 });
-  await page.locator('output[aria-label="Sync"][data-tone="online"]').first().waitFor({ state: 'attached', timeout: 2_500 });
-  assert.equal(transport.refusedSockets, refused);
-  // The same client reconnected: no new sign-in, token refresh or reopened session.
-  assert.equal(transport.httpRequests, requests);
-  assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
-});
+    // A desktop window comes back with focus; a phone with a visibility change. Either retries now.
+    const returned = Date.now();
+    if (signal === 'focus') await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+    else await visibility('visible');
+    assert.equal(await notice.isVisible(), false);
+    assert.deepEqual((await transport.queryAdded.next()).args, selected);
+    assert.ok(Date.now() - returned < 2_000, `reconnected ${Date.now() - returned} ms after the return`);
+    transport.publish([original]);
+    await page.getByText('Reconnecting. Task changes are paused.').waitFor({ state: 'hidden', timeout: 2_500 });
+    await page.locator('output[aria-label="Sync"][data-tone="online"]').first().waitFor({ state: 'attached', timeout: 2_500 });
+    assert.equal(transport.refusedSockets, refused);
+    // The same client reconnected: no new sign-in, token refresh or reopened session.
+    assert.equal(transport.httpRequests, requests);
+    assert.equal(await page.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
+  });
+}
 
 test('a lost create acknowledgment can be retried after reauth with the exact original request', { timeout: 120_000 }, async t => {
   const { page, transport } = await openDevelopment(t);

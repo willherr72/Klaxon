@@ -427,8 +427,10 @@
     }
   });
   $effect(() => {
+    // Count only time in the foreground. A desktop focus event may arrive without a visibility change.
+    void returnedDisconnected;
     reconnectNoticeDue = false;
-    if (!socketDown) return;
+    if (!socketDown || !pageVisible || !networkAvailable) return;
     const timer = setTimeout(() => { reconnectNoticeDue = true; }, reconnectNoticeDelayMs);
     return () => clearTimeout(timer);
   });
