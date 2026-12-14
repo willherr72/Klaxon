@@ -54,8 +54,8 @@ async function serveBundle(context, url, bundle) {
   });
 }
 
-async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate } = {}) {
-  const context = await browser.newContext({ serviceWorkers: 'block' });
+async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate, viewport } = {}) {
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
   transport.androidOwner = owner && platform === 'android';
@@ -146,10 +146,11 @@ for (const platform of ['windows', 'android']) {
   test(platform + ' Planner downloads on request and only installs a verified update on a separate click', async t => {
     const origin = 'https://offline-proof-v2.convex.cloud';
     const bundle = await buildOwnerAssets(platform, origin, true);
-    const { page, slot, transport } = await openPlanner(t, platform, { origin, bundle, owner: true });
     const phone = platform === 'android';
-    if (phone) await page.setViewportSize({ width: 360, height: 800 });
+    const viewport = phone ? { width: 360, height: 800 } : undefined;
+    const { page, slot, transport } = await openPlanner(t, platform, { origin, bundle, owner: true, viewport });
     await transport.queryAdded.next();
+    if (phone) await page.locator('.planner-more').waitFor();
     await openRoute(page, 'Settings');
     const updates = page.getByRole('region', { name: 'App updates' });
     const button = name => updates.getByRole('button', { name, exact: true });
