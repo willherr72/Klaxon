@@ -6,9 +6,10 @@
   import { makeFunctionReference, type FunctionArgs, type FunctionReference, type FunctionReturnType } from 'convex/server';
   import { completionUndo, keyboardFocus, type UndoNotice } from '../activity/task-undo.svelte';
   import { boardMutations, readPreference, writePreference } from '../board/board-contract';
-  import { errorCode, taskStatuses, titleLimit } from '../contracts';
+  import { editableStatuses, errorCode, taskStatuses, titleLimit, type TaskStatus } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
   import { addDays, localDate, queries } from '../overview/queries';
+  import StatusMark from '../planner-shell/StatusMark.svelte';
   import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
   import BottomComposer from '../ui/BottomComposer.svelte';
@@ -68,7 +69,8 @@
       focusMove?: string };
   };
   const areas = [['work', 'Work'], ['personal', 'Personal']] as const;
-  const statusGroups = [['in_progress', 'In progress'], ['ready', 'Ready'], ['waiting', 'Waiting'], ['inbox', 'Inbox']] as const;
+  const openStatuses = editableStatuses.filter(status => status !== 'done');
+  type TaskGroup = { key: string; label: string; items: Row[]; status?: TaskStatus; lane?: true };
   const desktopQuery = '(min-width: 50.01rem)';
 
   let filter = $state<Filter>('all');
@@ -382,23 +384,38 @@
   const openTasks = $derived(selectedId ? tasksOf(selectedId) : undefined);
   const openLanes = $derived(lanes && lanes.projectId === selectedId ? lanes.value.lanes : undefined);
   const lanesPartial = $derived(Boolean(lanes && lanes.projectId === selectedId && lanes.value.partial));
-  /** Cards wait for the lanes, so they do not regroup a moment after they appear. */
-  const tasksReady = $derived(openTasks !== undefined && (openLanes !== undefined || Boolean(errors.lanes)));
+  // Imported workspace lanes can appear on every project, even when no task uses them.
+  const groupingKey = $derived(`klaxon.projects.grouping.${workspaceId}.${selectedId}`);
+  let grouping = $derived(readPreference(groupingKey, ['status', 'lanes'] as const, 'status'));
+  const custom = $derived(grouping === 'lanes' && Boolean(openLanes?.length));
+  const tasksReady = $derived(grouping === 'status' || openLanes !== undefined || Boolean(errors.lanes));
   const loadingTasks = $derived(openTasks !== undefined && openTasks.pages <= taskCursors.length);
-  const taskGroups = $derived.by(() => {
+  const board = $derived(Boolean(selectedId) && wide && layout === 'board');
+  const taskGroups = $derived.by((): TaskGroup[] => {
     const rows = openTasks?.open ?? [];
+    if (!custom) {
+      const byStatus = (status: TaskStatus, tasks: Row[]) => ({
+        key: status, status, label: taskStatuses[status], items: tasks.filter(task => task.status === status),
+      });
+      const groups = openStatuses.map(status => byStatus(status, rows)).filter(group => board || group.items.length);
+      if (showFinished && openTasks) {
+        for (const status of ['done', 'archived'] as const) {
+          const group = byStatus(status, openTasks.finished);
+          if (group.items.length) groups.push(group);
+        }
+      }
+      return groups;
+    }
     const known = openLanes ?? [];
-    // A lane is drawn while it is empty, so a new one has somewhere to be seen.
-    const sections: { key: string; label: string; items: Row[]; lane?: true }[] = known.length ? [
+    // Keep empty custom lanes visible, including ones that were just created.
+    const sections: TaskGroup[] = [
       { key: 'none', label: 'No lane', items: rows.filter(task => !task.laneId) },
       ...known.map(lane => ({ key: lane._id, label: lane.name, items: rows.filter(task => task.laneId === lane._id), lane: true as const })),
       // Only the first lanes of a large board are listed; the rest of its tasks stay reachable here.
       { key: 'other', label: 'Other lanes', items: rows.filter(task => task.laneId && !known.some(lane => lane._id === task.laneId)) },
-    ] : statusGroups.map(([status, label]) => ({ key: status, label, items: rows.filter(task => task.status === status) }));
+    ];
     return sections.filter(section => section.items.length || section.lane);
   });
-  /** A computer can lay a project's lanes side by side. */
-  const board = $derived(wide && layout === 'board' && Boolean(openLanes?.length));
 
   function dayLabel(date: string) {
     if (today && date === today) return 'Today';
@@ -536,6 +553,7 @@
     const { then } = attempt;
     if (then?.clearTask && (drafts[then.clearTask.projectId] ?? '').trim() === then.clearTask.title) drafts[then.clearTask.projectId] = '';
     if (then?.clearLane) {
+      if (attempt.write.fn === 'lane' && attempt.write.args.projectId === selectedId) chooseGrouping('lanes');
       laneName = '';
       void tick().then(() => laneInput?.focus());
     }
@@ -726,6 +744,11 @@
     void tick().then(() => (ask ? confirmButton : archiveButton)?.focus());
   }
 
+  function chooseGrouping(next: 'status' | 'lanes') {
+    grouping = next;
+    writePreference(groupingKey, next);
+  }
+
   function chooseLayout(next: Layout) {
     layout = next;
     writePreference('klaxon.projects.layout', next);
@@ -754,7 +777,10 @@
   {/if}
 {/snippet}
 
-{#snippet taskCard(task: Row, finished: boolean)}
+{#snippet taskCard(task: Row)}
+  {@const finished = task.status === 'done' || task.status === 'archived'}
+  {@const progress = custom && task.status === 'in_progress'}
+  {@const waiting = task.status === 'waiting' && (custom || task.waitingPerson)}
   <li class="kp-card" class:projects-done={finished} data-quick-task={archived || task.status === 'archived' ? undefined : task.publicId}>
     <div class="kp-card-row">
       {#if finished}
@@ -765,7 +791,7 @@
       {/if}
       <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
       {#if !archived && task.status !== 'archived'}<QuickButton title={task.title} disabled={locked} />{/if}
-      {#if !finished && openLanes?.length && !archived}
+      {#if !finished && custom && openLanes?.length && !archived}
         <!-- In a list the control names the lane. On a board the column does, and the control is the arrow that moves the card. -->
         <span class="projects-mover" title="Move to another lane">
           <select class="kp-sm projects-move" data-move-task={task.publicId} aria-label={`Move “${task.title}” to lane`} value={task.laneId ?? ''}
@@ -778,13 +804,13 @@
         </span>
       {/if}
     </div>
-    {#if finished}
+    {#if finished && custom}
       <div class="kp-meta"><span>{taskStatuses[task.status]}</span></div>
-    {:else if task.plannedDate || task.status === 'in_progress' || task.status === 'waiting'}
+    {:else if !finished && (task.plannedDate || progress || waiting)}
       <div class="kp-meta">
         {#if task.plannedDate}<span>{dayLabel(task.plannedDate)}</span>{/if}
-        {#if task.status === 'in_progress'}<span data-tone="progress">In progress</span>{/if}
-        {#if task.status === 'waiting'}<span data-tone="warning">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>{/if}
+        {#if progress}<span data-tone="progress">{taskStatuses.in_progress}</span>{/if}
+        {#if waiting}<span data-tone="warning">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : taskStatuses.waiting}</span>{/if}
       </div>
     {/if}
   </li>
@@ -809,7 +835,17 @@
     <div class="kp-back projects-top">
       <button class="kp-iconbtn" aria-label="Back to Projects" onclick={back}><Icon name="left" /></button>
       <span class="projects-crumb" aria-hidden="true">Projects</span>
-      {#if wide && openLanes?.length}
+      {#if openLanes?.length}
+        <label class="projects-grouping">
+          {#if wide}Group by{/if}
+          <select class="kp-sm" aria-label="Group by" value={grouping}
+            onchange={event => chooseGrouping(event.currentTarget.value === 'lanes' ? 'lanes' : 'status')}>
+            <option value="status">Status</option>
+            <option value="lanes">Custom lanes</option>
+          </select>
+        </label>
+      {/if}
+      {#if wide}
         <div class="kp-seg projects-layout" role="group" aria-label="Layout">
           <button aria-pressed={layout === 'list'} onclick={() => chooseLayout('list')}>List</button>
           <button aria-pressed={layout === 'board'} onclick={() => chooseLayout('board')}>Board</button>
@@ -851,32 +887,35 @@
     {#if !tasksReady || !openTasks}
       {#if !errors[`tasks/${project._id}`]}<p class="kp-empty" role="status">{offline ? 'Offline. Tasks load when you reconnect.' : 'Loading tasks…'}</p>{/if}
     {:else}
-      {#if lanesPartial && openLanes}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
+      {#if custom && lanesPartial && openLanes}<p class="kp-note">Showing the first {openLanes.length} lanes.</p>{/if}
       {#if !taskGroups.length}<p class="kp-empty">No open tasks in this project.</p>{/if}
       <div class="projects-groups">
         {#each taskGroups as group (group.key)}
           <div class="projects-group">
-            <h2 class="kp-group">{group.label}{#if board}<span class="projects-count"><span class="kp-sr">,</span> {group.items.length}</span>{/if}</h2>
+            <h2 class="kp-group">
+              {#if group.status}<StatusMark status={group.status} decorative />{/if}{group.label}{#if board || group.status}
+                <span class="projects-count"><span class="kp-sr">,</span> {group.items.length}</span>{/if}
+            </h2>
             {#if group.items.length}
               <ul class="kp-list" aria-label={group.label}>
-                {#each group.items as task (task.publicId)}{@render taskCard(task, false)}{/each}
+                {#each group.items as task (task.publicId)}{@render taskCard(task)}{/each}
               </ul>
             {:else}
               <p class="projects-none">No open tasks</p>
             {/if}
           </div>
         {/each}
-        {#if board && !archived}
+        {#if custom && board && !archived}
           <div class="projects-group">
             <button class="kp-sm projects-newlane" aria-haspopup="dialog" disabled={locked} onclick={() => showSheet('options', 'lane')}>
               <Icon name="plus" />New lane</button>
           </div>
         {/if}
       </div>
-      {#if showFinished && openTasks.finished.length}
+      {#if custom && showFinished && openTasks.finished.length}
         <h2 class="kp-group">Finished</h2>
         <ul class="kp-list" aria-label="Finished">
-          {#each openTasks.finished as task (task.publicId)}{@render taskCard(task, true)}{/each}
+          {#each openTasks.finished as task (task.publicId)}{@render taskCard(task)}{/each}
         </ul>
       {/if}
       <!-- A long project lists its finished tasks too, so open ones can sit past the first page. -->
@@ -1002,7 +1041,7 @@
         </div>
         {#if !archived}
           <div class="projects-field">
-            <span class="projects-label" id="projects-lanes-label">Lanes</span>
+            <span class="projects-label" id="projects-lanes-label">Custom lanes</span>
             {#if openLanes?.length}
               <ul class="projects-lanes" aria-labelledby="projects-lanes-label">
                 {#each openLanes as lane (lane._id)}<li>{lane.name}</li>{/each}
@@ -1057,7 +1096,12 @@
     0 1px 2px light-dark(transparent, rgb(0 0 0 / 0.6)); }
   /* The back row reaches 4px from both screen edges, as drawn: the shell pads the page by 16px. */
   .projects-top { margin-inline-end: -12px; }
-  .projects-crumb { flex: 1; min-inline-size: 0; }
+  .projects-crumb { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
+  .projects-grouping { display: flex; align-items: center; gap: 8px; margin-inline-end: 4px; }
+  .projects-grouping select { padding-inline: 8px 4px; color: var(--planner-text); }
+  .projects-group .kp-group { display: flex; align-items: center; gap: 6px; color: var(--planner-text-secondary); overflow-wrap: anywhere; }
+  .projects-count { min-inline-size: 20px; padding-inline: 4px; box-sizing: border-box; border-radius: 10px; background: var(--planner-hover);
+    color: var(--planner-text-secondary); font-variant-numeric: tabular-nums; font-weight: 500; text-align: center; line-height: 18px; }
   .projects-name { margin-block-start: -4px; margin-inline-end: 0; }
   .projects-name h1 { overflow-wrap: anywhere; }
   /* The shared reset for controls inside .kp (inherit font and colour) outranks the one-class rules for these two, so
@@ -1145,8 +1189,6 @@
     .projects.projects-board .kp-card-row:has(.projects-move) { align-items: flex-start; }
     .projects-board .projects-move.projects-move.projects-move, .projects-board .projects-move.projects-move.projects-move:disabled { position: absolute; inset: 0; inline-size: 100%; max-inline-size: none; block-size: 100%; margin: 0; padding: 0;
       opacity: 0; }
-    .projects-board .projects-group .kp-group { display: flex; align-items: baseline; gap: 8px; }
-    .projects-count { color: var(--planner-text-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
     .projects-board .projects-none { padding: 14px 12px; border: 1px dashed var(--planner-border); border-radius: 8px; text-align: center; }
     .projects-newlane { gap: 6px; align-self: flex-start; margin-block-start: 30px; border-style: dashed; color: var(--planner-text-secondary); }
     .projects-newlane :global(.k-icon) { inline-size: 14px; block-size: 14px; stroke-width: 2; }

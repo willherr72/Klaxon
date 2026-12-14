@@ -226,6 +226,11 @@ for (const width of [1280, 390]) {
       await check('Project summary', page.getByText('Work · 9 open · 1 waiting', { exact: true }));
       await check('Back row label', page.locator('.projects-crumb'));
       await check('Add task placeholder', page.getByRole('textbox', { name: 'Add a task to Klaxon' }), '::placeholder');
+      const grouping = page.getByRole('combobox', { name: 'Group by' });
+      await check('Group by', grouping);
+      await check('Status heading', page.getByRole('heading', { level: 2, name: /^Ready\b/ }));
+      await check('Status count', page.locator('.projects-count').first());
+      await grouping.selectOption('lanes');
       await check('Lane label', page.getByRole('heading', { level: 2, name: 'Now', exact: true }));
       await check('Task title', page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }));
       await check('Planned day', page.locator('.kp-card', { hasText: 'Fix CSV export' }).getByText('Today', { exact: true }));
