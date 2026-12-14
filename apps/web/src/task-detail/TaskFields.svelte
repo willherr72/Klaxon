@@ -11,12 +11,13 @@
   import { draftTags, estimateLimit, type TaskDraft } from './draft';
 
   let {
-    part, task, draft = $bindable(), projects = [], projectError = '', projectsLoading = false, moreProjects = false, loadProjects,
+    part, task, showWorkstreams = false, draft = $bindable(), projects = [], projectError = '', projectsLoading = false, moreProjects = false, loadProjects,
     locked, lead, statusNote, onFlush, onMore,
   }: {
     /** The task itself (title, the four quick chips and notes), or the less used fields behind More options. */
     part: 'main' | 'more';
     task: TaskDetail;
+    showWorkstreams?: boolean;
     draft: TaskDraft;
     projects?: Project[];
     projectError?: string;
@@ -247,7 +248,7 @@
             <p class="task-detail-hint">Changing the project clears this task’s current lane.</p>
           {/if}
         </div>
-        {#if draft.projectId && (choices.length || workstream)}
+        {#if showWorkstreams && draft.projectId && (choices.length || workstream)}
           <label class="task-detail-row">
             <span class="task-detail-label">Workstream</span>
             <WorkstreamSelect {choices} value={workstream} onChange={setWorkstream}

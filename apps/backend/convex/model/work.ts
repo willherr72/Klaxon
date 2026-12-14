@@ -160,6 +160,7 @@ export const workTables = {
     .index("by_workspace_deadline_at", ["workspaceId", "deadline.at"])
     // Board reads and relative moves must agree on ties, including Convex's final creation-time key.
     .index("by_workspace_project_rank", ["workspaceId", "projectId", "rank", "rankTieBreak"])
+    .index("by_workspace_project_workstream", ["workspaceId", "projectId", "workstream"])
     .index("by_workspace_project_lane_rank", ["workspaceId", "projectId", "laneId", "rank", "rankTieBreak"])
     .index("by_workspace_lane_rank", ["workspaceId", "laneId", "rank", "rankTieBreak"])
     .index("by_workspace_status_follow_up_date", ["workspaceId", "status", "followUpDate"])

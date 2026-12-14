@@ -16,8 +16,8 @@
   import DueCalendar from './DueCalendar.svelte';
   import type { QuickTarget } from './trigger';
 
-  let { client, workspaceId, connectionCount, target, alreadyOpen, onClose, onWorkspaceUnavailable, onUnauthenticated }: {
-    client: ConvexClient; workspaceId: string; connectionCount?: number; target: QuickTarget; alreadyOpen: boolean;
+  let { client, workspaceId, connectionCount, target, alreadyOpen, showWorkstreams, onClose, onWorkspaceUnavailable, onUnauthenticated }: {
+    client: ConvexClient; workspaceId: string; connectionCount?: number; target: QuickTarget; alreadyOpen: boolean; showWorkstreams: boolean;
     onClose: () => void; onWorkspaceUnavailable: () => void; onUnauthenticated: () => void;
   } = $props();
 
@@ -109,7 +109,8 @@
     void reload;
     failed = false;
     let watching = true;
-    const stop = watchQuery(client, detailApi.task, { workspaceId, publicId: target.publicId }, value => {
+    const stop = watchQuery(client, detailApi.task, { workspaceId, publicId: target.publicId,
+      ...(showWorkstreams && { includeProjectWorkstreams: true }) }, value => {
       if (!watching) return;
       task = value;
       observed = client.connectionState().connectionCount;
@@ -224,7 +225,7 @@
             {#if due}<button disabled={!ready} onclick={() => change({ deadline: null })}>Clear date</button>{/if}
           </div>
         </section>
-        {#if task.projectId && (task.projectWorkstreams?.length || workstream)}
+        {#if showWorkstreams && task.projectId && (task.projectWorkstreams?.length || workstream)}
           <label class="workstream">
             Workstream
             <WorkstreamSelect choices={task.projectWorkstreams ?? []} value={workstream ?? ''}

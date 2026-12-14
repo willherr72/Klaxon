@@ -571,7 +571,8 @@
       if (!code || code === 'UNAUTHENTICATED') unconfirmed = attempt;
       if (refuse(error) || !code) return;
       const message = code === 'REVISION_CONFLICT' || code === 'NOT_FOUND' || code === 'INVALID_STATE'
-        ? 'This changed on another device. Try again.' : attempt.failed;
+        ? 'This changed on another device. Try again.'
+        : code === 'WORKSTREAM_IN_USE' ? 'Reassign or clear the tasks in this workstream first, including finished tasks.' : attempt.failed;
       if (sheetMode) sheetError = message;
       else notify(message, 'error');
       return;
@@ -707,6 +708,14 @@
     void perform({ what: 'workstream', failed: 'Could not add the workstream.', then: { clearWorkstream: true },
       write: { fn: 'change', args: { ...operation(), command: { kind: 'project.update', publicId: project.publicId,
         expectedRevision: project.revision, patch: { workstreams: [...workstreams, newStream] } } } } });
+  }
+
+  function removeWorkstream(name: string) {
+    const project = selected;
+    if (!project || archived || !workstreams.includes(name)) return;
+    void perform({ what: 'workstream', failed: 'Could not remove the workstream.',
+      write: { fn: 'change', args: { ...operation(), command: { kind: 'project.update', publicId: project.publicId,
+        expectedRevision: project.revision, patch: { workstreams: workstreams.filter(item => item !== name) } } } } });
   }
 
   function addLane() {
@@ -1107,7 +1116,12 @@
             <p class="kp-note">Group tasks by type, such as Mechanical or Firmware. Assign one in Quick edit or task details.</p>
             {#if workstreams.length}
               <ul class="projects-lanes" aria-labelledby="projects-streams-label">
-                {#each workstreams as name (name)}<li>{name}</li>{/each}
+                {#each workstreams as name (name)}
+                  <li class="projects-stream"><span>{name}</span>
+                    <button type="button" aria-label={`Remove workstream “${name}”`} disabled={locked || Boolean(busy)}
+                      onclick={() => removeWorkstream(name)}><Icon name="close" size={14} /></button>
+                  </li>
+                {/each}
               </ul>
             {/if}
             {#if workstreams.length < 64}
@@ -1231,6 +1245,10 @@
   .projects-field .projects-id { color: var(--planner-text-secondary); font-family: ui-monospace, monospace; font-size: 12px; }
   .projects-lanes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
   .projects-lanes li { overflow-wrap: anywhere; padding: 2px 8px; border-radius: 4px; background: var(--planner-hover); color: var(--planner-text-secondary); font-size: 12px; }
+  .projects-lanes .projects-stream { display: flex; align-items: center; padding-inline-end: 0; max-width: 100%; }
+  .projects-stream button { display: grid; place-items: center; width: 32px; height: 32px; flex: none;
+    background: transparent; border: 0; color: var(--planner-text-secondary); }
+  .projects-stream button:hover { color: var(--planner-error); }
   .projects-field .kp-note, .projects-field .kp-error { margin: 0; }
   .projects-submit, .projects-archive { align-self: flex-start; }
   .projects-confirm p { margin: 0; }

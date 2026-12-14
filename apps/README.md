@@ -54,11 +54,13 @@ Open a project to see tasks grouped by **Inbox**, **Ready**, **In progress** and
 
 **Project options** (the three dots at the top) lets you rename or archive the project, change its area, add a custom lane or copy the project ID. If you have custom lanes, choose **Group by → Custom lanes** to see them and move tasks between them. Adding a lane opens that view. Planner remembers the grouping for each project on this device. Switching views keeps task statuses and lane assignments intact. If a change cannot be confirmed, the page keeps it and offers **Try again**, which sends the same change once more.
 
-In **Project options → Workstreams**, add the types of work you track in that project. Choose one in **Quick edit** or **Task details → More options → Workstream**. Choose **Unassigned** to clear it. Moving a task to another project clears its old assignment. Workstreams leave the task’s dates, status and custom lane alone.
+In **Project options → Workstreams**, add the types of work you track in that project. Inside the project, choose one in **Quick edit** or **Task details → More options → Workstream**. The workstream picker only appears in Projects. Choose **Unassigned** to clear it. Moving a task to another project clears its old assignment. Workstreams leave the task’s dates, status and custom lane alone.
 
-Choose **Group by → Workstream** for List or Board. Timeline groups tasks by workstream automatically, falling back to the assigned lane or **Unassigned**. You can add up to 64 names per project. Existing names stay available to tasks, including those on other pages.
+Choose **Group by → Workstream** for List or Board. Timeline groups tasks by workstream automatically, falling back to the assigned lane or **Unassigned**. You can add up to 64 names per project. Remove an unused name with its × button. Reassign or clear any tasks using it first, including finished and archived ones.
 
 In **More → Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
+
+Dot can list projects, edit their workstream names and update a task’s workstream, milestones, date range and dependencies through MCP. It needs task read and write access and follows your autonomy settings. Grouping and layout are preferences on this device.
 
 ### Review a project timeline
 

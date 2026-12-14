@@ -16,7 +16,7 @@
   import ExternalLinks from './ExternalLinks.svelte';
   import TaskFields from './TaskFields.svelte';
   import { watchTags } from '../tags/tags.svelte';
-  let { client, workspaceId, publicId, disabled, taskLink, onClose, onDirtyChange, onUnauthenticated,
+  let { client, workspaceId, publicId, disabled, showWorkstreams, taskLink, onClose, onDirtyChange, onUnauthenticated,
     confirmedTask, confirmedAt, checking }: Omit<DetailProps, 'connectionCount'> & {
       confirmedTask: TaskDetail; confirmedAt: Date; checking: boolean;
     } = $props();
@@ -703,7 +703,7 @@
 
     <details class="task-detail-more" bind:this={more} bind:open={moreOpen}>
       <summary><span>More options</span><span class="task-detail-more-hint">Status, project, repeat, links</span><Icon name="right" /></summary>
-      <TaskFields part="more" task={base} bind:draft {projects} {projectError} {projectsLoading} moreProjects={Boolean(projectsCursor)}
+      <TaskFields part="more" task={base} {showWorkstreams} bind:draft {projects} {projectError} {projectsLoading} moreProjects={Boolean(projectsCursor)}
         {loadProjects} locked={lockFields} onFlush={() => { autosave(); }} />
 
     <ExternalLinks {client} {workspaceId} taskId={base._id}

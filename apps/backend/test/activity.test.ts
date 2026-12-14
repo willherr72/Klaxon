@@ -109,7 +109,7 @@ test("task reads include project choices and Undo restores the assignment after 
   await apply({ kind: "project.create", publicId: "p", name: "Project", workstreams: ["Mechanical", "Firmware"] });
   const projectId = await t.run(async ({db}) => (await db.query("projects").unique())!._id);
   const publicId = "build";
-  const read = () => alice.query(anyApi.tasks.get, { workspaceId, publicId });
+  const read = () => alice.query(anyApi.tasks.get, { workspaceId, publicId, includeProjectWorkstreams: true });
   await apply({ kind: "task.create", publicId, title: "Build", projectId, workstream: "Mechanical" });
   const changed = await apply({ kind: "task.update", publicId, expectedRevision: 1, patch: { workstream: "Firmware" } });
   expect(await read()).toMatchObject({ workstream: "Firmware", projectWorkstreams: ["Mechanical", "Firmware"] });

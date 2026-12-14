@@ -259,13 +259,13 @@ test("workstreams are project-scoped and independent of schedule, lane and statu
   }
   await define([" Firmware ", "Customer"]);
   await expect(define(["Mechanical"])).rejects.toThrow(/REVISION_CONFLICT/);
-  await expect(define(["Customer"], 2)).rejects.toThrow(/INVALID_ARGUMENT/);
   const fields = { projectId, laneId, status: "ready" as const, plannedDate: "2027-03-01",
     deadline: { kind: "date" as const, date: "2027-03-19" }, tags: ["milestone"] };
   const create = { kind: "task.create" as const, publicId: "work", title: "Review", workstream: "Firmware" };
   await expect(apply(create)).rejects.toThrow(/INVALID_ARGUMENT/);
   await expect(apply({ ...create, projectId: other })).rejects.toThrow(/NOT_FOUND/);
   await apply({ ...create, ...fields, repeat: "daily" });
+  await expect(define(["Customer"], 2)).rejects.toThrow(/WORKSTREAM_IN_USE/);
   const change = (workstream: string | null, expectedRevision: number) =>
     apply({ kind: "task.update", publicId: "work", expectedRevision, patch: { workstream } });
   await expect(change("Mechanical", 1)).rejects.toThrow(/INVALID_ARGUMENT/);

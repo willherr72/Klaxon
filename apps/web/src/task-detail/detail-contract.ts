@@ -9,6 +9,7 @@ export type DetailProps = {
   publicId: string;
   connectionCount: number | undefined;
   disabled?: boolean;
+  showWorkstreams?: boolean;
   onClose: () => void;
   taskLink?: string;
   onDirtyChange?: (dirty: boolean) => void;
@@ -75,7 +76,7 @@ export function canEditRepeat(task: TaskDetail) {
 }
 
 export const detailApi = {
-  task: makeFunctionReference<'query', WorkspaceArgs & { publicId: string }, TaskDetail | null>('tasks:get'),
+  task: makeFunctionReference<'query', WorkspaceArgs & { publicId: string; includeProjectWorkstreams?: boolean }, TaskDetail | null>('tasks:get'),
   steps: makeFunctionReference<'query', PageArgs & { taskId: string },
     Page<Step> & { pageStatus?: 'SplitRecommended' | 'SplitRequired' | null }>('steps:list'),
   projects: makeFunctionReference<'query', PageArgs, Page<Project>>('projects:list'),

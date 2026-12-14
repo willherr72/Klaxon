@@ -32,6 +32,7 @@ export async function checkAgentTaskChange(db: DatabaseReader, before: Task | nu
   const organizesWork = forceOrganizationCheck ||
     (before?.status ?? "inbox") !== after.status || (before?.priority ?? "none") !== after.priority ||
     (before?.rank ?? 0) !== after.rank || before?.projectId !== after.projectId || before?.laneId !== after.laneId ||
+    before?.workstream !== after.workstream ||
     before?.plannedDate !== after.plannedDate || before?.followUpDate !== after.followUpDate ||
     before?.estimateMinutes !== after.estimateMinutes || !sameDeadline(before?.deadline, after.deadline) ||
     previousTags.length !== nextTags.length || previousTags.some((tag, index) => tag !== nextTags[index]);

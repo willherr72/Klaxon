@@ -61,7 +61,8 @@ export async function normalizeAutonomy(db: DatabaseReader, workspaceId: Id<"wor
 }
 
 export async function enforceAutonomy(db: DatabaseReader, workspaceId: Id<"workspaces">,
-  tasks: readonly Pick<Doc<"tasks">, "workspaceId" | "publicId" | "projectId">[],
+  tasks: readonly (Pick<Doc<"tasks">, "workspaceId" | "publicId" | "projectId">
+    | { workspaceId: Id<"workspaces">; projectId: Id<"projects">; publicId?: never })[],
   now: number, phase: "preview" | "apply" | "review") {
   const { policy, timezone } = await ownerAutonomy(db, workspaceId);
   if (phase === "apply" && policy.planApplication === "review") calendarError("AUTONOMY_APPROVAL_REQUIRED");
@@ -82,7 +83,7 @@ export async function enforceAutonomy(db: DatabaseReader, workspaceId: Id<"works
   for (const task of tasks) {
     const project = task.projectId ? projects.get(task.projectId) : null;
     if (task.workspaceId !== workspaceId || (task.projectId && project?.workspaceId !== workspaceId) ||
-        policy.excludedTaskPublicIds.includes(task.publicId) ||
+        (task.publicId !== undefined && policy.excludedTaskPublicIds.includes(task.publicId)) ||
         (project && policy.excludedProjectPublicIds.includes(project.publicId))) {
       calendarError("AUTONOMY_OUT_OF_SCOPE");
     }

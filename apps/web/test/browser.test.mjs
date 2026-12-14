@@ -1530,7 +1530,8 @@ test('Activity reviews an inverse and shows a stale revision without overwriting
 
 // Synthetic schedule. All metadata uses existing project task, lane and managed link fields.
 function dartSchedule() {
-  const project = { _id: 'project-dart', publicId: 'dart', name: 'DART', area: 'Work', revision: 1 };
+  const project = { _id: 'project-dart', publicId: 'dart', name: 'DART', area: 'Work', revision: 1,
+    workstreams: ['Electronics', 'Firmware', 'Mechanicals', 'Customer'] };
   const row = (id, title, stream, tags = [], fields = {}) => ({
     ...task(id, title, 'ready'), projectId: project._id, tags: [...(stream ? ['workstream:' + stream] : []), ...tags], ...fields,
   });
@@ -1542,7 +1543,7 @@ function dartSchedule() {
     row('validation', 'Firmware validation', 'Firmware', [], { source: { kind: 'integration' }, plannedDate: '2027-03-10',
       deadline: { kind: 'instant', at: Date.parse('2027-03-15T03:30:00Z'), timezone: 'America/Chicago' } }),
     row('tool', 'ToolHub integration', null, [], { laneId: 'toolhub', source: { kind: 'integration' } }),
-    row('housing', 'Housing build', 'Mechanicals', ['milestone'], deadline('2027-03-19')),
+    row('housing', 'Housing build', null, ['milestone'], { workstream: 'Mechanicals', ...deadline('2027-03-19') }),
     row('chassis', 'Chassis design', null),
     row('pilot', 'MVP customer pilot', 'Customer', ['milestone'], deadline('2027-02-26')),
     row('qualification', 'System qualification', 'Customer', ['depends-on:housing', 'start:2027-03-22', 'end:2027-03-24']),
@@ -1585,6 +1586,13 @@ for (const phone of [false, true]) {
     const timeline = page.getByRole('region', { name: 'Project timeline' });
     assert.equal(await project.locator('.kp-card').count(), 11);
     if (!phone) await choose('Board');
+    const grouping = project.getByRole('combobox', { name: 'Group by' });
+    await grouping.selectOption('workstream');
+    assert.deepEqual(await project.locator('.kp-group').allTextContents(),
+      ['Electronics, 2', 'Firmware, 2', 'Mechanicals, 1', 'Customer, 4', 'Unassigned, 2']);
+    await project.getByRole('list', { name: 'Mechanicals' }).getByText('Housing build').waitFor();
+    if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'streams-' + viewport.width + '.png') });
+    await grouping.selectOption('status');
     await choose('Timeline');
     await timeline.getByText(/TH-7/).first().waitFor();
     await timeline.getByText(/FW-42/).first().waitFor();
@@ -4393,6 +4401,7 @@ test('Workstream in Quick edit and details regroups a project without changing i
   const quick = page.getByRole('dialog', { name: 'Quick edit' });
   const select = container => container.getByRole('combobox', { name: 'Workstream', exact: true });
   const read = await transport.taskRequested.next();
+  assert.equal(read.args.includeProjectWorkstreams, true);
   read.respond({ ...item, projectWorkstreams: choices });
   assert.equal(await select(quick).inputValue(), 'Mechanical');
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'workstream-quick.png') });
@@ -4413,6 +4422,7 @@ test('Workstream in Quick edit and details regroups a project without changing i
   await page.locator('.stream h3', { hasText: 'Firmware' }).waitFor();
   await page.locator('.row', { hasText: item.title }).click();
   const detailRead = await transport.taskRequested.next();
+  assert.equal(detailRead.args.includeProjectWorkstreams, true);
   detailRead.respond({ ...item, projectWorkstreams: choices });
   const detail = page.getByRole('region', { name: 'Task details' });
   await detail.locator('summary', { hasText: 'More options' }).click();
@@ -4433,3 +4443,35 @@ test('Workstream in Quick edit and details regroups a project without changing i
   assert.equal(await page.locator('[data-move-task="chassis"]').inputValue(), 'toolhub');
   assert.equal(transport.writes.count, 2);
 });
+
+for (const board of [true, false]) {
+  test('Workstream stays out of Quick edit and task details on ' + (board ? 'Day Board' : 'Inbox'), async t => {
+    const { page, transport } = await openDevelopment(t, { hash: board ? '#/board' : '#/inbox', viewport: { width: 1280, height: 880 } });
+    const item = { ...task('housing', 'Review design', board ? 'ready' : 'inbox'), projectId: 'p',
+      workstream: 'Mechanical', projectWorkstreams: ['Mechanical', 'Firmware'] };
+    if (board) transport.board = args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: [item] }] });
+    await signIn(page);
+    if (!board) {
+      await transport.queryAdded.next();
+      transport.publish([item]);
+    }
+    const title = page.getByRole(board ? 'button' : 'link', { name: item.title, exact: true }).first();
+    await title.click({ button: 'right' });
+    const read = await transport.taskRequested.next();
+    assert.equal(read.args.includeProjectWorkstreams, undefined);
+    read.respond(item);
+    const quick = page.getByRole('dialog', { name: 'Quick edit' });
+    await quick.getByText('Pick date & time').waitFor();
+    assert.equal(await quick.getByLabel('Workstream').count(), 0);
+    await quick.getByRole('button', { name: 'Close quick edit' }).click();
+    await title.click();
+    const detailRead = await transport.taskRequested.next();
+    assert.equal(detailRead.args.includeProjectWorkstreams, undefined);
+    detailRead.respond(item);
+    const detail = page.getByRole('region', { name: 'Task details' });
+    await detail.locator('summary', { hasText: 'More options' }).click();
+    await detail.getByLabel('Project', { exact: true }).waitFor();
+    assert.equal(await detail.getByLabel('Workstream').count(), 0);
+    assert.equal(transport.writes.count, 0);
+  });
+}

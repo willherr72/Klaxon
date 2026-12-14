@@ -74,7 +74,7 @@ test("the MCP resource accepts a signed access token only for the bound client a
     expect(unbound.headers.get("www-authenticate")).toContain("/.well-known/oauth-protected-resource/mcp");
     await t.run(({db}) => db.patch(credentialId, { oauthPrincipal: principal }));
     const list = await message(await post("tools/list", {}, headers));
-    expect(list.result.tools.map((tool: {name: string}) => tool.name)).toEqual(["list_tasks","get_task","list_tags","preview_deadline_correction","get_deadline_proposal","list_steps","search_tasks","list_waiting","list_task_links"]);
+    expect(list.result.tools.map((tool: {name: string}) => tool.name)).toEqual(["list_tasks","get_task","list_projects","list_tags","preview_deadline_correction","get_deadline_proposal","list_steps","search_tasks","list_waiting","list_task_links"]);
     const result = await message(await post("tools/call", { name: "get_task", arguments: {publicId:"sample-task"} }, headers));
     expect(result.result.structuredContent.title).toBe("Review sample");
     expect((await post("tools/list", {}, {authorization: "Bearer " + await sign("other-client")})).status).toBe(401);
@@ -89,7 +89,7 @@ test("the MCP resource accepts a signed access token only for the bound client a
 test("lists only tools allowed by the current grant", async () => {
   const { post } = await fixture();
   const { result } = await message(await post("tools/list", {}));
-  expect(result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_tasks", "get_task", "list_tags", "preview_deadline_correction", "get_deadline_proposal", "list_steps", "search_tasks", "list_waiting", "list_task_links"]);
+  expect(result.tools.map(({ name }: { name: string }) => name)).toEqual(["list_tasks", "get_task", "list_projects", "list_tags", "preview_deadline_correction", "get_deadline_proposal", "list_steps", "search_tasks", "list_waiting", "list_task_links"]);
   expect(result.tools[1].inputSchema).toMatchObject({ properties: { publicId: { type: "string" } },
     required: ["publicId"], additionalProperties: false });
 });
@@ -111,7 +111,7 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "get_board", "get_day_plan", "get_deadline_proposal", "get_note", "get_planning_context", "get_reminder", "get_task",
     "list_activity", "list_calendar",
     "list_earlier_planned_tasks",
-    "list_notes", "list_steps", "list_tags", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction",
+    "list_notes", "list_projects", "list_steps", "list_tags", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction",
     "search_captures", "search_notes", "search_tasks",
   ]);
   expect(names(false, false)).toEqual([
@@ -119,11 +119,11 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
   ]);
   expect(names(false, true)).toEqual([
     "apply_plan", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
-    "publish_briefing", "reopen_task", "set_deadlines", "set_planned_date", "snooze_reminder", "undo_change", "update_reminder",
+    "publish_briefing", "reopen_task", "set_deadlines", "set_planned_date", "set_project_workstreams", "snooze_reminder", "undo_change", "update_reminder",
     "update_step",
     "update_task", "write_note_section",
   ]);
-  expect(tools).toHaveLength(44);
+  expect(tools).toHaveLength(46);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
@@ -553,4 +553,83 @@ test("Dot reads a day note over MCP and adds its rundown without touching the ow
   expect(listed).toMatchObject({ items: [{ localDate: "2026-12-08", revision: 2 }], nextCursor: null });
   const activity = await t.run(({ db }) => db.query("activityEvents").collect());
   expect(activity).toMatchObject([{ action: "dayNote.writeSection", origin: "mcp", reason: "Nightly work rundown" }]);
+});
+
+test("MCP and HTTPS share project choices and patch Timeline metadata without replacing other tags or dates", async () => {
+  const { t, credentialId, post } = await fixture(["tasks:read", "tasks:write", "activity:undo"]);
+  const call = async (name: string, args: object = {}) =>
+    (await message(await post("tools/call", { name, arguments: args }))).result.structuredContent;
+  await t.run(async ({ db }) => {
+    const { workspaceId } = (await db.get(credentialId))!;
+    const projectId = await db.insert("projects", { workspaceId, publicId: "demo", name: "Example", rank: 0, ...recordVersion });
+    await db.insert("projects", { workspaceId: await insertWorkspace(db, "other"), publicId: "private", name: "Other", rank: 0, ...recordVersion });
+    await db.patch((await db.query("tasks").first())!._id, { projectId });
+  });
+  const write = () => ({ operationId: crypto.randomUUID(), reason: "Organize the project" });
+  const projectPublicId = "demo";
+  const workstreams = ["Mechanical", "Firmware"];
+  const define = { projectPublicId, workstreams, ...write(), expectedRevision: 1 };
+  expect(await call("list_projects")).toEqual({ items: [
+    { publicId: projectPublicId, name: "Example", revision: 1, archived: false, workstreams: [] },
+  ], nextCursor: null });
+  const receipt = await call("set_project_workstreams", define);
+  expect(receipt).toMatchObject({ publicId: "demo", revision: 2 });
+  const retry = await t.fetch("/api/v1/projects/workstreams", { method: "POST",
+    headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+    body: JSON.stringify({ ...define, workspacePublicId: "mcp-workspace" }) });
+  expect(await retry.json()).toEqual(receipt);
+  expect(await call("set_project_workstreams", { ...define, ...write() })).toMatchObject({ error: { code: "REVISION_CONFLICT" } });
+  expect(await call("set_project_workstreams", { ...define, ...write(), projectPublicId: "private" }))
+    .toMatchObject({ error: { code: "NOT_FOUND" } });
+  expect((await call("list_projects")).items[0]).toMatchObject({ workstreams, revision: 2 });
+  const publicId = "gate";
+  const deadline = { kind: "date", date: "2027-03-19" };
+  const plannedDate = "2027-03-11";
+  expect(await call("create_task", { publicId, ...write(), task: {
+    title: "Acceptance", projectPublicId, workstream: "Mechanical", tags: ["keep"], plannedDate, deadline,
+    timeline: { start: "2027-03-10", end: "due", milestone: true, dependsOn: ["sample-task"] },
+  } })).toMatchObject({ revision: 1 });
+  const tags = ["keep", "start:2027-03-10", "end:due", "milestone", "depends-on:sample-task"];
+  const get = () => call("get_task", { publicId });
+  const expected = { tags, plannedDate, deadline, workstream: "Mechanical",
+    timeline: { start: "2027-03-10", end: "due", milestone: true, dependsOn: ["sample-task"] } };
+  expect(await get()).toMatchObject(expected);
+  const tasks = await call("list_tasks", { filter: { kind: "project", projectPublicId } });
+  expect(tasks.items.find((task: { publicId: string }) => task.publicId === publicId)).toMatchObject(expected);
+  expect(await call("set_project_workstreams", { ...define, ...write(), expectedRevision: 2, workstreams: ["Firmware"] }))
+    .toMatchObject({ error: { code: "WORKSTREAM_IN_USE" } });
+  const update = (patch: object, expectedRevision = 1) => call("update_task", { publicId, expectedRevision, ...write(), patch });
+  expect(await update({ timeline: { start: "2027-02-29" } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  expect(await update({ timeline: { end: "2027-03-09" } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  expect(await update({ timeline: { dependsOn: [publicId] } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  expect(await update({ workstream: "Unknown" })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  const edit = await update({ workstream: "Firmware", timeline: { milestone: false } });
+  expect(edit).toMatchObject({ revision: 2 });
+  expect(await get()).toMatchObject({ tags: tags.filter(tag => tag !== "milestone"), workstream: "Firmware", plannedDate, deadline });
+  expect(await call("undo_change", { ...write(), eventPublicId: edit.activityEventPublicId, expectedRevision: 2 })).toMatchObject({ revision: 3 });
+  expect(await get()).toMatchObject({ tags, workstream: "Mechanical" });
+  expect(await update({ workstream: null, timeline: { start: null, end: null, dependsOn: [], milestone: false } }, 3))
+    .toMatchObject({ revision: 4 });
+  expect(await get()).not.toHaveProperty("workstream");
+  expect(await get()).toMatchObject({ tags: ["keep"], plannedDate, deadline });
+  expect(await call("set_project_workstreams", { ...define, ...write(), expectedRevision: 2, workstreams: ["Firmware"] }))
+    .toMatchObject({ revision: 3 });
+});
+
+test("a read-only MCP grant cannot edit workstreams or Timeline fields", async () => {
+  const { post, t } = await fixture(["tasks:read"]);
+  const change = { projectPublicId: "demo", workstreams: ["Firmware"], operationId: crypto.randomUUID(),
+    expectedRevision: 1, reason: "Attempted edit" };
+  for (const name of ["set_project_workstreams", "update_task"]) {
+    const call = await message(await post("tools/call", { name, arguments: name === "update_task" ? {
+      publicId: "sample-task", expectedRevision: 1, operationId: crypto.randomUUID(), reason: "Attempted edit",
+      patch: { timeline: { milestone: true } },
+    } : change }));
+    expect(call.result?.isError ?? !!call.error).toBe(true);
+  }
+  const reply = await t.fetch("/api/v1/projects/workstreams", { method: "POST",
+    headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+    body: JSON.stringify({ ...change, workspacePublicId: "mcp-workspace" }) });
+  expect(reply.status).toBe(403);
+  expect(await t.run(({ db }) => db.query("activityEvents").collect())).toEqual([]);
 });

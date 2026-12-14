@@ -577,7 +577,7 @@ test("portable restore keeps workstream definitions and each task's choice", asy
   });
   const { archive } = await owner.query(exportWorkspace, { workspaceId });
   const restored = await owner.mutation(restoreWorkspace, restoreArgs(archive));
-  expect(await owner.query(api.tasks.get, { workspaceId: restored.workspaceId, publicId: "task" }))
+  expect(await owner.query(api.tasks.get, { workspaceId: restored.workspaceId, publicId: "task", includeProjectWorkstreams: true }))
     .toMatchObject({ workstream: "Mechanical", projectWorkstreams: ["Mechanical", "Firmware"] });
   expect((await owner.query(exportWorkspace, { workspaceId: restored.workspaceId })).archive).toEqual(archive);
 });

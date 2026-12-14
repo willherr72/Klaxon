@@ -1275,6 +1275,8 @@ test('workstreams can be defined without custom lanes and grouping is saved per 
   await field.press('Enter');
   await options.getByText('Mechanical', { exact: true }).waitFor();
   await shot(page, 'workstream-options.png');
+  await options.getByRole('button', { name: 'Remove workstream “Firmware”' }).click();
+  await options.getByText('Firmware', { exact: true }).waitFor({ state: 'detached' });
   await page.keyboard.press('Escape');
   const grouping = page.getByRole('combobox', { name: 'Group by' });
   assert.equal(await grouping.inputValue(), 'status');
@@ -1292,5 +1294,6 @@ test('workstreams can be defined without custom lanes and grouping is saved per 
   assert.deepEqual((await sentWrites(page)).map(([, args]) => args.command), [
     { kind: 'project.update', publicId: 'klaxon', expectedRevision: 4, patch: { workstreams: ['Firmware'] } },
     { kind: 'project.update', publicId: 'klaxon', expectedRevision: 5, patch: { workstreams: ['Firmware', 'Mechanical'] } },
+    { kind: 'project.update', publicId: 'klaxon', expectedRevision: 6, patch: { workstreams: ['Mechanical'] } },
   ]);
 });

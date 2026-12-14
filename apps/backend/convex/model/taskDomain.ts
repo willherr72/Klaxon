@@ -65,7 +65,7 @@ function checkedRank(rank: number) {
   return rank;
 }
 
-function checkedDate(value: string, field: string) {
+export function checkedDate(value: string, field: string) {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T00:00:00.000Z`) : NaN;
   if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== value) invalid(field);
   return value;
@@ -184,9 +184,9 @@ async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatc
     const project = projectId ? await db.get("projects", projectId) : null;
     if (projectId && project?.workspaceId !== workspaceId) unavailable();
     if (fields.projectId !== undefined) patch.projectId = projectId;
+    if (fields.workstream !== undefined && project?.archivedAt !== undefined && !undo && !recurring) invalidState();
     if (fields.workstream != null) {
       if (!project?.workstreams?.includes(fields.workstream)) invalid("workstream");
-      if (project?.archivedAt !== undefined && !undo && !recurring) invalidState();
       patch.workstream = fields.workstream;
     } else if (fields.workstream === null || (current?.workstream && projectId !== current.projectId)) {
       patch.workstream = undefined;
@@ -217,8 +217,14 @@ async function projectFields(db: Writer, workspaceId: WorkspaceId, fields: Proje
   if (fields.workstreams !== undefined) {
     if (project?.archivedAt !== undefined) invalidState();
     const names = fields.workstreams.map(name => name.trim().replace(/\s+/g, " "));
-    // Existing names may be referenced by tasks beyond the loaded pages.
-    if (!validWorkstreams(names) || project?.workstreams?.some(name => !names.includes(name))) invalid("workstreams");
+    if (!validWorkstreams(names)) invalid("workstreams");
+    // Include finished and archived tasks, even beyond the pages visible in Projects.
+    if (project) for (const name of project.workstreams ?? []) {
+      if (names.includes(name)) continue;
+      const assigned = await db.query("tasks").withIndex("by_workspace_project_workstream", q =>
+        q.eq("workspaceId", workspaceId).eq("projectId", project._id).eq("workstream", name)).first();
+      if (assigned) throw new ConvexError({ code: "WORKSTREAM_IN_USE" });
+    }
     patch.workstreams = names;
   }
   if (fields.board !== undefined) {

@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { agentAuthArgs, authorizeAgent } from "./model/agentCredentials";
 import {
+  setAgentProjectWorkstreams, setProjectWorkstreamsArgs, listAgentProjects, listProjectsArgs,
   createAgentTask, createAgentTaskArgs, getAgentTask, getAgentTaskArgs,
   listAgentTasks, listAgentTaskArgs, updateAgentTask, updateAgentTaskArgs,
 } from "./model/agentTasks";
@@ -15,6 +16,22 @@ export const list = internalQuery({
   handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId, ...args }) => {
     const { workspaceId } = await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:read");
     return listAgentTasks(db, workspaceId, args);
+  },
+});
+
+export const listProjects = internalQuery({
+  args: { ...credentialArgs, ...listProjectsArgs.fields },
+  handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId, ...args }) => {
+    const { workspaceId } = await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:read");
+    return listAgentProjects(db, workspaceId, args);
+  },
+});
+
+export const setProjectWorkstreams = internalMutation({
+  args: { ...credentialArgs, ...setProjectWorkstreamsArgs.fields, ...originArg },
+  handler: async ({ db }, { tokenHash, verifiedOAuth, workspacePublicId, origin, ...args }) => {
+    const grant = await authorizeAgent(db, { tokenHash, verifiedOAuth, workspacePublicId }, "tasks:write");
+    return setAgentProjectWorkstreams(db, grant, args, origin);
   },
 });
 
