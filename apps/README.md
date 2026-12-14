@@ -1,8 +1,8 @@
-# Klaxon v2 Development planner
+# Klaxon Planner guide
 
-Sign in to the Development web planner with an account enrolled by the deployment operator. **Inbox** holds tasks, **Capture** saves ideas, and **Calendar** lets you review a proposed day before applying it. These workflows work with integrations and agent access turned off. The signed-in planner uses Convex as its shared store. Your Windows PC can be off while a browser accesses a hosted workspace. The packaged Windows and Android Development checks use a disposable local backend. [Native build and test instructions](native/README.md) · [Acceptance status](../docs/klaxon-v2-progress.md)
+Sign in with the same account on Windows and Android to share your Convex workspace. You can use the planner without integrations or agent access. [Install Planner](../README.md#get-started) · [Native build and test instructions](native/README.md)
 
-### Plan on the Board
+## Plan on the Board
 
 The planner opens on the **Board**: one column per day, starting today. Each card shows its estimate, priority and any linked Linear issue or GitHub pull request; select the badge to open it in a new tab. Tick the circle to complete a task, type in **Add task** to plan one for that day, and drag a card to another day to move it. Choose **Day** to focus on a single day. Phones always show one day.
 
@@ -64,7 +64,7 @@ In **More → Tasks → Upcoming**, use the arrows to move a week at a time and 
 
 Dot can list projects, edit their workstream names and update a task’s workstream, milestones, date range and dependencies through MCP. It needs task read and write access and follows your autonomy settings. Grouping and layout are preferences on this device.
 
-### Review a project timeline
+## Review a project timeline
 
 Open **Projects**, choose a project, then select **Timeline**. On desktop, scroll across weeks, use the arrows to move one week, pick a date from the calendar, or select **Today**. On a phone, dated events are listed by week. Open a row or milestone to see task details. **Show finished tasks** includes done and archived work.
 
@@ -82,7 +82,7 @@ Planner has no dedicated task dependency or project schedule fields. Timeline re
 | `milestone` | Highlights the task title with its deadline, or the recorded end or source date when there is no local deadline. |
 | `depends-on:<task-public-id>` | Shows **After** with the referenced task's name when loaded in the same project. Missing references stay unresolved. |
 
-### Keep a day note
+## Keep a day note
 
 Open **Notes** for today's note in your planner time zone, and choose another day from the week strip or the calendar button. The note saves by itself a moment after you stop typing. Search and commands also finds note text. Select the date in its results to read the full note, including notes imported from v1.
 
@@ -96,15 +96,15 @@ If a second planner saves while you’re editing, review its saved text alongsid
 | Work integrations | Selected Linear issue details, Outlook calendar availability and approved GitHub PR metadata can enter the workspace. With a busy-only calendar grant, the planner shows **Busy** for a private meeting. Imported issue titles can become task titles and reach exports or authorized agents. Confirm employer approval for the fields and destinations before connecting a work account. Live tenant sign-in and acceptance are still pending. [Connection controls](../docs/v2-operations.md) |
 | Agents and Obsidian | A connected client can read the data allowed by its workspace credential. A hosted agent can send that data to its model provider. The Obsidian selection command sends the reviewed task title, vault alias and note path when you choose **Send to Klaxon**. You can revoke the credential in planner Settings. [Agent access](../docs/api/README.md) · [Obsidian setup](obsidian/README.md) |
 | Web Push | Enable workspace delivery and enroll each browser in **Reminders → Delivery settings**. The backend stores the subscription encrypted. The browser’s push service carries an encrypted message with occurrence identifiers and a due time. The visible title is **Klaxon reminder**. [Delivery setup and receipt meanings](../docs/v2-operations.md#web-push-delivery) |
-| Workspace backup | **Settings → Workspace backup → Export workspace** downloads readable JSON. Anyone with the file can read its planning data. Restore creates a separate workspace with dormant reminders. Accounts, sessions and provider credentials stay outside the archive. [Backup contents and restore](../docs/backup-restore.md) |
+| Workspace backup | **Settings → Backup and restore → Export workspace** downloads readable JSON. Anyone with the file can read its planning data. Restore creates a separate workspace with dormant reminders. Accounts, sessions and provider credentials stay outside the archive. [Backup contents and restore](../docs/backup-restore.md) |
 
-To connect Linear or GitHub, open **Settings → Integrations**, choose **Connect Linear** or **Connect GitHub**, and paste a personal API key or access token; Klaxon finds your account and its teams or repositories. Outlook uses **Add connection**. An agent or MCP credential can last from one hour to six months. [Connecting providers](../docs/v2-operations.md#provider-connections-in-the-local-draft)
+To connect Linear or GitHub, open **Settings → Connections**, choose **Connect Linear** or **Connect GitHub**, and paste a personal API key or access token. Klaxon finds your account and its teams or repositories. For Outlook, choose **Connect another way** and sign in with Microsoft. An agent or MCP credential can last from one hour to six months. [Connecting providers](../docs/v2-operations.md#provider-connections-in-the-local-draft)
 
 Disconnecting a provider stops further imports. Purging is a separate action for cached provider data. Local task edits, manual links and copies already exported can remain.
 
-The planned first owner rollout installs **Klaxon Planner** alongside v1 on Windows and Android. Keep using v1 while comparing the imported tasks, reminders and notes in Planner. Retain each device's encrypted `.klaxonbak` and leave Planner reminder delivery off during the comparison. [Migration and rollback](../docs/migration.md#owner-approved-cutover-and-rollback)
+**Klaxon Planner** installs alongside Klaxon 1 on Windows and Android. Keep using v1 while comparing the imported tasks, reminders and notes in Planner. Retain each device's encrypted `.klaxonbak` and leave Planner reminder delivery off during the comparison. [Migration and rollback](../docs/migration.md#owner-approved-cutover-and-rollback)
 
-To bring your Klaxon 1 data into Planner, export a backup in Klaxon 1 (**Settings → System → Export backup**). In Planner on Windows or Android, open **Settings → Legacy import rehearsal**, choose the `.klaxonbak` and enter its passphrase. Add the backup from each device that ran Klaxon 1. **Review rehearsal** opens the backups on the device, and **Create rehearsal** imports their tasks, reminders, thoughts and day notes into a separate workspace that you can compare before you move to it. The backup file and its passphrase stay on the device. [Import a Klaxon 1 backup](../docs/v2-legacy-import.md#import-a-klaxon-1-backup-in-the-app)
+To bring your Klaxon 1 data into Planner, export a backup in Klaxon 1 (**Settings → System → Export backup**). In Planner on Windows or Android, open **Settings → Backup and restore → Legacy import rehearsal**, choose the `.klaxonbak` and enter its passphrase. Add the backup from each device that ran Klaxon 1. **Review rehearsal** opens the backups on the device, and **Create rehearsal** imports their tasks, reminders, thoughts and day notes into a separate workspace that you can compare before you move to it. The backup file and its passphrase stay on the device. [Import a Klaxon 1 backup](../docs/v2-legacy-import.md#import-a-klaxon-1-backup-in-the-app)
 
 ## Build and run
 
