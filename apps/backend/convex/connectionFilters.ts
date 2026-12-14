@@ -40,7 +40,11 @@ export const get = query({
     const selectedTeamIds = scoped.some(row => row.scopeIds !== undefined)
       ? consentedTeamIds.filter(id => scoped.every(row => row.scopeIds === undefined || row.scopeIds.includes(id))) : null;
     const excludedIssueIds = [...new Set(scoped.flatMap(row => row.excludedObjectIds ?? []))].sort();
+    // Names for consented teams only; absent when none are known, and the editor falls back to IDs.
+    const known = consentedTeamIds.filter(id => connection.linearTeamNames?.[id] !== undefined);
+    const teamNames = known.length ? Object.fromEntries(known.map(id => [id, connection.linearTeamNames![id]])) : undefined;
     return { publicId, revision: connection.revision, consentedTeamIds, selectedTeamIds, excludedIssueIds,
+      ...(teamNames && { teamNames }),
       inactiveIssueAction: connection.inactiveIssueAction ?? "keep",
       globalFiltersApplied: filters.some(row => row.connectionId === undefined) };
   },

@@ -338,7 +338,7 @@
 </script>
 
 {#snippet backlogItem(task: BacklogTask)}
-  <li class="board-panel-item" draggable={!disabled} ondragstart={event => onDragStart(event, task)} ondragend={onDragEnd}>
+  <li class="board-panel-item" data-quick-task={task.publicId} draggable={!disabled} ondragstart={event => onDragStart(event, task)} ondragend={onDragEnd}>
     <button class="board-panel-title" onclick={() => openTask(task.publicId)}>{task.title}</button>
     <div class="board-panel-meta">
       {#if task.status === 'waiting'}
@@ -452,7 +452,7 @@
               <div class="board-panel-actions">
                 {#if row.canonicalUrl}<a class="board-small" href={row.canonicalUrl} target="_blank" rel="noopener noreferrer"
                   aria-label={`Open ${row.reference} on GitHub (opens in a new tab)`}>Open</a>{/if}
-                <button class="board-small" onclick={() => openTask(row.task.publicId)}
+                <button class="board-small" data-quick-task={row.task.publicId} onclick={() => openTask(row.task.publicId)}
                   aria-label={`Open task “${row.task.title}”`}>Task</button>
               </div>
             </li>
@@ -484,7 +484,7 @@
       <header class="board-panel-head"><h2>Dot's plan</h2><a class="board-panel-link" href="#/settings">Planning settings</a></header>
       <p class="board-panel-hint">Proposals from Dot wait here until you apply or dismiss them.</p>
       <div class="board-dot">
-        <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} />
+        <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} inline />
       </div>
     {/if}
   </div>
@@ -517,7 +517,7 @@
             <span class="board-agenda-bar" aria-hidden="true"></span>
             {#if item.taskPublicId}
               {@const taskPublicId = item.taskPublicId}
-              <button class="board-agenda-text" onclick={() => openTask(taskPublicId)}><b>{item.label}</b><small>{item.sub}</small></button>
+              <button class="board-agenda-text" data-quick-task={taskPublicId} onclick={() => openTask(taskPublicId)}><b>{item.label}</b><small>{item.sub}</small></button>
             {:else}
               <span class="board-agenda-text"><b>{item.label}</b><small>{item.sub}</small></span>
             {/if}
@@ -532,7 +532,7 @@
 {/snippet}
 
 {#snippet backlogRow(task: BacklogTask)}
-  <li class="board-backlog-row">
+  <li class="board-backlog-row" data-quick-task={task.publicId}>
     <span class="board-backlog-text">
       <button class="board-backlog-title" onclick={() => openTask(task.publicId)}>{task.title}</button>
       {#if task.status === 'waiting'}

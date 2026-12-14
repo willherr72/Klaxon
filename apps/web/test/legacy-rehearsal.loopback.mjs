@@ -84,6 +84,7 @@ async function reviewedSnapshots(directory, archive) {
 }
 
 async function downloadWorkspace(page) {
+  await page.locator('[data-row="backup"]').click();
   const backup = page.getByRole('region', { name: 'Workspace backup' });
   const [download] = await Promise.all([
     page.waitForEvent('download'), backup.getByRole('button', { name: 'Export workspace', exact: true }).click(),
@@ -134,6 +135,7 @@ test('the owner rehearses two legacy snapshots in Settings and reviews a held id
       const page = await pageFor(browser, site, url);
       await page.goto(entry + '#/settings');
       await signIn(page, credentials.username, credentials.password);
+      await page.locator('[data-row="backup"]').click();
       const form = page.getByRole('region', { name: 'Legacy import rehearsal', exact: true });
       const files = form.getByLabel('Legacy export files');
       const invalid = await Promise.all(archive.files.map(async path => {
@@ -165,18 +167,25 @@ test('the owner rehearses two legacy snapshots in Settings and reviews a held id
         manifest: await readFile(archive.files[0], 'utf8') + '\n',
         projection: await readFile(archive.files[1], 'utf8'), report: await readFile(archive.files[2], 'utf8') });
       await page.reload();
+      // Settings reopens on its first section; the list of workspaces is under Workspaces.
       const browse = page.getByRole('button', { name: 'Browse workspaces' });
-      await Promise.race([browse.waitFor(), page.getByLabel('Username').waitFor()]);
+      const workspacesSection = page.locator('[data-row="workspaces"]');
+      await Promise.race([workspacesSection.waitFor(), page.getByLabel('Username').waitFor()]);
       if (await page.getByLabel('Username').isVisible()) await signIn(page, credentials.username, credentials.password);
+      await workspacesSection.click();
       await browse.click();
       const saved = page.getByRole('listitem').filter({ hasText: archive.manifestHash });
       await saved.getByText('America/Chicago', { exact: true }).waitFor();
       const savedReview = saved.getByRole('link', { name: 'Review import results' });
       assert.equal(new URL(await savedReview.getAttribute('href'), page.url()).searchParams.get('workspace'), destination.publicId);
       await savedReview.click();
+      // The link opens the imported copy's Settings; its review is under Backup and restore.
+      await page.waitForURL(target => target.searchParams.get('workspace') === destination.publicId);
       const review = page.getByRole('region', { name: 'Legacy import review', exact: true });
-      await Promise.race([review.waitFor(), page.getByLabel('Username').waitFor()]);
+      const backupSection = page.locator('[data-row="backup"]');
+      await Promise.race([backupSection.waitFor(), page.getByLabel('Username').waitFor()]);
       if (await page.getByLabel('Username').isVisible()) await signIn(page, credentials.username, credentials.password);
+      await backupSection.click();
       await review.getByRole('button', { name: 'Review import results' }).click();
       await review.getByRole('table', { name: 'Import counts by table' }).waitFor();
       const afterRecovery = await workspaces();
@@ -337,6 +346,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       const page = await pageFor(browser, site, url);
       await page.goto(entry + '#/settings');
       await signIn(page, credentials.username, credentials.password);
+      await page.locator('[data-row="backup"]').click();
       const form = page.getByRole('region', { name: 'Legacy import rehearsal', exact: true });
       await form.getByLabel('Legacy export files').setInputFiles(resolved.files);
       await form.getByLabel('Rehearsal timezone').fill('America/Chicago');
@@ -350,6 +360,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       const observer = await pageFor(browser, site, url);
       await observer.goto(entry + '#/settings');
       await signIn(observer, credentials.username, credentials.password);
+      await observer.locator('[data-row="workspaces"]').click();
       const choices = observer.getByRole('region', { name: 'Your workspaces' });
       await choices.getByRole('button', { name: 'Browse workspaces' }).click();
       const previousRow = choices.getByRole('listitem').filter({ hasText: first.workspacePublicId });
@@ -368,6 +379,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       await page.getByText('Reviewed combined note', { exact: true }).waitFor();
       await page.getByText('Packed on the phone', { exact: true }).waitFor();
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
+      await page.locator('[data-row="backup"]').click();
       const review = page.getByRole('region', { name: 'Legacy import review', exact: true });
       await review.getByRole('button', { name: 'Review import results' }).click();
       await review.getByText('Verified', { exact: true }).waitFor();
@@ -376,6 +388,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       assert.equal(finalCheck.status, 0, finalCheck.stderr || finalCheck.stdout);
       assert.match(finalCheck.stdout, /^Source issues requiring review: 0$/m);
       assert.match(finalCheck.stdout, /^Destination differences: 0$/m);
+      await page.locator('[data-row="workspaces"]').click();
       const startup = page.getByRole('region', { name: 'Startup workspace' });
       await startup.getByRole('button', { name: 'Manage startup workspace' }).click();
       await startup.getByRole('button', { name: 'Use this workspace at startup' }).click();

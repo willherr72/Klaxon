@@ -55,22 +55,25 @@ test('owner consent binds a signed MCP principal and revocation stops the connec
       await page.goto(entry + '#/settings');
       await signIn(page, credentials.username, credentials.password);
       const label = 'Reviewed OAuth planner';
+      await page.locator('[data-row="agents"]').click();
+      await page.getByRole('button', { name: 'Create a token', exact: true }).click();
       await page.getByLabel('Credential label').fill(label);
       await page.getByLabel('Write tasks', { exact: true }).check();
       await page.getByRole('button', { name: 'Issue credential' }).click();
       await page.getByRole('button', { name: 'Hide token' }).click();
-      const ids = page.locator('details').filter({ has: page.getByText('OAuth setup identifiers', { exact: true }) });
-      await ids.locator('summary').click();
-      const workspacePublicId = await ids.locator('dt', { hasText: 'Workspace public ID' }).locator('+ dd').innerText();
-      const credentialPublicId = await ids.locator('dt', { hasText: 'Credential public ID' }).locator('+ dd').innerText();
+      // Hiding the token returns to the list; the identifiers are on the agent's own page.
+      await page.getByRole('button', { name: label, exact: true }).click();
+      await page.getByRole('heading', { name: 'OAuth setup identifiers', exact: true }).waitFor();
+      const workspacePublicId = await page.locator('dt', { hasText: 'Workspace public ID' }).locator('+ dd').innerText();
+      const credentialPublicId = await page.locator('dt', { hasText: 'Credential public ID' }).locator('+ dd').innerText();
       await configure({ KLAXON_OAUTH_BINDINGS: JSON.stringify([{ workspacePublicId, credentialPublicId, ...principal }]) });
       const enable = page.getByRole('button', { name: 'Enable OAuth for ' + label });
       await enable.click();
-      const review = page.getByRole('region', { name: 'Credential access confirmation' });
+      const review = page.getByRole('dialog');
       await review.getByText(principal.subject, { exact: true }).waitFor();
       await configure({ KLAXON_OAUTH_ISSUER: 'https://other-issuer.example.test' });
       await enable.waitFor({ state: 'detached' });
-      await review.waitFor({ state: 'detached', timeout: 3000 });
+      await review.waitFor({ state: 'hidden', timeout: 3000 });
       await page.getByRole('button', { name: 'Revoke ' + label }).waitFor();
       await configure({ KLAXON_OAUTH_ISSUER: issuer });
       await enable.click();
@@ -79,7 +82,7 @@ test('owner consent binds a signed MCP principal and revocation stops the connec
       let access = writeToken;
       const beforeConsent = await fetch(endpoint, { headers: { Authorization: 'Bearer ' + access }, redirect: 'error' });
       assert.equal(beforeConsent.status, 401);
-      await review.getByRole('button', { name: 'Confirm OAuth access' }).click();
+      await review.getByRole('button', { name: 'Enable OAuth', exact: true }).click();
       await page.getByText('OAuth enabled', { exact: true }).waitFor();
 
       let lastStatus;
@@ -125,7 +128,7 @@ test('owner consent binds a signed MCP principal and revocation stops the connec
       await page.getByRole('button', { name: 'Revoke ' + label }).click();
       await assertStored();
       assert.deepEqual((await ready()).items.map(task => task.publicId), [publicId]);
-      await page.getByRole('button', { name: 'Confirm revocation' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Revoke access' }).click();
       await page.getByText('Credential revoked.', { exact: true }).waitFor();
       lastStatus = undefined;
       await assert.rejects(client.callTool({ name: 'get_task', arguments: { publicId } }));

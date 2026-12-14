@@ -3,6 +3,7 @@
   import { makeFunctionReference } from 'convex/server';
   import { errorCode } from '../contracts';
   import { watchQuery } from '../watch-query';
+  import Icon from '../ui/Icon.svelte';
 
   /** A connected Google or Outlook calendar's last read, with Refresh now. The calendar's address never reaches the app. */
   type Feed = { publicId: string; state: string; label?: string; source?: 'google' | 'outlook'; lastSuccessAt: number | null; lastErrorAt: number | null;
@@ -56,25 +57,24 @@
 </script>
 
 {#if feed}
-  <div class="feed">
-    {#if feed.label}<p class="k-settings-meta">Calendar · {feed.label}</p>{/if}
-    {#if feed.lastSuccessAt}
-      <p class="k-settings-meta">Updated <time datetime={new Date(feed.lastSuccessAt).toISOString()}>{time.format(feed.lastSuccessAt)}</time>
-        · {feed.eventCount ?? 0} {feed.eventCount === 1 ? 'event' : 'events'} from two weeks ago to six months ahead</p>
-    {:else if feed.state === 'active' && !feed.lastError}
-      <p class="k-settings-meta" role="status">Reading the calendar…</p>
-    {/if}
-    {#if feed.truncated}<p class="k-settings-meta">Only the first 3,000 events in that range are shown.</p>{/if}
-    {#if feed.lastError}<p role="alert">{problem(feed, feed.lastError)}</p>{/if}
-    {#if feed.state === 'active'}
-      <button disabled={disabled || busy} onclick={refresh}>{busy ? 'Refreshing…' : 'Refresh now'}</button>
-    {/if}
-    {#if note}<p role="status">{note}</p>{/if}
+  <h2 class="ks-group">Calendar</h2>
+  <div class="ks-list">
+    <div class="ks-row ks-row-wrap">
+      <span class="ks-txt">{feed.label ?? (feed.source === 'outlook' ? 'Outlook calendar' : 'Google Calendar')}
+        {#if feed.lastSuccessAt}
+          <span class="ks-sub">Updated <time datetime={new Date(feed.lastSuccessAt).toISOString()}>{time.format(feed.lastSuccessAt)}</time>
+            · {feed.eventCount ?? 0} {feed.eventCount === 1 ? 'event' : 'events'} from two weeks ago to six months ahead</span>
+        {:else if feed.state === 'active' && !feed.lastError}
+          <span class="ks-sub" role="status">Reading the calendar…</span>
+        {/if}
+        {#if feed.truncated}<span class="ks-sub">Only the first 3,000 events in that range are shown.</span>{/if}
+        {#if note}<span class="ks-sub" role="status">{note}</span>{/if}
+      </span>
+      {#if feed.state === 'active'}
+        <button class="ks-btn" disabled={disabled || busy} onclick={refresh}>{busy ? 'Refreshing…' : 'Refresh now'}</button>
+      {/if}
+    </div>
   </div>
+  <p class="ks-note">Klaxon reads this calendar every 15 minutes and never changes it.</p>
+  {#if feed.lastError}<p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>{problem(feed, feed.lastError)}</span></p>{/if}
 {/if}
-
-<style>
-  .feed { display: grid; gap: .375rem; justify-items: start; }
-  .feed p { margin: 0; }
-  button { min-height: var(--planner-target, 44px); }
-</style>

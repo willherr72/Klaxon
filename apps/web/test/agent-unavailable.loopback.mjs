@@ -57,6 +57,8 @@ test('after agent revocation the owner can edit, schedule a task and see its due
       await page.goto(entry + '#/settings');
       await signIn(page, credentials.username, credentials.password);
       const label = 'Synthetic read-only agent';
+      await page.locator('[data-row="agents"]').click();
+      await page.getByRole('button', { name: 'Create a token', exact: true }).click();
       await page.getByLabel('Credential label').fill(label);
       await page.getByLabel('Expires in').selectOption('1');
       const issuedAfter = Date.now();
@@ -90,12 +92,13 @@ test('after agent revocation the owner can edit, schedule a task and see its due
         },
       }));
       const readTask = () => agent.callTool({ name: 'get_task', arguments: { publicId } });
+      await page.getByRole('button', { name: label, exact: true }).click();
       await page.getByRole('button', { name: 'Revoke ' + label }).click();
       const beforeConfirmation = await readTask();
       assert.ok(!beforeConfirmation.isError);
       assert.equal(beforeConfirmation.structuredContent.publicId, publicId);
       assert.equal(beforeConfirmation.structuredContent.title, title);
-      await page.getByRole('button', { name: 'Confirm revocation' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Revoke access' }).click();
       await page.getByText('Credential revoked.', { exact: true }).waitFor();
       const revoked = await grants();
       assert.equal(revoked.page.length, 1);

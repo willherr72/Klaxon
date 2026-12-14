@@ -124,3 +124,12 @@ test("invalid scope, status, input, version, provider or owner cannot read or ch
   expect(await h.t.run(({ db }) => db.query("preferences").collect())).toEqual([]);
   expect(await h.t.run(({ db }) => db.query("activityEvents").collect())).toEqual([]);
 });
+
+test("the filter editor gets names for consented teams only, and none when no name is stored", async () => {
+  const h = await setup();
+  expect(await h.owner.query(anyApi.connectionFilters.get, h.target)).not.toHaveProperty("teamNames");
+  await h.t.run(({ db }) => db.patch(h.connectionId, { linearTeamNames: { "team-a": "Design", "team-gone": "Left behind" } }));
+  const fresh = await h.owner.query(anyApi.connectionFilters.get, h.target);
+  expect(fresh.consentedTeamIds).toEqual(["team-a", "team-b"]);
+  expect(fresh.teamNames).toEqual({ "team-a": "Design" });
+});

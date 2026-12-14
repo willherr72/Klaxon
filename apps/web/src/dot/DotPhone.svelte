@@ -326,7 +326,7 @@
   const names = (tasks: NamedTask[]) => tasks.map(task => task.taskTitle).join(', ');
 
   function openAutonomy() {
-    settingsPage.request = 'autonomy';
+    settingsPage.request = 'agents';
   }
 </script>
 

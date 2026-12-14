@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
-  import { onDestroy, tick } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { errorCode } from '../contracts';
+  import BottomComposer from '../ui/BottomComposer.svelte';
   import Icon from '../ui/Icon.svelte';
 
   /**
@@ -28,64 +29,55 @@
     linear: {
       name: 'Linear', field: 'Linear API key', checking: 'Checking the key with Linear…',
       malformed: 'Paste a Linear personal API key. It starts with lin_api_.',
-      help: 'Paste a personal API key. Klaxon finds your Linear account and teams, stores the key encrypted, and only reads issues assigned to you.',
-      where: 'Create one in Linear under Settings → Security & access → Personal API keys.',
+      lede: 'Paste one key. Klaxon only reads issues assigned to you.',
+      steps: ['In Linear, open Settings → Security & access', 'Under Personal API keys, create a key', 'Copy the key and paste it here'],
+      note: 'Klaxon finds your Linear account and teams, and stores the key encrypted.',
       link: 'https://linear.app/settings/account/security', linkLabel: 'Open Linear’s key settings',
     },
     github: {
       name: 'GitHub', field: 'GitHub personal access token', checking: 'Checking the token with GitHub…',
       malformed: 'Paste a GitHub personal access token. It starts with github_pat_ or ghp_.',
-      help: 'Paste a personal access token. Klaxon finds your GitHub username and the repositories the token can read, stores the token encrypted, and only reads pull requests and their checks.',
-      where: 'Use a fine-grained token: set Pull requests to Read-only, and Commit statuses to Read-only to show checks. A classic token also works, but its repo scope can write to your repositories.',
+      lede: 'Paste one token. Klaxon only reads pull requests and their checks.',
+      steps: ['In GitHub’s token settings, create a fine-grained token', 'Set Pull requests to Read-only', 'Set Commit statuses to Read-only to show checks, then copy the token'],
+      note: 'Klaxon finds your GitHub username and the repositories the token can read, and stores the token encrypted. A classic token also works, but its repo scope can write to your repositories.',
       link: 'https://github.com/settings/personal-access-tokens', linkLabel: 'Open GitHub’s token settings',
     },
     google: {
       name: 'Google Calendar', field: 'Secret address in iCal format', checking: 'Checking the address with Google…',
       malformed: 'Paste the secret address in iCal format. It starts with https://calendar.google.com/calendar/ical/ and ends with /basic.ics.',
-      help: 'Paste your calendar’s secret iCal address. Klaxon stores it encrypted, reads your events every 15 minutes, and shows them on Calendar and the Board. It never changes your Google Calendar.',
-      where: 'On a computer, open Google Calendar → Settings → your calendar under “Settings for my calendars” → Integrate calendar → Secret address in iCal format. Anyone with this address can see your calendar, so keep it private.',
+      lede: 'Paste one link. Klaxon only reads it.',
+      steps: ['On a computer, open Google Calendar settings', 'Pick your calendar under “Settings for my calendars”', 'Under Integrate calendar, copy “Secret address in iCal format”'],
+      note: 'Anyone with this address can see your calendar, so keep it private. Klaxon stores it encrypted, reads your events every 15 minutes, and never changes your calendar.',
       link: 'https://calendar.google.com/calendar/r/settings', linkLabel: 'Open Google Calendar settings',
     },
     outlook: {
       name: 'Outlook calendar', field: 'Published calendar ICS link', checking: 'Checking the link with Outlook…',
       malformed: 'Paste the ICS link of a published Outlook calendar. It starts with https://outlook.office365.com/owa/calendar/ and ends with calendar.ics.',
-      help: 'Paste your calendar’s published ICS link. Klaxon stores it encrypted, reads your events every 15 minutes, and shows them on Calendar and the Board. It never changes your Outlook calendar.',
-      where: 'In Outlook on the web, open Settings → Calendar → Shared calendars → Publish a calendar. Choose your calendar and “Can view all details”, choose Publish, then copy the ICS link. Anyone with this link can see your calendar, so keep it private.',
+      lede: 'Paste one link. Klaxon only reads it.',
+      steps: ['In Outlook on the web, open Settings → Calendar → Shared calendars', 'Under Publish a calendar, pick your calendar and “Can view all details”', 'Choose Publish, then copy the ICS link'],
+      note: 'Anyone with this link can see your calendar, so keep it private. Klaxon stores it encrypted, reads your events every 15 minutes, and never changes your calendar.',
       link: 'https://outlook.office.com/mail/options/calendar/SharedCalendars', linkLabel: 'Open Outlook’s calendar sharing settings',
     },
   } as const;
 
-  let { client, workspaceId, provider, disabled, primary = false, onOpenChange, onConnected, onUnauthenticated }: {
+  let { client, workspaceId, provider, disabled, onBusyChange, onConnected, onUnauthenticated }: {
     client: ConvexClient; workspaceId: string; provider: Provider; disabled: boolean;
-    /** Draw the opening button as the section's main action. */
-    primary?: boolean;
-    onOpenChange?: (open: boolean) => void;
+    /** True while a key is being checked: the page stays open until that ends. */
+    onBusyChange?: (busy: boolean) => void;
     /** Called with a sentence that says what was connected. */
     onConnected: (message: string) => void;
     onUnauthenticated: () => void;
   } = $props();
   const uid = $props.id();
   const text = $derived(copy[provider]);
-  let open = $state(false), secret = $state(''), busy = $state(false), error = $state('');
+  let secret = $state(''), busy = $state(false), error = $state('');
   let input = $state<HTMLInputElement>();
-  let opener = $state<HTMLButtonElement>();
   /** One operation per attempt, kept while its outcome is unknown so a retry cannot record a second consent. */
   let operationId: string | undefined;
   let alive = true;
-  onDestroy(() => { alive = false; secret = ''; });
-
-  async function show() {
-    open = true; error = '';
-    onOpenChange?.(true);
-    await tick();
-    input?.focus();
-  }
-  async function hide() {
-    open = false; secret = ''; error = ''; operationId = undefined;
-    onOpenChange?.(false);
-    await tick();
-    opener?.focus();
-  }
+  onMount(() => { if (!matchMedia('(max-width: 50rem)').matches) input?.focus(); });
+  onDestroy(() => { alive = false; secret = ''; onBusyChange?.(false); });
+  $effect(() => onBusyChange?.(busy));
 
   function count(value: number, one: string, many: string) { return value + ' ' + (value === 1 ? one : many); }
 
@@ -161,8 +153,7 @@
       }
       if (!alive) return;
       // Never keep the key around once it is stored.
-      secret = ''; open = false; operationId = undefined;
-      onOpenChange?.(false);
+      secret = ''; operationId = undefined;
       onConnected(connected);
     } catch (reason) {
       if (!alive) return;
@@ -177,30 +168,30 @@
   }
 </script>
 
-{#if !open}
-  <button type="button" class:k-primary={primary} bind:this={opener} {disabled} onclick={show}><Icon name="plus" />Connect {text.name}</button>
-{:else}
-  <form class="quick" onsubmit={submit} oninput={() => error = ''} aria-labelledby={uid + '-title'}>
-    <h3 id={uid + '-title'}>Connect {text.name}</h3>
-    <p id={uid + '-help'}>{text.help}</p>
-    <p class="where">{text.where} <a href={text.link} target="_blank" rel="noopener noreferrer">{text.linkLabel}</a></p>
-    <label for={uid + '-key'}>{text.field}</label>
-    <input id={uid + '-key'} bind:this={input} bind:value={secret} type="password" autocomplete="off" autocapitalize="none" spellcheck="false"
-      aria-describedby={uid + '-help'} disabled={disabled || busy} />
-    {#if error}<p role="alert">{error}</p>{/if}
-    {#if busy}<p role="status">{text.checking}</p>{/if}
-    <div class="controls">
-      <button type="submit" class="k-primary" disabled={disabled || busy}>Connect</button>
-      <button type="button" disabled={busy} onclick={hide}>Cancel</button>
-    </div>
-  </form>
-{/if}
+<div class="ks-stack quick">
+  <p class="ks-lede" id={uid + '-help'}>{text.lede}</p>
+  <h2 class="ks-group">Where to find it</h2>
+  <ol class="ks-list">
+    {#each text.steps as step, index (step)}
+      <li><div class="ks-row"><span class="ks-num" aria-hidden="true">{index + 1}</span><span class="ks-txt">{step}</span></div></li>
+    {/each}
+  </ol>
+  <p class="ks-note">{text.note} <a href={text.link} target="_blank" rel="noopener noreferrer">{text.linkLabel}</a></p>
+  <BottomComposer label={'Connect ' + text.name}>
+    {#if error}<p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>{error}</span></p>{/if}
+    {#if busy}<p class="ks-note" role="status">{text.checking}</p>{/if}
+    <form class="quick-form" onsubmit={submit} oninput={() => error = ''}>
+      <input class="ks-field" bind:this={input} bind:value={secret} type="password" autocomplete="off" autocapitalize="none" spellcheck="false"
+        aria-label={text.field} placeholder={text.field} aria-describedby={uid + '-help'} disabled={disabled || busy} />
+      <button type="submit" class="ks-btn ks-btn-primary" disabled={disabled || busy}>Connect</button>
+    </form>
+  </BottomComposer>
+</div>
 
 <style>
-  .quick { display: grid; gap: .5rem; flex-basis: 100%; min-width: 0; }
-  .quick :is(h3, p) { margin: 0; }
-  .where { color: var(--planner-text-muted, #666979); font-size: 12.5px; }
-  input { display: block; box-sizing: border-box; width: min(100%, 35rem); }
-  button, input { min-height: var(--planner-target, 44px); }
-  .controls { display: flex; gap: .5rem; flex-wrap: wrap; }
+  .quick-form { display: flex; align-items: center; gap: 8px; margin: 0; }
+  .quick-form input { flex: 1; min-inline-size: 0; }
+  .quick.quick .quick-form button { block-size: 44px; min-block-size: 44px; padding-inline: 14px; }
+  .quick a { color: var(--planner-accent); }
+  .quick :global(.bc) { margin-block-start: 8px; }
 </style>

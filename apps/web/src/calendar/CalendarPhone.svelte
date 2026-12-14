@@ -362,7 +362,7 @@
         {#if tray.length}
           <ul class="kp-cal-picks">
             {#each tray as task (task.publicId)}
-              <li><button class="kp-cal-pick" disabled={locked} onclick={() => pick(task)}><span>{task.title}</span>{#if task.estimateMinutes}<span
+              <li><button class="kp-cal-pick" data-quick-task={task.publicId} disabled={locked} onclick={() => pick(task)}><span>{task.title}</span>{#if task.estimateMinutes}<span
                 class="kp-cal-dur"><span aria-hidden="true">{formatMinutes(task.estimateMinutes)}</span><span class="kp-sr">, {spokenMinutes(task.estimateMinutes)}</span></span>{/if}</button></li>
             {/each}
           </ul>

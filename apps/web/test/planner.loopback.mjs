@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, connectionState, disconnectOpenConnection, entry, openConnection, pageFor, root, signIn, openRoute } from './planner-fixture.mjs';
 
 async function disconnectPlanner(page, connection) {
   connection.offline = true;
@@ -86,6 +86,9 @@ test('Settings downloads a workspace archive and restores it into a separate own
       const page = await pageFor(browser, site, url);
       await page.goto(entry + '#/settings');
       await signIn(page, credentials.username, credentials.password);
+      // Export and restore are under Backup and restore; the list of workspaces is under Workspaces.
+      const backupSection = page.locator('[data-row="backup"]');
+      await backupSection.click();
       const button = page.getByRole('button', { name: 'Export workspace', exact: true });
       await button.waitFor();
       const downloads = [];
@@ -153,18 +156,21 @@ test('Settings downloads a workspace archive and restores it into a separate own
       assert.equal(copies.length, 1);
       const [copy] = copies;
       assert.equal(new URL(await open.getAttribute('href'), page.url()).searchParams.get('workspace'), copy.publicId);
+      await page.locator('[data-row="workspaces"]').click();
       await page.getByRole('button', { name: 'Browse workspaces' }).click();
       const listed = page.getByRole('region', { name: 'Your workspaces' }).getByRole('link');
       await listed.waitFor();
       assert.ok((await listed.innerText()).includes(copy.publicId));
       assert.equal(await listed.getAttribute('href'), await open.getAttribute('href'));
       assert.equal((await control.query('tasks:get', { workspaceId: copy._id, publicId })).title, title);
+      await backupSection.click();
       await open.click();
       const copiedTask = page.getByRole('link', { name: title, exact: true });
       await Promise.race([copiedTask.waitFor(), page.getByLabel('Username').waitFor()]);
       if (await page.getByLabel('Username').isVisible()) await signIn(page, credentials.username, credentials.password);
       await page.getByText('Workspace ID ' + copy.publicId, { exact: true }).waitFor();
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
+      await backupSection.click();
       const [copyDownload] = await Promise.all([page.waitForEvent('download'), button.click()]);
       const copyBytes = await readFile(await copyDownload.path());
       assert.deepEqual(copyBytes, bytes, 'restored portable content is identical');
@@ -183,6 +189,7 @@ test('Settings downloads a workspace archive and restores it into a separate own
       assert.equal((await control.query('tasks:get', { workspaceId, publicId })).title, title);
       await page.getByRole('button', { name: 'Close task', exact: true }).click();
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
+      await backupSection.click();
       const [frozen] = await Promise.all([page.waitForEvent('download'), button.click()]);
       const frozenPath = await frozen.path();
       const frozenRecord = await verifyDownload(copy.publicId, frozen, await readFile(frozenPath));
@@ -770,10 +777,9 @@ test('GitHub PR updates and Settings disconnect reach an open task detail on loc
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const integrations = settings.getByRole('region', { name: 'Integrations' });
-      await integrations.getByRole('button', { name: 'Disconnect', exact: true }).click();
-      await integrations.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
-      await integrations.getByText('Disconnected', { exact: true }).waitFor();
+      const integrations = await openConnection(settings, 'github');
+      await disconnectOpenConnection(settings, integrations);
+      await connectionState(integrations, 'Disconnected').waitFor();
       await row.getByText('Pull request', { exact: true }).waitFor({ state: 'detached' });
       assert.equal(await row.locator('dl').count(), 0);
       assert.equal(await anchor.getAttribute('href'), prUrl);
@@ -831,8 +837,9 @@ test('GitHub PR updates and Settings disconnect reach an open task detail on loc
       assert.deepEqual(await task(), saved);
       assert.equal(await followUp.locator('time').getAttribute('datetime'), today);
       await settings.getByRole('link', { name: 'Settings', exact: true }).click();
-      await integrations.getByRole('button', { name: 'Disconnect', exact: true }).click();
-      await integrations.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
+      // The replacement is the one GitHub connection still listed as connected.
+      await openConnection(settings, 'github');
+      await disconnectOpenConnection(settings, integrations);
       await row.getByText('Pull request', { exact: true }).waitFor({ state: 'detached' });
       await openRoute(settings, 'Today');
       await followUp.getByRole('button', { name: before.title, exact: true }).click();

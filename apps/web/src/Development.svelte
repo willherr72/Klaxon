@@ -1,4 +1,5 @@
 <script lang="ts">
+  import QuickButton from './quick-edit/QuickButton.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
@@ -11,6 +12,8 @@
   } from './contracts';
   import Captures from './inbox/Captures.svelte';
   import { captureBodyLimit, hasCaptureDraft, type CaptureDraft } from './inbox/capture-contract';
+  import { quickEdit, type QuickTarget } from './quick-edit/trigger';
+  import QuickEdit from './quick-edit/QuickEdit.svelte';
   import BoardView from './board/BoardView.svelte';
   import { queries as overviewQueries, type NavCounts } from './overview/queries';
   import Icon from './ui/Icon.svelte';
@@ -52,8 +55,7 @@
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
   import PublicAccountForm from './PublicAccountForm.svelte';
-  import WorkspaceSettings from './settings/WorkspaceSettings.svelte';
-  import SettingsPhone from './settings/SettingsPhone.svelte';
+  import Settings from './settings/Settings.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
   import './development.css';
@@ -103,6 +105,7 @@
   let signingOut = $state(false);
   let confirmSignOut = $state(false);
   let signOutError = $state('');
+  let quickTarget = $state.raw<QuickTarget>();
   let browserOnline = $state(navigator.onLine);
   let pageVisible = $state(document.visibilityState !== 'hidden');
   // ADB reverse reaches loopback even when Android reports no default network.
@@ -411,16 +414,39 @@
   // the planner is in view and the device is online, a connection that stays down this long is opened again on the same
   // sign-in, keeping drafts as a session renewal does. Each further attempt waits longer, until one connects.
   const stalledConnectionDelaysMs = [20_000, 60_000, 120_000, 300_000];
+  // Coming back to the app with the socket down asks the client to retry now rather than wait out its backoff, which
+  // grows to 16 seconds while the app is in the background. If that has not connected after this long, reopen it.
+  const returnedReconnectDelayMs = 4_000;
+  // A socket that drops usually comes back within a moment. Only then does the planner say it is reconnecting.
+  const reconnectNoticeDelayMs = 3_000;
   let reconnectAttempts = 0;
+  let returnedDisconnected = $state(0);
+  let reconnectNoticeDue = $state(false);
   const socketDown = $derived(connection?.isWebSocketConnected === false);
   $effect(() => {
-    if (connection?.isWebSocketConnected) reconnectAttempts = 0;
+    if (connection?.isWebSocketConnected) {
+      reconnectAttempts = 0;
+      returnedDisconnected = 0;
+    }
+  });
+  $effect(() => {
+    // Count only time in the foreground. A desktop focus event may arrive without a visibility change.
+    void returnedDisconnected;
+    reconnectNoticeDue = false;
+    if (!socketDown || !pageVisible || !networkAvailable) return;
+    const timer = setTimeout(() => { reconnectNoticeDue = true; }, reconnectNoticeDelayMs);
+    return () => clearTimeout(timer);
   });
   $effect(() => {
     const active = session;
+    const returned = returnedDisconnected;
     if (!active || !socketDown || !pageVisible || !networkAvailable || signingIn || signingOut || accountBusy) return;
-    const delay = stalledConnectionDelaysMs[Math.min(reconnectAttempts, stalledConnectionDelaysMs.length - 1)];
-    const timer = setTimeout(() => reconnectSession(active), delay);
+    const delay = returned ? returnedReconnectDelayMs
+      : stalledConnectionDelaysMs[Math.min(reconnectAttempts, stalledConnectionDelaysMs.length - 1)];
+    const timer = setTimeout(() => {
+      returnedDisconnected = 0;
+      reconnectSession(active);
+    }, delay);
     return () => clearTimeout(timer);
   });
 
@@ -436,8 +462,18 @@
 
   function visibilityChanged() {
     pageVisible = document.visibilityState !== 'hidden';
+    if (pageVisible) returnedToApp();
+  }
+
+  // Phones report a return as a visibility change. A desktop window can come back without one, after the computer
+  // sleeps or from behind other windows, so focus and pageshow count too.
+  function returnedToApp() {
+    if (document.visibilityState === 'hidden') return;
     // The online and offline events can be missed while the app is in the background; ask again on return.
-    if (pageVisible) browserOnline = navigator.onLine;
+    browserOnline = navigator.onLine;
+    if (!session || !socketDown || !browserOnline) return;
+    session.reconnectNow();
+    returnedDisconnected = Date.now();
   }
 
   $effect(() => {
@@ -537,6 +573,7 @@
     stopTaskPage();
     clearWorkspaceDrafts();
     workspace = undefined;
+    quickTarget = undefined;
     workspaceError = 'This workspace is no longer available.';
   }
 
@@ -595,6 +632,7 @@
     routeWarning = '';
     shareMessage = '';
     childRecovery.restore();
+    quickTarget = undefined;
     route = next;
     if (previous.view.id !== next.view.id) {
       if (next.view.id === 'inbox') {
@@ -782,6 +820,7 @@
     session = undefined;
     connection = undefined;
     workspace = undefined;
+    quickTarget = undefined;
     workspaceError = '';
     workspaceLoading = false;
     page = undefined;
@@ -1230,7 +1269,7 @@
 </script>
 
 <svelte:window ononline={() => { browserOnline = true; }} onoffline={() => { browserOnline = false; }}
-  onpopstate={historyChanged} onhashchange={historyChanged} />
+  onfocus={returnedToApp} onpageshow={returnedToApp} onpopstate={historyChanged} onhashchange={historyChanged} />
 <svelte:document onvisibilitychange={visibilityChanged} />
 
 {#snippet tasksView()}
@@ -1379,7 +1418,7 @@
           {@const source = sourceCaption(task)}
           {@const sourceId = source ? 'inbox-task-source-' + i : undefined}
           {@const origin = rowOrigin(task)}
-          <li data-status={task.status}>
+          <li data-status={task.status} data-quick-task={task.status === 'archived' ? undefined : task.publicId}>
             <span class="row-mark"><StatusMark status={task.status} /></span>
             <div class="task-summary">
               <a class="task-title" data-task-link={task.publicId} href={taskHref(task.publicId)}
@@ -1389,6 +1428,7 @@
               {#if sourceId}<small class="sr-only" id={sourceId}>{source}</small>{/if}
             </div>
             {#if task.status !== 'archived'}
+              <QuickButton title={task.title} disabled={!readyToEdit || editDirty} />
               <button class="row-action" data-task-id={task.publicId} aria-label={'Edit ' + task.title} title="Rename or change status"
                 onclick={() => startEdit(task)} disabled={!readyToEdit || editDirty || task.publicId === editing?.publicId}><svg
                   viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4.5 19.5h4l10-10a2.83 2.83 0 0 0-4-4l-10 10v4ZM13.5 6.5l4 4" /></svg></button>
@@ -1598,25 +1638,15 @@
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}
-      {#if phone}
-      <!-- Phones get a short index that opens one page at a time, with the version and Sign out at its foot. -->
-      <SettingsPhone client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
-        legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
+      <!-- A phone gets a short list that opens one page at a time; a computer gets the list beside the open page.
+           The desktop top bar holds search, New task and Settings only, so Sign out is here on both. -->
+      <Settings layout={phone ? 'phone' : 'desktop'} client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId}
+        workspaceName={personal.name} legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
         disabled={!connected || accountBusy}
         onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
         onStartupWritePending={pending => startupWritePending = pending}
         onWorkspaceLink={guardWorkspaceLink}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-      {:else}
-      <!-- The desktop top bar holds search, New task and Settings only, so Sign out is on this page. -->
-      <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
-        legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
-        disabled={!connected || accountBusy}
-        onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
-        onStartupWritePending={pending => startupWritePending = pending}
-        onWorkspaceLink={guardWorkspaceLink}
-        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-      {/if}
     {/key}
   {/key}
 {/snippet}
@@ -1656,7 +1686,8 @@
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id === 'capture' ? 'dayNotes' : primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
     counts={shellCounts} {dotPending} {remindersDue} workspace={workspace ? workspaceCard : undefined}
-    sync={!workspace ? undefined : offline ? { label: 'Offline', tone: 'offline' }
+    sync={!workspace ? undefined : !networkAvailable ? { label: 'Offline', tone: 'offline' }
+      : offline && reconnectNoticeDue ? { label: 'Reconnecting…', tone: 'offline' }
       : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
     {#snippet assistant()}
       <a class="k-assistant-card" href="#/settings"><b><span class="assistant-dot" aria-hidden="true"></span>Dot · Chief of staff</b>
@@ -1669,7 +1700,8 @@
       {#if selectedPublicId !== null || startupSelection?.publicId || (workspaceError && !personalEntry)}
         <a class="personal-link" href={personalHref} onclick={guardWorkspaceLink}>Return to personal workspace</a>
       {/if}
-      {#if offline}<p class="connection" role="status">Offline. Task changes are paused.</p>{/if}
+      {#if !networkAvailable}<p class="connection" role="status">Offline. Task changes are paused.</p>
+      {:else if offline && reconnectNoticeDue}<p class="connection" role="status">Reconnecting. Task changes are paused.</p>{/if}
       {#if shareMessage}<p class="route-warning" role="status">{shareMessage}</p>{/if}
       {#if routeWarning}<p class="route-warning" role="alert">{routeWarning}</p>{/if}
       {#if signingOut}
@@ -1704,7 +1736,14 @@
         <button onclick={() => loadWorkspace()} disabled={!connected}>Retry opening workspace</button>
       </div>
     {:else if workspace}
-      <div class="planner-page" hidden={signingOut || Boolean(signOutError)}>
+      <div class="planner-page" hidden={signingOut || Boolean(signOutError)} use:quickEdit={target => {
+        if (accountBusy || quickTarget || editDirty || recovery || uncertainWrite) return;
+        if (target.publicId === detailId && detailDirty) {
+          routeWarning = 'Finish the open task edit before using Quick edit.';
+          return;
+        }
+        quickTarget = target;
+      }}>
         {#if primaryView.kind === 'board'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
@@ -1727,6 +1766,12 @@
       </div>
       {#key [active, workspace._id]}
         {@const selectedWorkspace = workspace}
+        {#if quickTarget && !accountBusy}
+          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget} alreadyOpen={quickTarget.publicId === detailId}
+            connectionCount={connected ? connection?.connectionCount : undefined}
+            onClose={() => { quickTarget = undefined; }} onUnauthenticated={active.expire}
+            onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />
+        {/if}
         <NewTaskDialog client={active.client} workspaceId={selectedWorkspace._id} {connected} open={newTaskOpen}
           onClose={() => { newTaskOpen = false; }} onStateChange={state => { newTaskState = state; }}
           onCreated={created => { toast = created; }} onUnauthenticated={active.expire}

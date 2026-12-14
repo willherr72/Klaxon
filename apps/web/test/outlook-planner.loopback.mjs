@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, connectionState, entry, openConnection, pageFor, root, signIn } from './planner-fixture.mjs';
 import { configureProviderFixture } from './provider-authorization.fixture.mjs';
 
 const calendarId = 'fixture-calendar';
@@ -183,9 +183,10 @@ test('Today and Calendar reconcile a busy-only Outlook meeting around a saved lo
       const cached = await checkViews(true, true);
       assert.equal((await agentContext()).outlookMayBeStale, undefined);
       const settings = await openPlanner('settings');
-      const integrations = settings.getByRole('region', { name: 'Integrations' });
-      await integrations.getByRole('button', { name: 'Sync details' }).click();
-      const ready = integrations.getByText('Ready', { exact: true });
+      const integrations = await openConnection(settings, 'outlook');
+      // The connection's page sums up its streams on the Sync history row; each stream's own state is one step in.
+      const syncHistory = integrations.locator('[data-open="history"]');
+      const ready = syncHistory.getByText('All up to date', { exact: true });
       await ready.waitFor();
       const connection = (await owner.query('connections:list', { workspaceId, paginationOpts: { numItems: 5, cursor: null } })).page[0];
       const health = async () => (await owner.query('connections:checkpoints', { workspaceId,
@@ -201,7 +202,7 @@ test('Today and Calendar reconcile a busy-only Outlook meeting around a saved lo
       const expiredCursor = delta + '4';
       const refreshButton = id => integrations.getByRole('button', { name: 'Refresh calendar ' + id, exact: true });
       await refreshButton(calendarId).click();
-      const warning = integrations.getByText('Calendar refresh required', { exact: true });
+      const warning = syncHistory.getByText(/needs attention$/);
       await warning.waitFor();
       const marked = await health();
       assert.equal(marked.state, 'resync_required');
@@ -229,7 +230,11 @@ test('Today and Calendar reconcile a busy-only Outlook meeting around a saved lo
       assert.ok(await placementWarning.isVisible());
       await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
       assert.equal((await health()).lastSuccessAt, confirmed.lastSuccessAt);
+      await syncHistory.click();
+      await integrations.getByText('Calendar refresh required', { exact: true }).waitFor();
       assert.equal(await integrations.getByRole('button', { name: 'Reset retry limit' }).count(), 0);
+      await integrations.locator('.ks-back').click();
+      await syncHistory.waitFor();
       assert.deepEqual(await checkViews(true, true), cached);
       const fresh = { ...meeting, id: 'replacement-meeting', lastModifiedDateTime: now.toISOString(),
         start: utc(locked.endAt), end: utc(locked.endAt + 30 * minute) };
@@ -377,7 +382,7 @@ test('Today and Calendar reconcile a busy-only Outlook meeting around a saved lo
         const retry = refreshButton(rollingId);
         // The local reader returns page one, then a 429 on page two. The saved
         // position and visible events must survive until both pages succeed.
-        const controls = integrations.locator('.stream').filter({ has: settings.getByText(rollingId, { exact: true }) });
+        const controls = integrations.getByRole('group', { name: 'Outlook calendar ' + rollingId, exact: true });
         await controls.getByText(/^Refresh available after /).waitFor();
         const paused = await status();
         assert.deepEqual(paused.savedWindow, historic);
@@ -448,7 +453,7 @@ test('Today and Calendar reconcile a busy-only Outlook meeting around a saved lo
         assert.equal((await agentContext(nextDate)).outlookMayBeStale, true);
 
         await integrations.getByRole('button', { name: 'Refresh upcoming week ' + keepId, exact: true }).click();
-        const controls = integrations.locator('.stream').filter({ has: settings.getByText(keepId, { exact: true }) });
+        const controls = integrations.getByRole('group', { name: 'Outlook calendar ' + keepId, exact: true });
         await controls.getByText(/^Refresh available after /).waitFor();
         for (const notice of staleWarnings) await notice.waitFor();
         const pending = await statusFor(keepId);
@@ -521,8 +526,7 @@ test('A failed saved-week refresh or pause keeps busy time and warns Calendar an
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const integrations = settings.getByRole('region', { name: 'Integrations' });
-      await integrations.getByRole('button', { name: 'Sync details' }).click();
+      const integrations = await openConnection(settings, 'outlook');
       const refresh = integrations.getByRole('button', { name: 'Refresh calendar ' + selected, exact: true });
       await refresh.click();
       await integrations.getByText(/^Saved window in UTC/).waitFor();
@@ -556,7 +560,8 @@ test('A failed saved-week refresh or pause keeps busy time and warns Calendar an
       }
 
       await refresh.click();
-      await integrations.getByText('Waiting to retry', { exact: true }).waitFor();
+      // The calendar's own line gives the wait; the stream's "Waiting to retry" is on the Sync history page.
+      await integrations.getByText(/^Refresh available after /).waitFor();
       const failed = await health();
       assert.equal(failed.revision, confirmed.revision + 1);
       assert.equal(failed.lastSuccessAt, confirmed.lastSuccessAt);
@@ -592,7 +597,7 @@ test('A failed saved-week refresh or pause keeps busy time and warns Calendar an
       await checkPlacement(false);
 
       await integrations.getByRole('button', { name: 'Pause', exact: true }).click();
-      await integrations.getByText('Paused', { exact: true }).waitFor();
+      await connectionState(integrations, 'Paused').waitFor();
       assert.deepEqual(await schedule(), { ...saved, outlookMayBeStale: true,
         events: [{ ...saved.events[0], connectionState: 'paused' }] });
       await warning.waitFor();
@@ -600,7 +605,7 @@ test('A failed saved-week refresh or pause keeps busy time and warns Calendar an
       await checkPlacement(true);
 
       await integrations.getByRole('button', { name: 'Resume', exact: true }).click();
-      await integrations.getByText('Active', { exact: true }).waitFor();
+      await connectionState(integrations, 'Connected').waitFor();
       assert.deepEqual(await schedule(), { ...saved, outlookMayBeStale: true });
       assert.ok(await warning.isVisible());
       assert.ok(await busy.isVisible());

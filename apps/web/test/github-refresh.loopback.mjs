@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, connectionState, disconnectOpenConnection, entry, openConnection, pageFor, root, signIn } from './planner-fixture.mjs';
 
 test('a selected GitHub repository refreshes linked pull requests while the planner is closed', { timeout: 180_000 }, async t => {
   const output = await mkdtemp(join(root, '.verification-github-cadence-'));
@@ -36,7 +36,7 @@ test('a selected GitHub repository refreshes linked pull requests while the plan
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      await settings.getByRole('button', { name: 'Sync details' }).click();
+      await openConnection(settings, 'github');
       const select = settings.getByRole('combobox', control(repository));
       assert.equal(await select.inputValue({ timeout: 5000 }), '0');
       assert.equal(await settings.getByRole('combobox', control(manual)).inputValue(), '0');
@@ -196,10 +196,9 @@ test('an owner refreshes a stored pull request and sees the provider retry time 
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const integrations = settings.getByRole('region', { name: 'Integrations' });
-      await integrations.getByRole('button', { name: 'Disconnect', exact: true }).click();
-      await integrations.getByRole('button', { name: 'Confirm disconnect', exact: true }).click();
-      await integrations.getByText('Disconnected', { exact: true }).waitFor();
+      const integrations = await openConnection(settings, 'github');
+      await disconnectOpenConnection(settings, integrations);
+      await connectionState(integrations, 'Disconnected').waitFor();
       await refreshed.waitFor({ state: 'detached' });
       await row.getByText('Merged', { exact: true }).waitFor({ state: 'detached' });
       assert.equal(await row.getByRole('link', { name: chosen.label }).getAttribute('href'), chosen.url);

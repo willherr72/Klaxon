@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.22] — 2026-12-14
+
+### Klaxon Planner
+
+- **Quick edit for tasks.** Right-click a task, press Shift+F10, or use the three dots. On a phone, hold a task to open the same controls. Change status or set a due date and time without opening task details. The planned day stays the same. You can undo the last change unless completing a repeating task created the next occurrence.
+- **Settings is organized into sections.** Open Connections to manage each provider, pause or disconnect it, or find access and sync history under Advanced. GitHub’s “Find my pull requests” switch controls whether opening Pull requests adds your open PRs to Inbox. Dot and agents brings permissions, plan reviews and agent access together.
+- **Linear teams appear by name** after Klaxon checks your API key. Existing connections show team IDs until the key is checked again.
+- **Faster reconnect on return.** Klaxon retries a dropped connection as soon as the app comes back into view. If it is still disconnected four seconds later, it opens a new connection on the same sign-in. The app waits three seconds before showing “Reconnecting” and reserves “Offline” for when the device reports no network.
+
 ## [2.0.21] — 2026-12-11
 
 ### Klaxon Planner

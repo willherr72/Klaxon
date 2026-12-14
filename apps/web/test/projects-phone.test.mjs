@@ -849,8 +849,11 @@ test('finished tasks are shown on request', async t => {
   const finished = page.getByRole('list', { name: 'Finished' });
   assert.deepEqual(await finished.locator('.kp-meta').allTextContents(), ['Done', 'Archived']);
   // A finished task opens like any other, and has no check to press.
-  assert.equal(await finished.getByRole('button').count(), 2);
-  await finished.getByRole('button', { name: 'Send weekly status' }).click();
+  assert.equal(await finished.getByRole('button').count(), 3);
+  assert.equal(await finished.getByRole('button', { name: /^Mark/ }).count(), 0);
+  assert.equal(await finished.getByRole('button', { name: 'Quick edit for Send weekly status' }).count(), 1);
+  assert.equal(await finished.getByRole('button', { name: 'Quick edit for Retired idea' }).count(), 0);
+  await finished.getByRole('button', { name: 'Send weekly status', exact: true }).click();
   assert.equal(await output(page, 'Opened task'), 't1');
   await page.getByRole('button', { name: 'Hide finished tasks' }).click();
   assert.equal(await finished.count(), 0);

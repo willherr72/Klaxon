@@ -1200,7 +1200,7 @@
                       <input type="checkbox" aria-label={'Include ' + task.title + ' in plan'} checked={selectedIds.includes(task.publicId)}
                         disabled={navigationDisabled || (selectedIds.length >= maxSelected && !selectedIds.includes(task.publicId))}
                         onchange={event => selectTask(task, event.currentTarget.checked)} />
-                      <button type="button" class="cal-task-name" data-schedule-task={task.publicId} aria-label={'Schedule ' + task.title}
+                      <button type="button" class="cal-task-name" data-quick-task={task.publicId} data-schedule-task={task.publicId} aria-label={'Schedule ' + task.title}
                         disabled={!ready} onclick={event => openBlock(event.currentTarget, { task })}>{task.title}</button>
                       {#if task.estimateMinutes}<span class="cal-dur"><span aria-hidden="true">{formatMinutes(task.estimateMinutes)}</span><span
                         class="kp-sr">{spokenMinutes(task.estimateMinutes)}</span></span>{/if}

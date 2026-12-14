@@ -56,7 +56,7 @@ test("a pasted key finds the Linear account and its teams, records the consent a
   const result = await f.setup({ apiKey: "  " + apiKey + "\n" });
   expect(calls).toHaveLength(1);
   expect(calls[0].authorization).toBe(apiKey);
-  expect(calls[0].body).toContain("viewer { id teams(first: 65) { nodes { id } } }");
+  expect(calls[0].body).toContain("viewer { id teams(first: 65) { nodes { id name } } }");
   const { rows, secrets } = await f.saved();
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ provider: "linear", accountId: "viewer-1", scopeIds: ["team-a", "team-b"],
@@ -138,4 +138,67 @@ test("malformed keys, signed-out callers and members who cannot manage never rea
   const { rows, secrets } = await f.saved();
   expect(rows).toHaveLength(0);
   expect(secrets).toHaveLength(0);
+});
+
+const named = (id: string, teams: { id: string; name?: unknown }[]) => () =>
+  Response.json({ data: { viewer: { id, teams: { nodes: teams } } } });
+
+async function teamList(f: Awaited<ReturnType<typeof fixture>>, publicId: string) {
+  const rows: { teamId: string; name?: string }[] = await f.t.withIdentity({ subject: f.userId })
+    .query(anyApi.connections.linearTeams, { workspaceId: f.workspaceId, publicId });
+  return rows.map(({ teamId, name }) => ({ teamId, ...(name !== undefined && { name }) }));
+}
+
+test("setup stores each team's name and the team list returns it", async () => {
+  const f = await fixture();
+  linear(named("viewer-1", [{ id: "team-b", name: "Platform" }, { id: "team-a", name: "Design" }]));
+  const { publicId } = await f.setup();
+  expect((await f.saved()).rows[0].linearTeamNames).toEqual({ "team-a": "Design", "team-b": "Platform" });
+  expect(await teamList(f, publicId)).toEqual([{ teamId: "team-a", name: "Design" }, { teamId: "team-b", name: "Platform" }]);
+});
+
+test("a connection without stored names lists its teams by ID alone", async () => {
+  const f = await fixture();
+  linear(account("viewer-1", ["team-a", "team-b"]));
+  const { publicId } = await f.setup();
+  expect((await f.saved()).rows[0]).not.toHaveProperty("linearTeamNames");
+  const teams = await teamList(f, publicId);
+  expect(teams).toEqual([{ teamId: "team-a" }, { teamId: "team-b" }]);
+  expect(teams[0]).not.toHaveProperty("name");
+});
+
+test("team names are trimmed, bounded and dropped when blank or malformed", async () => {
+  const f = await fixture();
+  linear(named("viewer-1", [{ id: "team-a", name: "  Core\n\tPlatform  " }, { id: "team-b", name: "x".repeat(500) },
+    { id: "team-c", name: "   " }, { id: "team-d", name: 7 }, { id: "team-e" }]));
+  const { publicId } = await f.setup();
+  const names = (await f.saved()).rows[0].linearTeamNames!;
+  expect(names).toEqual({ "team-a": "Core Platform", "team-b": "x".repeat(120) });
+  expect(await teamList(f, publicId)).toEqual([{ teamId: "team-a", name: "Core Platform" }, { teamId: "team-b", name: "x".repeat(120) },
+    { teamId: "team-c" }, { teamId: "team-d" }, { teamId: "team-e" }]);
+});
+
+test("names are kept for at most the 64 teams a connection holds", async () => {
+  const f = await fixture();
+  linear(named("viewer-1", Array.from({ length: 65 }, (_, index) => {
+    const id = "team-" + String(index).padStart(2, "0");
+    return { id, name: "Team " + id };
+  })));
+  await f.setup();
+  const { scopeIds, linearTeamNames } = (await f.saved()).rows[0];
+  expect(Object.keys(linearTeamNames!).sort()).toEqual(scopeIds);
+  expect(scopeIds).toHaveLength(64);
+});
+
+test("running setup again takes a renamed team's new name and keeps names only for consented teams", async () => {
+  const f = await fixture();
+  linear(named("viewer-1", [{ id: "team-a", name: "Design" }, { id: "team-b", name: "Platform" }]));
+  const { publicId } = await f.setup();
+  // The second key sees a renamed team, a new unconsented one, and no longer lists team-b.
+  linear(named("viewer-1", [{ id: "team-a", name: "Product Design" }, { id: "team-z", name: "Zeta" }]));
+  await f.setup({ operationId: "0c3e9a7d-1f4b-4c8e-a2d6-9b5f7e1c3a80" });
+  const { rows } = await f.saved();
+  expect(rows).toHaveLength(1);
+  expect(rows[0].linearTeamNames).toEqual({ "team-a": "Product Design", "team-b": "Platform" });
+  expect(await teamList(f, publicId)).toEqual([{ teamId: "team-a", name: "Product Design" }, { teamId: "team-b", name: "Platform" }]);
 });

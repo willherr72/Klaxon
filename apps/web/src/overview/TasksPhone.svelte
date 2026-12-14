@@ -1,4 +1,5 @@
 <script lang="ts">
+  import QuickButton from '../quick-edit/QuickButton.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import type { ConvexClient } from 'convex/browser';
@@ -352,7 +353,7 @@
           <h2 class="kp-group">{dayHeading(day.date)}</h2>
           <ul class="kp-list">
             {#each day.items as item (item.kind + item.publicId)}
-              <li class="kp-card">
+              <li class="kp-card" data-quick-task={item.kind === 'reminder' ? undefined : item.publicId}>
                 <div class="kp-card-row">
                   {#if item.kind === 'reminder'}
                     <span class="tasks-bell"><Icon name="reminder" /></span>
@@ -360,6 +361,7 @@
                   {:else}
                     {@render check({ publicId: item.publicId, title: item.title })}
                     <button class="kp-card-title" onclick={() => onOpenTask(item.publicId)}>{item.title}</button>
+                    <QuickButton title={item.title} disabled={locked} />
                   {/if}
                 </div>
                 <div class="kp-meta">
@@ -383,10 +385,11 @@
       {:else}
         <ul class="kp-list tasks-first">
           {#each waiting.rows as task (task.publicId)}
-            <li class="kp-card">
+            <li class="kp-card" data-quick-task={task.publicId}>
               <div class="kp-card-row">
                 {@render check(task)}
                 <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+                <QuickButton title={task.title} disabled={locked} />
               </div>
               <div class="kp-meta">
                 <span class="kp-badge" data-kind="waiting">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
@@ -410,10 +413,11 @@
       {:else}
         <ul class="kp-list tasks-first" aria-label="Finished tasks">
           {#each done.rows as task (task.publicId)}
-            <li class="kp-card tasks-done">
+            <li class="kp-card tasks-done" data-quick-task={task.publicId}>
               <div class="kp-card-row">
                 <span class="kp-check kp-check-on" aria-hidden="true"><Icon name="check" /></span>
                 <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+                <QuickButton title={task.title} disabled={locked} />
               </div>
             </li>
           {/each}
@@ -430,10 +434,11 @@
       {:else}
         <ul class="kp-list">
           {#each unplanned.rows as task (task.publicId)}
-            <li class="kp-card">
+            <li class="kp-card" data-quick-task={task.publicId}>
               <div class="kp-card-row tasks-row">
                 {@render check({ publicId: task.publicId, title: task.title })}
                 <button class="kp-card-title" onclick={() => onOpenTask(task.publicId)}>{task.title}</button>
+                <QuickButton title={task.title} disabled={locked} />
                 <button class="kp-sm" disabled={locked || busy === task.publicId || !today} aria-label={`Plan “${task.title}” for today`}
                   onclick={() => planToday({ publicId: task.publicId, title: task.title })}>Today</button>
               </div>

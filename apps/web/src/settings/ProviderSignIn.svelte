@@ -90,7 +90,7 @@
       else if (code === 'FORBIDDEN' || code === 'WORKSPACE_UNAVAILABLE') error = 'The workspace owner must authorize this connection.';
       else if (code === 'REVISION_CONFLICT') error = 'The saved connection changed. Review its current settings before signing in.';
       else if (provider === 'outlook' && code === 'OUTLOOK_CONSENT_REQUIRED') {
-        error = 'Disconnect this Outlook connection, then choose Add connection and save fresh consent for the intended Microsoft tenant.';
+        error = 'Disconnect this Outlook connection, then choose Connect another way and save fresh consent for the intended Microsoft tenant.';
       }
       else if (provider === 'github' && code === 'GITHUB_CONSENT_REQUIRED') {
         error = 'Sign in with GitHub needs a GitHub App installation ID. Use a personal access token for this connection, or disconnect it and save consent with the App installation ID.';
