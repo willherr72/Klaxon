@@ -6,7 +6,7 @@
   import { assignWorkstream, workstreamOf } from '../projects/workstreams';
   import Icon from '../ui/Icon.svelte';
   import { canEditRepeat, priorities, repeatOptions, type Project, type TaskDetail } from './detail-contract';
-  import { cleanTagName, listedTag, tagInputLimit, tagKey, tagState } from '../tags/tags.svelte';
+  import { cleanTagName, isPlanningTag, listedTag, tagInputLimit, tagKey, tagState } from '../tags/tags.svelte';
   import '../tags/tags.css';
   import { draftTags, estimateLimit, type TaskDraft } from './draft';
 
@@ -98,7 +98,8 @@
   // Tags: the chip opens a list of the workspace's tags to switch on and off, and a field for a new one.
   let tagsOpen = $state(false);
   let newTag = $state('');
-  const chosenTags = $derived(draftTags(draft));
+  const chosenTags = $derived(draftTags(draft).filter(name => !isPlanningTag(name)));
+  const reserved = $derived(isPlanningTag(cleanTagName(newTag)));
   const chosenKeys = $derived(new Set(chosenTags.map(tagKey)));
   /** The workspace's tags, then any on this task the list lacks, so each can be switched off. */
   const tagChoices = $derived([
@@ -108,13 +109,14 @@
   const tagsLabel = $derived(chosenTags.length ? chosenTags.join(', ') : 'Tags');
 
   function setTags(names: string[]) {
-    draft.tags = names.join('\n');
+    draft.tags = [...names, ...draftTags(draft).filter(isPlanningTag)].join('\n');
   }
   function toggleTag(name: string) {
     const key = tagKey(name);
     setTags(chosenKeys.has(key) ? chosenTags.filter(tag => tagKey(tag) !== key) : [...chosenTags, listedTag(name)?.name ?? name]);
   }
   function addTag() {
+    if (reserved) return;
     const name = cleanTagName(newTag);
     newTag = '';
     if (!name) return;
@@ -199,8 +201,9 @@
           <span class="task-detail-tag-new">
             <input aria-label="New tag" placeholder="New tag" maxlength={tagInputLimit} bind:value={newTag} enterkeyhint="done"
               onkeydown={event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); addTag(); } }} />
-            <button type="button" onclick={addTag} disabled={!cleanTagName(newTag)}>Add</button>
+            <button type="button" onclick={addTag} disabled={!cleanTagName(newTag) || reserved}>Add</button>
           </span>
+          {#if reserved}<span role="status">Use project task details for schedule fields.</span>{/if}
         </div>
       {/if}
 

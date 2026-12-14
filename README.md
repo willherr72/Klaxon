@@ -2,7 +2,7 @@
 
 Plan your day on Windows and pick it up on Android. Klaxon puts tasks beside your meetings, tracks project milestones across weeks, and reminds you when something needs attention.
 
-**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.24-planner.1/Klaxon_2.0.24_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.24-planner.1/klaxon-2.0.24-arm64.apk)** · [2.0.24 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.24-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
+**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.25-planner.1/Klaxon_2.0.25_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.25-planner.1/klaxon-2.0.25-arm64.apk)** · [2.0.25 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.25-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
 
 ![Klaxon Board on Windows showing three days of tasks beside today's calendar, with a morning task scheduled between meetings](docs/screenshots/planner-board-windows.png)
 
@@ -33,7 +33,7 @@ Open **Projects** on Windows or **More → Projects** on Android. Use **List** t
 
 ![A trail guide project on Windows with work grouped into Fieldwork, Design and Publication, including the first proof and launch milestones](docs/screenshots/planner-timeline-windows.png)
 
-A single due date is enough to put a task on the timeline. A task with a recorded start and end gets a bar. Undated tasks stay under **Unscheduled**. Select any row to open its task. [Date ranges, milestones and dependencies](apps/README.md#review-a-project-timeline)
+A single due date is enough to put a task on the timeline. Select a row to set a start, link the end to the existing due date, mark a milestone or choose dependencies by task name. The chart orders workstreams and their tasks by earliest date. Undated tasks stay under **Unscheduled**. [Date ranges, milestones and dependencies](apps/README.md#review-a-project-timeline)
 
 Use **Project options → Workstreams** to group work by type. For example, a map can belong to **Design** while its status is **In progress**. Workstreams appear only inside Projects.
 

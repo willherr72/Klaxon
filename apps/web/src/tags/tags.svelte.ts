@@ -1,3 +1,5 @@
+import { isPlanningTag } from '../../../backend/convex/model/taskTimeline';
+export { isPlanningTag };
 import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import { watchQuery } from '../watch-query';
@@ -51,7 +53,7 @@ export function watchTags(client: ConvexClient, workspaceId: string) {
     tagState.workspaceId = workspaceId;
     tagState.tags = undefined;
     const stop = watchQuery(client, tagsApi.list, { workspaceId }, tags => {
-      if (tagState.workspaceId === workspaceId) tagState.tags = tags;
+      if (tagState.workspaceId === workspaceId) tagState.tags = tags.filter(tag => !isPlanningTag(tag.name));
     }, () => {
       // Tags only color and sort; without the list, tags still show by name.
     }, { showCached: true });
@@ -82,6 +84,8 @@ export function hasTag(task: { tags?: string[] }, key: string) {
   return Boolean(task.tags?.some(tag => tagKey(tag) === key));
 }
 
+export const hasVisibleTags = (tags?: string[]) => tags?.some(tag => !isPlanningTag(tag));
+
 /** A task's tags in list order, unknown ones last, so chips line up the same way on every card. */
 export function orderedTags(names: string[] | undefined, tags = tagState.tags) {
   if (!names?.length) return [];
@@ -89,5 +93,5 @@ export function orderedTags(names: string[] | undefined, tags = tagState.tags) {
     const index = tags?.findIndex(tag => tagKey(tag.name) === tagKey(name)) ?? -1;
     return index < 0 ? Infinity : index;
   };
-  return names.map(name => ({ name, color: listedTag(name, tags)?.color })).sort((a, b) => rank(a.name) - rank(b.name));
+  return names.filter(name => !isPlanningTag(name)).map(name => ({ name, color: listedTag(name, tags)?.color })).sort((a, b) => rank(a.name) - rank(b.name));
 }

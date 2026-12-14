@@ -4,6 +4,7 @@ import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
+import { isPlanningTag } from "./model/taskTimeline";
 import { checkRevision } from "./model/taskDomain";
 import {
   addTag, publicTag, retagPage, tagByKey, tagByPublicId, tagColor, tagKey, tagList, tagListLimit, tagName,
@@ -70,7 +71,7 @@ export const apply = mutation({
       return publicTag(await addTag(ctx.db, workspaceId, name, now, command.color));
     }
     const tag = await tagByPublicId(ctx.db, workspaceId, command.publicId);
-    if (!tag) throw new ConvexError({ code: "NOT_FOUND" });
+    if (!tag || isPlanningTag(tag.name)) throw new ConvexError({ code: "NOT_FOUND" });
     checkRevision(tag.revision, command.expectedRevision);
     if (command.kind === "delete") {
       await ctx.db.delete("taskTags", tag._id);
@@ -78,6 +79,7 @@ export const apply = mutation({
       return null;
     }
     const name = command.name === undefined ? tag.name : tagName(command.name);
+    if (isPlanningTag(name)) throw new ConvexError({ code: "INVALID_ARGUMENT", field: "name" });
     const key = tagKey(name);
     if (key !== tag.key && await tagByKey(ctx.db, workspaceId, key)) throw new ConvexError({ code: "ALREADY_EXISTS" });
     const color = command.color ?? tag.color;

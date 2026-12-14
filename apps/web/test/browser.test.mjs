@@ -1545,10 +1545,10 @@ function dartSchedule() {
     row('tool', 'ToolHub integration', null, [], { laneId: 'toolhub', source: { kind: 'integration' } }),
     row('housing', 'Housing build', null, ['milestone'], { workstream: 'Mechanicals', ...deadline('2027-03-19') }),
     row('chassis', 'Chassis design', null),
-    row('pilot', 'MVP customer pilot', 'Customer', ['milestone'], deadline('2027-02-26')),
     row('qualification', 'System qualification', 'Customer', ['depends-on:housing', 'start:2027-03-22', 'end:2027-03-24']),
     row('signoff', 'Release signoff', 'Customer', ['depends-on:qualification'], deadline('2027-03-26')),
     row('pm', 'Downhole-ready system received by customer', 'Customer', ['milestone', 'depends-on:signoff'], deadline('2027-03-31')),
+    row('pilot', 'MVP customer pilot', 'Customer', ['milestone'], deadline('2027-02-26')),
   ];
   const page = rows => ({ page: rows, isDone: true, continueCursor: 'end' });
   const issue = (label, deadlineDate) => ({ provider: 'linear', relationship: 'managed_mirror', publicId: label, revision: 1, editable: false, label,
@@ -1616,7 +1616,11 @@ for (const phone of [false, true]) {
       assert.equal(await timeline.locator('.bar').count(), 3);
       assert.equal(await timeline.locator('.row', { hasText: 'Firmware validation' }).locator('.bar').count(), 0);
       assert.equal(await timeline.locator('.track i.linear').count(), 2);
-      assert.deepEqual(await timeline.locator('.stream h3').allTextContents(), ['Electronics 2', 'Firmware 2', 'ToolHub 1', 'Mechanicals 1', 'Customer 4']);
+      assert.deepEqual(await timeline.locator('.stream h3').allTextContents(), ['Electronics 2', 'Firmware 2', 'Customer 4', 'ToolHub 1', 'Mechanicals 1']);
+      assert.deepEqual(await timeline.locator('.row .title').allTextContents().then(items => items.map(text => text.trim())), [
+        'RF window system-level test', 'Finish board design', 'Firmware MVP features', 'Firmware validation', 'MVP customer pilot',
+        'System qualification', 'Release signoff', 'Downhole-ready system received by customer', 'ToolHub integration', 'Housing build',
+      ]);
       await timeline.locator('.today').waitFor();
       const date = timeline.getByLabel('Jump to date');
       assert.equal(await date.inputValue(), '2027-02-15');
@@ -1695,7 +1699,8 @@ test('a single Due date in task details schedules a Timeline item and a linked s
   publish();
   const bar = view.locator('.bar');
   const width = (await bar.boundingBox()).width;
-  item = { ...item, deadline: { kind: 'date', date: '2027-03-15' }, revision: item.revision + 1 };
+  item = { ...item, tags: ['Code'], timeline: { start: '2027-03-08', end: 'due', milestone: false, dependsOn: [] },
+    deadline: { kind: 'date', date: '2027-03-15' }, revision: item.revision + 1 };
   publish();
   await view.getByText('Starts Mar 8 · Due Mar 15').waitFor();
   assert.ok((await bar.boundingBox()).width > width);
@@ -4510,6 +4515,73 @@ for (const board of [true, false]) {
     await detail.locator('summary', { hasText: 'More options' }).click();
     await detail.getByLabel('Project', { exact: true }).waitFor();
     assert.equal(await detail.getByLabel('Workstream').count(), 0);
+    assert.equal(await detail.getByRole('region', { name: 'Timeline' }).count(), 0);
     assert.equal(transport.writes.count, 0);
+  });
+}
+
+for (const width of [1360, 390]) {
+  test('Project Timeline editor separates tags, follows the deadline and picks predecessors by name at ' + width, async t => {
+    const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width, height: 900 },
+      theme: width === 390 ? 'light' : 'dark', now: '2027-03-14T18:00:00Z' });
+    const answer = dartSchedule();
+    const legacy = ['workstream:Customer', 'start:2027-03-22', 'end:2027-03-24', 'depends-on:housing'];
+    const item = { ...answer('tasks:get', { publicId: 'qualification' }), tags: ['DART', ...legacy],
+      deadline: { kind: 'date', date: '2027-03-25' }, plannedDate: '2027-03-21' };
+    transport.tags = ['DART', 'Code', 'Milestones', ...legacy, 'milestone', 'end:due'].map((name, rank) =>
+      ({ name, rank, color: 'teal', publicId: String(rank), revision: 1 }));
+    transport.answer = (path, args) => path === 'tasks:get' ? undefined : answer(path, args);
+    await signIn(page);
+    await page.locator('[data-project="project-dart"]').click();
+    await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+    const view = page.getByRole('region', { name: 'Project timeline' });
+    await view.locator(width < 600 ? '.compact button' : '.row').filter({ has: page.getByText(item.title, { exact: true }) }).first().click();
+    const read = await transport.taskRequested.next();
+    read.respond(item);
+    const detail = page.getByRole('region', { name: 'Task details' });
+    const editor = detail.getByRole('region', { name: 'Timeline' });
+    const button = name => editor.getByRole('button', { name, exact: true });
+    await button('Remove dependency Housing build').waitFor();
+    assert.equal(await editor.getByLabel('Timeline start').inputValue(), '2027-03-22');
+    assert.equal(await editor.getByLabel('Timeline end').inputValue(), '2027-03-24');
+    await detail.getByRole('button', { name: 'Tags: DART' }).click();
+    const tags = detail.getByRole('group', { name: 'Tags', exact: true });
+    assert.deepEqual(await tags.locator('.task-detail-tag-option').allTextContents(), ['DART', 'Code', 'Milestones']);
+    assert.equal(transport.writes.count, 0);
+    await tags.getByRole('button', { name: 'Code' }).click();
+    const save = async patch => {
+      const write = await transport.writes.next();
+      assert.deepEqual(write.args.command.patch, patch);
+      Object.assign(item, patch, { revision: item.revision + 1 });
+      if ('timeline' in patch) item.tags = ['DART', 'Code', 'workstream:Customer'];
+      write.succeed([], { revision: item.revision });
+      read.respond(item);
+    };
+    await save({ tags: ['DART', 'Code', ...legacy] });
+    await detail.getByRole('button', { name: 'Tags: DART, Code' }).click();
+    await button('Use due date as end').click();
+    const timeline = { start: '2027-03-22', end: 'due', milestone: false, dependsOn: ['housing'] };
+    await save({ timeline });
+    await editor.getByText('Due Mar 25').waitFor();
+    await button('Add task').click();
+    assert.equal(await button(item.title).count(), 0);
+    assert.equal(await button('Housing build').count(), 0);
+    await editor.getByLabel('Find a dependency').fill('firmware');
+    await button('Firmware validation').click();
+    await save({ timeline: { ...timeline, dependsOn: ['housing', 'validation'] } });
+    await button('Milestone').click();
+    await save({ timeline: { ...timeline, milestone: true, dependsOn: ['housing', 'validation'] } });
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), width);
+    assert.doesNotMatch(await detail.innerText(), /depends-on:|workstream:|start:2027|end:due/);
+    if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'editor-' + width + '.png') });
+    await button('Remove dependency Firmware validation').click();
+    await save({ timeline: { ...timeline, milestone: true } });
+    await button('Stop using due date').click();
+    await editor.getByLabel('Timeline start').fill('2027-03-20');
+    await editor.getByLabel('Timeline end').fill('2027-03-23');
+    await save({ timeline: { ...timeline, milestone: true, start: '2027-03-20', end: '2027-03-23' } });
+    await detail.getByRole('button', { name: 'Close task' }).click();
+    await view.waitFor();
+    assert.equal(transport.writes.count, 6);
   });
 }

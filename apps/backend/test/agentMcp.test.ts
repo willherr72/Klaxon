@@ -589,7 +589,8 @@ test("MCP and HTTPS share project choices and patch Timeline metadata without re
     title: "Acceptance", projectPublicId, workstream: "Mechanical", tags: ["keep"], plannedDate, deadline,
     timeline: { start: "2027-03-10", end: "due", milestone: true, dependsOn: ["sample-task"] },
   } })).toMatchObject({ revision: 1 });
-  const tags = ["keep", "start:2027-03-10", "end:due", "milestone", "depends-on:sample-task"];
+  const tags = ["keep"];
+  expect(await t.run(async ({ db }) => (await db.query("taskTags").collect()).map(tag => tag.name))).toEqual(tags);
   const get = () => call("get_task", { publicId });
   const expected = { tags, plannedDate, deadline, workstream: "Mechanical",
     timeline: { start: "2027-03-10", end: "due", milestone: true, dependsOn: ["sample-task"] } };
@@ -602,16 +603,32 @@ test("MCP and HTTPS share project choices and patch Timeline metadata without re
   expect(await update({ timeline: { start: "2027-02-29" } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
   expect(await update({ timeline: { end: "2027-03-09" } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
   expect(await update({ timeline: { dependsOn: [publicId] } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
+  expect(await update({ timeline: { dependsOn: ["a", "a"] } })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
   expect(await update({ workstream: "Unknown" })).toMatchObject({ error: { code: "INVALID_ARGUMENT" } });
   const edit = await update({ workstream: "Firmware", timeline: { milestone: false } });
   expect(edit).toMatchObject({ revision: 2 });
-  expect(await get()).toMatchObject({ tags: tags.filter(tag => tag !== "milestone"), workstream: "Firmware", plannedDate, deadline });
+  expect(await get()).toMatchObject({ ...expected, timeline: { ...expected.timeline, milestone: false }, workstream: "Firmware" });
   expect(await call("undo_change", { ...write(), eventPublicId: edit.activityEventPublicId, expectedRevision: 2 })).toMatchObject({ revision: 3 });
-  expect(await get()).toMatchObject({ tags, workstream: "Mechanical" });
+  expect(await get()).toMatchObject(expected);
   expect(await update({ workstream: null, timeline: { start: null, end: null, dependsOn: [], milestone: false } }, 3))
     .toMatchObject({ revision: 4 });
   expect(await get()).not.toHaveProperty("workstream");
+  expect(await get()).not.toHaveProperty("timeline");
   expect(await get()).toMatchObject({ tags: ["keep"], plannedDate, deadline });
+  const legacy = ["keep", "start:2027-03-10", "end:due", "milestone", "depends-on:sample-task", "workstream:Mechanical"];
+  const raw = () => t.run(async ({ db }) => (await db.query("tasks").collect()).find(task => task.publicId === publicId)!);
+  const id = (await raw())._id;
+  await t.run(({ db }) => db.patch(id, { tags: legacy }));
+  expect(await get()).toMatchObject(expected);
+  expect(await update({ tags: ["Code"] }, 4)).toMatchObject({ revision: 5 });
+  expect(await get()).toMatchObject({ ...expected, tags: ["Code"] });
+  const migrated = await update({ timeline: { milestone: false } }, 5);
+  expect(await raw()).toMatchObject({ tags: ["Code", "workstream:Mechanical"], timeline: { ...expected.timeline, milestone: false } });
+  expect(await call("undo_change", { ...write(), eventPublicId: migrated.activityEventPublicId, expectedRevision: 6 }))
+    .toMatchObject({ revision: 7 });
+  expect((await raw()).tags).toEqual(["Code", ...legacy.slice(1)]);
+  expect(await get()).toMatchObject({ ...expected, tags: ["Code"] });
+  expect(await t.run(async ({ db }) => (await db.query("taskTags").collect()).map(tag => tag.name).sort())).toEqual(["Code", "keep"]);
   expect(await call("set_project_workstreams", { ...define, ...write(), expectedRevision: 2, workstreams: ["Firmware"] }))
     .toMatchObject({ revision: 3 });
 });

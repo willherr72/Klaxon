@@ -1,9 +1,10 @@
+import type { TaskTimeline } from '../../../backend/convex/model/taskTimeline';
 import { makeFunctionReference } from 'convex/server';
 import type { Task } from '../contracts';
 
 export type Project = { _id: string; publicId: string; name: string; area?: string; revision: number; archivedAt?: number; workstreams?: string[] };
 export type ProjectArea = 'work' | 'personal';
-export type ProjectTask = Task & { laneId?: string; workstream?: string; tags?: string[] };
+export type ProjectTask = Task & { laneId?: string; timeline?: TaskTimeline; workstream?: string; tags?: string[] };
 export type Lane = { _id: string; publicId: string; name: string; rank: number };
 export type LanePage = { lanes: Lane[]; partial: boolean };
 export type Page<T> = { page: T[]; isDone: boolean; continueCursor: string };

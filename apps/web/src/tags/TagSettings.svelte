@@ -3,7 +3,7 @@
   import { blockInstallWhile } from '../settings/install-guard';
   import { errorCode } from '../contracts';
   import {
-    cleanTagName, tagColorNames, tagColors, tagInputLimit, tagKey, tagListLimit, tagsApi, tagState, watchTags,
+    cleanTagName, isPlanningTag, tagColorNames, tagColors, tagInputLimit, tagKey, tagListLimit, tagsApi, tagState, watchTags,
     type Tag, type TagColor, type TagCommand,
   } from './tags.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -27,6 +27,10 @@
 
   async function send(key: string, command: TagCommand) {
     if (disabled || busy) return false;
+    if ('name' in command && command.name && isPlanningTag(command.name)) {
+      message = 'That name is reserved for project schedules.';
+      return false;
+    }
     busy = key;
     message = '';
     try {

@@ -25,7 +25,9 @@
     if (task.source?.kind !== 'integration' || sources.has(task.publicId)) return row;
     return { ...row, warning: !task._id || errors.has(task.publicId) ? 'Source dates unavailable' : 'Checking source dates…' };
   }));
-  const scheduled = $derived(rows.filter(row => row.marks.length));
+  // Insertion order now puts the earliest group first and preserves the project's order on ties.
+  const scheduled = $derived(rows.filter(row => row.marks.length)
+    .sort((a, b) => a.marks[0].date.localeCompare(b.marks[0].date)));
   const unscheduled = $derived(rows.filter(row => !row.marks.length && !row.warning));
   const unresolved = $derived(rows.filter(row => !row.marks.length && row.warning));
   const milestones = $derived(rows.flatMap(row => row.milestone

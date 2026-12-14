@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasVisibleTags } from '../tags/tags.svelte';
   import { onMount } from 'svelte';
   import type { ConvexClient } from 'convex/browser';
   import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server';
@@ -538,7 +539,7 @@
       {#if task.status === 'waiting'}
         <span class="board-badge" data-provider="waiting">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : 'Waiting'}</span>
       {/if}
-      {#if task.tags?.length}<span class="board-backlog-tags"><TagChips tags={task.tags} /></span>{/if}
+      {#if hasVisibleTags(task.tags)}<span class="board-backlog-tags"><TagChips tags={task.tags} /></span>{/if}
     </span>
     {#if task.plannedDate !== localDate}
       <button class="board-plan" disabled={disabled || planning === task.publicId || connectionCount === undefined}

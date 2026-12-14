@@ -1,3 +1,4 @@
+import { isPlanningTag, isTimelineTag, readTimeline, schedule } from '../../../backend/convex/model/taskTimeline';
 import { taskStatuses } from '../contracts';
 import { canEditRepeat, priorities, repeatOptions, type Deadline, type DetailPatch, type TaskDetail } from './detail-contract';
 
@@ -20,6 +21,7 @@ export function localDateTime(at: number) {
 
 export function taskDraft(task: TaskDetail) {
   const { deadline } = task;
+  const timeline = readTimeline(task);
   return {
     title: task.title, status: task.status, description: task.description ?? '', priority: task.priority,
     rank: String(task.rank), plannedDate: task.plannedDate ?? '', repeat: task.repeat ?? '', deadlineType: deadline?.kind ?? 'none',
@@ -30,8 +32,10 @@ export function taskDraft(task: TaskDetail) {
     estimateMinutes: task.estimateMinutes === undefined ? '' : String(task.estimateMinutes),
     waitingPerson: task.waitingPerson ?? '', waitingReason: task.waitingReason ?? '',
     followUpDate: task.followUpDate ?? '', projectId: task.projectId ?? '', workstream: task.workstream ?? '',
+    timelineStart: timeline.start ?? '', timelineEnd: timeline.end ?? '', milestone: timeline.milestone,
+    dependsOn: timeline.dependsOn.join('\n'),
     // One tag per line, so the draft compares like every other field.
-    tags: (task.tags ?? []).join('\n'),
+    tags: (task.tags ?? []).filter(tag => !isTimelineTag(tag)).join('\n'),
   } as const;
 }
 
@@ -41,7 +45,7 @@ const descriptions = {
   title: 'Title', status: 'Status', description: 'Description / notes', priority: 'Priority', rank: 'Rank',
   plannedDate: 'Planned date', repeat: 'Repeat', deadlineType: 'Deadline', estimateMinutes: 'Estimate (minutes)',
   waitingPerson: 'Waiting for', waitingReason: 'Waiting reason', followUpDate: 'Follow-up date', projectId: 'Project', workstream: 'Workstream',
-  tags: 'Tags',
+  tags: 'Tags', timelineStart: 'Timeline start', timelineEnd: 'Timeline end', milestone: 'Milestone', dependsOn: 'Dependencies',
 } as const;
 type DraftField = keyof typeof descriptions;
 const draftFields = Object.keys(descriptions) as DraftField[];
@@ -161,9 +165,22 @@ function fieldPatch(field: DraftField, task: TaskDetail, draft: TaskDraft): Deta
       return { waitingReason: draft.waitingReason || null };
     case 'priority':
       return { priority: draft.priority };
+    case 'timelineStart':
+    case 'timelineEnd':
+    case 'milestone':
+    case 'dependsOn': {
+      const start = calendarDate(draft.timelineStart, 'start date') ?? undefined;
+      const end = draft.timelineEnd === 'due' ? 'due' : calendarDate(draft.timelineEnd, 'end date') ?? undefined;
+      const original = readTimeline(task);
+      if (original.multipleStarts && !start) throw new Error('Choose a start date to replace the conflicting dates.');
+      if (original.multipleEnds && !end) throw new Error('Choose an end date to replace the conflicting dates.');
+      if (start && end && end !== 'due' && start > end) throw new Error('End date must be on or after the start date.');
+      const dependsOn = draft.dependsOn.split('\n').filter(Boolean);
+      return { timeline: schedule({ start, end, milestone: draft.milestone, dependsOn }) ?? null };
+    }
     case 'tags': {
       const tags = draftTags(draft);
-      const saved = task.tags ?? [];
+      const saved = (task.tags ?? []).filter(tag => !isTimelineTag(tag));
       return tags.length === saved.length && tags.every((tag, index) => tag === saved[index]) ? {} : { tags: tags.length ? tags : null };
     }
   }
@@ -181,6 +198,11 @@ function fieldEdited(field: DraftField, task: TaskDetail, draft: TaskDraft) {
 export function taskPatch(task: TaskDetail, draft: TaskDraft): DetailPatch {
   const patch: DetailPatch = {};
   for (const field of changedFields(task, draft)) Object.assign(patch, fieldPatch(field, task, draft));
+  // Keep legacy schedules through unrelated edits. The first schedule edit retires the old tokens atomically.
+  if ('tags' in patch && !('timeline' in patch)) {
+    const legacy = task.tags?.filter(isTimelineTag);
+    if (legacy?.length) patch.tags = [...patch.tags ?? [], ...legacy];
+  }
   // Edits save by themselves, so the rule the planned-date field used to enforce on submit is checked here.
   if (draft.repeat && !draft.plannedDate && ('repeat' in patch || 'plannedDate' in patch)) {
     throw new Error('A repeating task needs a planned date.');
@@ -205,6 +227,7 @@ export function savedTask(task: TaskDetail, patch: DetailPatch, revision: number
     if (value === null) delete saved[key];
     else saved[key] = value;
   }
+  if ('timeline' in patch && Array.isArray(saved.tags)) saved.tags = saved.tags.filter(tag => !isTimelineTag(tag));
   if ('projectId' in patch) {
     delete saved.projectWorkstreams;
     delete saved.projectArchived;
@@ -223,7 +246,10 @@ function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string
     case 'priority': return priorities[draft.priority];
     case 'repeat': return repeatOptions[draft.repeat];
     case 'projectId': return draft.projectId ? projectName(draft.projectId) : '';
-    case 'tags': return draftTags(draft).join(', ');
+    case 'milestone': return draft.milestone ? 'Yes' : 'No';
+    case 'dependsOn': return draft.dependsOn ? draft.dependsOn.split('\n').length + ' linked' : 'None';
+    case 'timelineEnd': return draft.timelineEnd === 'due' ? 'Due date' : draft.timelineEnd;
+    case 'tags': return draftTags(draft).filter(tag => !isPlanningTag(tag)).join(', ');
     default: return draft[field];
   }
 }

@@ -3,6 +3,9 @@ import { v, type Infer } from "convex/values";
 // Shared storage conventions. Domain functions validate dates, IANA zones,
 // finite ranks, integer timestamps/revisions and payload limits before writing.
 export const localDate = v.string(); // YYYY-MM-DD
+export const taskTimeline = v.object({
+  start: v.optional(localDate), end: v.optional(v.string()), milestone: v.boolean(), dependsOn: v.array(v.string()),
+});
 export const timezone = v.string();
 export const instant = v.number(); // UTC epoch milliseconds
 export const workspaceId = v.id("workspaces");

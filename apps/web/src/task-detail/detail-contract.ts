@@ -1,3 +1,4 @@
+import type { TaskTimeline } from '../../../backend/convex/model/taskTimeline';
 import type { ConvexClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
 import type { Task, TaskSource, TaskStatus } from '../contracts';
@@ -39,6 +40,7 @@ export type TaskDetail = Task & {
   waitingPerson?: string;
   followUpDate?: string;
   projectId?: string;
+  timeline?: TaskTimeline;
   workstream?: string;
   projectWorkstreams?: string[];
   projectArchived?: boolean;
@@ -50,7 +52,7 @@ export type Project = { _id: string; name: string; archivedAt?: number; workstre
 
 type TaskCorePatch = Partial<Pick<TaskDetail, 'title' | 'priority' | 'rank'>>;
 type TaskOptionalKey = 'description' | 'plannedDate' | 'repeat' | 'deadline' | 'estimateMinutes'
-  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'workstream' | 'tags';
+  | 'waitingReason' | 'waitingPerson' | 'followUpDate' | 'projectId' | 'laneId' | 'workstream' | 'timeline' | 'tags';
 export type DetailPatch = TaskCorePatch & {
   [Key in TaskOptionalKey]?: NonNullable<TaskDetail[Key]> | null;
 } & { status?: Exclude<TaskStatus, 'archived'> };

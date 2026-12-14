@@ -5,6 +5,14 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.25] — 2026-12-14
+
+### Klaxon Planner
+
+- **Edit a schedule inside Projects.** Open a task and use Timeline below Notes. Set a start and end, mark a milestone, or search for a dependency by task name. Choose **Use due date as end** to keep the bar in sync with your deadline without entering it twice.
+- **Read the Gantt chart in date order.** The earliest workstream comes first, with tasks listed from earliest to latest inside each group. Undated tasks stay under **Unscheduled**.
+- **Cleaner tags.** Schedule dates, workstreams and dependency IDs stay out of the tag picker. Existing schedules still work, including changes made through Dot and MCP. Linear deadlines remain read-only.
+
 ## [2.0.24] — 2026-12-14
 
 ### Klaxon Planner

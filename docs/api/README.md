@@ -69,7 +69,7 @@ Use `list_projects` to find a project's public ID, revision and ordered workstre
 
 Use `create_task` or `update_task` to set `workstream` to an exact project choice. Send `null` to clear the assignment. Moving a task to another project clears the previous assignment unless you specify a new choice. A single older `workstream:` tag remains readable until the assignment is replaced or cleared.
 
-The optional `timeline` object updates only the supplied fields in the task’s existing tags. For example, this patch uses the task’s current deadline as the end of the range. It keeps the planned day, deadline, custom lane and other tags.
+The optional `timeline` object updates only the supplied schedule fields. For example, this patch uses the task’s current deadline as the end of the range. It keeps the planned day, deadline, custom lane and other tags.
 
 ```json
 {
@@ -78,7 +78,7 @@ The optional `timeline` object updates only the supplied fields in the task’s 
 }
 ```
 
-Use local `YYYY-MM-DD` dates for `start` and `end`, or `null` to remove either. Use `false` to clear the milestone flag. `dependsOn` replaces the explicit predecessor task public IDs. An empty array clears them. Existing tag count and length limits apply. A separate `tags` patch replaces all tags before the Timeline fields are applied. Task reads expose the resulting `timeline` metadata and original tags. Ambiguous date tags stay in `tags`. Use the existing planned-date and deadline tools for those commitments. Linear source dates remain read-only.
+Use local `YYYY-MM-DD` dates for `start` and `end`, or `null` to remove either. Use `false` to clear the milestone flag. `dependsOn` replaces the explicit predecessor task public IDs. An empty array clears them. Supply up to 100 distinct IDs, excluding the task itself. A separate `tags` patch replaces ordinary tags while preserving schedule and workstream information. Reads expose earlier tag-based schedules through `timeline`. An explicit schedule edit moves the schedule into dedicated fields. If older dates conflict, supply the conflicting field to resolve it. Use the existing planned-date and deadline tools for those commitments. Linear source dates remain read-only.
 
 ## Errors
 

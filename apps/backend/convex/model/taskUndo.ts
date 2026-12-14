@@ -1,5 +1,6 @@
 import type { DatabaseWriter } from "../_generated/server";
 import { ConvexError } from "convex/values";
+import { isTimelineTag } from "./taskTimeline";
 import { applyTaskDomainCommand } from "./taskDomain";
 import { requireExpectedRevision } from "./operations";
 import type { Doc } from "../_generated/dataModel";
@@ -19,6 +20,7 @@ export function taskInverse(before: Doc<"tasks">, command: TaskDomainCommand, re
       const fields = Object.keys(command.patch) as (keyof typeof command.patch)[];
       if (before.workstream && command.patch.projectId !== undefined && command.patch.projectId !== before.projectId
           && command.patch.workstream === undefined) fields.push("workstream");
+      if (command.patch.timeline !== undefined && command.patch.tags === undefined && before.tags?.some(isTimelineTag)) fields.push("tags");
       const patch = Object.fromEntries(fields.map(key => [key, before[key] ?? null]));
       inverse = {kind:"task.update",patch,...target};
       break;

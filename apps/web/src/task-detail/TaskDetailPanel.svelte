@@ -14,6 +14,7 @@
   import { watchPages } from '../watch-pages';
   import Icon from '../ui/Icon.svelte';
   import ExternalLinks from './ExternalLinks.svelte';
+  import TimelineEditor from './TimelineEditor.svelte';
   import TaskFields from './TaskFields.svelte';
   import { watchTags } from '../tags/tags.svelte';
   let { client, workspaceId, publicId, disabled, showWorkstreams, taskLink, onClose, onDirtyChange, onUnauthenticated,
@@ -633,6 +634,12 @@
     {/if}
 
     <TaskFields part="main" task={base} bind:draft locked={lockFields} {lead} {statusNote} onFlush={() => { autosave(); }} onMore={openMore} />
+
+    {#if showWorkstreams && draft.projectId}
+      {#key draft.projectId}
+        <TimelineEditor {client} {workspaceId} {publicId} bind:draft locked={lockFields} />
+      {/key}
+    {/if}
 
     <section class="task-detail-section task-detail-steps-section">
       <h3>Steps{#if steps.length} <span class="task-detail-count">{stepsDone} of {steps.length}{stepsCursor ? '+' : ''}</span>{/if}</h3>
