@@ -2963,6 +2963,13 @@ test('with a task open beside it, the Board can still check off another task', {
   const detail = page.getByRole('region', { name: 'Task details' });
   await detail.getByRole('button', { name: 'Complete task', exact: true }).waitFor();
 
+  // Quick edit can reuse the live read for the open task without waiting for another server change.
+  await board.getByRole('button', { name: 'Quick edit for Fix CSV export' }).click();
+  const quick = page.getByRole('dialog', { name: 'Quick edit' });
+  await quick.getByRole('button', { name: 'Ready', pressed: true }).waitFor();
+  await quick.getByRole('button', { name: 'Close quick edit' }).click();
+  assert.equal(transport.taskRequested.count, 1);
+
   const check = board.getByRole('button', { name: 'Mark “Review the sync window change” done', exact: true });
   assert.equal(await check.isEnabled(), true);
   await check.click();
@@ -3852,9 +3859,12 @@ test('Quick edit on a phone opens by hold or menu, ignores swipes and handles re
   await page.waitForTimeout(550);
   await finger('pointerup', 80);
   assert.equal(await dialog.count(), 0);
-  await finger('pointerdown', 100);
+  const cdp = await page.context().newCDPSession(page);
+  const box = await title.boundingBox();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y: box.y + 10, id: 1 }] });
   const read = await transport.taskRequested.next();
-  await finger('pointerup', 100);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
   read.respond(item);
   await dialog.getByRole('button', { name: 'Done', exact: true }).waitFor();
   const bounds = await dialog.boundingBox();
@@ -3869,7 +3879,7 @@ test('Quick edit on a phone opens by hold or menu, ignores swipes and handles re
   assert.equal(await dialog.getByRole('button', { name: 'Undo' }).count(), 0);
   await page.goBack();
   await dialog.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'Quick edit ' + item.title }).tap();
+  await page.getByRole('button', { name: 'Quick edit for ' + item.title }).tap();
   await dialog.waitFor();
   await dialog.getByRole('button', { name: 'Close quick edit' }).tap();
   await dialog.waitFor({ state: 'detached' });

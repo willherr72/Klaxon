@@ -12,22 +12,23 @@
   const at = (date: string) => new Date(date + 'T12:00:00Z');
   const monthLabel = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'long', timeZone: 'UTC' });
-  let selected = $state(untrack(() => initial));
+  // Out-of-range instants can be displayed in Task details but do not fit this four-digit calendar.
+  let selected = $state(untrack(() => /^\d{4}-/.test(initial) ? initial : today));
   let time = $state(untrack(() => initialTime));
   let timed = $state(Boolean(untrack(() => initialTime)));
   let first = $state(untrack(() => selected.slice(0, 7) + '-01'));
   const offset = $derived((at(first).getUTCDay() + 6) % 7);
-  const next = $derived(addDays(first, 31).slice(0, 7) + '-01');
-  const days = $derived(Array.from({ length: at(addDays(next, -1)).getUTCDate() }, (_, i) => addDays(first, i)));
+  const next = $derived(first === '9999-12-01' ? undefined : addDays(first, 31).slice(0, 7) + '-01');
+  const days = $derived(Array.from({ length: next ? at(addDays(next, -1)).getUTCDate() : 31 }, (_, i) => addDays(first, i)));
 </script>
 
 <form onsubmit={event => { event.preventDefault(); onSet(selected, timed ? time : ''); }}>
   <button type="button" class="back" onclick={onBack}><Icon name="left" size={16} />Due date</button>
   <div class="month">
-    <button type="button" aria-label="Previous month" disabled={first === '0001-01-01'}
+    <button type="button" aria-label="Previous month" disabled={first === '0000-01-01'}
       onclick={() => first = addDays(first, -1).slice(0, 7) + '-01'}><Icon name="left" /></button>
     <strong aria-live="polite">{monthLabel.format(at(first))}</strong>
-    <button type="button" aria-label="Next month" disabled={first === '9999-12-01'} onclick={() => first = next}><Icon name="right" /></button>
+    <button type="button" aria-label="Next month" disabled={!next} onclick={() => { if (next) first = next; }}><Icon name="right" /></button>
   </div>
   <div class="dates">
     {#each ['M','T','W','T','F','S','S'] as day, i (i)}<span aria-hidden="true">{day}</span>{/each}

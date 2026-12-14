@@ -1713,7 +1713,12 @@
       </div>
     {:else if workspace}
       <div class="planner-page" hidden={signingOut || Boolean(signOutError)} use:quickEdit={target => {
-        if (!accountBusy && !detailId && !editDirty && !pending && !quickTarget) quickTarget = target;
+        if (accountBusy || quickTarget || editDirty || recovery || uncertainWrite) return;
+        if (target.publicId === detailId && detailDirty) {
+          routeWarning = 'Finish the open task edit before using Quick edit.';
+          return;
+        }
+        quickTarget = target;
       }}>
         {#if primaryView.kind === 'board'}
           {#key [active, workspace._id]}
@@ -1737,8 +1742,8 @@
       </div>
       {#key [active, workspace._id]}
         {@const selectedWorkspace = workspace}
-        {#if quickTarget && !accountBusy && !detailId}
-          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget}
+        {#if quickTarget && !accountBusy}
+          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget} alreadyOpen={quickTarget.publicId === detailId}
             connectionCount={connected ? connection?.connectionCount : undefined}
             onClose={() => { quickTarget = undefined; }} onUnauthenticated={active.expire}
             onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />

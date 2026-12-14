@@ -14,8 +14,8 @@
   import DueCalendar from './DueCalendar.svelte';
   import type { QuickTarget } from './trigger';
 
-  let { client, workspaceId, connectionCount, target, onClose, onWorkspaceUnavailable, onUnauthenticated }: {
-    client: ConvexClient; workspaceId: string; connectionCount?: number; target: QuickTarget;
+  let { client, workspaceId, connectionCount, target, alreadyOpen, onClose, onWorkspaceUnavailable, onUnauthenticated }: {
+    client: ConvexClient; workspaceId: string; connectionCount?: number; target: QuickTarget; alreadyOpen: boolean;
     onClose: () => void; onWorkspaceUnavailable: () => void; onUnauthenticated: () => void;
   } = $props();
 
@@ -27,6 +27,15 @@
   const monday = $derived(addDays(today, 7 - (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7));
   const presets = $derived([['Today', today], ['Tomorrow', addDays(today, 1)], ['Next Mon', monday]]);
   let dialog: HTMLDialogElement;
+  // Releasing the finger that opened the sheet can generate a click on the backdrop or a control under it.
+  let pressedInside = false;
+  function clicked(event: MouseEvent) {
+    if (event.detail && !pressedInside) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (event.target === dialog) onClose();
+    pressedInside = false;
+  }
   let phone = $state(false);
   let task = $state.raw<TaskDetail | null>();
   let observed = $state<number>();
@@ -106,7 +115,8 @@
       if (!watching || refused(reason)) return;
       failed = true;
       task = undefined;
-    });
+    // An open detail panel already holds this live subscription. Convex will only send another result on change.
+    }, { showCached: alreadyOpen });
     return () => { watching = false; stop(); };
   });
 
@@ -173,7 +183,7 @@
 
 <dialog bind:this={dialog} aria-label="Quick edit" aria-describedby="quick-title"
   oncancel={event => { event.preventDefault(); back(); }}
-  onclick={event => { if (event.target === dialog) onClose(); }}
+  onpointerdown={() => { pressedInside = true; }} onclickcapture={clicked}
   use:sheetDrag={{ enabled: phone, handle: 'header', onClose }}>
   <div class="body">
     <header>

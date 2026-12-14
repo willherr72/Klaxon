@@ -3,7 +3,7 @@
   let { title, disabled = false }: { title: string; disabled?: boolean } = $props();
 </script>
 
-<button type="button" data-quick-trigger aria-label={'Quick edit ' + title} aria-haspopup="dialog" title="Quick edit (Shift+F10)"
+<button type="button" data-quick-trigger aria-label={'Quick edit for ' + title} aria-haspopup="dialog" title="Quick edit (Shift+F10)"
   {disabled}><Icon name="more" size={18} /></button>
 
 <style>
