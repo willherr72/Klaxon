@@ -3058,13 +3058,17 @@ test('each task route opens the Tasks page on its tab, under one Tasks link', { 
   const { page, transport } = await openDevelopment(t, { hash: '#/upcoming', viewport: { width: 1280, height: 800 } });
   transport.navCounts = { inbox: { count: 0, partial: false }, waiting: { count: 2, partial: false } };
   await signIn(page);
-  const link = page.getByRole('banner').getByRole('link', { name: 'Tasks', exact: true });
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  const link = page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link', { name: 'Tasks', exact: true });
   for (const [hash, tab] of [['#/upcoming', 'Upcoming'], ['#/waiting', 'Waiting · 2'], ['#/today', 'Upcoming']]) {
     await page.evaluate(next => { globalThis.location.hash = next; }, hash);
     await taskTablist(page).getByRole('tab', { name: tab, exact: true, selected: true }).waitFor();
     assert.equal(new URL(page.url()).hash, hash);
     await page.getByRole('heading', { level: 1, name: 'Tasks', exact: true }).waitFor();
+    assert.equal(await more.getAttribute('data-active'), 'true');
+    await more.click();
     assert.equal(await link.getAttribute('aria-current'), 'page', hash);
+    await page.keyboard.press('Escape');
   }
   // The tabs change what the page lists, not its address.
   await openRoute(page, 'No date');

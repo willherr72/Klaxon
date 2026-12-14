@@ -120,11 +120,13 @@ for (const width of [1280, 390]) {
         await check('Sign out', page.getByRole('button', { name: 'Sign out', exact: true }));
         await more.click();
       } else {
-        // Desktop keeps Tasks in the top bar, on the darker window chrome, beside search, New task and Settings.
         const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
-        const active = bar.getByRole('link', { name: 'Tasks', exact: true });
+        await check('Projects navigation', bar.getByRole('link', { name: 'Projects', exact: true }));
+        await more.click();
+        const active = page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link', { name: 'Tasks', exact: true });
         assert.equal(await active.getAttribute('aria-current'), 'page');
         await check('Tasks active navigation', active);
+        await page.keyboard.press('Escape');
         await check('Other navigation', bar.getByRole('link', { name: 'Calendar', exact: true }));
         await check('More menu', more);
         await check('Search field', page.getByRole('button', { name: 'Search and commands' }));

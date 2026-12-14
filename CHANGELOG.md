@@ -12,6 +12,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 - **Automatic update checks.** Planner checks for updates when you open the Windows or Android app. You choose when to download and install each update.
 - **Projects use Planner statuses.** List and Board now group tasks by Inbox, Ready, In progress and Waiting. The list hides empty groups. Choose **Group by → Custom lanes** to use your existing lanes and assignments.
 - **Project Timeline.** Review milestones, planned days and deadlines by week, then open a task for details. Linear dates stay read-only. On phones, Timeline shows a compact weekly list.
+- **Projects in the desktop top bar.** Open Projects directly beside Board. Upcoming, Waiting and No date are under **More → Tasks**.
 - **Project workstreams.** Define types of work in Project options, then assign tasks in Quick edit or task details. Group List and Board by workstream and see those groups automatically in Timeline.
 
 ## [2.0.23] — 2026-12-14

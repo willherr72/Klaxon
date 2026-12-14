@@ -44,14 +44,14 @@
     sync?: SyncState;
   }
 
-  // Desktop follows the approved mockup's top bar: Board, Tasks, Calendar, Pull requests and Notes.
+  // Desktop keeps Projects next to Board. The less frequent task views share one entry in More.
   // Everything else lives in the More menu; the Inbox also opens from the Board's Backlog panel.
   // The owner asked for three controls on the right and no more: search, New task and Settings. The theme and
   // Sign out are in Settings.
-  const topRoutes = ['board', 'today', 'calendar', 'pullRequests', 'dayNotes'] as const;
+  const topRoutes = ['board', 'projects', 'calendar', 'pullRequests', 'dayNotes'] as const;
   // Today, Upcoming and Waiting are one Tasks page with its own tabs; menus list it once, through Today.
   const taskViews: readonly PlannerRoute[] = ['today', 'upcoming', 'waiting'];
-  const desktopUtilities = ['inbox', 'projects', 'reminders', 'capture', 'activity'] as const;
+  const desktopUtilities = ['inbox', 'today', 'reminders', 'capture', 'activity'] as const;
   // Phones follow the approved mockup: no top bar, and a bottom bar of Today, Calendar, Backlog, PRs and More.
   // Calendar and Backlog open as sheets over the Board. More stays short: Activity and the theme are in Settings,
   // the Inbox opens from the Backlog sheet and the full calendar from the Schedule sheet.

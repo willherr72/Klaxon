@@ -263,7 +263,7 @@ test('Remounted Task Detail and Inbox wait for confirmed revisions before enabli
       await page.getByRole('heading', { name: 'Calendar', exact: true }).waitFor();
       let inboxWasEditable;
       await beforeReconnectReplies(page, connection, async () => {
-        await link('Tasks').click();
+        await openRoute(page, 'Tasks');
         await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
         await afterCachedCallbacks(page);
         inboxWasEditable = await edit(titles[1]).and(page.locator(':enabled')).count() > 0;

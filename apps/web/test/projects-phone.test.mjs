@@ -232,7 +232,7 @@ before(async () => {
             <header class="planner-header">
               <span class="planner-brand planner-header-brand">Klaxon</span>
               <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
-                {#each ['Board', 'Tasks', 'Calendar', 'Pull requests', 'Notes'] as name (name)}<a href={'#/' + name.toLowerCase()}>{name}</a>{/each}
+                {#each ['Board', 'Projects', 'Calendar', 'Pull requests', 'Notes'] as name (name)}<a href={'#/' + name.toLowerCase()}>{name}</a>{/each}
               </div></nav></div>
             </header>
             <main class="planner-main"><div class="planner-view"><div class="planner-page">{@render content()}</div></div></main>
