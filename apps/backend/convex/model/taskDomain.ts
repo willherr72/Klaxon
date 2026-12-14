@@ -7,6 +7,7 @@ import { markTaskPlansStale } from "./scheduling";
 import type { TaskDomainCommand } from "./taskDomainCommands";
 import { followTaskReminders, type ReminderScheduler } from "./taskReminders";
 import { queueLinearStatusPush, type PushScheduler } from "./linearStatusQueue";
+import { isTimelineTag, schedule, type TaskTimeline } from "./taskTimeline";
 import { adoptTags } from "./taskTags";
 import { classifyProjectArea, validWorkstreams } from "./values";
 
@@ -69,6 +70,20 @@ export function checkedDate(value: string, field: string) {
   const time = /^\d{4}-\d{2}-\d{2}$/.test(value) ? Date.parse(`${value}T00:00:00.000Z`) : NaN;
   if (!Number.isFinite(time) || new Date(time).toISOString().slice(0, 10) !== value) invalid(field);
   return value;
+}
+
+export function checkedTimeline(value: TaskTimeline, publicId: string) {
+  const { start, end, dependsOn } = value;
+  if (start !== undefined) checkedDate(start, "timeline.start");
+  if (end !== undefined && end !== "due") {
+    checkedDate(end, "timeline.end");
+    if (start && start > end) invalid("timeline.end");
+  }
+  if (dependsOn.length > 100 || new Set(dependsOn).size !== dependsOn.length || dependsOn.includes(publicId)) {
+    invalid("timeline.dependsOn");
+  }
+  dependsOn.forEach(checkPublicId);
+  return schedule(value);
 }
 
 function checkedDeadline(value: NonNullable<Task["deadline"]>) {
@@ -137,7 +152,7 @@ async function requireWorkspaceRef(row: Promise<{ workspaceId: WorkspaceId } | n
   if ((await row)?.workspaceId !== workspaceId) unavailable();
 }
 
-async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatch, current?: Task, undo = false, recurring = false) {
+async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatch, publicId: string, current?: Task, undo = false, recurring = false) {
   const patch: Partial<Pick<Task, keyof TaskPatch>> = {};
   if (fields.title !== undefined) patch.title = requiredText(fields.title, "title", 512);
   if (fields.status !== undefined) {
@@ -169,6 +184,14 @@ async function taskFields(db: Writer, workspaceId: WorkspaceId, fields: TaskPatc
   if (fields.estimateMinutes !== undefined) patch.estimateMinutes = clearable(fields.estimateMinutes, checkedEstimate);
   if (fields.tags !== undefined) {
     patch.tags = fields.tags === null ? undefined : await adoptTags(db, workspaceId, checkedTags(fields.tags), Date.now());
+  }
+  if (fields.timeline !== undefined) {
+    patch.timeline = fields.timeline === null ? undefined : checkedTimeline(fields.timeline, publicId);
+    const tags = fields.tags === undefined ? current?.tags : patch.tags;
+    if (!undo && tags?.some(isTimelineTag)) {
+      const kept = tags.filter(tag => !isTimelineTag(tag));
+      patch.tags = kept.length ? kept : undefined;
+    }
   }
   if (fields.waitingReason !== undefined) {
     patch.waitingReason = clearable(fields.waitingReason, value => boundedText(value, "waitingReason", 2_048));
@@ -259,7 +282,7 @@ function checkPatch(patch: object) {
 async function createTask(db: Writer, workspaceId: WorkspaceId, now: number,
   { publicId, title, ...details }: Extract<TaskDomainCommand, { kind: "task.create" }>, recurring = false) {
   const core = await newFields(db, "tasks", workspaceId, publicId, now);
-  const fields = await taskFields(db, workspaceId, details, undefined, false, recurring);
+  const fields = await taskFields(db, workspaceId, details, publicId, undefined, false, recurring);
   const status = fields.status ?? "inbox";
   const id = await db.insert("tasks", {
     ...core, ...fields, status, title: requiredText(title, "title", 512),
@@ -279,7 +302,7 @@ async function createRepeatSuccessor(db: Writer, task: Task, now: number) {
   const plannedDate = addLocalDays(task.plannedDate, task.repeat === "daily" ? 1 : 7);
   const { title, description, priority, rank, tags, projectId, laneId, workstream, estimateMinutes, repeat } = task;
   const { target } = await createTask(db, task.workspaceId, now, { kind: "task.create",
-    publicId: crypto.randomUUID(), status: "ready", title, description, priority, rank, tags,
+    publicId: crypto.randomUUID(), status: "ready", title, description, priority, rank, tags: tags?.filter(tag => !isTimelineTag(tag)),
     projectId, laneId, workstream, estimateMinutes, plannedDate, repeat }, true);
   return (await db.get("tasks", target.id))!;
 }
@@ -304,7 +327,7 @@ export async function applyTaskDomainCommand(
       let patch: Partial<Task>;
       let createdSuccessor: Task | undefined;
       if (command.kind === "task.update") {
-        patch = await taskFields(db, workspaceId, command.patch, task, options?.undo);
+        patch = await taskFields(db, workspaceId, command.patch, publicId, task, options?.undo);
         checkPatch(patch);
         if (patch.status !== undefined && patch.status !== task.status) {
           if (task.status === "archived") invalidState();

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasVisibleTags } from '../tags/tags.svelte';
   import QuickButton from '../quick-edit/QuickButton.svelte';
   import TagChips from '../tags/TagChips.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -38,7 +39,7 @@
     {/if}
     <QuickButton title={task.title} disabled={disabled || busy} />
   </div>
-  {#if timeLabel || carryLabel || task.reference || origin || priority || status || deadlineLabel || task.repeats || task.tags?.length}
+  {#if timeLabel || carryLabel || task.reference || origin || priority || status || deadlineLabel || task.repeats || hasVisibleTags(task.tags)}
     <div class="board-card-meta">
       {#if timeLabel}<span class="board-meta-item board-meta-time"><span class="board-sr">Scheduled </span>{timeLabel}</span>{/if}
       {#if carryLabel}<span class="board-meta-item board-meta-carry">{carryLabel}</span>{/if}

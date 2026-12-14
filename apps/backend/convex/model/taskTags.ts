@@ -2,6 +2,7 @@ import { defineTable } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
+import { isPlanningTag } from "./taskTimeline";
 import { workspaceMutableFields } from "./values";
 
 /**
@@ -51,7 +52,9 @@ export function tagName(name: string) {
 export const tagKey = (name: string) => name.toLocaleLowerCase("en-US");
 
 export async function tagList(db: DatabaseReader, workspaceId: WorkspaceId) {
-  return db.query("taskTags").withIndex("by_workspace_rank", q => q.eq("workspaceId", workspaceId)).take(tagListLimit + 1);
+  // At most one old list's worth of planning tokens can predate the dedicated fields.
+  const rows = await db.query("taskTags").withIndex("by_workspace_rank", q => q.eq("workspaceId", workspaceId)).take(2 * tagListLimit + 1);
+  return rows.filter(tag => !isPlanningTag(tag.name));
 }
 
 export function publicTag({ publicId, name, color, rank, revision }: Pick<Tag, "publicId" | "name" | "color" | "rank" | "revision">) {
@@ -63,6 +66,7 @@ export async function tagByKey(db: DatabaseReader, workspaceId: WorkspaceId, key
 }
 
 export async function addTag(db: DatabaseWriter, workspaceId: WorkspaceId, name: string, now: number, color?: TagColor) {
+  if (isPlanningTag(name)) invalid("name");
   const tags = await tagList(db, workspaceId);
   if (tags.length >= tagListLimit) throw new ConvexError({ code: "TAG_LIMIT", limit: tagListLimit });
   const rank = tags.length ? tags[tags.length - 1].rank + 1 : 0;
@@ -83,6 +87,7 @@ export async function adoptTags(db: DatabaseWriter, workspaceId: WorkspaceId, na
     const key = tagKey(name);
     if (seen.has(key)) continue;
     seen.add(key);
+    if (isPlanningTag(name)) { adopted.push(name); continue; }
     const listed = await tagByKey(db, workspaceId, key) ?? await addTag(db, workspaceId, name, now);
     adopted.push(listed.name);
   }

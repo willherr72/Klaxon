@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hasVisibleTags } from '../tags/tags.svelte';
   import QuickButton from '../quick-edit/QuickButton.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
@@ -442,7 +443,7 @@
                 <button class="kp-sm" disabled={locked || busy === task.publicId || !today} aria-label={`Plan “${task.title}” for today`}
                   onclick={() => planToday({ publicId: task.publicId, title: task.title })}>Today</button>
               </div>
-              {#if task.status === 'in_progress' || task.tags?.length}<div class="kp-meta">
+              {#if task.status === 'in_progress' || hasVisibleTags(task.tags)}<div class="kp-meta">
                 {#if task.status === 'in_progress'}<span data-tone="progress">In progress</span>{/if}<TagChips tags={task.tags} /></div>{/if}
             </li>
           {/each}

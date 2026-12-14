@@ -72,15 +72,16 @@ Open **Projects**, choose a project, then select **Timeline**. On desktop, scrol
 
 A planned day, a local deadline and a linked Linear deadline are separate events. Linear dates come from the last authorized sync and are read-only. Date-only values stay on their recorded days. Timed deadlines use their saved time zone, falling back to the workspace zone. **Unscheduled** holds work with no dates.
 
-Planner has no dedicated task dependency or project schedule fields. Timeline recognizes the following optional metadata in existing task tags. It never adds tags or derives them from titles.
+The desktop chart orders workstreams by their earliest scheduled date and tasks within each group from earliest to latest. Matching dates keep the project’s existing order. List and Board keep their own order.
 
-| Tag | Timeline display |
-| --- | --- |
-| `workstream:Firmware` | An existing single tag supplies the workstream until you assign or clear it in Planner. Other tags stay in place. |
-| `start:YYYY-MM-DD` and `end:YYYY-MM-DD` | Shows an inclusive bar only for a valid pair. A single endpoint is a point. A planned day and a deadline never form a bar. |
-| `end:due` | With a start, explicitly uses the current Planner deadline as the end. Moving or clearing the deadline updates the span without saving a second end date. |
-| `milestone` | Highlights the task title with its deadline, or the recorded end or source date when there is no local deadline. |
-| `depends-on:<task-public-id>` | Shows **After** with the referenced task's name when loaded in the same project. Missing references stay unresolved. |
+Open a task from Projects to edit **Timeline** under Notes. Changes save automatically.
+
+- Choose **Start** and **End** to draw a bar. A single date shows a point.
+- Choose **Use due date as end** to follow the current Planner deadline. Moving or clearing the deadline updates the bar. Unlinking the end leaves the deadline in place.
+- Turn on **Milestone** to highlight the task at the top of the timeline. It uses the local deadline first, then the scheduled end or a linked Linear deadline.
+- Under **Depends on**, choose **Add task** and search this project by title. The chart lists the predecessor by name on the task row. Removing a link leaves both tasks intact.
+
+Planner still reads older schedules stored in tags. They stay out of the tag picker. Editing the schedule moves it into dedicated task fields and preserves ordinary tags.
 
 ### Keep a day note
 

@@ -1,3 +1,4 @@
+import { readTimeline } from '../../../backend/convex/model/taskTimeline';
 import { addDays, localDate } from '../overview/queries';
 import { workstreamOf } from './workstreams';
 import type { Lane, ProjectTask } from './contracts';
@@ -29,11 +30,9 @@ export function timelineRows(tasks: TimelineTask[], lanes: Lane[], timezone: str
   const names = new Map(all.map(task => [task.publicId, task.title]));
   const laneNames = new Map(lanes.map(lane => [lane._id, lane.name]));
   return tasks.map(task => {
-    const tags = task.tags ?? [];
-    const values = (prefix: string) => tags.filter(tag => tag.toLowerCase().startsWith(prefix))
-      .map(tag => tag.slice(prefix.length).trim()).filter(Boolean);
+    const timeline = readTimeline(task);
     const group = workstreamOf(task, workstreams) || (task.laneId ? laneNames.get(task.laneId) ?? 'Other lanes' : 'Unassigned');
-    const after = values('depends-on:').filter(id => id !== task.publicId).map(id => names.get(id) ?? 'Task outside this selection');
+    const after = timeline.dependsOn.map(id => names.get(id) ?? 'Task outside this selection');
     const marks: Mark[] = [];
     let warning: string | undefined;
     if (task.plannedDate) marks.push({ kind: 'plan', date: task.plannedDate, label: 'Planned ' + day(task.plannedDate) });
@@ -49,14 +48,12 @@ export function timelineRows(tasks: TimelineTask[], lanes: Lane[], timezone: str
         else warning = 'Timed deadline outside calendar range';
       } else warning = 'Timed deadline needs a time zone';
     }
-    const starts = values('start:');
-    const ends = values('end:');
-    const [start] = starts;
+    const { start } = timeline;
     // Only an explicit reference can use the current deadline as the end of a span.
     // A planned day is never a start, and clearing the deadline leaves no stale copy.
-    const useDue = ends[0]?.toLowerCase() === 'due';
-    const end = useDue ? marks.find(mark => mark.kind === 'due')?.date : ends[0];
-    if (starts.length > 1 || ends.length > 1 || (start && !valid(start)) || (end && !valid(end)) || (start && end && start > end)) {
+    const useDue = timeline.end === 'due';
+    const end = useDue ? marks.find(mark => mark.kind === 'due')?.date : timeline.end;
+    if (timeline.ambiguous || (start && !valid(start)) || (end && !valid(end)) || (start && end && start > end)) {
       warning = 'Check schedule dates';
     } else if (start && end) {
       marks.push({ kind: 'range', date: start, end, label: useDue ? 'Starts ' + day(start) : day(start) + ' – ' + day(end) });
@@ -67,7 +64,7 @@ export function timelineRows(tasks: TimelineTask[], lanes: Lane[], timezone: str
       if (valid(source.date)) marks.push({ kind: 'linear', date: source.date,
         label: ['Linear', source.issue, day(source.date), source.stale ? '(last synced)' : ''].filter(Boolean).join(' ') });
     }
-    const milestone = tags.some(tag => tag.toLowerCase() === 'milestone')
+    const milestone = timeline.milestone
       ? marks.find(mark => mark.kind === 'due') ?? marks.find(mark => mark.kind === 'linear' || mark.kind === 'end' || mark.kind === 'range')
       : undefined;
     marks.sort((a, b) => a.date.localeCompare(b.date));

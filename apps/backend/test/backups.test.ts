@@ -215,7 +215,9 @@ test("portable restore preserves list, board and search results when index keys 
 });
 
 test("round-trips portable planning records and remaps all relationships into an isolated workspace", async () => {
-  const { backend, owner, workspaceId, ownerId } = await setup();
+  const { backend, owner, workspaceId, ownerId, taskId } = await setup();
+  const timeline = { start: "2026-11-24", end: "due", milestone: true, dependsOn: ["outside"] };
+  await backend.run(({ db }) => db.patch(taskId, { timeline }));
   const { archive } = await owner.query(exportWorkspace, { workspaceId });
   expect(archive).toContain('"archivedFromStatus":"waiting"');
   expect(archive).not.toContain(workspaceId);
@@ -227,7 +229,7 @@ test("round-trips portable planning records and remaps all relationships into an
     workspaceName: "Example",
     projects: [{ publicId: "project", board: { laneIds: ["lane"] } }],
     lanes: [{ publicId: "lane", projectId: "project", isDefault: true }],
-    tasks: [{ publicId: "task", projectId: "project", laneId: "lane", rank: 0.5, plannedDate: "2026-11-25" }],
+    tasks: [{ publicId: "task", projectId: "project", laneId: "lane", timeline, rank: 0.5, plannedDate: "2026-11-25" }],
     taskSteps: [{ publicId: "step", taskId: "task", completedAt: 2, rank: 0.25 }],
     captures: [{ publicId: "capture", body: "Thought ☕", promotedTaskId: "task" }],
     dayNotes: [{ publicId: "note", localDate: "2026-11-25", body: "" }, { publicId: "linked-note" }],
@@ -463,6 +465,9 @@ test("rejects correctly checksummed payloads with stale, foreign or malformed re
   const malformed = JSON.parse(archive);
   malformed.payload.tasks[0].deadline = { kind: "date", date: "2026-02-30" };
   await expect(owner.mutation(restoreWorkspace, restoreArgs(await rechecksum(malformed)))).rejects.toThrow(/BACKUP_INVALID/);
+  const brokenTimeline = JSON.parse(archive);
+  brokenTimeline.payload.tasks[0].timeline = { milestone: false, dependsOn: ["task"] };
+  await expect(owner.mutation(restoreWorkspace, restoreArgs(await rechecksum(brokenTimeline)))).rejects.toThrow(/BACKUP_INVALID/);
   const ambiguous = JSON.parse(archive);
   ambiguous.payload.tasks.push(ambiguous.payload.tasks[0]);
   await expect(owner.mutation(restoreWorkspace, restoreArgs(await rechecksum(ambiguous)))).rejects.toThrow(/BACKUP_RELATIONSHIP/);

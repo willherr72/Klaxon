@@ -25,7 +25,7 @@ export type AgentEndpoint = {
 };
 
 const projectFields = "Use a workstream name from list_projects, or null on update to clear it. " +
-  "Optional timeline fields edit only the specified tags. start and end are YYYY-MM-DD or null, end can also be 'due' to follow the existing deadline. " +
+  "Optional timeline fields update the project schedule independently of tags. start and end are YYYY-MM-DD or null, end can also be 'due' to follow the existing deadline. " +
   "milestone is a boolean. dependsOn replaces the explicit predecessor task public IDs, [] clears them. Never infer dependencies or dates. ";
 
 export const agentEndpoints = [

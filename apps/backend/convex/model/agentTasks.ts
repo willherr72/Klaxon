@@ -6,7 +6,8 @@ import { enforceAutonomy } from "./autonomy";
 import { checkAgentTaskChange } from "./agentTaskPolicy";
 import { runOperation, type OperationResult } from "./operations";
 import { listTasks, taskByPublicId } from "./reads";
-import { applyTaskDomainCommand, checkedDate, checkPublicId, requiredText, type TaskDomainCommand } from "./taskDomain";
+import { applyTaskDomainCommand, checkPublicId, requiredText, type TaskDomainCommand } from "./taskDomain";
+import { isPlanningTag, readTimeline, schedule } from "./taskTimeline";
 import { taskInverse } from "./taskUndo";
 import { deadline, localDate, priority, taskStatus, unarchivedTaskStatus } from "./values";
 
@@ -20,7 +21,7 @@ function clearable<T extends GenericValidator>(validator: T) {
   return v.optional(v.union(validator, v.null()));
 }
 
-// Partial updates to the existing Timeline tags. Omitted keys and unrelated tags survive.
+// Partial updates to the project schedule. Omitted keys and unrelated tags survive.
 const timelineFields = v.object({
   start: clearable(localDate), end: clearable(v.string()), milestone: v.optional(v.boolean()),
   dependsOn: v.optional(v.array(v.string())),
@@ -125,25 +126,11 @@ async function laneId(db: Reader, workspaceId: WorkspaceId, publicId: string) {
   return row?._id ?? notFound();
 }
 
-// Expose the same explicit metadata the project view reads. Ambiguous legacy tags
-// remain available in tags, without choosing an arbitrary date or workstream.
 function projectMetadata(task: Doc<"tasks">, choices: string[]) {
-  const tags = task.tags ?? [];
-  const values = (prefix: string) => tags.filter(tag => tag.toLowerCase().startsWith(prefix))
-    .map(tag => tag.slice(prefix.length).trim()).filter(Boolean);
-  const single = (prefix: string) => {
-    const matches = values(prefix);
-    return matches.length === 1 ? matches[0] : undefined;
-  };
-  const legacy = single("workstream:");
+  const names = task.tags?.filter(tag => /^workstream:/i.test(tag)).map(tag => tag.slice("workstream:".length).trim()).filter(Boolean);
+  const legacy = names?.length === 1 ? names[0] : undefined;
   const workstream = task.workstream ?? choices.find(name => name.toLowerCase() === legacy?.toLowerCase()) ?? legacy;
-  const start = single("start:");
-  const end = single("end:");
-  const milestone = tags.some(tag => tag.toLowerCase() === "milestone");
-  const dependsOn = values("depends-on:").filter(id => id !== task.publicId);
-  const timeline = start || end || milestone || dependsOn.length
-    ? { start, end: end?.toLowerCase() === "due" ? "due" : end, milestone, dependsOn } : undefined;
-  return { workstream, timeline };
+  return { workstream, timeline: schedule(readTimeline(task)) };
 }
 
 export async function portableTask(db: Reader, task: Doc<"tasks">) {
@@ -154,7 +141,7 @@ export async function portableTask(db: Reader, task: Doc<"tasks">) {
   const { publicId, title, description, status, priority, rank, plannedDate, repeat, repeatSuccessorPublicId, deadline, estimateMinutes,
     tags, waitingReason, waitingPerson, followUpDate, completedAt, archivedAt, createdAt, updatedAt, revision } = task;
   return { publicId, title, description, status, priority, rank, plannedDate, repeat, repeatSuccessorPublicId, deadline, estimateMinutes,
-    tags, waitingReason, waitingPerson, followUpDate, completedAt, archivedAt, createdAt, updatedAt, revision,
+    tags: tags?.filter(tag => !isPlanningTag(tag)), waitingReason, waitingPerson, followUpDate, completedAt, archivedAt, createdAt, updatedAt, revision,
     ...projectMetadata(task, project?.workspaceId === task.workspaceId ? project.workstreams ?? [] : []),
     projectPublicId: project?.workspaceId === task.workspaceId ? project.publicId : undefined,
     lanePublicId: lane?.workspaceId === task.workspaceId ? lane.publicId : undefined };
@@ -194,31 +181,12 @@ export async function portableReceipt(db: Reader, result: OperationResult) {
     revision: result.revision, activityEventPublicId: event.publicId };
 }
 
-function timelineTags(publicId: string, tags: string[], timeline: Infer<typeof timelineFields>) {
-  const { start, end, milestone, dependsOn } = timeline;
-  if (!Object.keys(timeline).length) invalid("timeline");
-  const next = tags.filter(tag => {
-    const key = tag.trim().toLowerCase();
-    return !((start !== undefined && key.startsWith("start:")) || (end !== undefined && key.startsWith("end:"))
-      || (milestone !== undefined && key === "milestone") || (dependsOn !== undefined && key.startsWith("depends-on:")));
-  });
-  if (start != null) next.push("start:" + checkedDate(start, "timeline.start"));
-  if (end != null) next.push("end:" + (end === "due" ? end : checkedDate(end, "timeline.end")));
-  if (start !== undefined || end !== undefined) {
-    const dates = (prefix: string) => next.filter(tag => tag.toLowerCase().startsWith(prefix)).map(tag => tag.slice(prefix.length).trim());
-    const starts = dates("start:");
-    const ends = dates("end:");
-    if (starts.length === 1 && ends.length === 1 && ends[0].toLowerCase() !== "due" && starts[0] > ends[0]) {
-      invalid("timeline.end");
-    }
-  }
-  if (milestone) next.push("milestone");
-  for (const id of dependsOn ?? []) {
-    checkPublicId(id);
-    if (id === publicId) invalid("timeline.dependsOn");
-    next.push("depends-on:" + id);
-  }
-  return next;
+function mergeTimeline(task: Pick<Doc<"tasks">, "publicId" | "tags" | "timeline">, patch: Infer<typeof timelineFields>) {
+  if (!Object.keys(patch).length) invalid("timeline");
+  const current = readTimeline(task);
+  if ((current.multipleStarts && patch.start === undefined) || (current.multipleEnds && patch.end === undefined)) invalid("timeline");
+  const { start = current.start, end = current.end, milestone = current.milestone, dependsOn = current.dependsOn } = patch;
+  return { start: start ?? undefined, end: end ?? undefined, milestone, dependsOn };
 }
 
 export async function createAgentTask(db: Writer, { workspace, actor }: Grant,
@@ -231,8 +199,9 @@ export async function createAgentTask(db: Writer, { workspace, actor }: Grant,
     checkPublicId(publicId);
     const { projectPublicId, lanePublicId, timeline, ...fields } = task;
     if (fields.workstream && fields.tags) fields.tags = fields.tags.filter(tag => !tag.trim().toLowerCase().startsWith("workstream:"));
-    if (timeline) fields.tags = timelineTags(publicId, fields.tags ?? [], timeline);
+
     const command: TaskDomainCommand = { kind: "task.create", publicId, ...fields,
+      ...(timeline && { timeline: mergeTimeline({ publicId, tags: fields.tags }, timeline) }),
       projectId: projectPublicId === undefined ? undefined : await projectId(db, workspace._id, projectPublicId),
       laneId: lanePublicId === undefined ? undefined : await laneId(db, workspace._id, lanePublicId) };
     const change = await applyTaskDomainCommand(db, workspace._id, command);
@@ -266,13 +235,16 @@ export async function updateAgentTask(db: Writer, { workspace, actor }: Grant,
       command.patch.laneId = lanePublicId === null ? null : await laneId(db, workspace._id, lanePublicId);
     }
     const moving = projectPublicId !== undefined && (command.patch.projectId ?? undefined) !== before.projectId;
-    const tags = fields.tags === undefined ? before.tags ?? [] : fields.tags ?? [];
-    // Replacing or clearing the assignment retires its old tag as in Quick edit.
-    const kept = fields.workstream !== undefined || (moving && fields.tags === undefined)
-      ? tags.filter(tag => !tag.trim().toLowerCase().startsWith("workstream:")) : tags;
-    if (timeline || kept.length !== tags.length) {
-      const next = timeline ? timelineTags(publicId, kept, timeline) : kept;
-      command.patch.tags = next.length ? next : null;
+    if (timeline) command.patch.timeline = mergeTimeline(before, timeline);
+    // Replacing ordinary tags must leave old schedules and assignments intact.
+    if (fields.tags !== undefined || fields.workstream !== undefined || moving) {
+      const legacy = before.tags?.filter(isPlanningTag) ?? [];
+      const ordinary = (fields.tags === undefined ? before.tags ?? [] : fields.tags ?? []).filter(tag => !isPlanningTag(tag));
+      const kept = legacy.filter(tag => !/^workstream:/i.test(tag) || (fields.workstream === undefined && !moving));
+      if (fields.tags !== undefined || kept.length !== legacy.length) {
+        const tags = [...ordinary, ...kept];
+        command.patch.tags = tags.length ? tags : null;
+      }
     }
     const { createdSuccessor, ...change } = await applyTaskDomainCommand(db, workspace._id, command, { linearScheduler });
     const after = await db.get("tasks", before._id);

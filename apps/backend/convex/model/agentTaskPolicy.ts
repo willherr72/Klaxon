@@ -12,6 +12,12 @@ function sameDeadline(before: Deadline, after: Deadline) {
   return after.kind === "instant" && before.at === after.at && before.timezone === after.timezone;
 }
 
+function sameTimeline(before: Task["timeline"], after: Task["timeline"]) {
+  if (!before || !after) return before === after;
+  return before.start === after.start && before.end === after.end && before.milestone === after.milestone
+    && before.dependsOn.length === after.dependsOn.length && before.dependsOn.every((id, index) => id === after.dependsOn[index]);
+}
+
 /** A planned-date change an agent made through a planning tool; undoing it restores exactly that date. */
 export type AgentTaskAllowance = { plannedDate?: boolean; deadline?: boolean };
 
@@ -32,7 +38,7 @@ export async function checkAgentTaskChange(db: DatabaseReader, before: Task | nu
   const organizesWork = forceOrganizationCheck ||
     (before?.status ?? "inbox") !== after.status || (before?.priority ?? "none") !== after.priority ||
     (before?.rank ?? 0) !== after.rank || before?.projectId !== after.projectId || before?.laneId !== after.laneId ||
-    before?.workstream !== after.workstream ||
+    before?.workstream !== after.workstream || !sameTimeline(before?.timeline, after.timeline) ||
     before?.plannedDate !== after.plannedDate || before?.followUpDate !== after.followUpDate ||
     before?.estimateMinutes !== after.estimateMinutes || !sameDeadline(before?.deadline, after.deadline) ||
     previousTags.length !== nextTags.length || previousTags.some((tag, index) => tag !== nextTags[index]);

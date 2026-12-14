@@ -159,3 +159,29 @@ test("Dot reads the tag list and tags tasks with it", async () => {
   expect((await task("dot-task")).tags).toEqual(["hw", "math"]);
   expect((await tags()).map(row => row.name)).toEqual(["hw", "math"]);
 });
+
+test("legacy planning tokens leave room for ordinary tags and cannot be retagged from Settings", async () => {
+  const { t, workspaceId, tags, apply, task, write } = await fixture();
+  await t.run(async ({ db }) => {
+    for (let rank = 0; rank < tagListLimit; rank++) {
+      const name = "depends-on:task-" + rank;
+      await db.insert("taskTags", { ...recordVersion, workspaceId, name, key: name, rank, publicId: "tag-" + rank, color: "red" });
+    }
+  });
+  expect(await tags()).toEqual([]);
+  await expect(apply({ kind: "delete", publicId: "tag-0", expectedRevision: 1 })).rejects.toThrow("NOT_FOUND");
+  await expect(apply({ kind: "create", name: "End:Due" })).rejects.toThrow("INVALID_ARGUMENT");
+  const visible = ["Milestones", "Start:here", "end:review", "Code"];
+  const tokens = ["workstream:Firmware", "start:2027-03-02", "end:due", "milestone", "depends-on:task-0"];
+  await write({ kind: "task.create", publicId: "gate", title: "Review", tags: [...tokens, ...visible] });
+  expect((await tags()).map(row => row.name)).toEqual(visible);
+  const first = (await tags())[0];
+  await expect(apply({ kind: "update", publicId: first.publicId, expectedRevision: 1, name: "Milestone" })).rejects.toThrow("INVALID_ARGUMENT");
+  expect((await task("gate")).tags).toEqual([...tokens, ...visible]);
+  const timeline = { start: "2027-03-04", end: "due", milestone: true, dependsOn: ["task-0"] };
+  await write({ kind: "task.update", publicId: "gate", expectedRevision: 1, patch: { timeline } });
+  expect(await task("gate")).toMatchObject({ timeline, tags: ["workstream:Firmware", ...visible] });
+  await write({ kind: "task.update", publicId: "gate", expectedRevision: 2, patch: { timeline: null } });
+  expect((await task("gate")).timeline).toBeUndefined();
+  expect((await task("gate")).tags).toEqual(["workstream:Firmware", ...visible]);
+});
