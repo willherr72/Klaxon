@@ -339,7 +339,7 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual((await box(row.locator('svg'))).slice(2), [16, 16]);
   assert.equal(await page.evaluate(() => globalThis.settingsPage.request), undefined);
   await row.click();
-  assert.equal(await page.evaluate(() => globalThis.settingsPage.request), 'autonomy');
+  assert.equal(await page.evaluate(() => globalThis.settingsPage.request), 'agents');
   assert.equal(await page.evaluate(() => globalThis.location.hash), '#/settings');
 
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);

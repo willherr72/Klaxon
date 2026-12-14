@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Klaxon Planner
+
+- **Settings is rebuilt around a short list of sections.** On a computer the sections sit in a list down the left: General, Connections, Dot and agents, Tags, Workspaces, Backup and restore, and Activity. On a phone the same sections are a short list that opens one page at a time. **Connections** shows every connection on one line with its status; opening one shows its teams, repositories or calendars, each with one status line, a refresh interval and a refresh button. Pause and Disconnect are on that page, and Disconnect asks first. Saved consent and sync history moved under **Advanced**. A GitHub connection has a new **Find my pull requests** switch: when it is on, opening Pull requests adds each open pull request you opened to Inbox as a task with a link, at most 10 per repository per check. Review requests are not added, and nothing is closed or completed. **Dot and agents** shows what Dot may do on its own in three lines with one Edit button, any plan waiting for you, and each agent with access on its own row. Every setting that existed before is still there.
+- **Linear teams are shown by name.** A Linear connection listed its teams by their long ID. Klaxon now remembers each team's name when you connect with an API key, and Settings shows the name for refresh intervals and import filters. A connection made before this update shows IDs until its key is entered again.
+
 ## [2.0.21] — 2026-12-11
 
 ### Klaxon Planner

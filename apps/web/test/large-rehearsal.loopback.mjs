@@ -50,6 +50,7 @@ test('a fresh planner resumes a committed batch and the full workspace matches i
       } });
       await first.goto(entry + '#/settings');
       await signIn(first, credentials.username, credentials.password);
+      await first.locator('[data-row="backup"]').click();
       await first.getByLabel('Legacy export files').setInputFiles(Object.keys(original).map(key => join(source, key + '.json')));
       await first.getByLabel('Rehearsal timezone').fill('America/Chicago');
       await first.getByRole('button', { name: 'Review rehearsal', exact: true }).click();
@@ -75,6 +76,7 @@ test('a fresh planner resumes a committed batch and the full workspace matches i
       const resumed = await pageFor(browser, site, url);
       await resumed.goto(entry + '#/settings');
       await signIn(resumed, credentials.username, credentials.password);
+      await resumed.locator('[data-row="backup"]').click();
       await resumed.getByRole('button', { name: 'Find unfinished rehearsals' }).click();
       await resumed.getByText(manifestHash, { exact: true }).waitFor();
       await resumed.getByRole('button', { name: 'Resume rehearsal', exact: true }).click();

@@ -52,8 +52,7 @@
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
   import PublicAccountForm from './PublicAccountForm.svelte';
-  import WorkspaceSettings from './settings/WorkspaceSettings.svelte';
-  import SettingsPhone from './settings/SettingsPhone.svelte';
+  import Settings from './settings/Settings.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
   import './development.css';
@@ -1598,25 +1597,15 @@
 {#snippet settingsPage(active: Session, personal: Workspace)}
   {#key active}
     {#key personal._id}
-      {#if phone}
-      <!-- Phones get a short index that opens one page at a time, with the version and Sign out at its foot. -->
-      <SettingsPhone client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
-        legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
+      <!-- A phone gets a short list that opens one page at a time; a computer gets the list beside the open page.
+           The desktop top bar holds search, New task and Settings only, so Sign out is here on both. -->
+      <Settings layout={phone ? 'phone' : 'desktop'} client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId}
+        workspaceName={personal.name} legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
         disabled={!connected || accountBusy}
         onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
         onStartupWritePending={pending => startupWritePending = pending}
         onWorkspaceLink={guardWorkspaceLink}
         onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-      {:else}
-      <!-- The desktop top bar holds search, New task and Settings only, so Sign out is on this page. -->
-      <WorkspaceSettings client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId} workspaceName={personal.name}
-        legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
-        disabled={!connected || accountBusy}
-        onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
-        onStartupWritePending={pending => startupWritePending = pending}
-        onWorkspaceLink={guardWorkspaceLink}
-        onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire} />
-      {/if}
     {/key}
   {/key}
 {/snippet}

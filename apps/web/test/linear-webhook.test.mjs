@@ -44,7 +44,10 @@ before(async () => {
           reads.push({name, args, receive, fail: code => fail(new ConvexError(code))});
           const values = {'connections:list':page([row]), 'connections:checkpoints':page([]),
             'connections:linearTeams':[{teamId:'team-fixture',refreshState:'ready',checkpointRevision:0}],
-            'connections:outlookCalendars':[], 'linearWebhooks:status':status };
+            'connections:outlookCalendars':[], 'linearWebhooks:status':status,
+            // The connection's own page also shows what it imports and its status sync.
+            'connectionFilters:get':{consentedTeamIds:['team-fixture'], selectedTeamIds:null, excludedIssueIds:[], globalFiltersApplied:false},
+            'linearStatusSync:get':{publicId:'linear-1', revision:1, enabled:false, canWrite:false, pending:0} };
           queueMicrotask(() => receive(values[name]));
           return () => {};
         },
@@ -81,8 +84,10 @@ async function open(t) {
   page.setDefaultTimeout(3000);
   await page.goto(origin);
   const button = name => page.getByRole('button', {name, exact:true});
-  await button('Sync details').click();
-  return {page, button};
+  // The webhook is managed on the connection's own page.
+  const connection = () => page.locator('[data-connection-id="linear-1"]').click();
+  await connection();
+  return {page, button, connection};
 }
 
 async function fill(page) {
@@ -92,7 +97,7 @@ async function fill(page) {
 }
 
 test('explicit registration shows the backend URL, guards edits and clears the secret before acknowledgment', async t => {
-  const {page, button} = await open(t);
+  const {page, button, connection} = await open(t);
   await button('Manage issue webhook').waitFor();
   assert.equal(await page.evaluate(() => globalThis.fixture.reads.some(read => read.name === 'linearWebhooks:status')), false);
   await button('Manage issue webhook').click();
@@ -100,7 +105,10 @@ test('explicit registration shows the backend URL, guards edits and clears the s
   assert.equal(await page.getByLabel('Signing secret').getAttribute('type'), 'password');
   await fill(page);
   await page.waitForFunction(() => globalThis.fixture.dirty);
-  assert.ok(await button('Sync details').isDisabled());
+  // Unsaved webhook details hold the page: no way back to the list, and no other editor.
+  assert.ok(await button('Connections').isDisabled());
+  assert.ok(await button('Edit import filters').isDisabled());
+  assert.ok(await page.locator('[data-open="history"]').isDisabled());
   const saved = await page.evaluate(() => JSON.stringify([globalThis.fixture.drafts(), localStorage, sessionStorage]));
   assert.equal(saved.includes(secret), false);
   const submit = button('Register webhook');
@@ -120,7 +128,7 @@ test('explicit registration shows the backend URL, guards edits and clears the s
   assert.equal(await page.getByLabel('Signing secret').count(), 0);
   await page.addInitScript(status => { globalThis.initialStatus = status; }, registered);
   await page.reload();
-  await button('Sync details').click();
+  await connection();
   await button('Manage issue webhook').click();
   await page.getByText(webhookId, {exact:true}).waitFor();
   await page.getByText(organizationId, {exact:true}).waitFor();

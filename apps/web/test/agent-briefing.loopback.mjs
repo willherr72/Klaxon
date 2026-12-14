@@ -102,18 +102,19 @@ test('Settings approves a carried task and its placement, briefing, and focus in
       const settings = await pageFor(browser, site, url);
       await settings.goto(entry + '#/settings');
       await signIn(settings, credentials.username, credentials.password);
-      const review = settings.getByRole('region', { name: 'Agent plan proposals' });
+      await settings.locator('[data-row="agents"]').click();
+      const review = settings.getByRole('region', { name: 'Waiting for you' });
       await review.getByText('No pending proposals.', { exact: true }).waitFor();
       const rejectedProposal = await propose(drop);
       const excludedTask = () => owner.query('tasks:get', { workspaceId, publicId: drop.publicId });
       const originalExcludedTask = await excludedTask();
-      const policy = settings.getByRole('region', { name: 'Planning autonomy' });
+      const policy = settings.getByRole('region', { name: 'What Dot may do on its own' });
       await policy.getByRole('button', { name: 'Edit planning policy' }).click();
       await policy.getByLabel('Plan application').selectOption('review');
       await policy.getByLabel('Exclude individual tasks').fill(drop.title);
       await policy.getByRole('button', { name: 'Exclude ' + drop.title, exact: true }).click();
       await policy.getByRole('button', { name: 'Save planning policy' }).click();
-      await policy.getByText('Agent plans require owner approval.', { exact: true }).waitFor();
+      await policy.getByText('Ask me first', { exact: true }).waitFor();
       const savedPolicy = await owner.query('autonomy:get', { workspaceId });
       assert.equal(savedPolicy.revision, 2);
       assert.deepEqual(savedPolicy.policy.excludedTaskPublicIds, [drop.publicId]);
@@ -122,7 +123,17 @@ test('Settings approves a carried task and its placement, briefing, and focus in
       assert.equal(denied.structuredContent.error.code, 'AUTONOMY_OUT_OF_SCOPE');
       const acceptedProposal = await propose(keep);
       const proposalFor = task => review.getByRole('article').filter({ hasText: task.briefing });
-      const rejected = proposalFor(drop);
+      // Each waiting plan is one row; its review opens under the row, one plan at a time.
+      const plans = review.getByRole('listitem').filter({ has: settings.getByRole('button', { name: /^(Review|Close)$/ }) });
+      const openProposal = async (task, waiting) => {
+        await plans.nth(waiting - 1).waitFor();
+        for (let index = 0; index < waiting && !await proposalFor(task).count(); index++) {
+          const open = plans.nth(index).getByRole('button', { name: 'Review', exact: true });
+          if (await open.count()) await open.click();
+        }
+        return proposalFor(task);
+      };
+      const rejected = await openProposal(drop, 2);
       const accepted = proposalFor(keep);
       await rejected.getByText('Add ' + drop.title + ' to day focus.', { exact: true }).waitFor();
       await rejected.getByRole('button', { name: 'Approve', exact: true }).click();
@@ -133,6 +144,7 @@ test('Settings approves a carried task and its placement, briefing, and focus in
       await rejected.getByRole('button', { name: 'Reject', exact: true }).click();
       await rejected.getByRole('button', { name: 'Confirm rejection', exact: true }).click();
       await review.getByText('Proposal rejected.', { exact: true }).waitFor();
+      await openProposal(keep, 1);
       await accepted.getByText('Add ' + keep.title + ' to day focus.', { exact: true }).waitFor();
       await accepted.getByText(keep.title + ' · ' + fromDate + ' → ' + localDate, { exact: true }).waitFor();
       await accepted.getByRole('button', { name: 'Approve', exact: true }).click();

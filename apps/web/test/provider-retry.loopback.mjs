@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { ConvexHttpClient } from 'convex/browser';
 import { chromium } from 'playwright-core';
 import { withLocalProvider } from '../../backend/test/provider.local.mjs';
-import { activateFixtureConnection, assets, entry, pageFor, root, signIn } from './planner-fixture.mjs';
+import { activateFixtureConnection, assets, entry, openConnection, pageFor, root, signIn } from './planner-fixture.mjs';
 
 test('Settings resets five exhausted retries and the planner keeps the local edit through the next Linear page', {
   // Production backoffs are 30, 60, 120 and 240 seconds.
@@ -68,8 +68,9 @@ test('Settings resets five exhausted retries and the planner keeps the local edi
         return page;
       }
       const settings = await open('settings');
-      const integration = settings.getByRole('region', { name: 'Integrations' });
-      await integration.getByRole('button', { name: 'Sync details' }).click();
+      // Stream health and the retry reset are on the connection's Sync history page.
+      const integration = await openConnection(settings, 'linear');
+      await integration.locator('[data-open="history"]').click();
       const success = integration.getByText(/^Last successful sync/);
       const successLabel = await success.innerText();
       assert.doesNotMatch(successLabel, /None recorded/);

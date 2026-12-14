@@ -51,9 +51,23 @@ function scopesFor(current: string[] | undefined, statusSync: boolean | undefine
   return statusSync ? ["read", "write"] : [...(current ?? [])].sort();
 }
 
+// Names are kept for consented teams only. A team this key no longer lists keeps the name it had; a renamed one
+// takes the new name. Returns nothing when there is nothing to change, so a key check never rewrites the row idly.
+function mergedTeamNames(scopeIds: string[], current: Record<string, string> | undefined, learned: Record<string, string> | undefined) {
+  if (!learned) return undefined;
+  const names: Record<string, string> = {};
+  for (const teamId of scopeIds.slice(0, 64)) {
+    const name = [...(learned[teamId] ?? current?.[teamId] ?? "").trim()].slice(0, 120).join("").trim();
+    if (name && /^[A-Za-z0-9.:@/+~=-][A-Za-z0-9._:@/+~=-]{0,511}$/u.test(teamId)) names[teamId] = name;
+  }
+  const before = current ?? {};
+  const same = Object.keys(names).length === Object.keys(before).length && Object.keys(names).every(id => names[id] === before[id]);
+  return same ? undefined : names;
+}
+
 export const finish = internalMutation({
   args: { ...connectionArgs, expectedSecretRevision: v.number(), iv: v.string(), sealed: v.string(),
-    statusSync: v.optional(v.boolean()) },
+    statusSync: v.optional(v.boolean()), teamNames: v.optional(v.record(v.string(), v.string())) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const { row } = await loadConnection(ctx, args);
@@ -67,6 +81,8 @@ export const finish = internalMutation({
       expectedConnectionRevision: args.expectedRevision, expectedSecretRevision: args.expectedSecretRevision,
       provider: "linear", accountId: row.accountId, grantedScopes: requestedScopes, iv: args.iv, sealed: args.sealed });
     if (args.statusSync) await ctx.db.patch("integrationConnections", row._id, { linearStatusSync: true });
+    const linearTeamNames = mergedTeamNames(row.scopeIds, row.linearTeamNames, args.teamNames);
+    if (linearTeamNames) await ctx.db.patch("integrationConnections", row._id, { linearTeamNames });
     return null;
   },
 });
@@ -90,7 +106,7 @@ export function defineLinearApiKeyConnect(send: typeof fetch) {
       const envelope = await sealProviderTokens({ ...binding, requestedScopes: scopesFor(binding.requestedScopes, statusSync) },
         secretRevision + 1, { accessToken: key });
       await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope,
-        ...(statusSync && { statusSync }) });
+        ...(statusSync && { statusSync }), teamNames: viewer.teamNames });
       return null;
     },
   });
@@ -171,7 +187,7 @@ export function defineLinearApiKeySetup(send: typeof fetch) {
       const envelope = await sealProviderTokens({ ...binding, requestedScopes: scopesFor(binding.requestedScopes, statusSync) },
         secretRevision + 1, { accessToken: key });
       await ctx.runMutation(internal.linearApiKey.finish, { ...address, expectedSecretRevision: secretRevision, ...envelope,
-        ...(statusSync && { statusSync }) });
+        ...(statusSync && { statusSync }), teamNames: account.teamNames });
       // A retry that completes a connection whose first attempt stopped after its consent still made it.
       const fresh = created || secretRevision === 0;
       return { publicId: existing.publicId, teams: binding.scopeIds.length, moreTeams: fresh && account.moreTeams, created: fresh };

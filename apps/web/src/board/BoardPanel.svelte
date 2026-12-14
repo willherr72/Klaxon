@@ -484,7 +484,7 @@
       <header class="board-panel-head"><h2>Dot's plan</h2><a class="board-panel-link" href="#/settings">Planning settings</a></header>
       <p class="board-panel-hint">Proposals from Dot wait here until you apply or dismiss them.</p>
       <div class="board-dot">
-        <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} />
+        <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} inline />
       </div>
     {/if}
   </div>

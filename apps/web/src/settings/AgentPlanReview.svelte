@@ -2,7 +2,8 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy } from 'svelte';
-  import StatusPill from './StatusPill.svelte';
+  import Icon from '../ui/Icon.svelte';
+  import './ks.css';
   import { unscheduledReasons, type PlanPreview } from '../calendar/calendar-contract';
   import ConfirmedPlanTasks from '../calendar/ConfirmedPlanTasks.svelte';
   import { errorCode, taskPlanReviewLimitMessage } from '../contracts';
@@ -32,13 +33,23 @@
     reject: makeFunctionReference<'mutation', Write>('agentPlans:reject'),
   };
 
-  let { client, workspaceId, disabled = false, onUnauthenticated, onDirtyChange }: {
+  /**
+   * `link`: where a phone reviews a plan. With it, each plan's Review goes there and nothing is decided here.
+   * `inline`: no group label and every plan open, for the board's side panel.
+   */
+  let { client, workspaceId, disabled = false, link, inline = false, onUnauthenticated, onDirtyChange }: {
     client: ConvexClient;
     workspaceId: string;
     disabled?: boolean;
+    link?: string;
+    inline?: boolean;
     onUnauthenticated: () => void;
     onDirtyChange?: (dirty: boolean) => void;
   } = $props();
+  const uid = $props.id();
+  const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  /** The plan whose review is open under its row. */
+  let opened = $state<string>();
 
   let proposals = $state.raw<Proposal[]>();
   let unavailable = $state.raw<Revision[]>([]);
@@ -159,127 +170,177 @@
     }
   }
 
+  function count(amount: number, word: string) {
+    return `${amount} ${word}${amount === 1 ? '' : 's'}`;
+  }
+
+  /** "Dot’s plan for Monday, Dec 14". */
+  function planTitle(row: Proposal) {
+    const day = Date.parse(row.localDate + 'T00:00:00Z');
+    return `${row.agentLabel}’s plan for ${Number.isNaN(day) ? row.localDate : dayFormat.format(day)}`;
+  }
+
+  /** "Moves 3 tasks and adds 2 time blocks". */
+  function planSummary(row: Proposal) {
+    const moves = row.placements.filter(placement => placement.action === 'move').length;
+    const adds = row.placements.length - moves;
+    const parts = [
+      moves ? `moves ${count(moves, 'task')}` : '',
+      adds ? `adds ${count(adds, 'time block')}` : '',
+      row.carryForwards?.length ? `carries ${count(row.carryForwards.length, 'task')} forward` : '',
+      row.briefing !== undefined ? 'updates the briefing' : '',
+      row.unscheduled.length ? `leaves ${count(row.unscheduled.length, 'task')} unscheduled` : '',
+    ].filter(Boolean);
+    if (!parts.length) return 'No calendar changes';
+    const text = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+    return text[0].toUpperCase() + text.slice(1);
+  }
+
   function formatRange(startAt: number, endAt: number, timezone: string) {
     const formatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: timezone });
     return `${formatter.format(startAt)}–${formatter.format(endAt)}`;
   }
 </script>
 
-<section class="k-settings-section" aria-labelledby="agent-plan-review">
-  <div class="k-settings-row">
-    <div class="k-settings-row-text">
-      <h2 class="k-settings-title" id="agent-plan-review">Agent plan proposals</h2>
-      <p class="k-settings-desc">Plans that wait for your approval before they change your calendar.</p>
-    </div>
-    {#if visible?.length}
-      <div class="k-settings-row-control">
-        <StatusPill tone="waiting" label={visible.length === 1 ? '1 pending' : visible.length + ' pending'} />
+{#snippet review(row: Proposal)}
+  {@const approvalStale = stale.some(revision => matches(row, revision))}
+  <article class="proposal" id={`${uid}-plan-${row.publicId}`}>
+    <h3><time datetime={row.localDate}>{row.localDate}</time> · {row.timezone}</h3>
+    {#if inline}<p>{row.agentLabel}</p>{/if}
+    <p>{row.reason}</p>
+    {#if row.briefing !== undefined}
+      <h4>Daily briefing</h4>
+      {#if row.previousBriefing}<p>Current briefing</p><blockquote>{row.previousBriefing}</blockquote>{/if}
+      <p>Proposed briefing</p><blockquote>{row.briefing}</blockquote>
+    {/if}
+    {#if row.carryForwards?.length}
+      <h4>Carry-forward changes</h4>
+      <ol>
+        {#each row.carryForwards as carry (carry.taskPublicId)}
+          <li>{carry.taskTitle} · <time datetime={carry.fromDate}>{carry.fromDate}</time> → <time datetime={carry.toDate}>{carry.toDate}</time></li>
+        {/each}
+      </ol>
+    {/if}
+    <h4>Calendar changes</h4>
+    {#if row.outlookMayBeStale}<p>Outlook availability may be out of date for this plan.</p>{/if}
+    {#if row.placements.length}
+      <ul>
+        {#each row.placements as placement (placement.taskPublicId)}
+          {@const destination = formatRange(placement.startAt, placement.endAt, row.timezone)}
+          {#if placement.action === 'move' && placement.previousStartAt !== undefined && placement.previousEndAt !== undefined}
+            <li>Move {placement.taskTitle} from {formatRange(placement.previousStartAt, placement.previousEndAt, row.timezone)} to {destination}</li>
+          {:else}
+            <li>{placement.action === 'move' ? 'Move' : 'Schedule'} {placement.taskTitle} at {destination}</li>
+          {/if}
+        {/each}
+      </ul>
+    {:else}
+      <p>No calendar changes.</p>
+    {/if}
+    {#if row.unscheduled.length}
+      <h4>Unscheduled work</h4>
+      <ul>
+        {#each row.unscheduled as item (item.taskPublicId)}
+          <li>{item.taskTitle} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
+        {/each}
+      </ul>
+    {/if}
+    {#if row.confirmedTasks?.length}
+      <ConfirmedPlanTasks tasks={row.confirmedTasks} />
+    {/if}
+    {#if row.focusTasks.length}
+      <p>Add {row.focusTasks.map(task => task.taskTitle).join(', ')} to day focus.</p>
+    {/if}
+    {#if row.expiresAt <= now}
+      <p>Proposal expired.</p>
+    {:else if current === row && selection}
+      <div class="actions">
+        <button type="button" class="ks-btn ks-btn-primary" disabled={disabled} onclick={confirm}>
+          {selection.decision === 'approve' ? 'Confirm approval' : 'Confirm rejection'}
+        </button>
+        <button type="button" class="ks-btn" onclick={() => selection = undefined}>Cancel</button>
+      </div>
+    {:else}
+      {#if approvalStale}<p>This revision can no longer be applied.</p>{/if}
+      <div class="actions">
+        <button type="button" class="ks-btn ks-btn-primary" disabled={disabled || Boolean(attempt) || approvalStale} onclick={() => select(row, 'approve')}>Approve</button>
+        <button type="button" class="ks-btn" disabled={disabled || Boolean(attempt)} onclick={() => select(row, 'reject')}>Reject</button>
       </div>
     {/if}
-  </div>
-  <div class="k-settings-body">
+  </article>
+{/snippet}
+
+<section class="ks plans" aria-labelledby={inline ? undefined : `${uid}-heading`} aria-label={inline ? 'Agent plan proposals' : undefined}>
+  {#if !inline}<h2 class="ks-group" id={`${uid}-heading`}>Waiting for you</h2>{/if}
   {#if signedOut}
-    <p role="alert">Sign in again to review proposals.</p>
+    <p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>Sign in again to review proposals.</span></p>
   {:else}
-    {#if notice}<p role="status">{notice}</p>{/if}
-    {#if error}<p role="alert">{error}</p>{/if}
+    {#if notice}<p class="ks-note" role="status">{notice}</p>{/if}
+    {#if error}<p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>{error}</span></p>{/if}
     {#if writing}
-      <p role="status">Submitting decision…</p>
+      <p class="ks-note" role="status">Submitting decision…</p>
     {:else if attempt}
-      <button type="button" disabled={disabled} onclick={submit}>Retry decision</button>
+      <button type="button" class="ks-btn plans-start" disabled={disabled} onclick={submit}>Retry decision</button>
     {/if}
     {#if loadError}
-      <p role="alert">Proposals could not be loaded.</p>
-      <button type="button" disabled={disabled} onclick={() => refresh++}>Reload proposals</button>
+      <p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>Proposals could not be loaded.</span></p>
+      <button type="button" class="ks-btn plans-start" disabled={disabled} onclick={() => refresh++}>Reload proposals</button>
     {:else if !visible}
-      <p role="status">Loading proposals…</p>
+      <p class="ks-note" role="status">Loading proposals…</p>
     {:else if !visible.length}
-      <p>No pending proposals.</p>
+      {#if inline}
+        <p class="ks-note">No pending proposals.</p>
+      {:else}
+        <div class="ks-list"><div class="ks-row"><span class="ks-txt plans-none">No pending proposals.</span></div></div>
+      {/if}
+    {:else if inline}
+      {#each visible as row (row.publicId)}{@render review(row)}{/each}
     {:else}
-      {#each visible as row (row.publicId)}
-        {@const approvalStale = stale.some(revision => matches(row, revision))}
-        <article class="proposal">
-          <h3><time datetime={row.localDate}>{row.localDate}</time> · {row.timezone}</h3>
-          <p>{row.agentLabel}</p>
-          <p>{row.reason}</p>
-          {#if row.briefing !== undefined}
-            <h4>Daily briefing</h4>
-            {#if row.previousBriefing}<p>Current briefing</p><blockquote>{row.previousBriefing}</blockquote>{/if}
-            <p>Proposed briefing</p><blockquote>{row.briefing}</blockquote>
-          {/if}
-          {#if row.carryForwards?.length}
-            <h4>Carry-forward changes</h4>
-            <ol>
-              {#each row.carryForwards as carry (carry.taskPublicId)}
-                <li>{carry.taskTitle} · <time datetime={carry.fromDate}>{carry.fromDate}</time> → <time datetime={carry.toDate}>{carry.toDate}</time></li>
-              {/each}
-            </ol>
-          {/if}
-          <h4>Calendar changes</h4>
-          {#if row.outlookMayBeStale}<p>Outlook availability may be out of date for this plan.</p>{/if}
-          {#if row.placements.length}
-            <ul>
-              {#each row.placements as placement (placement.taskPublicId)}
-                {@const destination = formatRange(placement.startAt, placement.endAt, row.timezone)}
-                {#if placement.action === 'move' && placement.previousStartAt !== undefined && placement.previousEndAt !== undefined}
-                  <li>Move {placement.taskTitle} from {formatRange(placement.previousStartAt, placement.previousEndAt, row.timezone)} to {destination}</li>
-                {:else}
-                  <li>{placement.action === 'move' ? 'Move' : 'Schedule'} {placement.taskTitle} at {destination}</li>
-                {/if}
-              {/each}
-            </ul>
-          {:else}
-            <p>No calendar changes.</p>
-          {/if}
-          {#if row.unscheduled.length}
-            <h4>Unscheduled work</h4>
-            <ul>
-              {#each row.unscheduled as item (item.taskPublicId)}
-                <li>{item.taskTitle} · {unscheduledReasons[item.reason]}{item.remainingMinutes === undefined ? '' : ` · ${item.remainingMinutes} min remaining`}</li>
-              {/each}
-            </ul>
-          {/if}
-          {#if row.confirmedTasks?.length}
-            <ConfirmedPlanTasks tasks={row.confirmedTasks} />
-          {/if}
-          {#if row.focusTasks.length}
-            <p>Add {row.focusTasks.map(task => task.taskTitle).join(', ')} to day focus.</p>
-          {/if}
-          {#if row.expiresAt <= now}
-            <p>Proposal expired.</p>
-          {:else if current === row && selection}
-            <div class="actions">
-              <button type="button" class="k-primary" disabled={disabled} onclick={confirm}>
-                {selection.decision === 'approve' ? 'Confirm approval' : 'Confirm rejection'}
-              </button>
-              <button type="button" onclick={() => selection = undefined}>Cancel</button>
+      <div class="ks-list" role="list">
+        {#each visible as row (row.publicId)}
+          {@const open = !link && opened === row.publicId}
+          <div class="plans-item" role="listitem">
+            <div class="ks-row">
+              <span class="ks-tile" data-kind="dot"><Icon name="spark" /></span>
+              <span class="ks-txt"><span id={`${uid}-title-${row.publicId}`}>{planTitle(row)}</span>
+                <span class="ks-sub" class:ks-warn={row.expiresAt <= now}>{row.expiresAt <= now ? 'Expired' : planSummary(row)}</span></span>
+              {#if link}
+                <a class="ks-btn ks-btn-primary" href={link} aria-describedby={`${uid}-title-${row.publicId}`}>Review</a>
+              {:else}
+                <button type="button" class={['ks-btn', !open && 'ks-btn-primary']} aria-expanded={open}
+                  aria-controls={open ? `${uid}-plan-${row.publicId}` : undefined} aria-describedby={`${uid}-title-${row.publicId}`}
+                  onclick={() => opened = open ? undefined : row.publicId}>{open ? 'Close' : 'Review'}</button>
+              {/if}
             </div>
-          {:else}
-            {#if approvalStale}<p>This revision can no longer be applied.</p>{/if}
-            <div class="actions">
-              <button type="button" disabled={disabled || Boolean(attempt) || approvalStale} onclick={() => select(row, 'approve')}>Approve</button>
-              <button type="button" disabled={disabled || Boolean(attempt)} onclick={() => select(row, 'reject')}>Reject</button>
-            </div>
-          {/if}
-        </article>
-      {/each}
+            {#if open}{@render review(row)}{/if}
+          </div>
+        {/each}
+      </div>
     {/if}
   {/if}
-  </div>
 </section>
 
 <style>
+  .plans { display: flex; flex-direction: column; gap: 8px; min-inline-size: 0; }
+  .plans-item + .plans-item { border-block-start: 1px solid var(--ks-faint); }
+  .plans-start { align-self: flex-start; }
+  .plans-none { color: var(--planner-text-muted, #666979); font-size: 13px; }
   article {
     display: grid;
     gap: 8px;
-    padding-block-start: 12px;
-    border-block-start: 1px solid var(--planner-border, #e0e2e9);
+    padding: 12px;
+    border-block-start: 1px solid var(--ks-faint, var(--planner-border, #e0e2e9));
+    color: var(--planner-text-secondary, #515567);
+    font-size: 13px;
+    line-height: 20px;
     overflow-wrap: anywhere;
   }
+  .plans > article { padding-inline: 0; }
 
   article :is(h3, h4, p, ul, ol, blockquote) { margin: 0; }
-  article h4 { margin-block-start: 4px; color: var(--planner-text-muted, #666979); font-size: 11px; font-weight: 650;
-    letter-spacing: 0.6px; text-transform: uppercase; }
+  article h3 { color: var(--planner-text, #252631); font-size: 13px; font-weight: 600; }
+  article h4 { margin-block-start: 4px; color: var(--planner-text-muted, #666979); font-size: 12px; font-weight: 600;
+    letter-spacing: 0.02em; }
   article :is(ul, ol) { padding-inline-start: 1.2rem; }
   blockquote {
     padding: 8px 12px;

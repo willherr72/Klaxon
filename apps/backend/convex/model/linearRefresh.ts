@@ -59,7 +59,9 @@ export async function listLinearTeams(db: DatabaseReader, connection: Connection
   const teams = await selectedLinearTeams(db, connection);
   return Promise.all(teams.map(async teamId => {
     const row = await checkpointFor(db, connection, teamId);
-    return { teamId, checkpointRevision: row?.revision ?? 0, ...await teamStatus(db, connection, row, now),
+    const name = connection.linearTeamNames?.[teamId];
+    // No stored name (an older connection, or a team Linear did not list): the caller shows the ID.
+    return { teamId, ...(name !== undefined && { name }), checkpointRevision: row?.revision ?? 0, ...await teamStatus(db, connection, row, now),
       hasNextPage: !!row?.cursor, ...(row?.retryAt !== undefined && { retryAt: row.retryAt }),
       ...(row?.lastSuccessAt !== undefined && { lastSuccessAt: row.lastSuccessAt }),
       ...(row?.linearScan?.connectionRevision === connection.revision && row.linearScan.lastCompleteAt !== undefined &&
