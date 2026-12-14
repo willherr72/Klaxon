@@ -5,12 +5,18 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [2.0.24] — 2026-12-14
 
 ### Klaxon Planner
 
-- **Automatic update checks.** Planner checks for updates when you open the Windows or Android app. You choose when to download and install each update.
+- **Automatic update checks.** On 2.0.23, choose **Check for updates** in Settings to get this release. From 2.0.24 onward, Planner checks automatically when you open or return to the Windows or Android app. You choose when to download and install each update.
 - **Projects use Planner statuses.** List and Board now group tasks by Inbox, Ready, In progress and Waiting. The list hides empty groups. Choose **Group by → Custom lanes** to use your existing lanes and assignments.
+- **Project Timeline.** Review milestones, planned days and deadlines by week, then open a task for details. Linear dates stay read-only. On phones, Timeline shows a compact weekly list.
+- **Projects in the desktop top bar.** Open Projects directly beside Board. Upcoming, Waiting and No date are under **More → Tasks**.
+- **Project workstreams.** Define types of work in Project options, then assign tasks from Quick edit or task details inside Projects. Group List and Board by workstream and see those groups automatically in Timeline.
+- **Dot and MCP.** Agents with task access can list projects, manage workstreams and edit individual milestones, date ranges and dependencies. Existing approval rules and deadline permissions still apply.
+- **Reminder notifications.** Reminders now shows this device’s alert settings and a test alert on Windows and Android. Android also explains permission and timing restrictions.
+- **Mobile Calendar.** The schedule stays within the screen when you swipe. You can still scroll through tasks in the To schedule tray.
 
 ## [2.0.23] — 2026-12-14
 

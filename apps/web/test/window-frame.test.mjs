@@ -141,6 +141,7 @@ test('signed in, the top bar is the title bar: it moves the window, its controls
     assert.equal(await region(control), 'no-drag', await control.evaluate(element => element.outerHTML.slice(0, 80)));
     assert.ok((await rect(control)).right <= 1440 - 138, 'a top bar control sits under the window buttons');
   }
+  await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.getByRole('link', { name: 'Tasks', exact: true }).click();
   await page.getByRole('heading', { level: 1, name: 'Tasks', exact: true }).waitFor();
   assert.equal(await pageScrolls(page), false);

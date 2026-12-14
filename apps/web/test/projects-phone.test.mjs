@@ -232,7 +232,7 @@ before(async () => {
             <header class="planner-header">
               <span class="planner-brand planner-header-brand">Klaxon</span>
               <div class="planner-topnav" style="flex: 1"><nav aria-label="Planner"><div class="planner-links">
-                {#each ['Board', 'Tasks', 'Calendar', 'Pull requests', 'Notes'] as name (name)}<a href={'#/' + name.toLowerCase()}>{name}</a>{/each}
+                {#each ['Board', 'Projects', 'Calendar', 'Pull requests', 'Notes'] as name (name)}<a href={'#/' + name.toLowerCase()}>{name}</a>{/each}
               </div></nav></div>
             </header>
             <main class="planner-main"><div class="planner-view"><div class="planner-page">{@render content()}</div></div></main>
@@ -394,8 +394,8 @@ test('a project opens to its open tasks by status, and Back returns to its card'
   assert.deepEqual(await page.getByRole('button', { name: 'Project options' }).boundingBox(), { x: 342, y: 8, width: 44, height: 44 });
   assert.deepEqual(await page.locator('.kp-title').boundingBox().then(box => [box.x, box.y, box.height]), [16, 56, 48]);
   assert.deepEqual(await page.locator('.kp-add').boundingBox(), { x: 16, y: 844 - 8 - 44, width: 358, height: 44 });
-  // The first group follows the title, 8px below where Add task used to start.
-  assert.equal(await page.locator('.kp-group').first().boundingBox().then(box => box.y), 124);
+  // The phone's layout switch sits between the title and the first group.
+  assert.equal(await page.locator('.kp-group').first().boundingBox().then(box => box.y), 174);
   // The round check is drawn at 22px and answers taps well outside it, as the shared class extends it.
   const check = page.getByRole('button', { name: 'Mark “Ship Klaxon 2.0.7 release” done' });
   const box = await check.boundingBox();
@@ -794,8 +794,8 @@ test('lanes are added from Project options, and a task moves between them from i
   const page = await open(t);
   await card(page, 'p-maintenance').click();
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
-  // A phone has one layout; the switch belongs to a computer.
-  assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
+  // A phone offers List and Timeline. Board belongs to a computer.
+  assert.deepEqual(await page.getByRole('group', { name: 'Layout' }).getByRole('button').allTextContents(), ['List', 'Timeline']);
   const options = page.getByRole('button', { name: 'Project options' });
   const sheet = page.getByRole('dialog', { name: 'Project options' });
   await options.click();
@@ -905,6 +905,31 @@ test('on a computer Projects is a centred column with pointer-sized controls and
   await shot(page, 'project-desktop-options.png');
 });
 
+test('Timeline keeps ordinary undated tasks, drafts and custom lanes without inventing a schedule', async t => {
+  const page = await open(t, 'data', desktop);
+  await card(page, 'p-maintenance').click();
+  const layout = page.getByRole('group', { name: 'Layout' });
+  const by = page.getByRole('combobox', { name: 'Group by' });
+  await by.selectOption('lanes');
+  await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).fill('Draft task');
+  await layout.getByRole('button', { name: 'Timeline' }).click();
+  const view = page.getByRole('region', { name: 'Project timeline' });
+  await view.getByText('No dependencies recorded for these tasks.').waitFor();
+  assert.equal(await view.locator('.track, .after, .gate').count(), 0);
+  assert.equal(await view.getByRole('button').count(), 3);
+  assert.deepEqual(await view.locator('.details').allTextContents(), ['This week', 'Later', 'Unassigned']);
+  await view.getByRole('button', { name: /Check backup restore/ }).click();
+  assert.equal(await output(page, 'Opened task'), 't11');
+  await layout.getByRole('button', { name: 'List' }).click();
+  assert.equal(await by.inputValue(), 'lanes');
+  assert.equal(await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).inputValue(), 'Draft task');
+  await layout.getByRole('button', { name: 'Timeline' }).click();
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await openKlaxon(page);
+  assert.equal(await view.count(), 0);
+  assert.deepEqual(await sentWrites(page), []);
+});
+
 test('imported lanes stay out of the status list and board until chosen for this project', async t => {
   const page = await open(t, 'legacy', desktop);
   const grouping = page.getByRole('combobox', { name: 'Group by' });
@@ -941,7 +966,7 @@ test('on a computer a project with lanes can lay them side by side', async t => 
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
   const layout = page.getByRole('group', { name: 'Layout' });
   assert.deepEqual(await layout.getByRole('button').evaluateAll(buttons => buttons.map(button => [button.textContent, button.ariaPressed])),
-    [['List', 'true'], ['Board', 'false']]);
+    [['List', 'true'], ['Board', 'false'], ['Timeline', 'false']]);
   // List: the lanes are stacked in the centred column, as on a phone.
   assert.equal((await page.locator('.projects').boundingBox()).width, 760);
   const tops = () => page.locator('.kp-group').evaluateAll(labels => labels.map(label => Math.round(label.getBoundingClientRect().top)));
@@ -1230,4 +1255,45 @@ test('Add task is a composer at the bottom of the screen that adds to the open p
   await page.getByRole('heading', { level: 1, name: 'Projects' }).waitFor();
   assert.equal(await composer.count(), 0);
   assert.equal(await page.locator('section.projects').evaluate(element => element.style.paddingBlockEnd), '');
+});
+
+test('workstreams can be defined without custom lanes and grouping is saved per project', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  await page.getByRole('button', { name: 'Project options' }).click();
+  const options = page.getByRole('dialog', { name: 'Project options' });
+  const field = options.getByLabel('New workstream');
+  const add = options.getByRole('button', { name: 'Add workstream' });
+  await field.fill('  Firmware  ');
+  await add.click();
+  await options.getByRole('list', { name: 'Workstreams' }).getByText('Firmware').waitFor();
+  await field.fill('firmware');
+  assert.ok(await add.isDisabled());
+  await field.fill('Unassigned');
+  assert.ok(await add.isDisabled());
+  await field.fill('Mechanical');
+  await field.press('Enter');
+  await options.getByText('Mechanical', { exact: true }).waitFor();
+  await shot(page, 'workstream-options.png');
+  await options.getByRole('button', { name: 'Remove workstream “Firmware”' }).click();
+  await options.getByText('Firmware', { exact: true }).waitFor({ state: 'detached' });
+  await page.keyboard.press('Escape');
+  const grouping = page.getByRole('combobox', { name: 'Group by' });
+  assert.equal(await grouping.inputValue(), 'status');
+  assert.deepEqual(await grouping.locator('option').allTextContents(), ['Status', 'Workstream']);
+  await grouping.selectOption('workstream');
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Unassigned, 6']);
+  await page.getByRole('button', { name: 'Show finished tasks' }).click();
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Unassigned, 8']);
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await card(page, 'p-maintenance').click();
+  assert.equal(await grouping.inputValue(), 'status');
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  await openKlaxon(page);
+  assert.equal(await grouping.inputValue(), 'workstream');
+  assert.deepEqual((await sentWrites(page)).map(([, args]) => args.command), [
+    { kind: 'project.update', publicId: 'klaxon', expectedRevision: 4, patch: { workstreams: ['Firmware'] } },
+    { kind: 'project.update', publicId: 'klaxon', expectedRevision: 5, patch: { workstreams: ['Firmware', 'Mechanical'] } },
+    { kind: 'project.update', publicId: 'klaxon', expectedRevision: 6, patch: { workstreams: ['Mechanical'] } },
+  ]);
 });

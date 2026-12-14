@@ -100,6 +100,17 @@ export function alertIssues(state: AlertState | undefined): AlertIssue[] {
   }
   return issues;
 }
+/** The switch is a preference. Android can also prevent or delay delivery. */
+export function alertSummary(state: AlertState) {
+  if (!state.enabled) return 'Off';
+  if (state.notifications === 'unasked') return 'Needs permission';
+  if (state.notifications === 'denied') return 'Blocked by Android';
+  if (state.categoryOff) return 'Some categories are off';
+  if (state.backgroundRestricted) return 'Restricted in background';
+  if (state.exactAlarms === false || state.batteryUnrestricted === false) return 'On · May be delayed';
+  return 'On';
+}
+
 export type AlertRequest = { action: 'sync'; payload: string } | { action: 'take' | 'state' } |
   { action: 'settle' | 'set' | 'test' | 'fix'; payload: string };
 /** The one native command the planner's alerts use. Every answer is the device's current state or its waiting answers. */

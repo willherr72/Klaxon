@@ -49,7 +49,6 @@
   import { pullRequestQueries } from './pull-requests/contract';
   import { remindersApi } from './reminders/reminder-contract';
   import NativeAlerts from './alerts/NativeAlerts.svelte';
-  import AlertsBlocked from './alerts/AlertsBlocked.svelte';
   import { nativeAlerts } from './alerts/alert-contract';
   import StatusMark from './planner-shell/StatusMark.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
@@ -1611,8 +1610,6 @@
 {/snippet}
 
 {#snippet remindersPage(active: Session, personal: Workspace)}
-  <!-- Android can keep reminders from arriving; where reminders are is where that is said, with the way to allow it. -->
-  {#if nativeAlerts}<AlertsBlocked />{/if}
   {#key route.reminderPublicId}
       <RemindersPhone client={active.client} userId={active.userId} workspaceId={personal._id} workspacePublicId={personal.publicId}
         initialReminderPublicId={route.reminderPublicId} onCloseLinkedReminder={() => navigate('#/reminders')}
@@ -1634,7 +1631,7 @@
 {#snippet taskDetail()}
   {#if session && workspace && detailId}
     <div hidden={signingOut || Boolean(signOutError)}>
-      <TaskDetail client={session.client} workspaceId={workspace._id} publicId={detailId}
+      <TaskDetail client={session.client} workspaceId={workspace._id} publicId={detailId} showWorkstreams={primaryView.id === 'projects'}
         connectionCount={connected ? connection?.connectionCount : undefined}
         taskLink={nativeSession ? nativeTaskLink(workspace.publicId, detailId, taskLinkScheme) : undefined}
         disabled={!connected || accountBusy} onClose={closeTask}
@@ -1787,7 +1784,8 @@
       {#key [active, workspace._id]}
         {@const selectedWorkspace = workspace}
         {#if quickTarget && !accountBusy}
-          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget} alreadyOpen={quickTarget.publicId === detailId}
+          <QuickEdit client={active.client} workspaceId={selectedWorkspace._id} target={quickTarget} showWorkstreams={primaryView.id === 'projects'}
+            alreadyOpen={quickTarget.publicId === detailId}
             connectionCount={connected ? connection?.connectionCount : undefined}
             onClose={() => { quickTarget = undefined; }} onUnauthenticated={active.expire}
             onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />

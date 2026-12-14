@@ -1,9 +1,9 @@
 import { makeFunctionReference } from 'convex/server';
 import type { Task } from '../contracts';
 
-export type Project = { _id: string; publicId: string; name: string; area?: string; revision: number; archivedAt?: number };
+export type Project = { _id: string; publicId: string; name: string; area?: string; revision: number; archivedAt?: number; workstreams?: string[] };
 export type ProjectArea = 'work' | 'personal';
-export type ProjectTask = Task & { laneId?: string };
+export type ProjectTask = Task & { laneId?: string; workstream?: string; tags?: string[] };
 export type Lane = { _id: string; publicId: string; name: string; rank: number };
 export type LanePage = { lanes: Lane[]; partial: boolean };
 export type Page<T> = { page: T[]; isDone: boolean; continueCursor: string };
@@ -13,7 +13,7 @@ type ProjectScope = Scope & { projectId: string };
 type PageArgs = Scope & { paginationOpts: { cursor: string | null; numItems: number } };
 type Operation = Scope & { operationId: string };
 type RecordRevision = { publicId: string; expectedRevision: number };
-export type ProjectPatch = { name?: string; area?: string | null };
+export type ProjectPatch = { name?: string; area?: string | null; workstreams?: string[] };
 export type Command =
   | { kind: 'project.create'; publicId: string; name: string; area?: string }
   | (RecordRevision & { kind: 'project.update'; patch: ProjectPatch })

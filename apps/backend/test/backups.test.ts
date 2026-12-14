@@ -567,3 +567,17 @@ test("restore replays safely after rejection, concurrent retries and a lost resp
   expect((await owner.mutation(restoreWorkspace, restoreArgs(archive))).workspaceId).not.toBe(retry.workspaceId);
   expect((await foreign.mutation(restoreWorkspace, args)).workspaceId).not.toBe(retry.workspaceId);
 });
+
+test("portable restore keeps workstream definitions and each task's choice", async () => {
+  const { backend, owner, workspaceId, taskId } = await setup();
+  await backend.run(async ({ db }) => {
+    const task = await db.get(taskId);
+    await db.patch(task!.projectId!, { workstreams: ["Mechanical", "Firmware"] });
+    await db.patch(taskId, { workstream: "Mechanical" });
+  });
+  const { archive } = await owner.query(exportWorkspace, { workspaceId });
+  const restored = await owner.mutation(restoreWorkspace, restoreArgs(archive));
+  expect(await owner.query(api.tasks.get, { workspaceId: restored.workspaceId, publicId: "task", includeProjectWorkstreams: true }))
+    .toMatchObject({ workstream: "Mechanical", projectWorkstreams: ["Mechanical", "Firmware"] });
+  expect((await owner.query(exportWorkspace, { workspaceId: restored.workspaceId })).archive).toEqual(archive);
+});

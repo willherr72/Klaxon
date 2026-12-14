@@ -10,13 +10,13 @@ Completing a task on the Board, on Tasks or in a project shows **Completed** wit
 
 On a phone the bottom bar holds **Today**, **Calendar**, **Backlog**, **PRs** and **More**. Calendar opens a week strip over the chosen day's hour grid: to give a task a time, tap it under **To schedule**, then tap the grid or type a start time; tap a time block to open its task or remove it. Backlog opens the Inbox and Waiting tasks with a button to plan each one. The Schedule card on Today still lists the day's meetings and time blocks.
 
-Behind **More**, Tasks shows everything beyond today (Upcoming, Waiting, No date), Projects lists your projects and each one's open tasks by lane or status, Notes keeps one note per day that saves by itself, and Reminders shows what is due with **Done**, **In 1 hour**, **Tomorrow** and a custom snooze, with **History** at the foot of the page. More is a short list: search, Tasks, Projects, Notes, Reminders, Dot and Settings, with Sign out at the foot. The Inbox and Capture open from the Backlog sheet.
+Behind **More**, Tasks shows everything beyond today (Upcoming, Waiting, No date), Projects lists your projects and each one's open tasks by status, workstream or lane, Notes keeps one note per day that saves by itself, and Reminders shows what is due with **Done**, **In 1 hour**, **Tomorrow** and a custom snooze, with **History** at the foot of the page. More is a short list: search, Tasks, Projects, Notes, Reminders, Dot and Settings, with Sign out at the foot. The Inbox and Capture open from the Backlog sheet.
 
 **Dot** shows today's briefing and each plan Dot wants approved, with the times it would block and anything it could not place. **Approve** or **Reject** decides in one tap. **Settings** is a short list on a phone: the theme, your Linear, GitHub and Outlook connections with their state, what Dot may do on its own, agent access, workspaces, Activity, backup and import. Tap a row to open it and **Settings** to go back; anything you were typing stays.
 
 The panel beside the columns has five tabs. **Calendar** shows that day's Outlook meetings and time blocks. **Backlog** lists Inbox and Waiting tasks; drag one onto a day or choose **Plan for today**. **Pull requests** groups linked PRs that need attention, with **Open** going straight to GitHub. **Reminders** lists what is due, and **Dot's plan** holds Dot's proposals until you apply or dismiss them.
 
-On a computer the top bar holds Board, Tasks, Calendar, Pull requests and Notes, then search (Ctrl+K), **New task** and Settings. **More** lists Inbox, Projects, Reminders, Capture and Activity. Settings holds the theme, the list of keyboard shortcuts and, at the bottom, **Sign out**. Tasks, Projects, Notes and Reminders are the same pages as on a phone, in a centred column: Tasks shows everything beyond today (Upcoming, Waiting, No date), since today is the Board's first column. When Dot has plans waiting, the Board's toolbar says so and opens them in the side panel.
+On a computer the top bar holds Board, Projects, Calendar, Pull requests and Notes, then search (Ctrl+K), **New task** and Settings. **More** lists Inbox, Tasks, Reminders, Thoughts and Activity. Settings holds the theme, the list of keyboard shortcuts and, at the bottom, **Sign out**. Tasks, Projects, Notes and Reminders are the same pages as on a phone, in a centred column: Tasks shows everything beyond today (Upcoming, Waiting, No date), since today is the Board's first column. When Dot has plans waiting, the Board's toolbar says so and opens them in the side panel.
 
 **Calendar** on a computer fills the window. The week strip heads the hour grid: choose **Week** for the seven days side by side or **Day** for one, and select a day in the strip to plan it. **To schedule** beside the grid lists your open tasks, those planned for that day first. Choose a task, or drag it onto the grid, and its editor opens in the same column with the time checked against your meetings and other blocks; **Save placement** saves it. With an editor open, a click on the grid sets the time. Drag a block to move it, or its lower edge to change its length. Select a block to change its title or times, lock it, remove it or open its task. Tick tasks and choose **Preview day plan** to have a plan place them, then review and apply it. The gear opens **Scheduling preferences**. On a day when the clocks change, that day is drawn with its 23 or 25 hours and names its own hours.
 
@@ -36,7 +36,9 @@ The Android app notifies you when a reminder comes due, also when Klaxon is clos
 
 The first time there is a reminder to ring for, Android asks whether Klaxon may send notifications. If Android blocks alerts (notifications denied, a reminder category turned off, Klaxon restricted in the background, or exact alarms withdrawn), **Reminders** says so with a button that asks Android or opens the right settings screen, and **Settings → Reminder alerts** lists the same with advice about battery saving. On a locked screen Android shows a reminder's text only if you let notifications show their content there.
 
-**Settings → Alerts on this device** turns alerts off or on, chooses the sound or silence, shows a **Test alert**, and holds **Start Klaxon when I sign in to Windows**. That switch is off until you turn it on: without it, nothing rings until Klaxon has been opened after you sign in to Windows. Quitting Klaxon from the tray also stops alerts. These settings belong to the computer, not the workspace.
+On Windows and Android, open **Reminders → Notifications on this computer** or **Notifications on this phone** to check the device’s alert status, turn alerts on or off, or send a **Test alert**. These are the same controls you find in Settings. In a browser, this page manages Web Push.
+
+On Windows you can also choose a sound or silence and enable **Start Klaxon when I sign in to Windows**. That switch starts off. Until you enable it, open Klaxon after signing in for alerts to work. Quitting Klaxon from the tray also stops alerts.
 
 If your browser blocks notifications, open **Reminders** to see what is due. A reminder past its due or snooze time is marked **Overdue**. Choose **Done**, **In 1 hour** or **Tomorrow** on it, or select it for more. For another time, choose the clock on a phone or **Custom…** on a computer, then enter a number of minutes (up to a week) or a date and time; the time is read in the planner's time zone. **History**, at the foot of the page, lists each time a reminder was due, latest first, and what became of it: Done, Dismissed, Snoozed, Cancelled or not answered. Select a line to open its reminder, and **Reminders** to go back. If the planner loses its connection, it shows the last confirmed page and enables actions again after checking for changes.
 
@@ -54,7 +56,31 @@ Open a project to see tasks grouped by **Inbox**, **Ready**, **In progress** and
 
 **Project options** (the three dots at the top) lets you rename or archive the project, change its area, add a custom lane or copy the project ID. If you have custom lanes, choose **Group by → Custom lanes** to see them and move tasks between them. Adding a lane opens that view. Planner remembers the grouping for each project on this device. Switching views keeps task statuses and lane assignments intact. If a change cannot be confirmed, the page keeps it and offers **Try again**, which sends the same change once more.
 
-In **Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
+In **Project options → Workstreams**, add the types of work you track in that project. Inside the project, choose one in **Quick edit** or **Task details → More options → Workstream**. The workstream picker only appears in Projects. Choose **Unassigned** to clear it. Moving a task to another project clears its old assignment. Workstreams leave the task’s dates, status and custom lane alone.
+
+Choose **Group by → Workstream** for List or Board. Timeline groups tasks by workstream automatically, falling back to the assigned lane or **Unassigned**. You can add up to 64 names per project. Remove an unused name with its × button. Reassign or clear any tasks using it first, including finished and archived ones.
+
+In **More → Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
+
+Dot can list projects, edit their workstream names and update a task’s workstream, milestones, date range and dependencies through MCP. It needs task read and write access and follows your autonomy settings. Grouping and layout are preferences on this device.
+
+### Review a project timeline
+
+Open **Projects**, choose a project, then select **Timeline**. On desktop, scroll across weeks, use the arrows to move one week, pick a date from the calendar, or select **Today**. On a phone, dated events are listed by week. Open a row or milestone to see task details. **Show finished tasks** includes done and archived work.
+
+**One due date is enough.** Set it once in Quick edit or open a task and choose **Due date**. The timeline follows changes to the same deadline. If Linear already supplies the deadline, there is no need to enter a local copy. Use **Planned date** only to set aside a day to work on the task.
+
+A planned day, a local deadline and a linked Linear deadline are separate events. Linear dates come from the last authorized sync and are read-only. Date-only values stay on their recorded days. Timed deadlines use their saved time zone, falling back to the workspace zone. **Unscheduled** holds work with no dates.
+
+Planner has no dedicated task dependency or project schedule fields. Timeline recognizes the following optional metadata in existing task tags. It never adds tags or derives them from titles.
+
+| Tag | Timeline display |
+| --- | --- |
+| `workstream:Firmware` | An existing single tag supplies the workstream until you assign or clear it in Planner. Other tags stay in place. |
+| `start:YYYY-MM-DD` and `end:YYYY-MM-DD` | Shows an inclusive bar only for a valid pair. A single endpoint is a point. A planned day and a deadline never form a bar. |
+| `end:due` | With a start, explicitly uses the current Planner deadline as the end. Moving or clearing the deadline updates the span without saving a second end date. |
+| `milestone` | Highlights the task title with its deadline, or the recorded end or source date when there is no local deadline. |
+| `depends-on:<task-public-id>` | Shows **After** with the referenced task's name when loaded in the same project. Missing references stay unresolved. |
 
 ### Keep a day note
 

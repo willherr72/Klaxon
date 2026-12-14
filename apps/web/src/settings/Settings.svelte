@@ -24,7 +24,7 @@
   import TagSettings from '../tags/TagSettings.svelte';
   import { tagState, watchTags } from '../tags/tags.svelte';
   import AlertSettings from '../alerts/AlertSettings.svelte';
-  import { nativeAlerts, type AlertState } from '../alerts/alert-contract';
+  import { alertSummary, nativeAlerts, type AlertState } from '../alerts/alert-contract';
   import { createInstallGuard } from './install-guard';
   import { settingsPage, type SettingsPage } from './settings-page.svelte';
   import '../ui/phone-pages.css';
@@ -161,7 +161,7 @@
   const status = $derived<Record<string, Status | undefined>>({
     connections: connectionStatus(),
     agents: agentStatus(),
-    alerts: alertState && { text: alertState.enabled ? 'On' : 'Off' },
+    alerts: alertState && { text: alertSummary(alertState) },
     tags: tagState.workspaceId === workspaceId && tagState.tags
       ? { text: tagState.tags.length ? tagState.tags.map(tag => tag.name).join(', ') : 'None yet' } : undefined,
     workspaces: { text: startupPreference?.isStartup ? `${workspaceName} · opens at startup` : workspaceName },

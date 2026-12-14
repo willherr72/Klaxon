@@ -13,7 +13,7 @@
 
   $effect(() => {
     const source = client;
-    const args = { workspaceId, publicId };
+    const args = { workspaceId, publicId, ...(rest.showWorkstreams && { includeProjectWorkstreams: true }) };
     let stop: (() => void) | undefined;
     confirmed = undefined;
     readFailed = false;

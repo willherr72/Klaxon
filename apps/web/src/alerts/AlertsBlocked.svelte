@@ -8,19 +8,26 @@
   import Icon from '../ui/Icon.svelte';
   import { alertIssues, alertsEvent, nativeAlerts, type AlertFix, type AlertState, type AlertsInvoke } from './alert-contract';
 
-  let { invoke = nativeAlerts }: { invoke?: AlertsInvoke } = $props();
+  let { invoke = nativeAlerts, onState }: {
+    invoke?: AlertsInvoke; onState?: (state: AlertState | undefined) => void;
+  } = $props();
   let device = $state.raw<AlertState>();
   let alive = true;
+  let request = 0;
   const blocking = $derived(alertIssues(device).filter(issue => issue.blocking));
 
   async function read() {
     if (!invoke) return;
+    const current = ++request;
+    let next: AlertState | undefined;
     try {
-      const next = await invoke<AlertState>({ action: 'state' });
-      if (alive) device = next;
+      next = await invoke<AlertState>({ action: 'state' });
     } catch {
-      // Settings says when the phone's state cannot be read; this notice only speaks of what it knows.
+      // The summary reports the failed read. Only show warnings that the device confirmed.
     }
+    if (!alive || request !== current) return;
+    device = next;
+    onState?.(next);
   }
 
   async function fix(what: AlertFix) {
@@ -35,11 +42,13 @@
     const changed = () => { void read(); };
     const visible = () => { if (document.visibilityState === 'visible') void read(); };
     window.addEventListener(alertsEvent, changed);
+    window.addEventListener('focus', visible);
     document.addEventListener('visibilitychange', visible);
     void read();
     return () => {
       alive = false;
       window.removeEventListener(alertsEvent, changed);
+      window.removeEventListener('focus', visible);
       document.removeEventListener('visibilitychange', visible);
     };
   });

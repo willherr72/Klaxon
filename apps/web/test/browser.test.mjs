@@ -1528,6 +1528,215 @@ test('Activity reviews an inverse and shows a stale revision without overwriting
   await page.getByRole('alert').filter({hasText:'A newer edit'}).waitFor();
 });
 
+// Synthetic schedule. All metadata uses existing project task, lane and managed link fields.
+function dartSchedule() {
+  const project = { _id: 'project-dart', publicId: 'dart', name: 'DART', area: 'Work', revision: 1,
+    workstreams: ['Electronics', 'Firmware', 'Mechanicals', 'Customer'] };
+  const row = (id, title, stream, tags = [], fields = {}) => ({
+    ...task(id, title, 'ready'), projectId: project._id, tags: [...(stream ? ['workstream:' + stream] : []), ...tags], ...fields,
+  });
+  const deadline = date => ({ deadline: { kind: 'date', date } });
+  const tasks = [
+    row('rf', 'RF window system-level test', 'Electronics', ['start:2027-02-22', 'end:2027-03-03'], { status: 'in_progress' }),
+    row('board', 'Finish board design', 'Electronics', [], { plannedDate: '2027-02-25' }),
+    row('mvp', 'Firmware MVP features', 'Firmware', ['start:2027-02-23', 'end:2027-03-09']),
+    row('validation', 'Firmware validation', 'Firmware', [], { source: { kind: 'integration' }, plannedDate: '2027-03-10',
+      deadline: { kind: 'instant', at: Date.parse('2027-03-15T03:30:00Z'), timezone: 'America/Chicago' } }),
+    row('tool', 'ToolHub integration', null, [], { laneId: 'toolhub', source: { kind: 'integration' } }),
+    row('housing', 'Housing build', null, ['milestone'], { workstream: 'Mechanicals', ...deadline('2027-03-19') }),
+    row('chassis', 'Chassis design', null),
+    row('pilot', 'MVP customer pilot', 'Customer', ['milestone'], deadline('2027-02-26')),
+    row('qualification', 'System qualification', 'Customer', ['depends-on:housing', 'start:2027-03-22', 'end:2027-03-24']),
+    row('signoff', 'Release signoff', 'Customer', ['depends-on:qualification'], deadline('2027-03-26')),
+    row('pm', 'Downhole-ready system received by customer', 'Customer', ['milestone', 'depends-on:signoff'], deadline('2027-03-31')),
+  ];
+  const page = rows => ({ page: rows, isDone: true, continueCursor: 'end' });
+  const issue = (label, deadlineDate) => ({ provider: 'linear', relationship: 'managed_mirror', publicId: label, revision: 1, editable: false, label,
+    linearIssue: { title: label, deadlineDate, connectionState: 'active', refreshedAt: Date.parse('2027-02-24T12:00Z') } });
+  return (path, args) => {
+    switch (path) {
+      case 'planning:getPreferences': return { timezone: 'America/Chicago', revision: 1 };
+      case 'projects:list': return page([project]);
+      case 'organization:lanes': return { lanes: ['ToolHub', 'Next Up', 'In Review - Cm'].map((name, rank) => ({
+        name, _id: name.toLowerCase(), publicId: 'lane-' + rank, rank })), partial: false };
+      case 'tasks:list': if (args.filter.kind === 'project') return page(tasks); break;
+      case 'tasks:get': return tasks.find(item => item.publicId === args.publicId);
+      case 'links:list':
+        if (args.taskId === 'task-validation') return page([issue('FW-42', '2027-03-12')]);
+        if (args.taskId === 'task-tool') return page([issue('TH-7', '2027-03-05')]);
+        return page([]);
+    }
+  };
+}
+
+for (const phone of [false, true]) {
+  test('Projects Timeline through the ' + (phone ? 'phone' : 'desktop') + ' shell keeps local dates and Linear evidence separate', async t => {
+    const viewport = phone ? { width: 390, height: 844 } : { width: 1440, height: 1220 };
+    const { page, transport } = await openDevelopment(t, { viewport, theme: 'dark',
+      timezoneId: 'Asia/Tokyo', now: '2027-02-25T05:30:00Z' });
+    transport.answer = dartSchedule();
+    await signIn(page);
+    await transport.queryAdded.next();
+    transport.publish([]);
+    await openRoute(page, 'Projects');
+    await page.locator('[data-project="project-dart"]').click();
+    const layout = page.getByRole('group', { name: 'Layout' });
+    const choose = name => layout.getByRole('button', { name, exact: true }).click();
+    const project = page.locator('.projects');
+    const timeline = page.getByRole('region', { name: 'Project timeline' });
+    assert.equal(await project.locator('.kp-card').count(), 11);
+    if (!phone) await choose('Board');
+    const grouping = project.getByRole('combobox', { name: 'Group by' });
+    await grouping.selectOption('workstream');
+    assert.deepEqual(await project.locator('.kp-group').allTextContents(),
+      ['Electronics, 2', 'Firmware, 2', 'Mechanicals, 1', 'Customer, 4', 'Unassigned, 2']);
+    await project.getByRole('list', { name: 'Mechanicals' }).getByText('Housing build').waitFor();
+    if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'streams-' + viewport.width + '.png') });
+    await grouping.selectOption('status');
+    await choose('Timeline');
+    await timeline.getByText(/TH-7/).first().waitFor();
+    await timeline.getByText(/FW-42/).first().waitFor();
+    assert.equal(await project.locator('[data-quick-task], [data-move-task], .kp-add, [draggable=true]').count(), 0);
+    assert.deepEqual(await timeline.locator('.gate').allTextContents().then(items => items.map(text => text.replace(/\s+/g, ' ').trim())),
+      ['Feb 26, 2027 MVP customer pilot', 'Mar 19, 2027 Housing build', 'Mar 31, 2027 Downhole-ready system received by customer']);
+    const text = await timeline.innerText();
+    for (const expected of ['After Housing build', 'After System qualification', 'After Release signoff', 'Unassigned', 'Unscheduled',
+      'Linear FW-42 Mar 12', 'Linear TH-7 Mar 5', 'Planned Mar 10', 'Due Mar 14, 10:30 PM CDT', 'ToolHub']) {
+      assert.ok(text.includes(expected), expected);
+    }
+    assert.doesNotMatch(text, /Next Up|In Review - Cm|No lane/);
+    assert.equal(await timeline.locator('.compact button', { hasText: 'Chassis design' }).count(), 1);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), viewport.width);
+    if (phone) {
+      assert.equal(await timeline.locator('.chart').count(), 0);
+      assert.match(text, /Today · Feb 24, 2027/);
+      assert.match(text, /Week of Mar 29, 2027/);
+    } else {
+      await page.waitForFunction(() => globalThis.document.querySelector('.viewport').scrollLeft > 0);
+      assert.equal(await timeline.locator('.bar').count(), 3);
+      assert.equal(await timeline.locator('.row', { hasText: 'Firmware validation' }).locator('.bar').count(), 0);
+      assert.equal(await timeline.locator('.track i.linear').count(), 2);
+      assert.deepEqual(await timeline.locator('.stream h3').allTextContents(), ['Electronics 2', 'Firmware 2', 'ToolHub 1', 'Mechanicals 1', 'Customer 4']);
+      await timeline.locator('.today').waitFor();
+      const date = timeline.getByLabel('Jump to date');
+      assert.equal(await date.inputValue(), '2027-02-15');
+      await timeline.getByRole('button', { name: 'Next week' }).click();
+      await page.waitForFunction(() => globalThis.document.querySelector('.range input').value === '2027-02-22');
+      await timeline.getByRole('button', { name: 'Today' }).click();
+    }
+    if (process.env.KLAXON_SCREENSHOT_DIR) {
+      await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'timeline-' + viewport.width + '.png') });
+      if (phone) {
+        await timeline.locator('.compact button', { hasText: 'Chassis design' }).scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'timeline-phone-list.png') });
+      }
+    }
+    if (!phone) {
+      await page.setViewportSize({ width: 960, height: 800 });
+      await timeline.locator('.toolbar button').filter({ hasText: 'Mar 19, 2027' }).waitFor();
+      const fixed = timeline.locator('.row .fixed').first();
+      const left = (await fixed.boundingBox()).x;
+      await timeline.getByLabel('Jump to date').fill('2027-03-31');
+      await timeline.locator('.range', { hasText: 'Mar 22 – Apr 18, 2027' }).waitFor();
+      assert.equal((await fixed.boundingBox()).x, left);
+      assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 960);
+    }
+    await timeline.locator(phone ? '.compact button' : '.row', { hasText: 'Housing build' }).first().click();
+    const detail = page.getByRole('region', { name: 'Task details' });
+    await detail.getByRole('button', { name: 'Close task' }).click();
+    await timeline.waitFor();
+    await choose('List');
+    assert.equal(await project.locator('.kp-card').count(), 11);
+    if (!phone) {
+      await choose('Board');
+      assert.equal(await project.locator('.projects-group').count(), 4);
+    }
+    await project.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
+    await choose('Timeline');
+    await choose('List');
+    assert.equal(await project.getByRole('combobox', { name: 'Group by' }).inputValue(), 'lanes');
+    assert.equal(await project.locator('[data-move-task="tool"]').inputValue(), 'toolhub');
+    assert.equal(transport.writes.count, 0);
+  });
+}
+
+test('a single Due date in task details schedules a Timeline item and a linked span follows deadline changes', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width: 1280, height: 880 }, now: '2027-03-01T18:00:00Z' });
+  const answer = dartSchedule();
+  const reads = transport.controlOverviewReads();
+  transport.answer = (path, args) => path === 'tasks:list' || path === 'tasks:get' ? undefined : answer(path, args);
+  await signIn(page);
+  const projectRead = await reads['tasks:list'].next();
+  let item = { ...task('chassis', 'Chassis design', 'ready'), projectId: 'project-dart' };
+  const publish = () => projectRead.respond({ page: [item], isDone: true, continueCursor: 'end' });
+  publish();
+  await page.locator('[data-project="project-dart"]').click();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  const view = page.getByRole('region', { name: 'Project timeline' });
+  await view.locator('.compact button', { hasText: item.title }).click();
+  const read = await transport.taskRequested.next();
+  read.respond(item);
+  const detail = page.getByRole('region', { name: 'Task details' });
+  assert.equal(transport.writes.count, 0);
+  await detail.getByLabel('Due date', { exact: true }).fill('2027-03-11');
+  const change = await transport.writes.next();
+  const deadline = { kind: 'date', date: '2027-03-11' };
+  assert.deepEqual(change.args.command.patch, { deadline });
+  item = { ...item, deadline, revision: item.revision + 1 };
+  change.succeed([], { revision: item.revision });
+  read.respond(item);
+  publish();
+  await detail.getByRole('button', { name: 'Close task' }).click();
+  await view.getByText('Due Mar 11', { exact: true }).waitFor();
+  assert.equal(await view.locator('.track i').count(), 1);
+  assert.equal(await view.locator('.bar').count(), 0);
+  // Explicit schedule metadata from another client can reference that same end date.
+  item = { ...item, tags: ['start:2027-03-08', 'end:due'], revision: item.revision + 1 };
+  publish();
+  const bar = view.locator('.bar');
+  const width = (await bar.boundingBox()).width;
+  item = { ...item, deadline: { kind: 'date', date: '2027-03-15' }, revision: item.revision + 1 };
+  publish();
+  await view.getByText('Starts Mar 8 · Due Mar 15').waitFor();
+  assert.ok((await bar.boundingBox()).width > width);
+  delete item.deadline;
+  publish();
+  await bar.waitFor({ state: 'detached' });
+  assert.equal(await view.locator('.track i.due').count(), 0);
+  assert.equal(transport.writes.count, 1);
+});
+
+test('Projects Timeline handles incomplete spans and redacted or stale Linear metadata', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width: 1160, height: 760 },
+    theme: 'light', timezoneId: 'Asia/Tokyo', now: '2027-02-25T05:30:00Z' });
+  const answer = dartSchedule();
+  transport.answer = (path, args) => {
+    if (path === 'tasks:list' && args.filter.kind === 'project') return { isDone: true, continueCursor: 'end', page: [
+      { ...task('partial', 'Firmware in the title', 'ready'), tags: ['start:2027-03-02'], deadline: { kind: 'date', date: '2027-03-12' } },
+      { ...task('bad', 'Reversed dates', 'ready'), tags: ['start:2027-03-08', 'end:2027-03-07'] },
+      { ...task('mirror', 'Linked issue', 'ready'), source: { kind: 'integration' },
+        deadline: { kind: 'instant', at: Date.parse('2027-03-15T03:30:00Z') } },
+    ] };
+    if (path === 'links:list') return args.paginationOpts.cursor === null
+      ? { page: [{ provider: 'linear', relationship: 'managed_mirror' }], isDone: false, continueCursor: 'second' }
+      : { page: [{ provider: 'linear', relationship: 'managed_mirror', label: 'TEST-3',
+        linearIssue: { deadlineDate: '2027-03-09', connectionState: 'paused' } }], isDone: true, continueCursor: 'end' };
+    return answer(path, args);
+  };
+  await signIn(page);
+  await page.locator('[data-project="project-dart"]').click();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  const view = page.getByRole('region', { name: 'Project timeline' });
+  await view.getByText(/Linear TEST-3 Mar 9 \(last synced\)/).waitFor();
+  assert.match(await view.innerText(), /Due Mar 14, 10:30 PM CDT/);
+  assert.equal(await view.locator('i.bar, .after').count(), 0);
+  assert.equal(await view.locator('.track i.linear').count(), 1);
+  assert.equal(await view.locator('.track i.start').count(), 1);
+  assert.deepEqual(await view.locator('.stream h3').allTextContents(), ['Unassigned 2']);
+  assert.match(await view.innerText(), /Check schedule dates/);
+  assert.equal(transport.writes.count, 0);
+});
+
 test('Projects and Calendar open from planner navigation with the authenticated workspace', {timeout:120_000}, async t => {
   const {page,transport} = await openDevelopment(t,{hash:'#/projects'});
   transport.calendarTray = true;
@@ -1627,6 +1836,44 @@ for (const [width, height] of [[1440, 900], [3440, 1380]]) {
   }
 }
 
+test('on phones only the task tray can scroll sideways in Calendar', { timeout: 60_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '', touch: true, viewport: { width: 384, height: 820 }, now: '2026-12-02T10:40:00Z' });
+  const week = workingWeek();
+  transport.answer = (path, args) => {
+    const data = week(path, args);
+    if (path === 'agenda:board') {
+      for (const day of data.columns) {
+        for (const item of day.tasks) item.title += ' with extra details for the upcoming release';
+      }
+    }
+    if (path === 'calendar:list') {
+      for (const event of data.events) if (event.allDay) event.title = 'ReleaseFreeze'.repeat(8);
+    }
+    return data;
+  };
+  await signIn(page);
+  await page.getByRole('navigation', { name: 'Planner', exact: true }).getByRole('link', { name: 'Calendar' }).tap();
+  const tray = page.getByRole('region', { name: 'To schedule' }).getByRole('list');
+  await tray.getByRole('button', { name: /Renew parking permit.*15 minutes/ }).waitFor();
+  await page.getByText('Daily standup', { exact: true }).waitFor();
+  const workspace = page.locator('.planner-workspace');
+  // The document can fit perfectly while the workspace above the tab bar still scrolls sideways.
+  for (const width of [384, 430, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.deepEqual(await workspace.evaluate(el => [el.clientWidth, el.scrollWidth]), [width, width]);
+    assert.ok(await tray.evaluate(el => el.scrollWidth > el.clientWidth));
+  }
+  await drag(page, { x: 280, y: 360 }, { x: 40, y: 360 });
+  assert.equal(await workspace.evaluate(el => el.scrollLeft), 0);
+  const box = await tray.boundingBox();
+  const y = box.y + box.height / 2;
+  await drag(page, { x: 280, y }, { x: 40, y });
+  await t.waitFor(async () => assert.ok(await tray.evaluate(el => el.scrollLeft > 0)));
+  await drag(page, { x: 160, y: 490 }, { x: 160, y: 260 });
+  await t.waitFor(async () => assert.ok(await workspace.evaluate(el => el.scrollTop > 0)));
+  assert.equal(await workspace.evaluate(el => el.scrollLeft), 0);
+});
+
 for (const theme of ['dark', 'light']) {
   test(`a phone keeps its Projects and Calendar pages, with nothing wider than the ${theme} screen`, { timeout: 120_000 }, async t => {
     const { page, transport } = await openDevelopment(t, { hash: '#/calendar', viewport: { width: 390, height: 844 }, theme, now: '2026-12-02T10:40:00Z' });
@@ -1663,7 +1910,7 @@ for (const theme of ['dark', 'light']) {
     await card('Klaxon').click();
     await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
     // A phone stacks groups in a list, with lane controls only in the custom view.
-    assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
+    assert.deepEqual(await page.getByRole('group', { name: 'Layout' }).getByRole('button').allTextContents(), ['List', 'Timeline']);
     assert.equal(await page.locator('[data-move-task]').count(), 0);
     await fits('a project');
     await snap('project');
@@ -2857,13 +3104,17 @@ test('each task route opens the Tasks page on its tab, under one Tasks link', { 
   const { page, transport } = await openDevelopment(t, { hash: '#/upcoming', viewport: { width: 1280, height: 800 } });
   transport.navCounts = { inbox: { count: 0, partial: false }, waiting: { count: 2, partial: false } };
   await signIn(page);
-  const link = page.getByRole('banner').getByRole('link', { name: 'Tasks', exact: true });
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  const link = page.getByRole('navigation', { name: 'More planner destinations' }).getByRole('link', { name: 'Tasks', exact: true });
   for (const [hash, tab] of [['#/upcoming', 'Upcoming'], ['#/waiting', 'Waiting · 2'], ['#/today', 'Upcoming']]) {
     await page.evaluate(next => { globalThis.location.hash = next; }, hash);
     await taskTablist(page).getByRole('tab', { name: tab, exact: true, selected: true }).waitFor();
     assert.equal(new URL(page.url()).hash, hash);
     await page.getByRole('heading', { level: 1, name: 'Tasks', exact: true }).waitFor();
+    assert.equal(await more.getAttribute('data-active'), 'true');
+    await more.click();
     assert.equal(await link.getAttribute('aria-current'), 'page', hash);
+    await page.keyboard.press('Escape');
   }
   // The tabs change what the page lists, not its address.
   await openRoute(page, 'No date');
@@ -4160,3 +4411,105 @@ test('Quick edit on a phone opens by hold or menu, ignores swipes and handles re
   await dialog.getByRole('button', { name: 'Close quick edit' }).tap();
   await dialog.waitFor({ state: 'detached' });
 });
+
+test('Workstream in Quick edit and details regroups a project without changing its lane, status or dates', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width: 1340, height: 900 },
+    now: '2027-03-01T18:00:00Z', theme: 'dark' });
+  const answer = dartSchedule();
+  const reads = transport.controlOverviewReads();
+  const choices = ['Mechanical', 'Firmware', 'Customer'];
+  transport.answer = (path, args) => {
+    if (path === 'tasks:list' || path === 'tasks:get') return;
+    const value = answer(path, args);
+    if (path === 'projects:list') value.page[0].workstreams = choices;
+    return value;
+  };
+  await signIn(page);
+  const projectRead = await reads['tasks:list'].next();
+  const tags = ['milestone', 'depends-on:housing'];
+  let item = { ...task('chassis', 'Chassis design', 'in_progress'), projectId: 'project-dart', laneId: 'toolhub',
+    plannedDate: '2027-03-02', deadline: { kind: 'date', date: '2027-03-19' }, tags: ['workstream:mechanical', ...tags] };
+  const publish = () => projectRead.respond({ page: [item], isDone: true, continueCursor: 'end' });
+  publish();
+  await page.locator('[data-project="project-dart"]').click();
+  const grouping = page.getByRole('combobox', { name: 'Group by' });
+  await grouping.selectOption('workstream');
+  const list = name => page.getByRole('list', { name, exact: true });
+  await list('Mechanical').getByText(item.title).click({ button: 'right' });
+  const quick = page.getByRole('dialog', { name: 'Quick edit' });
+  const select = container => container.getByRole('combobox', { name: 'Workstream', exact: true });
+  const read = await transport.taskRequested.next();
+  assert.equal(read.args.includeProjectWorkstreams, true);
+  read.respond({ ...item, projectWorkstreams: choices });
+  assert.equal(await select(quick).inputValue(), 'Mechanical');
+  if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'workstream-quick.png') });
+  await select(quick).selectOption('Firmware');
+  const assign = await transport.writes.next();
+  assert.deepEqual(assign.args.command.patch, { workstream: 'Firmware', tags });
+  item = { ...item, tags, workstream: 'Firmware', revision: item.revision + 1 };
+  read.respond({ ...item, projectWorkstreams: choices });
+  publish();
+  assign.succeed([], { revision: item.revision, activityEventId: 'assign' });
+  await quick.getByText('Workstream saved').waitFor();
+  await quick.getByRole('button', { name: 'Close quick edit' }).click();
+  const choose = name => page.getByRole('group', { name: 'Layout' }).getByRole('button', { name }).click();
+  await choose('Board');
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Mechanical, 0', 'Firmware, 1', 'Customer, 0']);
+  await list('Firmware').getByText('In progress').waitFor();
+  await choose('Timeline');
+  await page.locator('.stream h3', { hasText: 'Firmware' }).waitFor();
+  await page.locator('.row', { hasText: item.title }).click();
+  const detailRead = await transport.taskRequested.next();
+  assert.equal(detailRead.args.includeProjectWorkstreams, true);
+  detailRead.respond({ ...item, projectWorkstreams: choices });
+  const detail = page.getByRole('region', { name: 'Task details' });
+  await detail.locator('summary', { hasText: 'More options' }).click();
+  assert.equal(await select(detail).inputValue(), 'Firmware');
+  await select(detail).selectOption('');
+  const clear = await transport.writes.next();
+  assert.deepEqual(clear.args.command.patch, { workstream: null });
+  delete item.workstream;
+  item.revision++;
+  detailRead.respond({ ...item, projectWorkstreams: choices });
+  publish();
+  clear.succeed([], { revision: item.revision });
+  await detail.getByRole('button', { name: 'Close task' }).click();
+  await page.locator('.stream h3', { hasText: 'ToolHub' }).waitFor();
+  await choose('List');
+  await list('Unassigned').getByText(item.title).waitFor();
+  await grouping.selectOption('lanes');
+  assert.equal(await page.locator('[data-move-task="chassis"]').inputValue(), 'toolhub');
+  assert.equal(transport.writes.count, 2);
+});
+
+for (const board of [true, false]) {
+  test('Workstream stays out of Quick edit and task details on ' + (board ? 'Day Board' : 'Inbox'), async t => {
+    const { page, transport } = await openDevelopment(t, { hash: board ? '#/board' : '#/inbox', viewport: { width: 1280, height: 880 } });
+    const item = { ...task('housing', 'Review design', board ? 'ready' : 'inbox'), projectId: 'p',
+      workstream: 'Mechanical', projectWorkstreams: ['Mechanical', 'Firmware'] };
+    if (board) transport.board = args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: [item] }] });
+    await signIn(page);
+    if (!board) {
+      await transport.queryAdded.next();
+      transport.publish([item]);
+    }
+    const title = page.getByRole(board ? 'button' : 'link', { name: item.title, exact: true }).first();
+    await title.click({ button: 'right' });
+    const read = await transport.taskRequested.next();
+    assert.equal(read.args.includeProjectWorkstreams, undefined);
+    read.respond(item);
+    const quick = page.getByRole('dialog', { name: 'Quick edit' });
+    await quick.getByText('Pick date & time').waitFor();
+    assert.equal(await quick.getByLabel('Workstream').count(), 0);
+    await quick.getByRole('button', { name: 'Close quick edit' }).click();
+    await title.click();
+    const detailRead = await transport.taskRequested.next();
+    assert.equal(detailRead.args.includeProjectWorkstreams, undefined);
+    detailRead.respond(item);
+    const detail = page.getByRole('region', { name: 'Task details' });
+    await detail.locator('summary', { hasText: 'More options' }).click();
+    await detail.getByLabel('Project', { exact: true }).waitFor();
+    assert.equal(await detail.getByLabel('Workstream').count(), 0);
+    assert.equal(transport.writes.count, 0);
+  });
+}

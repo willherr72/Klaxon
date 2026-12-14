@@ -227,7 +227,7 @@ test('the owner rehearses two legacy snapshots in Settings and reviews a held id
         [step.taskId, step.title, step.completed]), [
         [completedTask.publicId, 'earlier step', false], [completedTask.publicId, 'step', true],
       ]);
-      await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+      await openRoute(page, 'Tasks');
       await page.getByText('Packed on the phone', { exact: true }).waitFor();
       await page.getByRole('group', { name: 'Task status filter' }).getByRole('button', { name: 'Done', exact: true }).click();
       await page.getByRole('link', { name: completedTask.title, exact: true }).click();
@@ -375,7 +375,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       await Promise.race([resolvedHeader.waitFor(), page.getByLabel('Username').waitFor()]);
       if (await page.getByLabel('Username').isVisible()) await signIn(page, credentials.username, credentials.password);
       await resolvedHeader.waitFor();
-      await page.getByRole('link', { name: 'Tasks', exact: true }).click();
+      await openRoute(page, 'Tasks');
       await page.getByText('Reviewed combined note', { exact: true }).waitFor();
       await page.getByText('Packed on the phone', { exact: true }).waitFor();
       await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -398,7 +398,7 @@ test('a reviewed v1 Thought clears its hold in a new rehearsal and preserves the
       await fresh.goto(entry);
       await signIn(fresh, credentials.username, credentials.password);
       await fresh.getByText('Workspace ID ' + resolvedId, { exact: true }).waitFor();
-      await fresh.getByRole('link', { name: 'Tasks', exact: true }).click();
+      await openRoute(fresh, 'Tasks');
       await fresh.getByText('Reviewed combined note', { exact: true }).waitFor();
       const selected = await owner.query('workspaces:getOwned', { publicId: resolvedId });
       const due = await owner.query('reminders:due', { workspaceId: selected._id, asOf: 101 });

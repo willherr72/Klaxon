@@ -17,6 +17,8 @@ export function taskInverse(before: Doc<"tasks">, command: TaskDomainCommand, re
     case "task.reopen": inverse = {kind:"task.update",patch:{status:"done"},...target}; break;
     case "task.update": {
       const fields = Object.keys(command.patch) as (keyof typeof command.patch)[];
+      if (before.workstream && command.patch.projectId !== undefined && command.patch.projectId !== before.projectId
+          && command.patch.workstream === undefined) fields.push("workstream");
       const patch = Object.fromEntries(fields.map(key => [key, before[key] ?? null]));
       inverse = {kind:"task.update",patch,...target};
       break;

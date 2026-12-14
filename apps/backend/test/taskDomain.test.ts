@@ -244,3 +244,37 @@ test.each([
     .rejects.toThrow(/INVALID_ARGUMENT/);
   expect(await read("invalid")).toBeNull();
 });
+
+test("workstreams are project-scoped and independent of schedule, lane and status", async () => {
+  const { t, alpha, beta, apply, read } = await setup();
+  const projectId = await t.run(({ db }) => insertProject(db, alpha, "p"));
+  const other = await t.run(({ db }) => insertProject(db, beta, "other"));
+  const laneId = await t.run(({ db }) => db.insert("lanes", {
+    workspaceId: alpha, publicId: "lane", name: "Later", rank: 0, isDefault: false, projectId, ...recordVersion,
+  }));
+  const define = (workstreams: string[], expectedRevision = 1) =>
+    apply({ kind: "project.update", publicId: "p", expectedRevision, patch: { workstreams } });
+  for (const names of [[" "], ["Unassigned"], ["A", " a "], ["x".repeat(65)], Array.from({length:65}, (_, i) => String(i))]) {
+    await expect(define(names)).rejects.toThrow(/INVALID_ARGUMENT/);
+  }
+  await define([" Firmware ", "Customer"]);
+  await expect(define(["Mechanical"])).rejects.toThrow(/REVISION_CONFLICT/);
+  const fields = { projectId, laneId, status: "ready" as const, plannedDate: "2027-03-01",
+    deadline: { kind: "date" as const, date: "2027-03-19" }, tags: ["milestone"] };
+  const create = { kind: "task.create" as const, publicId: "work", title: "Review", workstream: "Firmware" };
+  await expect(apply(create)).rejects.toThrow(/INVALID_ARGUMENT/);
+  await expect(apply({ ...create, projectId: other })).rejects.toThrow(/NOT_FOUND/);
+  await apply({ ...create, ...fields, repeat: "daily" });
+  await expect(define(["Customer"], 2)).rejects.toThrow(/WORKSTREAM_IN_USE/);
+  const change = (workstream: string | null, expectedRevision: number) =>
+    apply({ kind: "task.update", publicId: "work", expectedRevision, patch: { workstream } });
+  await expect(change("Mechanical", 1)).rejects.toThrow(/INVALID_ARGUMENT/);
+  await change(null, 1);
+  expect(await read("work")).not.toHaveProperty("workstream");
+  await change("Customer", 2);
+  expect(await read("work")).toMatchObject({ ...fields, workstream: "Customer" });
+  const done = await apply({ kind: "task.update", publicId: "work", expectedRevision: 3, patch: { status: "done" } });
+  expect(done.createdSuccessor).toMatchObject({ projectId, laneId, workstream: "Customer", plannedDate: "2027-03-02" });
+  await apply({ kind: "project.archive", publicId: "p", expectedRevision: 2 });
+  await expect(change("Firmware", 4)).rejects.toThrow(/INVALID_STATE/);
+});
