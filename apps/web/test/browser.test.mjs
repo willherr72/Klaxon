@@ -2453,7 +2453,7 @@ test('the old Capture address and Notes links open Thoughts, and the Inbox no lo
   await page.getByRole('textbox', { name: /^Note for / }).waitFor();
   assert.equal(await banner.getByRole('link', { name: 'Notes', exact: true }).getAttribute('aria-current'), 'page');
   await notesSnap(page, 'desktop-notes');
-  await page.getByRole('group', { name: 'Days of this week' }).getByRole('button').first().click();
+  await page.getByRole('group', { name: 'Days of this week' }).getByRole('button', { pressed: false }).first().click();
   await page.waitForURL(/#\/day-notes\/\d{4}-\d{2}-\d{2}$/);
   const day = new URL(page.url()).hash;
   await notesTabs(page).getByRole('tab', { name: 'Thoughts', exact: true }).click();

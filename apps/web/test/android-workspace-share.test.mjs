@@ -27,6 +27,7 @@ test('an Android share offered to one open workspace cannot follow its owner int
   t.after(() => browser.close());
   const context = await browser.newContext({ serviceWorkers: 'block' });
   const transport = await interceptDevelopment(context, t, entry, origin);
+  transport.androidOwner = true;
   await context.route(entry + '**', route => {
     const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
     const body = assets.get(path);

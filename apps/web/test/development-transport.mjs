@@ -565,6 +565,11 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
               assert.deepEqual(args, args.openStartup === true ? { openStartup: true } : {});
               succeed(personal);
               transition();
+            } else if (message.udfPath === 'alertKeys:issue' && fixture.androidOwner) {
+              assert.deepEqual(message.args, [{ workspaceId: personal._id }]);
+              // This deployment has no HTTP actions site for background alert checks.
+              succeed(null);
+              transition();
             } else if (message.udfPath === 'backups:restoreWorkspace') {
               restoreWrites.push({ args, fail() { send({ ...common, success: false, result: 'Unconfirmed restore' }); }, succeed() {
                 succeed({ workspaceId: 'fresh-workspace', workspacePublicId: 'fresh-public' });
