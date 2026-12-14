@@ -75,6 +75,10 @@ before(async () => {
         ];
         let lanes = [{ _id: 'lane-week', publicId: 'week', name: 'This week', rank: 0, projectId: 'p-maintenance' },
           { _id: 'lane-later', publicId: 'later', name: 'Later', rank: 1, projectId: 'p-maintenance' }];
+        if (scenario === 'legacy') {
+          lanes.push(...['Backlog', 'Todo', 'Next Up', 'blocked', 'in progress', 'in review', 'merging', 'done', 'in progress - cm', 'In Review - Cm']
+            .map((name, rank) => ({ _id: 'import-' + rank, publicId: 'legacy-' + rank, name, rank, projectId: 'p-firmware' })));
+        }
         // The paged scenario serves two rows at a time, as a workspace with more than one page of each would.
         const paged = (rows, cursor) => {
           if (scenario !== 'paged') return { page: rows, isDone: true, continueCursor: 'end' };
@@ -195,6 +199,7 @@ before(async () => {
           reconnect() { holdReads = true; connectionCount++; connected = true; },
           publish(name) { holdReads = false; publish(name); },
           fail(name, code) { [...subscriptions].find(subscription => subscription.name === name).fail(code ? new ConvexError(code) : new Error('Read failed')); },
+          changeStatus(publicId, status) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, status, revision: row.revision + 1 } : row); publish(); },
           repeatTask(publicId) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, repeat: 'weekly' } : row); publish(); },
           renameTask(publicId, title) { tasks = tasks.map(row => row.publicId === publicId ? { ...row, title, revision: row.revision + 1 } : row); },
           loseNextResponse() { loseNextResponse = true; },
@@ -371,14 +376,14 @@ test('a project opens to its open tasks by status, and Back returns to its card'
   assert.equal(await page.locator('.kp-title p').textContent(), 'Work · 6 open · 1 waiting');
   // Done and archived tasks are left out; groups without tasks are not drawn.
   assert.deepEqual(await groups(page, '.kp-card-title'), [
-    ['In progress', ['Fix CSV export dropping time zones']],
-    ['Ready', ['Ship Klaxon 2.0.7 release', 'Write MergeLane migration notes', 'Document the busy-only calendar grant']],
-    ['Waiting', ['IT approval for Klaxon in Microsoft Entra']],
-    ['Inbox', ['Reply to beta feedback']],
+    ['Inbox, 1', ['Reply to beta feedback']],
+    ['Ready, 3', ['Ship Klaxon 2.0.7 release', 'Write MergeLane migration notes', 'Document the busy-only calendar grant']],
+    ['In progress, 1', ['Fix CSV export dropping time zones']],
+    ['Waiting, 1', ['IT approval for Klaxon in Microsoft Entra']],
   ]);
   const meta = title => page.locator('.kp-card', { hasText: title }).locator('.kp-meta span').evaluateAll(spans =>
     spans.map(span => [span.textContent, span.dataset.tone ?? '']));
-  assert.deepEqual(await meta('Fix CSV export'), [['Today', ''], ['In progress', 'progress']]);
+  assert.deepEqual(await meta('Fix CSV export'), [['Today', '']]);
   assert.deepEqual(await meta('Ship Klaxon'), [['Tomorrow', '']]);
   assert.deepEqual(await meta('Document the busy-only'), [['Dec 9', '']]);
   assert.deepEqual(await meta('IT approval'), [['Waiting on IT', 'warning']]);
@@ -406,9 +411,11 @@ test('a project opens to its open tasks by status, and Back returns to its card'
   assert.equal(await focused(card(page, 'p-klaxon')), true);
   assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1);
 
-  // A project with lanes groups by lane instead, tasks without one first.
+  // Existing assignments are still available when explicitly grouping by custom lane.
   await card(page, 'p-maintenance').click();
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
+  assert.deepEqual(await groups(page, '.kp-card-title'), [['Ready, 3', ['Rotate the signing key', 'Update the runbook', 'Check backup restore']]]);
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
   assert.deepEqual(await groups(page, '.kp-card-title'), [
     ['No lane', ['Check backup restore']], ['This week', ['Rotate the signing key']], ['Later', ['Update the runbook']],
   ]);
@@ -455,7 +462,7 @@ test('completing a task and adding one send task commands for the open project',
   assert.equal(await field.inputValue(), '');
   assert.equal(await focused(field), true);
   await settled(page, 'Dirty', 'no');
-  assert.deepEqual((await groups(page, '.kp-card-title'))[1], ['Ready',
+  assert.deepEqual((await groups(page, '.kp-card-title'))[1], ['Ready, 3',
     ['Ship Klaxon 2.0.7 release', 'Document the busy-only calendar grant', 'Call the dentist']]);
   // Blank text adds nothing.
   await field.fill('   ');
@@ -845,9 +852,8 @@ test('finished tasks are shown on request', async t => {
   await openKlaxon(page);
   const toggle = page.getByRole('button', { name: 'Show finished tasks' });
   await toggle.click();
-  assert.deepEqual((await groups(page, '.kp-card-title')).at(-1), ['Finished', ['Send weekly status', 'Retired idea']]);
-  const finished = page.getByRole('list', { name: 'Finished' });
-  assert.deepEqual(await finished.locator('.kp-meta').allTextContents(), ['Done', 'Archived']);
+  assert.deepEqual((await groups(page, '.kp-card-title')).slice(-2), [['Done, 1', ['Send weekly status']], ['Archived, 1', ['Retired idea']]]);
+  const finished = page.getByRole('list', { name: /^(Done|Archived)$/ });
   // A finished task opens like any other, and has no check to press.
   assert.equal(await finished.getByRole('button').count(), 3);
   assert.equal(await finished.getByRole('button', { name: /^Mark/ }).count(), 0);
@@ -890,17 +896,48 @@ test('on a computer Projects is a centred column with pointer-sized controls and
   assert.deepEqual([check.width, check.height], [18, 18]);
   assert.equal((await page.locator('.kp-add').boundingBox()).height, 36);
   assert.equal(await page.locator('.kp-card-title').first().evaluate(element => globalThis.getComputedStyle(element).fontSize), '14px');
-  // Without lanes there is nothing to lay side by side, so no layout switch.
-  assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
+  // Every project has a status board, even without custom lanes.
+  assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 1);
+  assert.equal(await page.getByRole('combobox', { name: 'Group by' }).count(), 0);
   await shot(page, 'project-desktop.png');
   await page.getByRole('button', { name: 'Project options' }).click();
   await page.getByRole('dialog', { name: 'Project options' }).getByRole('textbox', { name: 'Project ID' }).waitFor();
   await shot(page, 'project-desktop-options.png');
 });
 
+test('imported lanes stay out of the status list and board until chosen for this project', async t => {
+  const page = await open(t, 'legacy', desktop);
+  const grouping = page.getByRole('combobox', { name: 'Group by' });
+  await card(page, 'p-firmware').click();
+  assert.equal(await grouping.inputValue(), 'status');
+  assert.deepEqual(await groups(page, '.kp-card-title'), [['Ready, 2', ['Draft Q1 test plan', 'Book the test bench']]]);
+  assert.equal(await page.locator('[data-move-task], .projects-none').count(), 0);
+  await control(page, 'changeStatus', 't12', 'in_progress');
+  await page.getByRole('list', { name: 'In progress' }).getByText('Draft Q1 test plan').waitFor();
+  assert.deepEqual(await groups(page, '.kp-card-title'), [['Ready, 1', ['Book the test bench']], ['In progress, 1', ['Draft Q1 test plan']]]);
+  await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Board' }).click();
+  assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Inbox, 0', 'Ready, 1', 'In progress, 1', 'Waiting, 0']);
+  assert.equal(await page.getByRole('button', { name: 'New lane' }).count(), 0);
+  await grouping.selectOption('lanes');
+  assert.equal(await page.locator('.kp-group').count(), 11);
+  assert.equal(await page.locator('[data-move-task]').count(), 2);
+  await page.getByRole('button', { name: 'Back to Projects' }).click();
+  assert.equal((await page.locator('.projects').boundingBox()).width, 760);
+  await card(page, 'p-maintenance').click();
+  assert.equal(await grouping.inputValue(), 'status');
+  assert.deepEqual(await sentWrites(page), []);
+  await page.reload();
+  await card(page, 'p-firmware').click();
+  assert.equal(await grouping.inputValue(), 'lanes');
+  await grouping.selectOption('status');
+  assert.equal(await page.locator('[data-move-task]').count(), 0);
+  assert.deepEqual(await sentWrites(page), []);
+});
+
 test('on a computer a project with lanes can lay them side by side', async t => {
   const page = await open(t, 'data', desktop);
   await card(page, 'p-maintenance').click();
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
   const layout = page.getByRole('group', { name: 'Layout' });
   assert.deepEqual(await layout.getByRole('button').evaluateAll(buttons => buttons.map(button => [button.textContent, button.ariaPressed])),
@@ -947,6 +984,7 @@ test('on a computer a project with lanes can lay them side by side', async t => 
 test('after a reconnect nothing is sent until the workspace confirms what is on screen', async t => {
   const page = await open(t, 'data', desktop);
   await card(page, 'p-maintenance').click();
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
   const move = page.getByRole('combobox', { name: 'Move “Rotate the signing key” to lane' });
   await move.and(page.locator(':enabled')).waitFor();
   const options = page.getByRole('button', { name: 'Project options' });
@@ -995,6 +1033,7 @@ test('after a reconnect nothing is sent until the workspace confirms what is on 
 test('a change whose reply is lost is kept, and trying again sends the same operation', async t => {
   const page = await open(t);
   await card(page, 'p-maintenance').click();
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
   const move = page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' });
   await move.and(page.locator(':enabled')).waitFor();
   await control(page, 'loseNextResponse');
@@ -1032,6 +1071,7 @@ test('a change whose reply is lost is kept, and trying again sends the same oper
 test('what was typed, and a change waiting to be retried, come back after signing in again', async t => {
   const page = await open(t);
   await card(page, 'p-maintenance').click();
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
   const move = page.getByRole('combobox', { name: 'Move “Check backup restore” to lane' });
   await move.and(page.locator(':enabled')).waitFor();
   await page.getByRole('textbox', { name: 'Add a task to Maintenance' }).fill('Half a thought');
@@ -1111,6 +1151,7 @@ for (const [source, code] of [['projects:list', 'WORKSPACE_UNAVAILABLE'], ['task
 test('a read that fails offers another try', async t => {
   const page = await open(t);
   await card(page, 'p-maintenance').click();
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();
   await control(page, 'fail', 'organization:lanes');
   await page.getByRole('alert').filter({ hasText: 'Could not load lanes.' }).waitFor();

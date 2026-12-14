@@ -211,11 +211,15 @@ The unsigned pair is retained for one day. If environment approval arrives after
 
 ## Update Planner from Settings
 
-In the installed Planner app, open **Settings → General** on Windows or **More → Settings** on Android. Select **Check for updates** and download the offered version. Save any edits before installing. Windows shows setup progress and reopens Planner. On Android, allow installs from Klaxon Planner if prompted, return to Settings, and tap **Install update** again to confirm with Android. You can cancel the system prompt and retry. Keep the existing installation and its data in place.
+The installed Windows and Android apps check for updates quietly when you open Planner. Returning from the tray or resuming the app checks again if the last successful check was at least four hours ago. An offline launch waits for connectivity. After a failed check, Planner retries on a later return after five minutes, or sooner when a lost connection comes back.
 
-Versions through 2.0.22 need a one-time manual upgrade to a newer Planner prerelease with these controls. The browser and deployment-specific test apps have no update controls.
+Select **Planner update available** to go straight to **App updates**. You can also open **Settings → General** on Windows or **More → Settings** on Android and select **Check for updates**. Only **Download update** fetches the installer. A verified download stays ready across Settings visits and app resumes.
 
-The native app contacts the public GitHub releases API on request, without a GitHub token or workspace data. It selects a strictly newer numeric version from published Planner prereleases. It verifies the deployment, package identity, expected asset name, size and SHA-256 against GitHub and the release manifest. The Windows installer relies on the repository and GitHub's HTTPS delivery for authenticity. Android additionally checks the APK's signing identity. The downloaded file is checked again before handing it to the operating system.
+Save any edits before installing. On Windows, choose **Install and restart** to run setup and reopen Planner. On Android, choose **Install update**, allow installs from Klaxon Planner if prompted, then return to Settings and tap **Install update** again to confirm with Android. You can cancel the system prompt and retry. Keep the existing installation and its data in place.
+
+Versions through 2.0.22 need a one-time manual upgrade to a newer Planner prerelease with these controls. In 2.0.23, start the check manually in Settings. Browser, development and deployment-specific test apps and reminder alert windows skip these checks.
+
+Automatic and manual checks use the public GitHub releases API without a GitHub token or workspace data. Planner selects a strictly newer numeric version from published Planner prereleases. It verifies the deployment, package identity, expected asset name, size and SHA-256 against GitHub and the release manifest. The Windows installer relies on the repository and GitHub's HTTPS delivery for authenticity. Android additionally checks the APK's signing identity. The downloaded file is checked again before handing it to the operating system.
 
 ## Inspect the two owner candidates together
 

@@ -1562,13 +1562,16 @@ for (const [width, height] of [[1440, 900], [3440, 1380]]) {
       await snap('projects');
       await card('Klaxon').click();
       await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
-      assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['No lane', 'Now', 'Next', 'Later']);
+      assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['Inbox, 2', 'Ready, 5', 'In progress, 1', 'Waiting, 1']);
+      assert.equal(await page.locator('[data-move-task]').count(), 0);
       await still('a project');
       await snap('project-list');
       await page.getByRole('group', { name: 'Layout' }).getByRole('button', { name: 'Board' }).click();
       assert.ok((await page.locator('.projects').boundingBox()).width > 1300);
       await still('a project as a board');
       await snap('project-board');
+      await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
+      assert.deepEqual(await page.locator('.kp-group').allTextContents().then(labels => labels.map(label => label.split(',')[0])), ['No lane', 'Now', 'Next', 'Later']);
       await page.getByRole('button', { name: 'Project options' }).click();
       await page.getByRole('dialog', { name: 'Project options' }).getByRole('list', { name: 'Lanes' }).waitFor();
       await snap('project-options');
@@ -1659,11 +1662,14 @@ for (const theme of ['dark', 'light']) {
     await snap('projects');
     await card('Klaxon').click();
     await page.getByRole('button', { name: 'Fix CSV export dropping time zones', exact: true }).waitFor();
-    // One layout on a phone: the lanes stacked, each task with the control that moves it.
+    // A phone stacks groups in a list, with lane controls only in the custom view.
     assert.equal(await page.getByRole('group', { name: 'Layout' }).count(), 0);
-    await page.getByRole('combobox', { name: 'Move “Fix CSV export dropping time zones” to lane' }).waitFor();
+    assert.equal(await page.locator('[data-move-task]').count(), 0);
     await fits('a project');
     await snap('project');
+    await page.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
+    await page.getByRole('combobox', { name: 'Move “Fix CSV export dropping time zones” to lane' }).waitFor();
+    await fits('custom lanes');
     await page.getByRole('button', { name: 'Project options' }).click();
     await page.getByRole('dialog', { name: 'Project options' }).getByRole('list', { name: 'Lanes' }).waitFor();
     await snap('project-options');

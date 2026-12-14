@@ -50,7 +50,9 @@ To move a task earlier in **Inbox** or **Waiting**, open its details, open **Mor
 
 In **Projects**, choose **Work** or **Personal** to show only that area; a new project starts in the area being shown. Projects in an area of your own, or in none, are listed under **Other**: choose **Other** when you create a project, or in **Project options**, to type the area. **Show archived** lists archived projects, which open read-only until you choose **Restore project**. The **Board** brings tasks from every area together.
 
-Open a project to see its open tasks, add one, or tick one off; **Show finished tasks** lists the rest. **Project options** (the three dots) renames the project, changes its area, adds lanes, shows its ID and archives it. Once a project has lanes its tasks are grouped by lane, and each card has a control that moves it to another lane. On a computer, **Board** lays the lanes side by side. If a change cannot be confirmed, the page keeps it and offers **Try again**, which sends the same change once more.
+Open a project to see tasks grouped by **Inbox**, **Ready**, **In progress** and **Waiting**. Change a task’s status from its three dots or tick it off. **Show finished tasks** reveals **Done** and **Archived**. On a computer, **Board** lays the groups side by side.
+
+**Project options** (the three dots at the top) lets you rename or archive the project, change its area, add a custom lane or copy the project ID. If you have custom lanes, choose **Group by → Custom lanes** to see them and move tasks between them. Adding a lane opens that view. Planner remembers the grouping for each project on this device. Switching views keeps task statuses and lane assignments intact. If a change cannot be confirmed, the page keeps it and offers **Try again**, which sends the same change once more.
 
 In **Tasks → Upcoming**, use the arrows to move a week at a time and **Show more** to see the rest of a full week. Opening a task and closing its details returns you to the page you were reading. Choose **No date** to review Ready and In progress tasks that have no planned day; **Today** on one plans it for today.
 
