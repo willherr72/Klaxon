@@ -5,14 +5,14 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.22] — 2026-12-14
 
 ### Klaxon Planner
 
-- **Settings is rebuilt around a short list of sections.** On a computer the sections sit in a list down the left: General, Connections, Dot and agents, Tags, Workspaces, Backup and restore, and Activity. On a phone the same sections are a short list that opens one page at a time. **Connections** shows every connection on one line with its status; opening one shows its teams, repositories or calendars, each with one status line, a refresh interval and a refresh button. Pause and Disconnect are on that page, and Disconnect asks first. Saved consent and sync history moved under **Advanced**. A GitHub connection has a new **Find my pull requests** switch: when it is on, opening Pull requests adds each open pull request you opened to Inbox as a task with a link, at most 10 per repository per check. Review requests are not added, and nothing is closed or completed. **Dot and agents** shows what Dot may do on its own in three lines with one Edit button, any plan waiting for you, and each agent with access on its own row. Every setting that existed before is still there.
-- **Linear teams are shown by name.** A Linear connection listed its teams by their long ID. Klaxon now remembers each team's name when you connect with an API key, and Settings shows the name for refresh intervals and import filters. A connection made before this update shows IDs until its key is entered again.
-- **Coming back to the app reconnects right away.** After the app sat in the background on a phone, or on Windows behind other windows or while the computer slept, returning to it often showed "Offline. Task changes are paused." for up to 20 seconds. The connection retries more slowly the longer it is away, and the app waited out that delay even with the network up. Returning to the app, by opening it, focusing its window or waking the computer, now retries at once. If that has not connected within 4 seconds, the app opens a new connection on the same sign-in. "Offline" now means the device has no network. When the network is up but the connection takes longer than 3 seconds to come back, the bar says "Reconnecting. Task changes are paused." instead.
-- **Quick edit for tasks** (2026-12-14). Right-click a task, press Shift+F10, or use the three dots. On a phone, hold a task to open the same controls. Choose a due date, add or clear a time, and change status without opening task details. Changing a deadline leaves the planned day alone. Undo is available for the last change unless completing a repeating task created the next occurrence.
+- **Quick edit for tasks.** Right-click a task, press Shift+F10, or use the three dots. On a phone, hold a task to open the same controls. Change status or set a due date and time without opening task details. The planned day stays the same. You can undo the last change unless completing a repeating task created the next occurrence.
+- **Settings is organized into sections.** Open Connections to manage each provider, pause or disconnect it, or find access and sync history under Advanced. GitHub’s “Find my pull requests” switch controls whether opening Pull requests adds your open PRs to Inbox. Dot and agents brings permissions, plan reviews and agent access together.
+- **Linear teams appear by name** after Klaxon checks your API key. Existing connections show team IDs until the key is checked again.
+- **Faster reconnect on return.** Klaxon retries a dropped connection as soon as the app comes back into view. If it is still disconnected four seconds later, it opens a new connection on the same sign-in. The app waits three seconds before showing “Reconnecting” and reserves “Offline” for when the device reports no network.
 
 ## [2.0.21] — 2026-12-11
 
