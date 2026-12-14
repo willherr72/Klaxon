@@ -119,8 +119,14 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 'android_reminder_session': return [];
       case 'android_save_workspace_document': return slot.saveDocument(args);
       case 'windows_capture_ready': return false;
-      case 'windows_alerts': return args.action === 'set' ? slot.saveAlerts(args) : alertsReply(args);
-      case 'android_alerts': return androidAlertsReply(args);
+      case 'windows_window':
+        assert.equal(args.action, 'state');
+        return false;
+      case 'windows_alerts':
+      case 'android_alerts':
+        if (slot.alerts) return slot.alerts(args);
+        if (command === 'android_alerts') return androidAlertsReply(args);
+        return args.action === 'set' ? slot.saveAlerts(args) : alertsReply(args);
       default:
         unexpected.push(command);
         throw new Error('Unexpected native command');
@@ -1201,5 +1207,91 @@ for (const platform of ['android', 'windows']) {
     await signIn.click();
     assert.equal((await transport.queryAdded.next()).args.workspaceId, 'personal-workspace');
     assert.ok(slot.commands.has(platform + '_sign_in'));
+  });
+}
+
+for (const platform of ['windows', 'android']) {
+  test(platform + ' Reminders shows native notification settings and never enrolls the webview for Web Push', async t => {
+    const origin = 'https://offline-proof-v2.convex.cloud';
+    const bundle = await buildOwnerAssets(platform, origin, true);
+    const phone = platform === 'android';
+    const viewport = phone ? { width: 360, height: 780 } : { width: 1280, height: 900 };
+    const { page, slot, transport } = await openPlanner(t, platform, {
+      origin, bundle, owner: true, viewport, update: () => null,
+    });
+    await transport.queryAdded.next();
+    transport.publish([]);
+    const state = (phone ? androidAlertsReply : alertsReply)({ action: 'state' });
+    const changes = [];
+    const delivery = [];
+    let unavailable = false;
+    slot.alerts = request => {
+      if (request.action === 'state' && unavailable) throw new Error('Device unavailable');
+      if (request.action === 'set') {
+        changes.push(JSON.parse(request.payload));
+        Object.assign(state, changes.at(-1));
+      }
+      if (request.action === 'state' || request.action === 'set') return state;
+      return alertsReply(request);
+    };
+    transport.answer = path => { if (path.startsWith('delivery:')) delivery.push(path); };
+    await openRoute(page, 'Reminders');
+    const title = 'Notifications on this ' + (phone ? 'phone' : 'computer');
+    const row = page.getByRole('button', { name: new RegExp('^' + title) });
+    const dialog = page.getByRole('dialog', { name: title });
+    const status = text => row.getByText(text, { exact: true }).waitFor();
+    const wake = () => page.evaluate(() => globalThis.dispatchEvent(new globalThis.Event('klaxon-native-alerts')));
+    const close = () => dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await status('On');
+    await row.click();
+    const toggle = dialog.getByRole('switch', { name: 'Alert on this device' });
+    assert.ok(await toggle.isChecked());
+    assert.doesNotMatch(await dialog.innerText(), /Web Push|This browser|Not requested yet/);
+    await dialog.getByRole('button', { name: 'Test alert', exact: true }).waitFor();
+    if (phone) await dialog.getByText('Android lets Klaxon notify you at the exact time.').waitFor();
+    else await dialog.getByRole('switch', { name: 'Start Klaxon when I sign in to Windows' }).waitFor();
+    assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth));
+    if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: process.env.KLAXON_SCREENSHOT_DIR + '/notifications-' + platform + '.png' });
+    assert.deepEqual(changes, []);
+    await toggle.uncheck();
+    await t.waitFor(() => assert.deepEqual(changes, [{ enabled: false }]));
+    await close();
+    await status('Off');
+    if (phone) {
+      Object.assign(state, { enabled: true, notifications: 'denied' });
+      await wake();
+      await status('Blocked by Android');
+      await row.click();
+      await dialog.getByRole('button', { name: 'Open notification settings' }).waitFor();
+      state.notifications = 'granted';
+      await page.evaluate(() => globalThis.document.dispatchEvent(new globalThis.Event('visibilitychange')));
+      await dialog.getByText('Android lets Klaxon notify you at the exact time.').waitFor();
+      await close();
+      await status('On');
+      for (const [fields, expected] of [
+        [{ notifications: 'unasked' }, 'Needs permission'],
+        [{ notifications: 'granted', categoryOff: true }, 'Some categories are off'],
+        [{ categoryOff: false, backgroundRestricted: true }, 'Restricted in background'],
+        [{ backgroundRestricted: false, exactAlarms: false }, 'On · May be delayed'],
+      ]) {
+        Object.assign(state, fields);
+        await wake();
+        await status(expected);
+      }
+    } else {
+      await page.setViewportSize({ width: 420, height: 760 });
+      await status('Off');
+      unavailable = true;
+      await wake();
+      await status('Could not check alerts');
+      await row.click();
+      await dialog.getByText('Alert settings could not be read from this device.').waitFor();
+      unavailable = false;
+      await dialog.getByRole('button', { name: 'Retry' }).click();
+      await toggle.waitFor();
+      assert.equal(await toggle.isChecked(), false);
+    }
+    assert.deepEqual(delivery, []);
+    assert.equal(await page.evaluate(() => Object.keys(globalThis.localStorage).some(key => key.startsWith('klaxon:web-push-device:'))), false);
   });
 }

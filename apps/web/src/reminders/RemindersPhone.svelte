@@ -8,7 +8,11 @@
   import { calendarApi } from '../calendar/calendar-contract';
   import { errorCode } from '../contracts';
   import { recoverDraft } from '../draft-recovery';
-  import { nativeDevelopment } from '../native-development';
+  import { nativeSession } from '../native-development';
+  import AlertsBlocked from '../alerts/AlertsBlocked.svelte';
+  import AlertSettings from '../alerts/AlertSettings.svelte';
+  import { alertPlatform, alertSummary, nativeAlerts, type AlertState } from '../alerts/alert-contract';
+  import '../settings/settings.css';
   import AutoLoadMore from '../ui/AutoLoadMore.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
   import BottomComposer from '../ui/BottomComposer.svelte';
@@ -67,8 +71,8 @@
   const maxSnoozeMinutes = 7 * 24 * 60;
   const changedCodes = ['REVISION_CONFLICT', 'REMINDER_UNAVAILABLE', 'OCCURRENCE_UNAVAILABLE', 'INVALID_STATE'];
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  /** The native Android app delivers reminders itself, so Web Push says nothing about this phone there. */
-  const showsDelivery = !nativeDevelopment;
+  // Installed Planner uses the device's native alerts. Only a browser can enroll in Web Push.
+  const showsDelivery = !nativeSession;
   const deviceId = showsDelivery ? installDeviceId() : undefined;
   /** The width at which the app lays itself out for a phone; wider than this, the page is on a computer and says so. */
   const phoneWidth = new MediaQuery('(max-width: 50rem)', true);
@@ -78,6 +82,10 @@
   let dueRead = $state.raw<{ items: Reminder[]; partial: boolean }>();
   let detail = $state.raw<{ id: string; value: Reminder | null }>();
   let delivery = $state.raw<DeliveryStatus>();
+  let nativeStatus = $state('Checking…');
+  function showAlertState(state: AlertState | undefined) {
+    nativeStatus = state ? alertSummary(state) : 'Could not check alerts';
+  }
   let permission = $state(readPermission());
   let errors = $state<Partial<Record<Read, string>>>({});
   let title = $state('');
@@ -154,7 +162,7 @@
   }
 
   function readPermission() {
-    return 'Notification' in window ? Notification.permission : undefined;
+    return showsDelivery && 'Notification' in window ? Notification.permission : undefined;
   }
 
   function notify(message: string, tone: 'error' | undefined = undefined, attempt: Attempt | undefined = undefined) {
@@ -326,12 +334,13 @@
     const parts = [due.length && `${due.length}${dueRead.partial ? '+' : ''} due`, coming.length && `${coming.length}${more ? '+' : ''} coming up`];
     return parts.filter(Boolean).join(' · ') || 'Nothing due';
   });
-  const notifications = $derived(!delivery ? undefined : !delivery.device ? 'Not set up'
+  const notifications = $derived(nativeAlerts ? nativeStatus : !delivery ? undefined : !delivery.device ? 'Not set up'
     : delivery.enabled && delivery.device.active && permission === 'granted' ? 'On' : 'Off');
   /** The reminder in the sheet: its own live read, or the listed copy until that arrives. Null once it is gone. */
   const selected = $derived(!selectedId ? undefined : detail?.id === selectedId ? detail.value
     : [...due, ...coming].find(reminder => reminder.publicId === selectedId));
-  const notificationsTitle = $derived(`Notifications on this ${phoneWidth.current ? 'phone' : 'computer'}`);
+  const phone = $derived(alertPlatform ? alertPlatform === 'android' : phoneWidth.current);
+  const notificationsTitle = $derived(`Notifications on this ${phone ? 'phone' : 'computer'}`);
   const sheetTitle = $derived(view === 'notifications' ? notificationsTitle : view === 'new' ? 'New reminder'
     : view === 'edit' ? 'Edit reminder' : view === 'snooze' ? 'Snooze reminder' : selected?.title ?? 'Reminder');
   const edited = $derived(Boolean(edit && JSON.stringify(edit.values) !== JSON.stringify(edit.baseline)));
@@ -384,7 +393,7 @@
 
   /** What became of a reminder at one of its due times, in the words the page uses for its answers. */
   function outcome(row: Occurrence): { text: string; tone?: 'warning' } {
-    const failed = row.deliveryState === 'failed' ? ' · notification failed' : '';
+    const failed = showsDelivery && row.deliveryState === 'failed' ? ' · notification failed' : '';
     if (row.state === 'completed') return { text: 'Done' + failed };
     if (row.state === 'dismissed') return { text: 'Dismissed' + failed };
     if (row.state === 'cancelled') return { text: 'Cancelled' };
@@ -747,6 +756,10 @@
   {/if}
 {/snippet}
 
+{#if nativeAlerts && view !== 'notifications'}
+  <AlertsBlocked onState={showAlertState} />
+{/if}
+
 {#if historyOpen}
 <!-- History takes the page's place, the way a page inside Settings takes the list's; the back row returns to the page. -->
 <section class="kp" aria-labelledby="reminders-history-heading">
@@ -860,12 +873,14 @@
     {/if}
   {/if}
 
-  <button class="kp-nav rp-notify" onclick={() => open('notifications')}>
-    <Icon name="reminder" size={20} class="rp-bell" />
-    <span class="kp-nav-text">{notificationsTitle}{#if notifications}<span class="kp-sub"
-      data-tone={notifications === 'On' ? 'success' : undefined}>{notifications}</span>{/if}</span>
-    <Icon name="right" />
-  </button>
+  {#if nativeAlerts || showsDelivery}
+    <button class="kp-nav rp-notify" onclick={() => open('notifications')}>
+      <Icon name="reminder" size={20} class="rp-bell" />
+      <span class="kp-nav-text">{notificationsTitle}{#if notifications}<span class="kp-sub"
+        data-tone={notifications === 'On' ? 'success' : undefined}>{notifications}</span>{/if}</span>
+      <Icon name="right" />
+    </button>
+  {/if}
   <button class="kp-nav rp-notify rp-history" bind:this={historyRow} onclick={openHistory}>
     <Icon name="clock" size={20} class="rp-bell" />
     <span class="kp-nav-text">History<span class="kp-sub">Past reminders</span></span>
@@ -966,10 +981,14 @@
     </div>
   {:else if view === 'notifications'}
     <div class="kp-sheet-body">
-      <div class="reminders-view rp-panel">
-        <DeliverySettings {client} {userId} {workspaceId} {workspacePublicId} disabled={locked} {onUnauthenticated}
-          onDirtyChange={value => { deliveryDirty = value; }} />
-      </div>
+      {#if nativeAlerts}
+        <div class="k-settings rp-alerts"><AlertSettings onState={showAlertState} /></div>
+      {:else if showsDelivery}
+        <div class="reminders-view rp-panel">
+          <DeliverySettings {client} {userId} {workspaceId} {workspacePublicId} disabled={locked} {onUnauthenticated}
+            onDirtyChange={value => { deliveryDirty = value; }} />
+        </div>
+      {/if}
     </div>
   {:else if view && edit}
     <div class="kp-sheet-body">
@@ -1038,6 +1057,10 @@
     border: 1px solid var(--planner-border); border-radius: 8px; background: transparent; }
   .rp-danger:enabled { color: var(--planner-error); }
   /* The editor and the delivery settings bring their own bordered panel; inside a sheet the sheet is the panel. */
+  .rp-alerts :global(.k-settings-panel) { border: 0; background: transparent; }
+  .rp-alerts :global(.k-settings-row) { padding-inline: 0; }
+  .rp-alerts :global(.k-settings-row-control) { min-width: 0; flex-wrap: wrap; justify-content: flex-start; }
+  .rp-alerts :global(.k-settings-body) { padding-inline: 0; }
   .rp-panel :global(:is(.reminder-editor, .reminder-delivery)) { overflow: visible; border: 0; border-radius: 0; background: transparent; }
   .rp-panel :global(.reminder-editor .reminder-panel-head) { display: none; }
   .rp-panel :global(.reminder-editor-body.reminder-editor-body) { padding: 0; }
