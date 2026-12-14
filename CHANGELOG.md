@@ -5,11 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [2.0.23] — 2026-12-14
 
 ### Klaxon Planner
 
-- **Update from Settings.** Check for a newer Planner version and download it in the app. Choose when to restart on Windows or confirm installation on Android. Find the controls in Settings → General on Windows and More → Settings on Android.
+- **Update from Settings.** Open **Settings → General** on Windows or **More → Settings** on Android and select **Check for updates**. Planner shows the new version and download size, verifies the installer, and waits for you to choose when to install. Save any unfinished edits first.
+- **Install 2.0.23 manually once.** Download the installer for your device from this release and install it over your existing Planner app. You can skip 2.0.22. For future updates, choose **Install and restart** on Windows or **Install update** on Android. Android may ask you to allow installs from Klaxon Planner. Return to the app and tap **Install update** again to continue.
 
 ## [2.0.22] — 2026-12-14
 
