@@ -214,7 +214,7 @@
                       onclick={event => { if (!disabled && !closed && !(event.target as HTMLElement).closest('a')) onEdit(block, event.currentTarget.nextElementSibling as HTMLElement | null); }}>
                       {#if closed && block.taskPublicId}
                         {@const id = block.taskPublicId}
-                        <a href={taskHref(id)} draggable="false" onclick={event => onOpenTask(event, id)}>{title}</a>
+                        <a href={taskHref(id)} data-quick-task={id} draggable="false" onclick={event => onOpenTask(event, id)}>{title}</a>
                       {:else}
                         <b>{title}</b>
                       {/if}

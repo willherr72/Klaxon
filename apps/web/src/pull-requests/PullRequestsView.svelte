@@ -291,7 +291,7 @@
                       {/each}
                     </ul>
                     <div class="actions">
-                      <button class="taskchip" disabled={disabled} aria-label={'Open task ' + row.task.title}
+                      <button class="taskchip" data-quick-task={row.task.publicId} disabled={disabled} aria-label={'Open task ' + row.task.title}
                         onclick={() => openTask(row)}><span>Task: {row.task.title}</span></button>
                       <span class="spacer"></span>
                       {#if href}
@@ -332,7 +332,7 @@
                   {:else}
                     <span class="title">{row.label || row.reference}</span>
                   {/if}
-                  <button class="taskchip" disabled={disabled} aria-label={'Open task ' + row.task.title}
+                  <button class="taskchip" data-quick-task={row.task.publicId} disabled={disabled} aria-label={'Open task ' + row.task.title}
                     onclick={() => openTask(row)}><span>Task: {row.task.title} <span class="sr">({taskStatuses[row.task.status] ?? row.task.status})</span></span></button>
                 </span>
                 {#if row.pullRequest}

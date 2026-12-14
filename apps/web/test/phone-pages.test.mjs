@@ -687,15 +687,17 @@ test('on a computer the Tasks page is a centred column with its views beside the
     assert.equal(await css(first, 'background-color'), resting);
     await page.mouse.move(0, 0);
 
-    // The keyboard: the chosen view, then the week's controls, then each card's check and title. The ring goes round the card.
+    // The keyboard: the chosen view, then the week's controls, then each card's check, title and Quick edit button. The ring goes round the card.
     await page.getByRole('heading', { level: 1 }).focus();
     const focusedNames = [];
-    for (let step = 0; step < 5; step++) {
+    for (let step = 0; step < 6; step++) {
       await page.keyboard.press('Tab');
       focusedNames.push(await page.evaluate(() => (globalThis.document.activeElement.getAttribute('aria-label') ?? globalThis.document.activeElement.textContent).trim()));
     }
     // Previous week is switched off in the first week, so it is skipped.
-    assert.deepEqual(focusedNames, ['Upcoming', 'Next week', 'Mark “Ship Klaxon 2.0.7 release” done', 'Ship Klaxon 2.0.7 release', 'Take out recycling']);
+    assert.deepEqual(focusedNames, ['Upcoming', 'Next week', 'Mark “Ship Klaxon 2.0.7 release” done', 'Ship Klaxon 2.0.7 release',
+      'Quick edit for Ship Klaxon 2.0.7 release', 'Take out recycling']);
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Shift+Tab');
     assert.match(await css(first, 'outline'), /solid 2px$|2px solid/);
     assert.equal(await css(first, 'outline-style'), 'solid');
