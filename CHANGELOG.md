@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Klaxon Planner
+
+- **Automatic update checks.** Planner checks for updates when you open the Windows or Android app. You choose when to download and install each update.
+- **Projects use Planner statuses.** List and Board now group tasks by Inbox, Ready, In progress and Waiting. The list hides empty groups. Choose **Group by → Custom lanes** to use your existing lanes and assignments.
+
 ## [2.0.23] — 2026-12-14
 
 ### Klaxon Planner
