@@ -316,6 +316,7 @@ test('the list matches the artboard: appearance, planner, workspace and data', a
     ['Backup and restore', 'Export, restore, or import from Klaxon 1', ''],
   ]);
   assert.equal(await page.locator('.settings-version').textContent(), 'Klaxon Planner 2.0.6');
+  assert.equal(await page.getByRole('button', { name: 'Check for updates' }).count(), 0);
   // As on the artboard, statuses on the list are drawn muted; only one that asks for something keeps its warning color.
   const muted = await page.locator('.settings-head .ks-lede').evaluate(line => globalThis.getComputedStyle(line).color);
   const tones = await page.locator('.settings-row .ks-sub').evaluateAll(lines => lines.map(line => [line.textContent, globalThis.getComputedStyle(line).color]));

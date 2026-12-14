@@ -3,6 +3,7 @@
    * Settings for reminder alerts on this device. They belong to the device, not the workspace: another computer or
    * phone keeps its own. The native side holds them, since it is the one that rings.
    */
+  import { blockInstallWhile } from '../settings/install-guard';
   import { onMount } from 'svelte';
   import { alertIssues, alertLevels, alertPlatform, alertSounds, alertsEvent, nativeAlerts, type AlertFix, type AlertLevel, type AlertSound,
     type AlertState, type AlertsInvoke } from './alert-contract';
@@ -18,6 +19,7 @@
   let device = $state.raw<AlertState>();
   let failed = $state(false);
   let busy = $state(false);
+  blockInstallWhile(() => busy);
   let message = $state('');
   let level = $state<AlertLevel>('normal');
   let alive = true;

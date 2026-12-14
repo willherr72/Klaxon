@@ -1643,6 +1643,7 @@
       <Settings layout={phone ? 'phone' : 'desktop'} client={active.client} workspaceId={personal._id} workspacePublicId={personal.publicId}
         workspaceName={personal.name} legacyImport={personal.legacyImport === true} account={accountControl} version={appVersion}
         disabled={!connected || accountBusy}
+        installBlocked={hasDraft || uncertainWrite || suspended.size > 0 || accountBusy || Boolean(connection?.hasInflightRequests)}
         onWorkspaceCreationUncertain={uncertain => workspaceCreationUncertain = uncertain}
         onStartupWritePending={pending => startupWritePending = pending}
         onWorkspaceLink={guardWorkspaceLink}

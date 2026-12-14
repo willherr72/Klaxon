@@ -3,6 +3,7 @@
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy, tick, untrack } from 'svelte';
   import { SvelteDate } from 'svelte/reactivity';
+  import { blockInstallWhile } from './install-guard';
   import { errorCode } from '../contracts';
   import { backLayer } from '../ui/back-layer.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -99,6 +100,7 @@
     ({ action: 'revoke' } | { action: 'oauth'; principal: OAuthPrincipal })>();
   let notice = $state('');
   let pairingPending = $state(false);
+  blockInstallWhile(() => pairingPending || Boolean(label));
   let pairingMessage = $state('');
   let now = $state(Date.now());
   const ticker = setInterval(() => { now = Date.now(); }, 15_000);

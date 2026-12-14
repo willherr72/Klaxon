@@ -2,6 +2,7 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy, tick } from 'svelte';
+  import { blockInstallWhile } from './install-guard';
   import { errorCode } from '../contracts';
 
   type Args = { workspaceId: string; publicId: string; expectedRevision: number; apiKey: string };
@@ -14,6 +15,7 @@
   } = $props();
   const uid = $props.id();
   let open = $state(false), apiKey = $state(''), busy = $state(false), error = $state('');
+  blockInstallWhile(() => busy || Boolean(apiKey));
   let input = $state<HTMLInputElement>();
   let alive = true;
   onDestroy(() => { alive = false; apiKey = ''; });
