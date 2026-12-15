@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
   import { watchQuery } from './watch-query';
-  import { makeFunctionReference } from 'convex/server';
+  import { suggestions } from './dot/suggestions.svelte';
   import {
     api, conflictRevision, editableStatuses, errorCode, pageSize, taskPlanReviewLimitMessage, taskStatuses, titleLimit,
     type EditableStatus, type Task, type TaskCommand, type TaskOperation, type TaskPage,
@@ -240,29 +240,20 @@
     pullRequests: pullRequestAttention,
   } : { pullRequests: pullRequestAttention });
   /** What the phone More sheet says beside Dot's plan and Reminders. Conveniences: a failed read only hides them. */
-  let dotPending = $state<number>();
+  const dot = suggestions(() => session && workspace ? { client: session.client, workspaceId: workspace._id } : undefined);
+  const dotPending = $derived(dot.count());
   let remindersDue = $state<number | string>();
-  let dueMinute = $state(Math.floor(Date.now() / 60_000));
   $effect(() => {
-    const timer = setInterval(() => { dueMinute = Math.floor(Date.now() / 60_000); }, 60_000);
-    return () => clearInterval(timer);
-  });
-  const pendingPlans = makeFunctionReference<'query', { workspaceId: string }, unknown[]>('agentPlans:pending');
-  $effect(() => {
-    dotPending = undefined;
+    const active = session;
+    const current = workspace;
     remindersDue = undefined;
-    const active = session;
-    const current = workspace;
     if (!active || !current) return;
-    return watchQuery(active.client, pendingPlans, { workspaceId: current._id }, value => { dotPending = value.length; }, () => {});
-  });
-  $effect(() => {
-    const active = session;
-    const current = workspace;
-    if (!active || !current) return;
-    // Re-read on the minute so a reminder counts as due without a reload.
-    return watchQuery(active.client, remindersApi.due, { workspaceId: current._id, asOf: dueMinute * 60_000 + 59_999, limit: 20 },
-      value => { remindersDue = value.partial ? value.items.length + '+' : value.items.length; }, () => {});
+    // Keep the previous count while refreshing the same workspace on the minute.
+    let minute = $state(Math.floor(Date.now() / 60_000));
+    const timer = setInterval(() => { minute = Math.floor(Date.now() / 60_000); }, 60_000);
+    $effect(() => watchQuery(active.client, remindersApi.due, { workspaceId: current._id, asOf: minute * 60_000 + 59_999, limit: 20 },
+      value => { remindersDue = value.partial ? value.items.length + '+' : value.items.length; }, () => { remindersDue = undefined; }));
+    return () => clearInterval(timer);
   });
   $effect(() => {
     pullRequestAttention = undefined;
@@ -1703,8 +1694,8 @@
       : offline && reconnectNoticeDue ? { label: 'Reconnecting…', tone: 'offline' }
       : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
     {#snippet assistant()}
-      <a class="k-assistant-card" href="#/settings"><b><span class="assistant-dot" aria-hidden="true"></span>Dot · Chief of staff</b>
-        <span>Planning, briefings and automation settings</span></a>
+      <a class="k-assistant-card" href="#/dot"><b><span class="assistant-dot" aria-hidden="true"></span>Dot · Chief of staff</b>
+        <span>{dotPending === undefined ? 'Briefing and suggestions' : dotPending ? `${dotPending} ${dotPending === 1 ? 'suggestion' : 'suggestions'} waiting for you` : 'No suggestions waiting'}</span></a>
     {/snippet}
     {#snippet primaryAction()}
       {#if workspace}<button onclick={openNewTask} disabled={accountBusy} aria-haspopup="dialog"><Icon name="plus" />New task</button>{/if}

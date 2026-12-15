@@ -4,30 +4,17 @@
   import { onDestroy } from 'svelte';
   import Icon from '../ui/Icon.svelte';
   import './ks.css';
-  import { unscheduledReasons, type PlanPreview } from '../calendar/calendar-contract';
+  import { unscheduledReasons } from '../calendar/calendar-contract';
   import ConfirmedPlanTasks from '../calendar/ConfirmedPlanTasks.svelte';
   import { errorCode, taskPlanReviewLimitMessage } from '../contracts';
 
-  type NamedTask = { taskPublicId: string; taskTitle: string };
-  type Placement = PlanPreview['placements'][number] & NamedTask;
-  type Proposal = Omit<PlanPreview, 'placements' | 'unscheduled'> & {
-    agentLabel: string;
-    reason: string;
-    placements: Placement[];
-    unscheduled: (PlanPreview['unscheduled'][number] & NamedTask)[];
-    focusTasks: NamedTask[];
-    confirmedTasks?: NamedTask[];
-    briefing?: string;
-    previousBriefing?: string;
-    carryForwards?: (NamedTask & { expectedRevision: number; fromDate: string; toDate: string })[];
-  };
-  type Decision = 'approve' | 'reject';
+  import { suggestions, expires, type Proposal } from '../dot/suggestions.svelte';
+  import PlanDecision, { type Decision, type Selection } from '../dot/PlanDecision.svelte';
+
   type Revision = { publicId: string; expectedRevision: number };
-  type Selection = Revision & { decision: Decision };
   type Write = Revision & { workspaceId: string; operationId: string };
   type Attempt = { decision: Decision; args: Write };
 
-  const list = makeFunctionReference<'query', { workspaceId: string }, Proposal[]>('agentPlans:pending');
   const decisions = {
     approve: makeFunctionReference<'mutation', Write>('agentPlans:approve'),
     reject: makeFunctionReference<'mutation', Write>('agentPlans:reject'),
@@ -51,16 +38,16 @@
   /** The plan whose review is open under its row. */
   let opened = $state<string>();
 
-  let proposals = $state.raw<Proposal[]>();
   let unavailable = $state.raw<Revision[]>([]);
   let stale = $state.raw<Revision[]>([]);
   let selection = $state.raw<Selection>();
   let attempt = $state.raw<Attempt>();
   let writing = $state(false);
   let signedOut = $state(false);
-  let loadError = $state(false);
-  let refresh = $state(0);
-  let now = $state(Date.now());
+  const queue = suggestions(() => signedOut ? undefined : { client, workspaceId }, reason => {
+    if (errorCode(reason) === 'UNAUTHENTICATED') expire();
+  });
+  const now = $derived(queue.now);
   let error = $state('');
   let notice = $state('');
   let alive = true;
@@ -69,67 +56,29 @@
     return row.publicId === revision.publicId && row.revision === revision.expectedRevision;
   }
 
-  const visible = $derived(proposals?.filter(row => !unavailable.some(revision => matches(row, revision))));
-  const current = $derived(visible?.find(row => selection && matches(row, selection) && row.expiresAt > now));
-  const nextExpiry = $derived(visible?.reduce((nearest, row) => row.expiresAt > now
-    ? Math.min(nearest, row.expiresAt) : nearest, Infinity));
+  const visible = $derived(queue.plans?.filter(row => !unavailable.some(revision => matches(row, revision))));
+  const countWaiting = $derived(queue.count(visible));
 
   onDestroy(() => { alive = false; });
   $effect(() => onDirtyChange?.(writing || Boolean(attempt)));
   $effect(() => {
-    if (nextExpiry === undefined || !Number.isFinite(nextExpiry)) return;
-    const timeout = setTimeout(() => { now = Date.now(); }, Math.max(0, nextExpiry - Date.now()));
-    return () => clearTimeout(timeout);
-  });
-  $effect(() => {
-    if (signedOut) return;
-    const refreshId = refresh;
-    let subscribed = true;
-    proposals = undefined;
-    loadError = false;
-    const stop = client.onUpdate(list, { workspaceId }, rows => {
-      if (!alive || !subscribed || signedOut || refresh !== refreshId) return;
-      now = Date.now();
-      proposals = rows;
-      loadError = false;
-      if (selection && !rows.some(row => selection && matches(row, selection) && row.expiresAt > now)) {
-        selection = undefined;
-        error = 'The proposal changed. Review the current proposal before deciding.';
-      }
-    }, reason => {
-      if (!alive || !subscribed || signedOut || refresh !== refreshId) return;
-      if (errorCode(reason) === 'UNAUTHENTICATED') expire();
-      else {
-        proposals = undefined;
-        selection = undefined;
-        loadError = true;
-      }
-    });
-    return () => {
-      subscribed = false;
-      stop();
-    };
+    if (selection && !visible?.some(row => selection && matches(row, selection) && row.expiresAt > now)) {
+      selection = undefined;
+      error = 'The proposal changed. Review the current proposal before deciding.';
+    }
   });
 
   function expire() {
     signedOut = true;
-    proposals = selection = attempt = undefined;
+    selection = attempt = undefined;
     notice = error = '';
     onUnauthenticated();
   }
 
-  function select(row: Proposal, decision: Decision) {
-    if (disabled || attempt || row.expiresAt <= Date.now() ||
-      (decision === 'approve' && stale.some(revision => matches(row, revision)))) return;
-    selection = { decision, publicId: row.publicId, expectedRevision: row.revision };
+  function confirm(row: Proposal, decision: Decision) {
+    if (disabled || attempt || row.expiresAt <= Date.now()) return;
     notice = error = '';
-  }
-
-  function confirm() {
-    if (disabled || attempt || !selection || !current || current.expiresAt <= Date.now()) return;
-    const { decision, publicId, expectedRevision } = selection;
-    selection = undefined;
-    attempt = { decision, args: { workspaceId, publicId, expectedRevision, operationId: crypto.randomUUID() } };
+    attempt = { decision, args: { workspaceId, publicId: row.publicId, expectedRevision: row.revision, operationId: crypto.randomUUID() } };
     void submit();
   }
 
@@ -208,6 +157,7 @@
     <h3><time datetime={row.localDate}>{row.localDate}</time> · {row.timezone}</h3>
     {#if inline}<p>{row.agentLabel}</p>{/if}
     <p>{row.reason}</p>
+    {#if row.expiresAt > now}<p>Expires {expires(row)}</p>{/if}
     {#if row.briefing !== undefined}
       <h4>Daily briefing</h4>
       {#if row.previousBriefing}<p>Current briefing</p><blockquote>{row.previousBriefing}</blockquote>{/if}
@@ -253,19 +203,11 @@
     {/if}
     {#if row.expiresAt <= now}
       <p>Proposal expired.</p>
-    {:else if current === row && selection}
-      <div class="actions">
-        <button type="button" class="ks-btn ks-btn-primary" disabled={disabled} onclick={confirm}>
-          {selection.decision === 'approve' ? 'Confirm approval' : 'Confirm rejection'}
-        </button>
-        <button type="button" class="ks-btn" onclick={() => selection = undefined}>Cancel</button>
-      </div>
     {:else}
       {#if approvalStale}<p>This revision can no longer be applied.</p>{/if}
-      <div class="actions">
-        <button type="button" class="ks-btn ks-btn-primary" disabled={disabled || Boolean(attempt) || approvalStale} onclick={() => select(row, 'approve')}>Approve</button>
-        <button type="button" class="ks-btn" disabled={disabled || Boolean(attempt)} onclick={() => select(row, 'reject')}>Reject</button>
-      </div>
+      <PlanDecision {row} bind:selection compact disabled={disabled || Boolean(attempt)} stale={approvalStale}
+        sending={attempt && matches(row, attempt.args) ? attempt.decision : undefined}
+        onExpired={queue.updateClock} onConfirm={decision => confirm(row, decision)} />
     {/if}
   </article>
 {/snippet}
@@ -282,20 +224,30 @@
     {:else if attempt}
       <button type="button" class="ks-btn plans-start" disabled={disabled} onclick={submit}>Retry decision</button>
     {/if}
-    {#if loadError}
+    {#if countWaiting}
+      <p class="ks-note">{countWaiting} {countWaiting === 1 ? 'suggestion' : 'suggestions'} waiting for you</p>
+    {/if}
+    {#each queue.deadlines ?? [] as proposal (proposal.publicId)}
+      <a class="deadline-link" href="#/dot">
+        <strong>Review deadline changes · {count(proposal.items.length, 'task')}</strong>
+        <span>{proposal.agentLabel} · Expires {expires(proposal)}</span>
+      </a>
+    {/each}
+    {#if queue.plansFailed || queue.deadlinesFailed}
       <p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>Proposals could not be loaded.</span></p>
-      <button type="button" class="ks-btn plans-start" disabled={disabled} onclick={() => refresh++}>Reload proposals</button>
-    {:else if !visible}
+      <button type="button" class="ks-btn plans-start" disabled={disabled} onclick={queue.reload}>Reload proposals</button>
+    {/if}
+    {#if countWaiting === undefined && !queue.plansFailed && !queue.deadlinesFailed}
       <p class="ks-note" role="status">Loading proposals…</p>
-    {:else if !visible.length}
+    {:else if visible && !visible.length && countWaiting === 0}
       {#if inline}
         <p class="ks-note">No pending proposals.</p>
       {:else}
         <div class="ks-list"><div class="ks-row"><span class="ks-txt plans-none">No pending proposals.</span></div></div>
       {/if}
-    {:else if inline}
+    {:else if inline && visible}
       {#each visible as row (row.publicId)}{@render review(row)}{/each}
-    {:else}
+    {:else if visible?.length}
       <div class="ks-list" role="list">
         {#each visible as row (row.publicId)}
           {@const open = !link && opened === row.publicId}
@@ -303,13 +255,15 @@
             <div class="ks-row">
               <span class="ks-tile" data-kind="dot"><Icon name="spark" /></span>
               <span class="ks-txt"><span id={`${uid}-title-${row.publicId}`}>{planTitle(row)}</span>
-                <span class="ks-sub" class:ks-warn={row.expiresAt <= now}>{row.expiresAt <= now ? 'Expired' : planSummary(row)}</span></span>
+                <span class="ks-sub" class:ks-warn={row.expiresAt <= now}>{row.expiresAt <= now ? 'Expired' : planSummary(row)}</span>
+                {#if !open && row.expiresAt > now}<span class="ks-sub">Expires {expires(row)}</span>{/if}
+              </span>
               {#if link}
                 <a class="ks-btn ks-btn-primary" href={link} aria-describedby={`${uid}-title-${row.publicId}`}>Review</a>
               {:else}
                 <button type="button" class={['ks-btn', !open && 'ks-btn-primary']} aria-expanded={open}
                   aria-controls={open ? `${uid}-plan-${row.publicId}` : undefined} aria-describedby={`${uid}-title-${row.publicId}`}
-                  onclick={() => opened = open ? undefined : row.publicId}>{open ? 'Close' : 'Review'}</button>
+                  onclick={() => { selection = undefined; opened = open ? undefined : row.publicId; }}>{open ? 'Close' : 'Review'}</button>
               {/if}
             </div>
             {#if open}{@render review(row)}{/if}
@@ -350,9 +304,8 @@
     color: var(--planner-text, #252631);
   }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-  }
+  .deadline-link { display: grid; gap: 4px; padding: 12px; color: var(--planner-accent); font-size: 13px;
+    background: var(--planner-surface); border-radius: 8px; text-decoration: none; overflow-wrap: anywhere; }
+  .deadline-link:hover strong { text-decoration: underline; }
+  .deadline-link span { color: var(--planner-text-muted); font-size: 12px; }
 </style>

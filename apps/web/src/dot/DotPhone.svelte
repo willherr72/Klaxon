@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ConvexClient } from 'convex/browser';
-  import { makeFunctionReference } from 'convex/server';
+  import { activityLabel } from '../activity/labels';
+  import { makeFunctionReference, type FunctionReturnType } from 'convex/server';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import type { PlanPreview } from '../calendar/calendar-contract';
   import { errorCode, taskPlanReviewLimitMessage } from '../contracts';
@@ -9,6 +10,9 @@
   import Icon from '../ui/Icon.svelte';
   import DeadlineProposals from './DeadlineProposals.svelte';
   import { watchQuery } from '../watch-query';
+  import PlanDecision, { type Decision, type Selection } from './PlanDecision.svelte';
+  import { suggestions, expires, type Proposal } from './suggestions.svelte';
+  import { agentSummary, credentialList } from '../settings/agent-summary';
   import '../ui/phone-pages.css';
 
   /** Why a task has no time in a plan, in the page's plain words. */
@@ -17,31 +21,12 @@
     deadline: 'Does not fit before its deadline', inactive: 'Task is not active',
   };
 
-  /**
-   * The phone Dot page, from the approved artboard: today's briefing, the plans Dot wants approved, and the way to
-   * what Dot may do on its own. A card is the review, so one tap on Approve or Reject decides.
-   * The decision rules are the ones of settings/AgentPlanReview.svelte.
-   */
-  type NamedTask = { taskPublicId: string; taskTitle: string };
-  type Placement = PlanPreview['placements'][number] & NamedTask;
-  type Proposal = Omit<PlanPreview, 'placements' | 'unscheduled'> & {
-    agentLabel: string;
-    reason: string;
-    placements: Placement[];
-    unscheduled: (PlanPreview['unscheduled'][number] & NamedTask)[];
-    focusTasks: NamedTask[];
-    confirmedTasks?: NamedTask[];
-    briefing?: string;
-    previousBriefing?: string;
-    carryForwards?: (NamedTask & { expectedRevision: number; fromDate: string; toDate: string })[];
-  };
-  type Decision = 'approve' | 'reject';
+  type NamedTask = Proposal['focusTasks'][number];
   type Revision = { publicId: string; expectedRevision: number };
   type Write = Revision & { workspaceId: string; operationId: string };
   type Attempt = { decision: Decision; args: Write };
   type Autonomy = { policy: { planApplication: 'automatic' | 'review'; schedule: unknown[] } };
 
-  const list = makeFunctionReference<'query', { workspaceId: string }, Proposal[]>('agentPlans:pending');
   const decisions = {
     approve: makeFunctionReference<'mutation', Write>('agentPlans:approve'),
     reject: makeFunctionReference<'mutation', Write>('agentPlans:reject'),
@@ -58,7 +43,14 @@
     onUnauthenticated: () => void; onWorkspaceUnavailable?: () => void;
   } = $props();
 
-  let proposals = $state.raw<Proposal[]>();
+  type Event = { actor: string; action: string; createdAt: number };
+  const history = makeFunctionReference<'query', { workspaceId: string; paginationOpts: { cursor: null; numItems: number } },
+    { page: Event[] }>('activity:list');
+  let recent = $state.raw<Event>();
+  const stamp = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  let selection = $state.raw<Selection>();
+  let deadlineDirty = $state(false);
+  let credentials = $state.raw<FunctionReturnType<typeof credentialList>>();
   /** Revisions that were decided or are gone; they leave the list before the read catches up. */
   let unavailable = $state.raw<Revision[]>([]);
   /** Revisions the workspace can no longer apply; they can still be rejected. */
@@ -67,9 +59,10 @@
   let attempt = $state.raw<Attempt>();
   let writing = $state(false);
   let signedOut = $state(false);
-  let loadError = $state(false);
-  let refresh = $state(0);
-  let now = $state(Date.now());
+  const queue = suggestions(() => signedOut ? undefined : { client, workspaceId }, refuse);
+  let clockTick = $state(Date.now());
+  const now = $derived(Math.max(clockTick, queue.now));
+  const loadError = $derived(queue.plansFailed || queue.deadlinesFailed);
   let error = $state('');
   /** The revision an error is about when that suggestion stays listed: the error is then shown in its card. */
   let errorFor = $state.raw<Revision>();
@@ -91,10 +84,8 @@
     return revision !== undefined && row.publicId === revision.publicId && row.revision === revision.expectedRevision;
   }
 
-  const visible = $derived(proposals?.filter(row => !unavailable.some(revision => matches(row, revision))));
-  const waiting = $derived(visible?.filter(row => row.expiresAt > now).length);
-  const nextExpiry = $derived(visible?.reduce((nearest, row) => row.expiresAt > now
-    ? Math.min(nearest, row.expiresAt) : nearest, Infinity));
+  const visible = $derived(queue.plans?.filter(row => !unavailable.some(revision => matches(row, revision))));
+  const waiting = $derived(queue.count(visible));
   const attemptInCard = $derived(Boolean(visible?.some(row => matches(row, attempt?.args))));
   /**
    * An error is shown above the list when its suggestion left the list with it, or when an unconfirmed decision's
@@ -104,11 +95,31 @@
   const subtitle = $derived(signedOut ? 'Sign in again to see suggestions' : loadError ? 'Could not check for suggestions'
     : waiting === undefined ? (offline ? 'Offline' : 'Checking for suggestions…')
     : waiting === 0 ? 'No suggestions waiting' : waiting === 1 ? '1 suggestion waiting for you' : `${waiting} suggestions waiting for you`);
-  const autonomySummary = $derived(!policy ? '' : policy.planApplication === 'review' ? 'Asks before changing your plan'
-    : policy.schedule.length ? 'Applies plans on its own, in set hours' : 'Applies plans on its own');
+  const autonomySummary = $derived(agentSummary(credentials, policy, now)?.text);
+
+  $effect(() => {
+    credentials = undefined;
+    if (signedOut) return;
+    return watchQuery(client, credentialList, { workspaceId, paginationOpts: { cursor: null, numItems: 25 } },
+      value => { credentials = value; }, reason => {
+        credentials = undefined;
+        if (errorCode(reason) === 'UNAUTHENTICATED') expire();
+      }, { showCached: true });
+  });
+
+  $effect(() => {
+    recent = undefined;
+    if (signedOut) return;
+    return watchQuery(client, history, { workspaceId, paginationOpts: { cursor: null, numItems: 25 } }, value => {
+      recent = value.page.find(event => event.actor === 'Agent' || event.actor.startsWith('Agent - '));
+    }, reason => {
+      recent = undefined;
+      if (errorCode(reason) === 'UNAUTHENTICATED') expire();
+    }, { showCached: true });
+  });
 
   onMount(() => {
-    const clock = window.setInterval(() => { now = Date.now(); }, 60_000);
+    const clock = window.setInterval(() => { clockTick = Date.now(); }, 60_000);
     return () => window.clearInterval(clock);
   });
   onDestroy(() => {
@@ -116,13 +127,11 @@
     onDirtyChange?.(false);
   });
   $effect(() => {
-    const dirty = writing || Boolean(attempt);
+    const dirty = writing || Boolean(attempt) || deadlineDirty;
     untrack(() => onDirtyChange?.(dirty));
   });
   $effect(() => {
-    if (nextExpiry === undefined || !Number.isFinite(nextExpiry)) return;
-    const timeout = setTimeout(() => { now = Date.now(); }, Math.max(0, nextExpiry - Date.now()));
-    return () => clearTimeout(timeout);
+    if (selection && !visible?.some(row => matches(row, selection) && row.expiresAt > now)) selection = undefined;
   });
   // The briefing is read as of the moment the page opened, and again once the planner's day changes.
   $effect(() => {
@@ -131,7 +140,7 @@
 
   function expire() {
     signedOut = true;
-    proposals = attempt = errorFor = undefined;
+    selection = attempt = errorFor = undefined;
     notice = error = '';
     onUnauthenticated();
   }
@@ -144,32 +153,6 @@
     else return false;
     return true;
   }
-
-  $effect(() => {
-    if (signedOut) return;
-    const refreshId = refresh;
-    let subscribed = true;
-    proposals = undefined;
-    loadError = false;
-    const stop = client.onUpdate(list, { workspaceId }, rows => {
-      if (!alive || !subscribed || signedOut || refresh !== refreshId) return;
-      now = Date.now();
-      proposals = rows;
-      loadError = false;
-    }, reason => {
-      if (!alive || !subscribed || signedOut || refresh !== refreshId) return;
-      if (errorCode(reason) === 'UNAUTHENTICATED') expire();
-      else {
-        proposals = undefined;
-        loadError = true;
-        refuse(reason);
-      }
-    });
-    return () => {
-      subscribed = false;
-      stop();
-    };
-  });
 
   $effect(() => {
     if (signedOut) return;
@@ -210,11 +193,10 @@
     return () => { active = false; stop(); };
   });
 
-  /** One tap decides: the card already shows everything the decision is about. */
   function decide(row: Proposal, decision: Decision) {
     if (locked || attempt || signedOut) return;
     if (row.expiresAt <= Date.now()) {
-      now = Date.now();
+      queue.updateClock();
       return;
     }
     if (decision === 'approve' && stale.some(revision => matches(row, revision))) return;
@@ -290,13 +272,18 @@
     return date === current ? 'today' : date === addDays(current, 1) ? 'tomorrow' : shortDay(date);
   }
 
-  /**
-   * A clock time in the plan's time zone. The change rows leave am and pm out, as the artboard does;
-   * the full time is always there for a screen reader.
-   */
-  function clock(at: number, zone: string, period: boolean) {
-    return new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: 'numeric', minute: '2-digit' }).formatToParts(at)
-      .map(part => part.type !== 'dayPeriod' ? part.value : period ? part.value.toLowerCase() : '')
+  /** The expiry already names the zone. Label each time if the plan crosses a clock change. */
+  function planClock(row: Proposal) {
+    const formatter = new Intl.DateTimeFormat(undefined, {
+      timeZone: row.timezone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    });
+    const zone = (at: number) => formatter.formatToParts(at).find(part => part.type === 'timeZoneName')?.value;
+    const reference = zone(row.expiresAt);
+    const showZone = row.placements.some(block =>
+      [block.startAt, block.endAt, block.previousStartAt, block.previousEndAt].some(at => at !== undefined && zone(at) !== reference));
+    return (at: number) => formatter.formatToParts(at)
+      .filter(part => showZone || part.type !== 'timeZoneName')
+      .map(part => part.type === 'dayPeriod' ? part.value.toLowerCase() : part.value)
       .join('').replace(/\s+/gu, ' ').trim();
   }
 
@@ -319,7 +306,7 @@
       ...count(row.unscheduled.length, 'task not placed', 'tasks not placed'),
       ...count(row.carryForwards?.length ?? 0, 'task carried forward', 'tasks carried forward'),
     ].join(', ');
-    const ends = row.expiresAt > now ? `expires at ${clock(row.expiresAt, row.timezone, true)}` : '';
+    const ends = row.expiresAt > now ? `Expires ${expires(row)}` : '';
     return [what, ends].filter(Boolean).join(' · ');
   }
 
@@ -343,7 +330,7 @@
     {#if briefing}
       <p class="dot-briefing-text">{briefing}</p>
     {:else if briefing === null}
-      <p class="dot-quiet">No briefing for today yet. Dot adds one when it plans your day.</p>
+      <p class="dot-quiet">No briefing for today yet. Ask Dot to plan your day.</p>
     {:else if briefingError}
       <p class="dot-quiet" role="alert">Could not load today's briefing.</p>
     {:else if signedOut}
@@ -369,12 +356,13 @@
     {#if writing}<p class="kp-sr" role="status">Submitting decision…</p>{/if}
     {#if loadError}
       <p class="kp-error" role="alert">Suggestions could not be loaded.</p>
-      <button type="button" class="kp-sm kp-more" disabled={locked} onclick={() => refresh++}>Reload suggestions</button>
-    {:else if !visible}
+      <button type="button" class="kp-sm kp-more" disabled={locked} onclick={queue.reload}>Reload suggestions</button>
+    {/if}
+    {#if !loadError && waiting === undefined}
       <p class="kp-empty" role="status">{offline ? 'Offline. Suggestions load when you reconnect.' : 'Loading suggestions…'}</p>
-    {:else if !visible.length}
+    {:else if waiting === 0 && !visible?.length}
       <p class="kp-empty">Nothing waiting. Dot's suggestions show up here.</p>
-    {:else}
+    {:else if visible?.length}
       <ul class="kp-list" aria-labelledby="dot-suggestions-heading">
         {#each visible as row (row.publicId)}
           {@const approvalStale = stale.some(revision => matches(row, revision))}
@@ -387,21 +375,18 @@
                 <p class="dot-card-sub">{summary(row)}</p>
               </div>
               {#if row.placements.length || row.unscheduled.length || row.carryForwards?.length}
+                {@const clock = planClock(row)}
                 <ul class="dot-changes" aria-label="Changes">
                   {#each row.placements as placement (placement.taskPublicId)}
-                    {@const moved = placement.action === 'move' && placement.previousStartAt !== undefined}
                     <li class="dot-change">
                       <span class="dot-when">
-                        <span aria-hidden="true">{clock(placement.startAt, row.timezone, false)} – {clock(placement.endAt, row.timezone, false)}</span>
-                        <span class="kp-sr">{clock(placement.startAt, row.timezone, true)} to {clock(placement.endAt, row.timezone, true)}</span>
+                        {clock(placement.startAt)} <span aria-hidden="true">–</span><span class="kp-sr">to</span>
+                        <span class="dot-end">{clock(placement.endAt)}</span>
                       </span>
                       <span class="dot-bar" aria-hidden="true"></span>
                       <span class="dot-what">{placement.taskTitle}
-                        {#if moved && placement.previousStartAt !== undefined}
-                          <span class="dot-why">
-                            <span aria-hidden="true">Moved from {clock(placement.previousStartAt, row.timezone, false)}</span>
-                            <span class="kp-sr">Moved from {clock(placement.previousStartAt, row.timezone, true)}</span>
-                          </span>
+                        {#if placement.action === 'move' && placement.previousStartAt !== undefined}
+                          <span class="dot-why">Moved from {clock(placement.previousStartAt)}{placement.previousEndAt === undefined ? '' : ` to ${clock(placement.previousEndAt)}`}</span>
                         {/if}
                       </span>
                     </li>
@@ -419,13 +404,16 @@
                     <li class="dot-change" data-kind="carry">
                       <span class="dot-when">To <time datetime={carry.toDate}>{shortDay(carry.toDate)}</time></span>
                       <span class="dot-bar" aria-hidden="true"></span>
-                      <span class="dot-what">{carry.taskTitle}</span>
+                      <span class="dot-what">{carry.taskTitle}
+                        <span class="dot-why">From <time datetime={carry.fromDate}>{shortDay(carry.fromDate)}</time></span>
+                      </span>
                     </li>
                   {/each}
                 </ul>
               {/if}
               {#if row.briefing !== undefined}
                 <div class="dot-new-briefing">
+                  {#if row.previousBriefing}<h4>Current briefing</h4><p>{row.previousBriefing}</p>{/if}
                   <h4>New briefing</h4>
                   <p>{row.briefing}</p>
                 </div>
@@ -448,12 +436,8 @@
                 </div>
               {:else if row.expiresAt > now}
                 {#if approvalStale}<p class="dot-line">This revision can no longer be applied.</p>{/if}
-                <div class="dot-actions">
-                  <button type="button" class="kp-sm kp-sm-primary" disabled={locked || Boolean(attempt) || approvalStale}
-                    onclick={() => decide(row, 'approve')}>{mine && attempt?.decision === 'approve' ? 'Approving…' : 'Approve'}</button>
-                  <button type="button" class="kp-sm" disabled={locked || Boolean(attempt)}
-                    onclick={() => decide(row, 'reject')}>{mine && attempt?.decision === 'reject' ? 'Rejecting…' : 'Reject'}</button>
-                </div>
+                <PlanDecision {row} bind:selection disabled={locked || Boolean(attempt) || deadlineDirty} stale={approvalStale}
+                  sending={mine ? attempt?.decision : undefined} onExpired={queue.updateClock} onConfirm={decision => decide(row, decision)} />
               {/if}
             </article>
           </li>
@@ -462,10 +446,17 @@
     {/if}
   {/if}
 
-  {#if !signedOut}<DeadlineProposals {client} {workspaceId} disabled={locked} {onUnauthenticated} />{/if}
+  {#if !signedOut}
+    <DeadlineProposals {client} {workspaceId} proposals={queue.deadlines} disabled={locked || Boolean(attempt)}
+      onDirtyChange={dirty => deadlineDirty = dirty} onExpired={queue.updateClock} onUnauthenticated={expire} />
+  {/if}
 
   <a class="kp-nav dot-autonomy" href="#/settings" onclick={openAutonomy}>
     <span class="kp-nav-text">What Dot may do on its own{#if autonomySummary}<span class="kp-sub">{autonomySummary}</span>{/if}</span>
+    <Icon name="right" />
+  </a>
+  <a class="kp-nav" href="#/activity">
+    <span class="kp-nav-text">Activity{#if recent}<span class="kp-sub">{recent.actor} · {activityLabel(recent.action)} · {stamp.format(recent.createdAt)}</span>{/if}</span>
     <Icon name="right" />
   </a>
 </section>
@@ -489,6 +480,7 @@
   .dot-change { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; line-height: 18px; }
   .dot-when { flex: 0 0 84px; color: var(--planner-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
   .dot-bar { flex: 0 0 3px; align-self: stretch; border-radius: 2px; background: var(--planner-accent); }
+  .dot-end { display: block; }
   .dot-what { flex: 1; min-inline-size: 0; }
   .dot-why { display: block; color: var(--planner-text-muted); font-size: 12px; }
   .dot-change[data-kind='unplaced'] .dot-when { color: var(--planner-warning); }

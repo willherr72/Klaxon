@@ -114,7 +114,7 @@ test('Settings approves a carried task and its placement, briefing, and focus in
       await policy.getByLabel('Exclude individual tasks').fill(drop.title);
       await policy.getByRole('button', { name: 'Exclude ' + drop.title, exact: true }).click();
       await policy.getByRole('button', { name: 'Save planning policy' }).click();
-      await policy.getByText('Ask me first', { exact: true }).waitFor();
+      await policy.getByText('Require owner approval', { exact: true }).waitFor();
       const savedPolicy = await owner.query('autonomy:get', { workspaceId });
       assert.equal(savedPolicy.revision, 2);
       assert.deepEqual(savedPolicy.policy.excludedTaskPublicIds, [drop.publicId]);

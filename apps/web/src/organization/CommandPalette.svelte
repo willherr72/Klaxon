@@ -25,7 +25,12 @@
   let result = $state.raw<Matches>();
   let error = $state('');
   const term = $derived(text.trim());
-  const routes = $derived(destinations.filter(d => routeLabels[d.id].toLowerCase().includes(term.toLowerCase())));
+  // The legacy #/today route is the Tasks overview. “Today” in navigation always opens the Day Board.
+  const routes = $derived(destinations.flatMap(destination => {
+    const labels = destination.id === 'board' ? ['Board', 'Today']
+      : destination.id === 'today' ? ['Tasks'] : [routeLabels[destination.id]];
+    return labels.filter(label => label.toLowerCase().includes(term.toLowerCase())).map(label => ({ ...destination, label }));
+  }));
   $effect(() => {
     result = undefined;
     error = '';
@@ -107,9 +112,9 @@
     {#if routes.length}
       <nav aria-label="Go to">
         <p class="group" aria-hidden="true">Go to</p>
-        {#each routes as destination (destination.id)}
+        {#each routes as destination (destination.label)}
           <button data-palette-item onclick={() => choose(() => onNavigate(destination.href))}><Icon
-            name={routeIcons[destination.id]} />{routeLabels[destination.id]}</button>
+            name={routeIcons[destination.id]} />{destination.label}</button>
         {/each}
       </nav>
     {/if}

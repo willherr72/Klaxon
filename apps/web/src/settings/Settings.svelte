@@ -10,6 +10,7 @@
   import { setTheme, theme, type Theme } from '../ui/theme.svelte';
   import { watchQuery } from '../watch-query';
   import AgentCredentials from './AgentCredentials.svelte';
+  import { agentSummary, credentialList } from './agent-summary';
   import AgentPlanReview from './AgentPlanReview.svelte';
   import AutonomyPolicy from './AutonomyPolicy.svelte';
   import IntegrationSettings from './IntegrationSettings.svelte';
@@ -62,10 +63,8 @@
   type Paging = { workspaceId: string; paginationOpts: { cursor: string | null; numItems: number } };
   type Connection = { provider: string; state: 'active' | 'paused' | 'reauthorization_required' | 'disconnected';
     requestedScopes: string[]; grantedScopes: string[]; feed?: 'google' | 'outlook' };
-  type Credential = { expiresAt: number; revokedAt?: number };
   // The same reads, with the same arguments, as the sections behind the list: the client shares one subscription for each.
   const connectionList = makeFunctionReference<'query', Paging, { page: Connection[]; isDone: boolean }>('connections:list');
-  const credentialList = makeFunctionReference<'query', Paging, { page: Credential[]; isDone: boolean }>('agentCredentials:list');
   const autonomy = makeFunctionReference<'query', { workspaceId: string },
     { policy: { planApplication: 'automatic' | 'review'; schedule: unknown[] } }>('autonomy:get');
   const startup = makeFunctionReference<'query', { workspaceId: string }, { isStartup: boolean }>('workspaces:getStartupPreference');
@@ -144,23 +143,12 @@
     return count ? { text: count } : undefined;
   }
 
-  function agentStatus(): Status | undefined {
-    if (!policy && !credentials) return undefined;
-    const parts: string[] = [];
-    if (policy) parts.push(policy.policy.planApplication === 'review' ? 'Asks before changing your plan'
-      : policy.policy.schedule.length ? 'Applies plans on its own, in set hours' : 'Applies plans on its own');
-    if (credentials) {
-      const now = Date.now();
-      const valid = credentials.page.filter(row => row.revokedAt === undefined && row.expiresAt > now).length;
-      if (valid) parts.push(`${valid}${credentials.isDone ? '' : '+'} ${valid === 1 && credentials.isDone ? 'agent' : 'agents'}`);
-      else if (credentials.isDone) parts.push('No agents');
-    }
-    return parts.length ? { text: parts.join(' · ') } : undefined;
-  }
+  let now = $state(Date.now());
+  const agents = $derived(agentSummary(credentials, policy?.policy, now));
 
   const status = $derived<Record<string, Status | undefined>>({
     connections: connectionStatus(),
-    agents: agentStatus(),
+    agents,
     alerts: alertState && { text: alertSummary(alertState) },
     tags: tagState.workspaceId === workspaceId && tagState.tags
       ? { text: tagState.tags.length ? tagState.tags.map(tag => tag.name).join(', ') : 'None yet' } : undefined,
@@ -171,7 +159,7 @@
   const rows: Record<SettingsPage | 'activity', Row> = {
     general: { key: 'general', title: 'General', icon: 'sliders', lede: 'How Klaxon looks and behaves on this computer' },
     connections: { key: 'connections', title: 'Connections', icon: 'link', lede: 'Where your tasks, pull requests and meetings come from' },
-    agents: { key: 'agents', title: 'Dot and agents', icon: 'spark', lede: 'What Dot may change on its own, and which apps can reach your planner' },
+    agents: { key: 'agents', title: 'Dot and agents', icon: 'spark', lede: 'Check agent access and planning permissions' },
     tags: { key: 'tags', title: 'Tags', icon: 'tag', lede: 'Short labels that say what a task is for' },
     alerts: { key: 'alerts', title: 'Reminder alerts', icon: 'bell', lede: 'How this device tells you a reminder is due' },
     workspaces: { key: 'workspaces', title: 'Workspaces', icon: 'box', lede: 'Which workspace opens at startup, and the others you own' },
@@ -287,7 +275,13 @@
         {/if}
         <header class="settings-head">
           <h1 class="ks-h1" id="settings-heading" tabindex="-1" bind:this={heading}>{rows[page].title}</h1>
-          <p class="ks-lede">{rows[page].lede}</p>
+          {#if page === 'agents'}
+            <p class="ks-lede">{agents?.text ?? rows[page].lede}</p>
+            {#if agents?.hint}<p class="ks-note">{agents.hint}</p>{/if}
+            <p class="ks-note">Last used includes reads. See <a href="#/activity">Activity</a> for changes.</p>
+          {:else}
+            <p class="ks-lede">{rows[page].lede}</p>
+          {/if}
         </header>
       {:else if !page}
         <header class="settings-head settings-head-index">
@@ -352,7 +346,7 @@
           <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} link={desktop ? undefined : '#/dot'}
             onDirtyChange={dirty => reviewDirty = dirty} />
         </div>
-        <AgentCredentials {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated} home={homeAsked}
+        <AgentCredentials bind:now {client} {workspaceId} {workspacePublicId} {disabled} {onUnauthenticated} home={homeAsked}
           onOpenChange={open => agentOpen = open} onDirtyChange={dirty => credentialDirty = dirty} />
       </div>
       <div class="k-settings ks-legacy" hidden={page !== 'tags'}>

@@ -10,6 +10,7 @@
   import { pullRequestLane, pullRequestLanes, pullRequestQueries, type TrackedPullRequest } from '../pull-requests/contract';
   import { remindersApi, type Reminder } from '../reminders/reminder-contract';
   import { reminderHref } from '../planner-route';
+  import { settingsPage } from '../settings/settings-page.svelte';
   import AgentPlanReview from '../settings/AgentPlanReview.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
   import { sheetDrag } from '../ui/gestures';
@@ -482,8 +483,8 @@
       {/if}
 
     {:else if panel === 'dot'}
-      <header class="board-panel-head"><h2>Dot's plan</h2><a class="board-panel-link" href="#/settings">Planning settings</a></header>
-      <p class="board-panel-hint">Proposals from Dot wait here until you apply or dismiss them.</p>
+      <header class="board-panel-head"><h2>Dot's plan</h2><a class="board-panel-link" href="#/settings" onclick={() => settingsPage.request = 'agents'}>Planning settings</a></header>
+      <p class="board-panel-hint"><a class="board-panel-link" href="#/dot">Open Dot for today’s briefing and all suggestions</a></p>
       <div class="board-dot">
         <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} inline />
       </div>

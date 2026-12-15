@@ -171,8 +171,8 @@ test('transport errors preserve the issuance retry while explicit denial clears 
 
 test('a grant from Klaxon OAuth sign-in shows its app, return host and last use, and revokes like any credential', async t => {
   const page = await open(t);
-  await page.getByText(/^Signed in through Klaxon · chatgpt\.com · last used \d/u).waitFor();
-  await page.getByText(/^Tasks · expires /u).waitFor();
+  await page.getByText(/^Signed in through Klaxon · chatgpt\.com · Read tasks, Write tasks · Last used .+ · Expires /u).waitFor();
+  await page.getByText(/^Read tasks · Never used · Expires /u).waitFor();
   // Operator setup identifiers apply only to externally issued OAuth bindings.
   await openRow(page, 'Test grant');
   await page.getByRole('heading', { level: 1, name: 'Test grant', exact: true }).waitFor();
@@ -189,6 +189,24 @@ test('a grant from Klaxon OAuth sign-in shows its app, return host and last use,
   await dialog(page).getByRole('button', { name: 'Revoke access' }).click();
   await page.waitForFunction(() => globalThis.fixture.writes.length > 0);
   assert.deepEqual(await page.evaluate(() => globalThis.fixture.writes[0].args), { workspaceId: 'workspace', publicId: 'oauth-grant-id' });
+});
+
+test('expired OAuth access shows its last use and a route back to connection setup', async t => {
+  const page = await open(t);
+  await page.evaluate(() => {
+    globalThis.fixture.snapshot.page[1].expiresAt = Date.now() - 1000;
+    globalThis.fixture.publish();
+  });
+  await page.getByText(/^Expired .+ · Last used /u).waitFor();
+  await openRow(page, 'ChatGPT');
+  await page.getByText('Previous permissions').waitFor();
+  await page.getByText('Under Add an agent, choose Connect an app.').waitFor();
+  assert.equal(await page.getByRole('button', { name: /Revoke/ }).count(), 0);
+  await page.evaluate(() => {
+    delete globalThis.fixture.snapshot.oauthPairing;
+    globalThis.fixture.publish();
+  });
+  await page.getByText('App sign-in is unavailable.').waitFor();
 });
 
 test('the owner opens a pairing window and copies the MCP URL to connect Dot', async t => {

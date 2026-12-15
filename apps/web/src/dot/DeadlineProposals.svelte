@@ -3,33 +3,23 @@
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy } from 'svelte';
   import { errorCode } from '../contracts';
-  import { watchQuery } from '../watch-query';
+  import { expires, type DeadlineProposal as Proposal } from './suggestions.svelte';
 
-  /**
-   * Deadline changes Dot proposed on its own, for the owner to approve on the Dot page. Each change shows the task, its
-   * deadline now and after, and why Dot suggests it. Only imported placeholders start selected; the owner chooses the
-   * rest. Approving applies exactly the selected changes whose tasks have not changed since Dot looked.
-   */
-  type Deadline = { kind: 'date'; date: string } | { kind: 'instant'; at: number; timezone?: string };
-  type Item = { taskPublicId: string; title: string | null; status: string | null; plannedDate: string | null;
-    before: Deadline | null; after: Deadline | null; signals: string[]; recommended: boolean; stale: boolean };
-  type Proposal = { publicId: string; revision: number; reason: string; createdAt: number; expiresAt: number; timezone: string;
-    agentLabel: string; items: Item[] };
+  type Deadline = Proposal['items'][number]['before'];
+  type Item = Proposal['items'][number];
   type Decision = { workspaceId: string; publicId: string; expectedRevision: number; selected: string[]; operationId: string };
   type Result = { state: string; results: { taskPublicId: string; outcome: 'applied' | 'stale' | 'not_selected' }[] };
 
-  const pending = makeFunctionReference<'query', { workspaceId: string }, Proposal[]>('deadlineProposals:pending');
   const decisions = {
     approve: makeFunctionReference<'mutation', Decision, Result>('deadlineProposals:approve'),
     reject: makeFunctionReference<'mutation', Decision, Result>('deadlineProposals:reject'),
   };
 
-  let { client, workspaceId, disabled = false, onUnauthenticated }: {
+  let { client, workspaceId, proposals, disabled = false, onUnauthenticated, onDirtyChange, onExpired }: {
+    proposals?: Proposal[]; onDirtyChange: (value: boolean) => void; onExpired: () => void;
     client: ConvexClient; workspaceId: string; disabled?: boolean; onUnauthenticated: () => void;
   } = $props();
 
-  let proposals = $state.raw<Proposal[]>();
-  let loadError = $state(false);
   /** Selections the owner changed, by proposal and task; untouched items keep their recommendation. */
   let chosen = $state<Record<string, Record<string, boolean>>>({});
   /** The decision that is out, or whose answer never arrived: retried as the same operation. */
@@ -40,10 +30,7 @@
   let alive = true;
   onDestroy(() => { alive = false; });
 
-  $effect(() => watchQuery(client, pending, { workspaceId }, rows => { proposals = rows; loadError = false; }, reason => {
-    if (errorCode(reason) === 'UNAUTHENTICATED') onUnauthenticated();
-    else loadError = true;
-  }));
+  $effect(() => onDirtyChange(Boolean(attempt)));
 
   const selected = (row: Proposal, item: Item) => !item.stale && (chosen[row.publicId]?.[item.taskPublicId] ?? item.recommended);
   function toggle(row: Proposal, item: Item, value: boolean) {
@@ -57,7 +44,7 @@
         .format(Date.parse(deadline.date + 'T00:00:00Z'));
     }
     return new Intl.DateTimeFormat(undefined, { timeZone: deadline.timezone ?? timezone, month: 'short', day: 'numeric',
-      year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(deadline.at);
+      year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(deadline.at);
   }
 
   const signalText: Record<string, string> = {
@@ -67,7 +54,7 @@
   const why = (item: Item) => item.signals.map(signal => signalText[signal]).filter(Boolean).join(', ');
 
   async function send() {
-    if (!attempt || writing) return;
+    if (!attempt || writing || disabled) return;
     writing = true; error = '';
     const { kind, args } = attempt;
     try {
@@ -97,6 +84,7 @@
 
   function decide(row: Proposal, kind: 'approve' | 'reject') {
     if (attempt || disabled) return;
+    if (row.expiresAt <= Date.now()) { onExpired(); return; }
     notice = '';
     attempt = { kind, args: { workspaceId, publicId: row.publicId, expectedRevision: row.revision, operationId: crypto.randomUUID(),
       selected: kind === 'approve' ? row.items.filter(item => selected(row, item)).map(item => item.taskPublicId) : [] } };
@@ -104,9 +92,7 @@
   }
 </script>
 
-{#if loadError}
-  <p class="kp-error" role="alert">Deadline suggestions could not be loaded.</p>
-{:else if proposals?.length || notice || error}
+{#if proposals?.length || notice || error}
   <h2 class="kp-group" id="dot-deadlines-heading">Deadline changes</h2>
   {#if notice}<p class="kp-note" role="status">{notice}</p>{/if}
   {#if error}<p class="dot-alert" role="alert">{error}</p>{/if}
@@ -121,7 +107,7 @@
         <article class="kp-card dot-card" aria-labelledby={heading}>
           <div>
             <h3 class="dot-card-title" id={heading}>{row.agentLabel} suggests {row.items.length === 1 ? 'a deadline change' : row.items.length + ' deadline changes'}</h3>
-            <p class="dot-card-sub">{row.reason}</p>
+            <p class="dot-card-sub">{row.reason} · Expires {expires(row)}</p>
           </div>
           <ul class="deadline-items">
             {#each row.items as item (item.taskPublicId)}

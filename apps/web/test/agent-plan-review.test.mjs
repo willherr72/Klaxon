@@ -51,6 +51,10 @@ before(async () => {
         const publish = () => subscriptions.get('original')?.(plans);
         const client = {
           onUpdate(ref, { workspaceId }, callback) {
+            if (getFunctionName(ref) === 'deadlineProposals:pending') {
+              queueMicrotask(() => callback([]));
+              return () => {};
+            }
             if (getFunctionName(ref) !== 'agentPlans:pending') throw new Error('Unexpected query');
             subscriptions.set(workspaceId, callback);
             queueMicrotask(() => { if (subscriptions.has(workspaceId)) callback(workspaceId === 'original' ? plans : []); });
