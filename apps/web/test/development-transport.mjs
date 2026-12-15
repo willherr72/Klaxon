@@ -682,9 +682,8 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
   });
 
   return Object.assign(fixture, {
-    controlOverviewReads() {
-      overviewReads = Object.fromEntries(['planning:getPreferences', 'agenda:today', 'calendar:list', 'agenda:upcomingPage', 'agenda:unplannedCommitments', 'tasks:list']
-        .map(path => [path, messages()]));
+    controlOverviewReads(paths = ['planning:getPreferences', 'agenda:today', 'calendar:list', 'agenda:upcomingPage', 'agenda:unplannedCommitments', 'tasks:list']) {
+      overviewReads = Object.fromEntries(paths.map(path => [path, messages()]));
       return overviewReads;
     },
     activeQueries: () => Array.from(sockets).reduce((sum, socket) => sum + socket.queries.size, 0),

@@ -13,6 +13,7 @@ Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 - **Backlog completions count today.** Finish an Inbox or Waiting task and it appears once in Done on the day you finished it, using your workspace time zone. Its original plan, deadline and repeat schedule stay intact.
 - **Lighter calendar sync.** Google and Outlook calendar feeds still refresh every 15 minutes. When a meeting changes, Planner checks only the affected groups of events after the first sync with the new format.
 - **Fewer background reminder checks.** The phone checks the due count for More only while that menu is visible. Reminder alerts keep their own schedule.
+- **Fewer background reads.** Closing Backlog on your phone stops loading its task lists. Navigation badges pause when you hide Planner and refresh when you return. The PRs tab still opens the full list.
 
 ## [2.0.26] — 2026-12-14
 

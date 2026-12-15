@@ -240,7 +240,7 @@
     pullRequests: pullRequestAttention,
   } : { pullRequests: pullRequestAttention });
   /** What the phone More sheet says beside Dot's plan and Reminders. Conveniences: a failed read only hides them. */
-  const dot = suggestions(() => session && workspace ? { client: session.client, workspaceId: workspace._id } : undefined);
+  const dot = suggestions(() => pageVisible && session && workspace ? { client: session.client, workspaceId: workspace._id } : undefined);
   const dotPending = $derived(dot.count());
   let phoneMoreOpen = $state(false);
   let remindersDue = $state<number | string>();
@@ -262,20 +262,21 @@
     pullRequestAttention = undefined;
     const active = session;
     const current = workspace;
-    if (!active || !current) return;
+    if (!active || !current || !pageVisible) return;
     return watchQuery(active.client, pullRequestQueries.list, { workspaceId: current._id, paginationOpts: { cursor: null, numItems: 50 } },
       value => {
         pullRequestAttention = value.page.filter(row => row.verification === 'verified' && row.pullRequest.state === 'open'
           && (row.pullRequest.followUp === 'changes_requested' || row.pullRequest.followUp === 'checks_failed')).length;
-      }, () => {});
+      }, () => {}, { showCached: true });
   });
   $effect(() => {
     navCounts = undefined;
     const active = session;
     const current = workspace;
-    if (!active || !current) return;
+    if (!active || !current || !pageVisible) return;
     // Badge counts are a convenience; a failed read only hides them.
-    return watchQuery(active.client, overviewQueries.navCounts, { workspaceId: current._id }, value => { navCounts = value; }, () => {});
+    return watchQuery(active.client, overviewQueries.navCounts, { workspaceId: current._id }, value => { navCounts = value; },
+      () => {}, { showCached: true });
   });
   const offline = $derived(!networkAvailable || connection?.isWebSocketConnected === false
     && (connection.hasEverConnected || connection.connectionRetries > 0));

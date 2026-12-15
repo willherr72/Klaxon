@@ -3801,6 +3801,69 @@ test('a reminder listed in Upcoming opens that reminder, and closing it leaves R
   assert.equal(await page.getByRole('dialog').count(), 0);
 });
 
+test('a remembered Backlog reads only while its phone sheet or desktop panel is open', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 390, height: 844 } });
+  await page.evaluate(() => globalThis.localStorage.setItem('klaxon.board.panel', 'backlog'));
+  const reads = transport.controlOverviewReads(['tasks:list'])['tasks:list'];
+  await signIn(page);
+  const button = page.getByRole('button', { name: /Backlog/ });
+  await button.waitFor();
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  assert.equal(reads.count, 0);
+  const respond = async title => {
+    const pair = [await reads.next(), await reads.next()];
+    assert.deepEqual(pair.map(read => read.args.filter.status).sort(), ['inbox', 'waiting']);
+    for (const read of pair) {
+      read.respond({ page: read.args.filter.status === 'inbox' ? [task('item', title, 'inbox')] : [], isDone: true, continueCursor: 'end' });
+    }
+    await page.getByText(title, { exact: true }).waitFor();
+    return () => Promise.all(pair.map(read => read.removed()));
+  };
+  await button.click();
+  const closed = await respond('First visit');
+  await page.getByRole('dialog', { name: 'Backlog' }).getByRole('button', { name: 'Close' }).click();
+  await closed();
+  await button.click();
+  const dismissed = await respond('Added since closing');
+  await page.keyboard.press('Escape');
+  await dismissed();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const narrowed = await respond('Desktop visit');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await narrowed();
+  await button.waitFor();
+  assert.equal(reads.count, 6);
+});
+
+test('navigation badges pause when hidden and resume with fresh counts and the same PR list', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 390, height: 844 } });
+  const reads = transport.controlOverviewReads(['agenda:navCounts', 'pullRequests:list', 'agentPlans:pending', 'deadlineProposals:pending']);
+  const respond = async count => {
+    const subscriptions = await Promise.all(Object.values(reads).map(read => read.next()));
+    const [nav, prs, plans, deadlines] = subscriptions;
+    nav.respond({ inbox: { count, partial: false }, waiting: { count: 0, partial: false } });
+    assert.deepEqual(prs.args.paginationOpts, { cursor: null, numItems: 50 });
+    prs.respond({ page: Array.from({ length: count }, () => ({ verification: 'verified',
+      pullRequest: { state: 'open', followUp: 'checks_failed' } })), isDone: true, continueCursor: 'end' });
+    plans.respond([]);
+    deadlines.respond([]);
+    await page.getByRole('button', { name: new RegExp('Backlog.*' + count + ' in the inbox') }).waitFor();
+    await page.getByRole('link', { name: new RegExp('PRs.*' + count + ' need attention') }).waitFor();
+    return subscriptions;
+  };
+  const visibility = state => page.evaluate(value => {
+    Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, value });
+    globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await signIn(page);
+  const subscribed = await respond(2);
+  await visibility('hidden');
+  await Promise.all(subscribed.map(read => read.removed()));
+  await visibility('visible');
+  await respond(3);
+  for (const read of Object.values(reads)) assert.equal(read.count, 2);
+});
+
 test('the reminder count reads only while the phone More sheet is visible', { timeout: 45_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 } });
   transport.board = ({ from }) => ({ from, columns: [{ localDate: from, partial: false, tasks: [] }] });
