@@ -3,7 +3,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
 import type { AgentEndpoint } from "./agentEndpoints";
 import { agentReason, portableAgentReceipt, requirePlanningOwner, type AgentGrant, type AgentOrigin } from "./agentOperations";
-import { enforceAutonomy, ownerAutonomy } from "./autonomy";
+import { enforceAutonomy, ownerAutonomy, planningScope } from "./autonomy";
 import { boardColumns, boardMaxDays, type BoardCard, type Carry } from "./boardColumns";
 import { accountSource } from "./calendarFeedParse";
 import { feedCheckpoint } from "./calendarFeedStore";
@@ -22,7 +22,7 @@ export { deadlineSource };
 /**
  * Direct Day Board control for agents: read the board exactly as the app draws it, put an existing card on a day
  * without a time block, and review where a deadline came from. A planned date, a deadline and a time block stay
- * separate: placing a card never changes its deadline or its blocks, and agents never change deadlines.
+ * separate: placing a card never changes its deadline or its blocks.
  */
 
 type Task = Doc<"tasks">;
@@ -41,7 +41,7 @@ export const agentBoardEndpoints = [
   { name: "get_board", path: "board/get", handler: "agentBoard:get", kind: "query", schema: getBoardArgs, scope: "planning:read",
     description: "Read the Day Board as the app shows it: one column per local day in the owner's time zone (from defaults to today, " +
       "up to 7 days), each card's position, why it is in that column (planned, or carried into today because it is overdue, " +
-      "planned earlier or due for follow-up), its deadline and where that deadline came from, and conflicts. Also lists each " +
+      "planned earlier or due for follow-up), its deadline and where that deadline came from, and conflicts. Skip cards with inPlanningScope=false when planning. Allowed hours do not schedule runs. Also lists each " +
       "connected calendar with its freshness: a calendar that is not connected or is stale is unknown, not free." },
   { name: "set_planned_date", path: "board/plan", handler: "agentBoard:setPlannedDate", kind: "mutation",
     schema: setPlannedDateArgs, scope: "planning:apply",
@@ -51,8 +51,8 @@ export const agentBoardEndpoints = [
   { name: "preview_deadline_correction", path: "tasks/deadline-correction", handler: "agentBoard:previewDeadline", kind: "query",
     schema: deadlineCorrectionArgs, scope: "tasks:read",
     description: "Read-only review of a task's deadline: where it likely came from, the evidence, and a suggested correction " +
-      "when a Klaxon 1 import disagrees with the exact linked, currently synced Linear issue. Agents cannot change deadlines; " +
-      "show the owner the suggestion and evidence, and the owner edits the deadline in the task's details in Klaxon." },
+      "when a Klaxon 1 import disagrees with the exact linked, currently synced Linear issue. Show the evidence. When available, use " +
+      "propose_deadline_changes for inferred corrections. Only use set_deadlines with separate permission and exact owner instructions." },
 ] as const satisfies readonly AgentEndpoint[];
 
 /** The deadline as a local date in the owner's zone, for comparing with planned dates. */
@@ -126,10 +126,11 @@ export async function getAgentBoard(db: DatabaseReader, grant: AgentGrant, { fro
     today: { localDate: today, timezone } });
   const range = calendarRange(start, columns.length, clock);
   const visible = visiblePreferences(preferences);
+  const inScope = await planningScope(db, workspaceId, policy, columns.flatMap(column => column.cards.map(entry => entry.doc)));
   return {
     workspacePublicId: workspace.publicId, timezone, today, asOf: now, from: start,
     columns: columns.map(column => ({ localDate: column.localDate, isToday: column.localDate === today, partial: column.partial,
-      cards: column.cards.map((entry, index) => card(entry, index, clock, now)) })),
+      cards: column.cards.map((entry, index) => ({ ...card(entry, index, clock, now), inPlanningScope: inScope(entry.doc) })) })),
     calendars: await calendarSources(db, workspaceId, userId, now, range),
     rules: { planApplication: policy.planApplication, autonomySchedule: policy.schedule, workHours: visible.workHours,
       breaks: visible.breaks, bufferMinutes: visible.bufferMinutes, lockManuallyMovedBlocks: visible.lockManuallyMovedBlocks },
@@ -214,7 +215,7 @@ async function linearEvidence(db: DatabaseReader, task: Task, ownerId: Id<"users
   return undefined;
 }
 
-const ownerAction = "The owner edits or clears the deadline in the task's details in Klaxon.";
+const ownerAction = "The owner can review a proposal on Dot or edit the deadline in task details.";
 
 /**
  * Evidence about a task's deadline and, when the exact linked Linear issue disagrees with a Klaxon 1 import, the
