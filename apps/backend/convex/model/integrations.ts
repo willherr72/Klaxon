@@ -264,6 +264,8 @@ export const integrationTables = {
       truncated: v.optional(v.literal(true)),
       // Fingerprint of the last instances written under this connection revision; an identical read skips the event store.
       appliedHash: v.optional(v.string()), appliedRevision: v.optional(v.number()),
+      // One digest per indexed iCal ID prefix, stored atomically with the events.
+      bucketHashes: v.optional(v.array(v.string())),
     })),
     // When the owner last asked for every tracked pull request in this repository to be read now.
     githubRefreshNowAt: v.optional(instant),
