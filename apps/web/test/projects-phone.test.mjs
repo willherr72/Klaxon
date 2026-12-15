@@ -930,6 +930,39 @@ test('Timeline keeps ordinary undated tasks, drafts and custom lanes without inv
   assert.deepEqual(await sentWrites(page), []);
 });
 
+for (const viewport of [desktop, { width: 390, height: 844 }]) {
+  test('each project remembers Timeline across reopening and reload at ' + viewport.width, async t => {
+    const page = await open(t, 'data', viewport);
+    const layout = page.getByRole('group', { name: 'Layout' });
+    const tab = name => layout.getByRole('button', { name, exact: true });
+    const back = () => page.getByRole('button', { name: 'Back to Projects' }).click();
+    const timeline = page.getByRole('region', { name: 'Project timeline' });
+    // Simulate an upgrade from a version with a single saved Board preference.
+    await page.evaluate(() => globalThis.localStorage.setItem('klaxon.projects.layout', 'board'));
+    await page.reload();
+    await card(page, 'p-maintenance').click();
+    assert.equal(await tab(viewport === desktop ? 'Board' : 'List').getAttribute('aria-pressed'), 'true');
+    await tab('Timeline').click();
+    await back();
+    await card(page, 'p-maintenance').click();
+    await timeline.waitFor();
+    await back();
+    await card(page, 'p-klaxon').click();
+    await tab('List').click();
+    await back();
+    assert.deepEqual(await sentWrites(page), []);
+
+    await page.reload();
+    await card(page, 'p-maintenance').click();
+    assert.equal(await tab('Timeline').getAttribute('aria-pressed'), 'true');
+    await timeline.waitFor();
+    await back();
+    await card(page, 'p-klaxon').click();
+    assert.equal(await tab('List').getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await sentWrites(page), []);
+  });
+}
+
 test('imported lanes stay out of the status list and board until chosen for this project', async t => {
   const page = await open(t, 'legacy', desktop);
   const grouping = page.getByRole('combobox', { name: 'Group by' });
@@ -999,7 +1032,7 @@ test('on a computer a project with lanes can lay them side by side', async t => 
   // "No lane" is drawn only while something is in it.
   assert.deepEqual(await page.locator('.kp-group').allTextContents(), ['This week, 1', 'Later, 1', 'Blocked, 1']);
   // The choice is remembered on this device, and still chosen when the project is opened again.
-  assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('klaxon.projects.layout')), 'board');
+  assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('klaxon.projects.layout.w.p-maintenance')), 'board');
   await page.getByRole('button', { name: 'Back to Projects' }).click();
   await card(page, 'p-maintenance').click();
   await page.getByRole('button', { name: 'Check backup restore', exact: true }).waitFor();

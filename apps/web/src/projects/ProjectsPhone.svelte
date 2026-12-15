@@ -43,7 +43,7 @@
   type AreaChoice = ProjectArea | 'other';
   /** A task as tasks:list returns it; the shared type names only the fields every page reads. */
   type Row = ProjectTask & { plannedDate?: string; waitingPerson?: string; repeat?: string; repeatSuccessorPublicId?: string };
-  type Layout = 'list' | 'board';
+  type Layout = 'list' | 'board' | 'timeline';
   /** The largest page the server returns. */
   const pageRows = 50;
   /** tasks:apply for a new task in a project; the Board's command type has no project field. */
@@ -111,8 +111,6 @@
   let inFlight = $state.raw<Attempt>();
   let showArchived = $state(false);
   let showFinished = $state(false);
-  let timeline = $state(false);
-  let layout = $state<Layout>(readPreference('klaxon.projects.layout', ['list', 'board'] as const, 'list'));
   let wide = $state(typeof window !== 'undefined' && window.matchMedia(desktopQuery).matches);
   let toast = $state.raw<UndoNotice & { key: number }>();
   let toastKey = 0;
@@ -302,6 +300,11 @@
   const selected = $derived(everyProject.find(project => project._id === openId));
   const selectedId = $derived(selected?._id);
   const archived = $derived(selected?.archivedAt !== undefined);
+  // Keep the old device-wide preference as the default until a project has its own choice.
+  const defaultLayout = readPreference('klaxon.projects.layout', ['list', 'board'] as const, 'list');
+  const layoutKey = $derived(`klaxon.projects.layout.${workspaceId}.${selectedId}`);
+  let layout = $derived(readPreference<Layout>(layoutKey, ['list', 'board', 'timeline'], defaultLayout));
+  const timeline = $derived(layout === 'timeline');
 
   $effect(() => {
     const again = round;
@@ -402,7 +405,7 @@
     : workstreams.some(name => name.toLowerCase() === newStream.toLowerCase()) ? 'This workstream already exists.' : '');
   const tasksReady = $derived(grouping !== 'lanes' || openLanes !== undefined || Boolean(errors.lanes));
   const loadingTasks = $derived(openTasks !== undefined && openTasks.pages <= taskCursors.length);
-  const board = $derived(!timeline && Boolean(selectedId) && wide && layout === 'board');
+  const board = $derived(Boolean(selectedId) && wide && layout === 'board');
   const taskGroups = $derived.by((): TaskGroup[] => {
     const rows = openTasks?.open ?? [];
     if (byStream) {
@@ -503,7 +506,6 @@
   });
 
   function openProject(project: Project) {
-    timeline = false;
     openId = project._id;
     taskCursors = [];
     showFinished = false;
@@ -802,9 +804,8 @@
   }
 
   function chooseLayout(next: Layout) {
-    timeline = false;
     layout = next;
-    writePreference('klaxon.projects.layout', next);
+    writePreference(layoutKey, next);
   }
 </script>
 
@@ -874,7 +875,7 @@
   <div class="kp-seg projects-layout" role="group" aria-label="Layout">
     <button aria-pressed={!timeline && !board} onclick={() => chooseLayout('list')}>List</button>
     {#if wide}<button aria-pressed={board} onclick={() => chooseLayout('board')}>Board</button>{/if}
-    <button aria-pressed={timeline} onclick={() => { timeline = true; }}>Timeline</button>
+    <button aria-pressed={timeline} onclick={() => chooseLayout('timeline')}>Timeline</button>
   </div>
 {/snippet}
 
