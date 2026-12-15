@@ -2,7 +2,7 @@
 
 Plan your day on Windows and pick it up on Android. Klaxon puts tasks beside your meetings, tracks project milestones across weeks, and reminds you when something needs attention.
 
-**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.26-planner.1/Klaxon_2.0.26_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.26-planner.1/klaxon-2.0.26-arm64.apk)** · [2.0.26 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.26-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
+**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.27-planner.1/Klaxon_2.0.27_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.27-planner.1/klaxon-2.0.27-arm64.apk)** · [2.0.27 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.27-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
 
 ![Klaxon Board on Windows showing three days of tasks beside today's calendar, with a morning task scheduled between meetings](docs/screenshots/planner-board-windows.png)
 
