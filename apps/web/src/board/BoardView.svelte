@@ -8,6 +8,7 @@
   import { keyboardInset } from '../ui/keyboard-inset';
   import { conflictRevision, errorCode, taskPlanReviewLimitMessage } from '../contracts';
   import { calendarApi, calendarEventLabels, placementConflicts, type Preferences } from '../calendar/calendar-contract';
+  import { deadlineLabel as timedDeadlineLabel } from '../task-detail/deadline';
   import { adoptDeviceTimezone } from '../overview/device-timezone';
   import { addDays, localDate, queries, type NavCounts, type Schedule } from '../overview/queries';
   import { phoneSheet } from '../planner-shell/phone-sheet.svelte';
@@ -285,12 +286,13 @@
   }
 
   /** Where a swipe on a phone card, or the Move sheet it opens, sends the task. */
-  type Move = 'in_progress' | 'ready' | 'waiting' | 'inbox' | 'tomorrow';
+  type Move = 'in_progress' | 'ready' | 'waiting' | 'inbox' | 'backlog' | 'tomorrow';
   const moveLabels: Record<Move, (title: string) => string> = {
     in_progress: title => `${title} is in progress`,
     ready: title => `Moved ${title} to Ready`,
     waiting: title => `Moved ${title} to Waiting`,
-    inbox: title => `Moved ${title} back to the inbox`,
+    inbox: title => `Moved ${title} to Inbox`,
+    backlog: title => `Sent ${title} to the backlog and cleared its planned day`,
     tomorrow: title => `Planned ${title} for tomorrow`,
   };
 
@@ -299,8 +301,9 @@
     if (busy || offline || disabled) return;
     const tomorrow = today ? addDays(today, 1) : '';
     if (move === 'tomorrow' && !tomorrow) return;
+    if (move === 'backlog' && (task.repeats || !task.plannedDate)) return;
     const patch: BoardPatch = move === 'tomorrow' ? { plannedDate: tomorrow, ...(task.status === 'inbox' ? { status: 'ready' as const } : {}) }
-      : move === 'inbox' ? { status: 'inbox', plannedDate: null } : { status: move };
+      : move === 'backlog' ? { status: 'inbox', plannedDate: null } : { status: move };
     busy = task.publicId;
     const title = `“${task.title}”`;
     const result = await apply({ kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch },
@@ -329,10 +332,15 @@
     const options: { move: Move; label: string; hint: string }[] = [
       { move: 'ready', label: 'Ready', hint: 'Planned, not started' },
       { move: 'waiting', label: 'Waiting', hint: 'On hold for someone else' },
-      { move: 'inbox', label: 'Inbox', hint: 'Back to the backlog, with no date' },
+      { move: 'inbox', label: 'Inbox', hint: 'Change status only' },
+      { move: 'backlog', label: 'Send to backlog', hint: 'Move to Inbox and clear the planned day' },
       { move: 'tomorrow', label: 'Tomorrow', hint: tomorrow ? `Plan it for ${weekday.format(at(tomorrow))}` : '' },
     ];
-    return options.filter(option => option.move === 'tomorrow' ? Boolean(tomorrow) && task.plannedDate !== tomorrow : option.move !== task.status);
+    return options.filter(({ move }) => {
+      if (move === 'tomorrow') return Boolean(tomorrow) && task.plannedDate !== tomorrow;
+      if (move === 'backlog') return Boolean(task.plannedDate) && !task.repeats;
+      return move !== task.status;
+    });
   });
   $effect(() => {
     if (!moveSheet) return;
@@ -438,15 +446,14 @@
     if (planned) notify(`Scheduled “${task.title}” for ${span}${task.plannedDate === from ? '' : ` and planned it for ${dayPhrase(from)}`}`);
   }
 
-  function deadlineLabel(task: BoardTask, date: string) {
+  function deadlineLabel(task: BoardTask) {
     if (!task.deadline || task.status === 'done') return undefined;
     const { deadline } = task;
-    const dueDate = deadline.kind === 'instant' ? localDate(deadline.at, timezone || 'UTC') : deadline.date;
     const label = deadline.kind === 'instant'
-      ? (dueDate === date ? '' : shortDate.format(at(dueDate)) + ', ') + clock(deadline.at)
-      : dueDate === date ? 'Today' : shortDate.format(at(dueDate));
-    const late = deadline.kind === 'instant' ? deadline.at < now : Boolean(today) && dueDate < today;
-    return late ? `Overdue · ${label}` : label;
+      ? timedDeadlineLabel(deadline.at, deadline.timezone || timezone)
+      : deadline.date === today ? 'today' : shortDate.format(at(deadline.date));
+    const late = deadline.kind === 'instant' ? deadline.at < now : Boolean(today) && deadline.date < today;
+    return late ? `Overdue · ${label}` : `Due ${label}`;
   }
 
   function carryLabel(task: BoardTask) {
@@ -571,7 +578,7 @@
                     </div>
                   {/if}
                   <BoardCard {task} busy={busy === task.publicId} disabled={disabled || offline}
-                    deadlineLabel={deadlineLabel(task, column.localDate)} timeLabel={timeLabel(task, column.localDate)}
+                    deadlineLabel={deadlineLabel(task)} timeLabel={timeLabel(task, column.localDate)}
                     carryLabel={carryLabel(task)} onToggle={toggle} onOpen={onOpenTask}
                     onDragStart={phone ? undefined : startDrag} onDragEnd={endDrag} />
                 </li>

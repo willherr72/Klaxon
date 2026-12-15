@@ -1,34 +1,21 @@
 import { isPlanningTag, isTimelineTag, readTimeline, schedule } from '../../../backend/convex/model/taskTimeline';
+import { deadlineInput, deadlineInstant } from './deadline';
 import { taskStatuses } from '../contracts';
 import { canEditRepeat, priorities, repeatOptions, type Deadline, type DetailPatch, type TaskDetail } from './detail-contract';
 
 export const estimateLimit = 525_600;
 export const rankLimit = Number.MAX_SAFE_INTEGER;
 
-/** This device's time zone, which deadlines are shown and entered in. */
-export function deviceTimezone() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-}
-
-/** An instant as this device's wall time, in the form a datetime-local field shows: YYYY-MM-DDTHH:MM. */
-export function localDateTime(at: number) {
-  const time = new Date(at);
-  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
-  const year = time.getFullYear();
-  const yearText = year >= 0 && year <= 9999 ? pad(year, 4) : (year < 0 ? '-' : '+') + pad(Math.abs(year), 6);
-  return `${yearText}-${pad(time.getMonth() + 1)}-${pad(time.getDate())}T${pad(time.getHours())}:${pad(time.getMinutes())}`;
-}
-
-export function taskDraft(task: TaskDetail) {
+export function taskDraft(task: TaskDetail, workspaceTimezone: string) {
   const { deadline } = task;
+  const deadlineTimezone = (deadline?.kind === 'instant' && deadline.timezone) || workspaceTimezone;
   const timeline = readTimeline(task);
   return {
     title: task.title, status: task.status, description: task.description ?? '', priority: task.priority,
     rank: String(task.rank), plannedDate: task.plannedDate ?? '', repeat: task.repeat ?? '', deadlineType: deadline?.kind ?? 'none',
     deadlineDate: deadline?.kind === 'date' ? deadline.date : '',
-    // Shown and typed in this device's time; the saved instant does not change unless the time is edited.
-    deadlineTime: deadline?.kind === 'instant' ? localDateTime(deadline.at) : '',
-    deadlineTimezone: deadline?.kind === 'instant' ? deadline.timezone ?? '' : '',
+    deadlineTime: deadline?.kind === 'instant' && deadlineTimezone ? deadlineInput(deadline.at, deadlineTimezone) : '',
+    deadlineTimezone, workspaceTimezone,
     estimateMinutes: task.estimateMinutes === undefined ? '' : String(task.estimateMinutes),
     waitingPerson: task.waitingPerson ?? '', waitingReason: task.waitingReason ?? '',
     followUpDate: task.followUpDate ?? '', projectId: task.projectId ?? '', workstream: task.workstream ?? '',
@@ -54,12 +41,13 @@ function fieldChanged(field: DraftField, first: TaskDraft, second: TaskDraft) {
   if (field !== 'deadlineType') return first[field] !== second[field];
   if (first.deadlineType !== second.deadlineType) return true;
   if (first.deadlineType === 'date') return first.deadlineDate !== second.deadlineDate;
-  return first.deadlineType === 'instant' && first.deadlineTime !== second.deadlineTime;
+  return first.deadlineType === 'instant' &&
+    (first.deadlineTime !== second.deadlineTime || first.deadlineTimezone !== second.deadlineTimezone);
 }
 
 /** Fields whose text differs from the saved task, including ones that only differ in how they were typed. */
 function changedFields(task: TaskDetail, draft: TaskDraft) {
-  const base = taskDraft(task);
+  const base = taskDraft(task, draft.workspaceTimezone);
   return draftFields.filter(field => fieldChanged(field, base, draft));
 }
 
@@ -94,22 +82,16 @@ function calendarDate(value: string, label: string) {
   return value;
 }
 
-function editedDeadline(draft: TaskDraft): Deadline | null {
+function editedDeadline(draft: TaskDraft, saved?: Deadline): Deadline | null {
   if (draft.deadlineType === 'none') return null;
   if (draft.deadlineType === 'date') {
     const date = calendarDate(draft.deadlineDate, 'deadline date');
     if (!date) throw new Error('Enter a deadline date.');
     return { kind: 'date', date };
   }
-  const time = draft.deadlineTime;
-  // A wall time without an offset is read in this device's time zone.
-  const at = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(time)
-    ? Date.parse(time) : NaN;
-  // Date.parse accepts some out-of-range calendar values by rolling them into the next day.
-  if (!Number.isFinite(at) || localDateTime(at) !== time.slice(0, time.indexOf('T') + 6)) {
-    throw new Error('Enter a valid deadline time.');
-  }
-  return { kind: 'instant', at, timezone: deviceTimezone() };
+  const at = deadlineInstant(draft.deadlineTime, draft.deadlineTimezone, saved);
+  if (at === undefined) throw new Error('Enter a valid deadline time.');
+  return { kind: 'instant', at, timezone: draft.deadlineTimezone };
 }
 
 function sameDeadline(first: Deadline | null | undefined, second: Deadline | null | undefined) {
@@ -142,8 +124,7 @@ function fieldPatch(field: DraftField, task: TaskDetail, draft: TaskDraft): Deta
       return minutes === (task.estimateMinutes ?? null) ? {} : { estimateMinutes: minutes };
     }
     case 'deadlineType': {
-      // A browser reports a whole-minute time without seconds and a time zone may carry a stray space: compare what would be stored.
-      const deadline = editedDeadline(draft);
+      const deadline = editedDeadline(draft, task.deadline);
       return sameDeadline(deadline, task.deadline) ? {} : { deadline };
     }
     case 'plannedDate':
@@ -239,7 +220,7 @@ function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string
   switch (field) {
     case 'deadlineType':
       if (draft.deadlineType === 'instant') {
-        return draft.deadlineTime.replace('T', ' ');
+        return draft.deadlineTime.replace('T', ' ') + ' ' + draft.deadlineTimezone;
       }
       return draft.deadlineType === 'date' ? draft.deadlineDate : '';
     case 'status': return taskStatuses[draft.status];
@@ -257,8 +238,8 @@ function fieldText(field: DraftField, draft: TaskDraft, projectName: (id: string
 export function reviewTaskChanges(
   base: TaskDetail, draft: TaskDraft, latest: TaskDetail, projectName: (id: string) => string,
 ) {
-  const before = taskDraft(base);
-  const server = taskDraft(latest);
+  const before = taskDraft(base, draft.workspaceTimezone);
+  const server = taskDraft(latest, draft.workspaceTimezone);
   return changedFields(base, draft)
     .filter(field => fieldEdited(field, base, draft) && fieldChanged(field, before, server) && fieldChanged(field, draft, server))
     .map(field => ({
@@ -271,14 +252,14 @@ export function reviewTaskChanges(
  * only differs in how it was typed (a trailing space, a time without seconds) keeps its typed form unless the newer
  * copy changed that field, so an edit made elsewhere is never overwritten by text that had nothing left to save.
  */
-export function rebaseTaskDraft(base: TaskDetail, draft: TaskDraft, latest: TaskDetail): TaskDraft {
-  const before = taskDraft(base);
-  const server = taskDraft(latest);
+export function rebaseTaskDraft(base: TaskDetail, draft: TaskDraft, latest: TaskDetail, workspaceTimezone = draft.workspaceTimezone): TaskDraft {
+  const before = taskDraft(base, draft.workspaceTimezone);
+  const server = taskDraft(latest, draft.workspaceTimezone);
   const carried = changedFields(base, draft)
     .filter(field => fieldEdited(field, base, draft) || !fieldChanged(field, before, server))
     .filter(field => field !== 'repeat' || canEditRepeat(latest))
     .flatMap(field => field === 'deadlineType' ? deadlineFields : [field]);
-  const rebased: TaskDraft = Object.assign(taskDraft(latest), Object.fromEntries(carried.map(field => [field, draft[field]])));
+  const rebased: TaskDraft = Object.assign(taskDraft(latest, workspaceTimezone), Object.fromEntries(carried.map(field => [field, draft[field]])));
   // A concurrent project move must never carry an assignment into the other project.
   if (rebased.projectId !== draft.projectId) rebased.workstream = server.workstream;
   else if (rebased.projectId !== server.projectId) rebased.workstream = draft.workstream;

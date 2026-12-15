@@ -15,12 +15,14 @@
   import Icon from '../ui/Icon.svelte';
   import ExternalLinks from './ExternalLinks.svelte';
   import TimelineEditor from './TimelineEditor.svelte';
+  import { workspaceDates } from './workspace-dates.svelte';
   import TaskFields from './TaskFields.svelte';
   import { watchTags } from '../tags/tags.svelte';
   let { client, workspaceId, publicId, disabled, showWorkstreams, taskLink, onClose, onDirtyChange, onUnauthenticated,
     confirmedTask, confirmedAt, checking }: Omit<DetailProps, 'connectionCount'> & {
       confirmedTask: TaskDetail; confirmedAt: Date; checking: boolean;
     } = $props();
+  const dates = workspaceDates(() => ({ client, workspaceId }));
   $effect(() => watchTags(client, workspaceId));
 
   /** `draft` is set on a save of the draft itself: the draft as it was sent, so a later Complete is never mistaken for it. */
@@ -143,6 +145,15 @@
     }
   });
 
+  // Preferences may arrive after the task. Reformat untouched deadlines without losing in-progress edits.
+  $effect(() => {
+    const zone = dates.timezone;
+    const task = base, edit = draft;
+    if (task && edit && edit.workspaceTimezone !== zone) {
+      draft = untrack(() => rebaseTaskDraft(task, edit, task, zone));
+    }
+  });
+
   // Autosave: a pause after the last edit saves it. A draft the workspace rejected waits for another edit.
   // A link save in progress holds it back; it starts again when that ends.
   $effect(() => {
@@ -206,7 +217,7 @@
 
   function adoptTask(task: TaskDetail | null) {
     base = task ?? undefined;
-    draft = task ? taskDraft(task) : undefined;
+    draft = task ? taskDraft(task, dates.timezone) : undefined;
   }
 
   /** Follow the server's task while keeping what was typed since the last save (and how it was typed). */
@@ -633,7 +644,10 @@
       </div>
     {/if}
 
-    <TaskFields part="main" task={base} bind:draft locked={lockFields} {lead} {statusNote} onFlush={() => { autosave(); }} onMore={openMore} />
+    {#if dates.failed}
+      <p role="alert">Could not load the workspace time zone. <button type="button" onclick={dates.retry}>Retry</button></p>
+    {/if}
+    <TaskFields part="main" today={dates.today} task={base} bind:draft locked={lockFields} {lead} {statusNote} onFlush={() => { autosave(); }} onMore={openMore} />
 
     {#if showWorkstreams && draft.projectId}
       {#key draft.projectId}

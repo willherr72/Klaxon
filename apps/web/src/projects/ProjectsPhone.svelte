@@ -92,6 +92,7 @@
   /** Text typed into Add task, kept per project so going back to the list does not lose it. */
   let drafts = $state<Record<string, string>>({});
   let sheetMode = $state<'create' | 'options'>();
+  let addingTask = $state(false);
   let newName = $state('');
   let newArea = $state<AreaChoice>('work');
   let newAreaName = $state('');
@@ -125,6 +126,7 @@
   let listPanel = $state<HTMLElement>();
   let heading = $state<HTMLHeadingElement>();
   let sheet = $state<HTMLDialogElement>();
+  let taskInput = $state<HTMLInputElement>();
   let nameInput = $state<HTMLInputElement>();
   let streamInput = $state<HTMLInputElement>();
   let laneInput = $state<HTMLInputElement>();
@@ -478,7 +480,7 @@
   // What is typed, and a change that waits to be retried, come back after signing in again.
   const restored = recoverDraft(untrack(() => JSON.stringify(['projects', workspaceId])), () => dirty ? {
     filter, openId, taskCursors: $state.snapshot(taskCursors), projectCursors: $state.snapshot(projectCursors), drafts: $state.snapshot(drafts),
-    sheetMode, newName, newArea, newAreaName, editName, editOther, editAreaName, laneName, streamName, unconfirmed: unconfirmed ?? inFlight, showArchived, showFinished,
+    sheetMode, addingTask, newName, newArea, newAreaName, editName, editOther, editAreaName, laneName, streamName, unconfirmed: unconfirmed ?? inFlight, showArchived, showFinished,
   } : undefined);
   if (restored) {
     filter = restored.filter;
@@ -487,6 +489,7 @@
     projectCursors = restored.projectCursors;
     drafts = restored.drafts;
     sheetMode = restored.sheetMode;
+    addingTask = restored.addingTask;
     newName = restored.newName;
     newArea = restored.newArea;
     newAreaName = restored.newAreaName;
@@ -583,7 +586,11 @@
     busy = undefined;
     inFlight = undefined;
     const { then } = attempt;
-    if (then?.clearTask && (drafts[then.clearTask.projectId] ?? '').trim() === then.clearTask.title) drafts[then.clearTask.projectId] = '';
+    if (then?.clearTask && (drafts[then.clearTask.projectId] ?? '').trim() === then.clearTask.title) {
+      drafts[then.clearTask.projectId] = '';
+      // Return to the same view unless another field in Project options still has unsaved edits.
+      if (addingTask && selectedId === then.clearTask.projectId && !dirty) sheet?.close();
+    }
     if (then?.clearWorkstream) {
       streamName = '';
       void tick().then(() => streamInput?.focus());
@@ -635,12 +642,12 @@
         command: { kind: 'task.update', publicId: task.publicId, expectedRevision: task.revision, patch: { status: 'done' } } } } });
   }
 
-  /** Adds a ready task to the open project. The field keeps focus, for adding several in a row. */
+  /** The composer and Project options share one draft, independent of the project's layout. */
   function addTask() {
     const projectId = selectedId;
     const title = projectId ? (drafts[projectId] ?? '').trim() : '';
     if (!projectId || !title || archived) return;
-    void perform({ what: 'add', failed: 'Could not add the task.', then: { clearTask: { projectId, title } },
+    void perform({ what: 'add', done: addingTask ? `Added “${title}”` : undefined, failed: 'Could not add the task.', then: { clearTask: { projectId, title } },
       write: { fn: 'add', args: { ...operation(), command: { kind: 'task.create', publicId: crypto.randomUUID(), title, status: 'ready', projectId } } } });
   }
 
@@ -773,6 +780,7 @@
     const asked = opener;
     opener = undefined;
     sheetMode = undefined;
+    addingTask = false;
     newName = '';
     editName = '';
     laneName = '';
@@ -862,7 +870,7 @@
       <div class="kp-meta"><span>{taskStatuses[task.status]}</span></div>
     {:else if !finished && (task.plannedDate || progress || waiting || byStream)}
       <div class="kp-meta">
-        {#if task.plannedDate}<span>{dayLabel(task.plannedDate)}</span>{/if}
+        {#if task.plannedDate}<span>Planned <time datetime={task.plannedDate}>{dayLabel(task.plannedDate)}</time></span>{/if}
         {#if byStream && !progress && !waiting}<span>{taskStatuses[task.status]}</span>{/if}
         {#if progress}<span data-tone="progress">{taskStatuses.in_progress}</span>{/if}
         {#if waiting}<span data-tone="warning">{task.waitingPerson ? `Waiting on ${task.waitingPerson}` : taskStatuses.waiting}</span>{/if}
@@ -910,10 +918,8 @@
         </label>
       {/if}
       {#if wide}{@render layouts()}{/if}
-      {#if !timeline}
-        <button class="kp-iconbtn projects-more" aria-label="Project options" aria-haspopup="dialog" disabled={locked}
-          onclick={() => showSheet('options')}><Icon name="more" /></button>
-      {/if}
+      <button class="kp-iconbtn projects-more" aria-label="Project options" aria-haspopup="dialog" disabled={locked}
+        onclick={() => showSheet('options')}><Icon name="more" /></button>
     </div>
     <header class="kp-head projects-name">
       <div class="kp-title">
@@ -931,7 +937,7 @@
     {#if !sheetMode}{@render retryNotice()}{/if}
 
     {#if timeline}
-      {#if drafts[project._id]?.trim()}<p class="kp-note">Your unsaved task is in List.</p>{/if}
+      {#if drafts[project._id]?.trim()}<p class="kp-note">Continue your unsaved task in Project options.</p>{/if}
     {:else if archived}
       <div class="projects-notice">
         <p>This project is archived. Restore it to add tasks, add lanes or move its tasks.</p>
@@ -1089,6 +1095,19 @@
       {:else if sheetMode === 'options' && selected}
         {@const project = selected}
         {@const ownArea = areaOf(project) === 'all' ? project.area?.trim() ?? '' : ''}
+        {#if !archived}
+          {#if addingTask}
+            <form class="projects-rename" onsubmit={event => { event.preventDefault(); addTask(); }}>
+              <label class="projects-field"><span class="projects-label">Add a task to {project.name}</span>
+                <input bind:this={taskInput} bind:value={drafts[project._id]} maxlength={titleLimit} required autocomplete="off"
+                  placeholder="Task title" enterkeyhint="done" disabled={locked || busy === 'add'} /></label>
+              <button class="kp-sm kp-sm-primary" disabled={locked || Boolean(busy) || !drafts[project._id]?.trim()}>Add task</button>
+            </form>
+          {:else}
+            <button class="kp-sm" disabled={locked || Boolean(busy)}
+              onclick={() => { addingTask = true; void tick().then(() => taskInput?.focus()); }}>Add task to this project</button>
+          {/if}
+        {/if}
         <form class="projects-rename" onsubmit={event => { event.preventDefault(); rename(); }}>
           <label class="projects-field"><span class="projects-label">Name</span>
             <input bind:this={nameInput} bind:value={editName} maxlength={titleLimit} required autocomplete="off" disabled={locked} /></label>
@@ -1240,7 +1259,7 @@
   .projects-rename .projects-field { flex: 1; min-inline-size: 0; }
   .projects-rename .kp-sm { margin-block-end: 4px; }
   .projects-field { display: flex; flex-direction: column; gap: 6px; }
-  .projects-label { color: var(--planner-text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
+  .projects-label { color: var(--planner-text-muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; overflow-wrap: anywhere; }
   .projects-field input { box-sizing: border-box; inline-size: 100%; block-size: 44px; min-block-size: 44px; padding: 0 12px;
     border: 1px solid var(--planner-border); border-radius: 8px; background: transparent; }
   .projects-field .projects-id { color: var(--planner-text-secondary); font-family: ui-monospace, monospace; font-size: 12px; }

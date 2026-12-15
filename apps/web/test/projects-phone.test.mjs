@@ -383,9 +383,9 @@ test('a project opens to its open tasks by status, and Back returns to its card'
   ]);
   const meta = title => page.locator('.kp-card', { hasText: title }).locator('.kp-meta span').evaluateAll(spans =>
     spans.map(span => [span.textContent, span.dataset.tone ?? '']));
-  assert.deepEqual(await meta('Fix CSV export'), [['Today', '']]);
-  assert.deepEqual(await meta('Ship Klaxon'), [['Tomorrow', '']]);
-  assert.deepEqual(await meta('Document the busy-only'), [['Dec 9', '']]);
+  assert.deepEqual(await meta('Fix CSV export'), [['Planned Today', '']]);
+  assert.deepEqual(await meta('Ship Klaxon'), [['Planned Tomorrow', '']]);
+  assert.deepEqual(await meta('Document the busy-only'), [['Planned Dec 9', '']]);
   assert.deepEqual(await meta('IT approval'), [['Waiting on IT', 'warning']]);
   assert.equal(await page.locator('.kp-card', { hasText: 'Write MergeLane' }).locator('.kp-meta').count(), 0);
   // The artboard's rhythm: a 44px back row 8px from the top, the title at 56px. Add task waits at the bottom of the screen.
@@ -723,6 +723,7 @@ test('archived projects are listed on request, open read-only and can be restore
   await page.getByRole('button', { name: 'Project options' }).click();
   const sheet = page.getByRole('dialog', { name: 'Project options' });
   assert.equal(await sheet.getByRole('button', { name: 'Archive project' }).count(), 0);
+  assert.equal(await sheet.getByRole('button', { name: 'Add task to this project' }).count(), 0);
   assert.equal(await sheet.getByRole('textbox', { name: 'New lane' }).count(), 0);
   await sheet.getByRole('button', { name: 'Restore project' }).waitFor();
   await sheet.getByRole('button', { name: 'Close', exact: true }).click();
@@ -931,6 +932,53 @@ test('Timeline keeps ordinary undated tasks, drafts and custom lanes without inv
 });
 
 for (const viewport of [desktop, { width: 390, height: 844 }]) {
+  test('Project options adds an unscheduled task without leaving the Timeline week at ' + viewport.width, async t => {
+    const page = await open(t, 'data', viewport);
+    await openKlaxon(page);
+    const layout = page.getByRole('group', { name: 'Layout' });
+    const options = page.getByRole('button', { name: 'Project options' });
+    const sheet = page.getByRole('dialog', { name: 'Project options' });
+    const add = sheet.getByRole('button', { name: 'Add task to this project' });
+    const field = sheet.getByRole('textbox', { name: 'Add a task to Klaxon' });
+    if (viewport === desktop) await layout.getByRole('button', { name: 'Board' }).click();
+    await page.locator('.kp-card', { hasText: 'Document the busy-only' }).getByText('Planned Dec 9').waitFor();
+    await options.click();
+    await add.click();
+    await field.fill('Follow up');
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+    assert.equal(await page.getByRole('textbox', { name: 'Add a task to Klaxon' }).inputValue(), 'Follow up');
+
+    const timeline = page.getByRole('region', { name: 'Project timeline' });
+    const date = timeline.getByLabel('Jump to date');
+    await layout.getByRole('button', { name: 'Timeline' }).click();
+    if (viewport === desktop) {
+      await page.waitForFunction(() => globalThis.document.querySelector('.viewport')?.scrollLeft > 0);
+      await timeline.getByRole('button', { name: 'Next week' }).click();
+      await page.waitForFunction(() => globalThis.document.querySelector('.range input').value === '2026-11-30');
+    }
+    await timeline.getByText('Ship Klaxon 2.0.7 release').click();
+    assert.equal(await output(page, 'Opened task'), 't3');
+    await options.click();
+    await add.click();
+    assert.equal(await focused(field), true);
+    assert.equal(await field.inputValue(), 'Follow up');
+    assert.deepEqual(await sentWrites(page), []);
+    await field.fill('  Follow up with IT  ');
+    await sheet.getByRole('button', { name: 'Add task', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    await timeline.getByText('Follow up with IT', { exact: true }).waitFor();
+    assert.equal(await focused(options), true);
+    assert.equal(await layout.getByRole('button', { name: 'Timeline' }).getAttribute('aria-pressed'), 'true');
+    if (viewport === desktop) assert.equal(await date.inputValue(), '2026-11-30');
+    assert.equal(await page.locator('.bc, [data-quick-task], [data-move-task]').count(), 0);
+    await settled(page, 'Dirty', 'no');
+    const writes = await sentWrites(page);
+    assert.equal(writes.length, 1);
+    assert.deepEqual({ ...writes[0][1].command, publicId: '' },
+      { kind: 'task.create', publicId: '', title: 'Follow up with IT', status: 'ready', projectId: 'p-klaxon' });
+  });
+
   test('each project remembers Timeline across reopening and reload at ' + viewport.width, async t => {
     const page = await open(t, 'data', viewport);
     const layout = page.getByRole('group', { name: 'Layout' });
@@ -962,6 +1010,33 @@ for (const viewport of [desktop, { width: 390, height: 844 }]) {
     assert.deepEqual(await sentWrites(page), []);
   });
 }
+
+test('retrying a task from Timeline keeps other Project options edits and creates the task once', async t => {
+  const page = await open(t);
+  await openKlaxon(page);
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  await page.getByRole('button', { name: 'Project options' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Project options' });
+  const lane = sheet.getByRole('textbox', { name: 'New lane' });
+  await lane.fill('Pending review');
+  await sheet.getByRole('button', { name: 'Add task to this project' }).click();
+  const field = sheet.getByRole('textbox', { name: 'Add a task to Klaxon' });
+  await field.fill('Review release notes');
+  await control(page, 'loseNextResponse');
+  await field.press('Enter');
+  await sheet.getByRole('button', { name: 'Try again' }).waitFor();
+  assert.equal(await field.isDisabled(), true);
+  assert.equal(await field.inputValue(), 'Review release notes');
+  await sheet.getByRole('button', { name: 'Try again' }).click();
+  await field.and(page.locator(':enabled')).waitFor();
+  assert.equal(await field.inputValue(), '');
+  assert.equal(await lane.inputValue(), 'Pending review');
+  await page.keyboard.press('Escape');
+  await page.getByRole('region', { name: 'Project timeline' }).getByText('Review release notes', { exact: true }).waitFor();
+  const writes = await sentWrites(page);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0]);
+});
 
 test('imported lanes stay out of the status list and board until chosen for this project', async t => {
   const page = await open(t, 'legacy', desktop);
