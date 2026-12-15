@@ -2,6 +2,7 @@
 // planner in a browser with a stand-in for the native side, so they cover the layout and the calls, not the dragging
 // itself, which only the real window can do.
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -195,4 +196,75 @@ test('a wide window shows more days instead of an empty stretch', async t => {
   await t.waitFor(async () => assert.equal(await columns.count(), 5), { timeout: 5000 });
   assert.deepEqual(await columns.evaluateAll(all => all.map(column => column.getBoundingClientRect().width)), [280, 280, 280, 280, 280]);
   await shot(page, 'board-1440.png');
+});
+
+test('docking and scaling keep navigation and actions in one draggable Windows title bar', async t => {
+  const { page, transport } = await open(t, { width: 1600, height: 900 });
+  transport.answer = name => name === 'pullRequests:list' ? {
+    page: Array.from({ length: 12 }, () => ({ verification: 'verified', pullRequest: { state: 'open', followUp: 'checks_failed' } })),
+    isDone: true, continueCursor: 'end',
+  } : undefined;
+  await signIn(page);
+  const header = page.locator('.planner-header');
+  await header.locator('.planner-count').getByText('12', { exact: true }).waitFor();
+  await page.evaluate(() => globalThis.document.fonts.ready);
+  const cdp = await page.context().newCDPSession(page);
+  async function resize(width, deviceScaleFactor) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor, mobile: false });
+    await page.waitForFunction(w => globalThis.innerWidth === w, width);
+    if (width <= 800) {
+      await header.waitFor({ state: 'detached' });
+      assert.equal((await rect(controls(page))).height, 32);
+      return;
+    }
+    await header.waitFor();
+    assert.equal((await rect(header)).height, 44, 'header height at ' + width);
+    const windowButtons = await rect(controls(page));
+    const targets = header.locator('.planner-header-brand, .planner-topnav > nav a, .planner-menu-button, .palette-trigger, .planner-primary-action button, .planner-settings-link');
+    assert.equal(await targets.count(), 10);
+    const groups = header.locator('.planner-header-brand, .planner-topnav, .planner-header-controls');
+    const bounds = await groups.evaluateAll(items => items.map(e => e.getBoundingClientRect().toJSON()));
+    assert.ok(bounds[2].x - bounds[1].right >= 12, 'leave space to drag the window');
+    assert.equal(await groups.evaluateAll(items => items.every(e => e.scrollWidth <= e.clientWidth)), true, 'groups fit at ' + width);
+    await header.getByRole('link', { name: /Pull requests.*12 items/ }).waitFor();
+    let edge = 0;
+    for (const target of await targets.all()) {
+      const box = await rect(target);
+      assert.ok(box.width > 0 && box.x >= edge && box.right <= windowButtons.x, 'overlap at ' + width + ' on ' + await target.textContent());
+      assert.equal(box.y + box.height / 2, 22, 'vertical alignment at ' + width);
+      edge = box.right;
+    }
+    assert.equal(await pageScrolls(page), false);
+  }
+
+  // A 1510 physical pixel window at 150% scale has about 1007 CSS pixels.
+  await resize(1007, 1.5);
+  if (process.env.KLAXON_SCREENSHOT_DIR) {
+    const { data } = await cdp.send('Page.captureScreenshot');
+    await writeFile(join(process.env.KLAXON_SCREENSHOT_DIR, 'frame-scaled.png'), Buffer.from(data, 'base64'));
+  }
+  await header.getByRole('button', { name: 'More', exact: true }).click();
+  await resize(801, 1.75);
+  assert.ok((await rect(header.locator('.planner-menu'))).right <= 801);
+  await page.keyboard.press('Escape');
+  await header.getByRole('button', { name: 'Search and commands' }).click();
+  await page.getByRole('dialog', { name: 'Search and commands' }).waitFor();
+  await page.keyboard.press('Escape');
+  await resize(800, 2);
+  await resize(1600, 1);
+  // Reconnection can add another label in the middle of a monitor change.
+  await page.context().setOffline(true);
+  await header.getByText('Offline', { exact: true }).waitFor();
+  for (const width of [1160, 1101, 1076, 1024, 1016, 936, 900, 801, 1007]) await resize(width, 1.5);
+  await page.context().setOffline(false);
+  transport.refuseSockets = true;
+  await [...transport.sockets][0].disconnect();
+  await header.getByText('Reconnecting…', { exact: true }).waitFor();
+  for (const width of [1160, 1076, 991, 936, 876, 801]) await resize(width, 1.25);
+  transport.refuseSockets = false;
+  await page.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+  await header.locator('.planner-sync[data-tone="online"]').waitFor({ state: 'attached' });
+  await resize(1600, 1);
+  await header.getByRole('link', { name: 'Settings' }).click();
+  await page.waitForURL(entry + '#/settings');
 });
