@@ -5,6 +5,17 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.26] — 2026-12-14
+
+### Klaxon Planner
+
+- **Projects remembers your view.** Each project opens in the last view you used on that device. From Timeline, choose **Project options → Add task to this project** to add unscheduled work without losing your week.
+- **See everything waiting for your decision.** More, Board, Settings and Dot count both day plans and deadline proposals. Review moved blocks, carry dates and expiry before confirming a plan. Expired suggestions drop out of the count when you return.
+- **Check what Dot can do.** Settings shows connection status, permissions, last use and an Activity link. Set recurring runs in Dot. Planning hours control when automatic changes are allowed. Dot can now check which Board tasks are in scope before proposing a plan.
+- **Keep your planned day.** Moving a task to Inbox changes only its status. On the phone Board, choose **Send to backlog** to clear a one-time task’s planned day too.
+- **Keep deadlines clear when traveling.** Timed deadlines use their saved time zone, with the device time shown in the editor when it differs. Today and Tomorrow follow your workspace. Projects labels planned days separately from deadlines.
+- **Go straight to the right page.** More → Dot opens your briefing and suggestions. Planning settings opens Dot and agents. In search, Today takes you to Board and Tasks opens the task views.
+
 ## [2.0.25] — 2026-12-14
 
 ### Klaxon Planner
