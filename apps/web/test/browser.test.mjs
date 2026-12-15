@@ -1657,6 +1657,11 @@ for (const phone of [false, true]) {
     }
     await project.getByRole('combobox', { name: 'Group by' }).selectOption('lanes');
     await choose('Timeline');
+    await openRoute(page, 'Today');
+    await timeline.waitFor({ state: 'hidden' });
+    await openRoute(page, 'Projects');
+    await page.locator('[data-project="project-dart"]').click();
+    await timeline.waitFor();
     await choose('List');
     assert.equal(await project.getByRole('combobox', { name: 'Group by' }).inputValue(), 'lanes');
     assert.equal(await project.locator('[data-move-task="tool"]').inputValue(), 'toolhub');
