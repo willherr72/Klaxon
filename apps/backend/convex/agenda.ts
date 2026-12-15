@@ -7,7 +7,7 @@ import { addLocalDays, calendarRange, validateInstant, zonedClock } from "./mode
 import { remindersInRange, storedOccurrence, triggerAt } from "./model/reminderStore";
 import { activeTaskStatuses, readEarlierPlannedPage, plannedCandidates, taskPriorities } from "./model/reads";
 import { planReviewTasks, visibleDayPlan } from "./model/scheduling";
-import { boardColumns, type BoardReference, type Carry } from "./model/boardColumns";
+import { boardColumns, completedForDay, type BoardReference, type Carry } from "./model/boardColumns";
 import { readUnplannedCommitments, readUpcomingPage, type UpcomingItem } from "./model/upcomingPage";
 
 const groupLimit = 8;
@@ -143,7 +143,7 @@ export const today = query({
     if (asOf < startAt || asOf >= endAt) throw new ConvexError({ code: "INVALID_ARGUMENT", field: "asOf" });
     // Read one extra row per slice so the UI can distinguish an empty queue from a partial overview.
     const size = groupLimit + 1;
-    const [sections, followUps, dayPlan, earlier] = await Promise.all([
+    const [sections, followUps, dayPlan, earlier, completed] = await Promise.all([
       Promise.all(activeTaskStatuses.map(async status => {
         const [planned, unplanned, lateDates, lateInstants, dueDates, dueInstants] = await Promise.all([
           plannedCandidates(ctx.db, workspaceId, status, localDate, size),
@@ -165,10 +165,8 @@ export const today = query({
         q.eq("workspaceId", workspaceId).eq("status", "waiting").gte("followUpDate", "").lte("followUpDate", localDate)).take(size),
       visibleDayPlan(ctx.db, workspaceId, userId, localDate),
       readEarlierPlannedPage(ctx.db, workspaceId, localDate, groupLimit, workspaceId, earlierCursor),
+      completedForDay(ctx.db, workspaceId, localDate, size),
     ]);
-    // Tasks finished from today's plan, for the Today progress summary.
-    const completed = await ctx.db.query("tasks").withIndex("by_workspace_status_planned_date", q =>
-      q.eq("workspaceId", workspaceId).eq("status", "done").eq("plannedDate", localDate)).take(size);
     const focusDocs: Task[] = [];
     const [focus, reviewTasks] = await Promise.all([
       focusSection(ctx.db, workspaceId, dayPlan?.focusTaskIds ?? [], focusDocs),

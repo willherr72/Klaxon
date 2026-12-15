@@ -126,6 +126,7 @@ export const ledgerTables = {
     eventId: v.id("activityEvents"),
     command: taskDomainCommand,
     completedAt: v.optional(instant),
+    backlogCompletedOn: v.optional(localDate),
     archivedAt: v.optional(instant),
     archivedFromStatus: v.optional(unarchivedTaskStatus),
     rankTieBreak: v.optional(v.number()),

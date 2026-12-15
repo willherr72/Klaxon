@@ -40,7 +40,7 @@ export const deadlineCorrectionArgs = v.object({ publicId: v.string() });
 export const agentBoardEndpoints = [
   { name: "get_board", path: "board/get", handler: "agentBoard:get", kind: "query", schema: getBoardArgs, scope: "planning:read",
     description: "Read the Day Board as the app shows it: one column per local day in the owner's time zone (from defaults to today, " +
-      "up to 7 days), each card's position, why it is in that column (planned, or carried into today because it is overdue, " +
+      "up to 7 days), each card's position, why it is in that column (planned, completed from Backlog, or carried into today because it is overdue, " +
       "planned earlier or due for follow-up), its deadline and where that deadline came from, and conflicts. Skip cards with inPlanningScope=false when planning. Allowed hours do not schedule runs. Also lists each " +
       "connected calendar with its freshness: a calendar that is not connected or is stale is unknown, not free." },
   { name: "set_planned_date", path: "board/plan", handler: "agentBoard:setPlannedDate", kind: "mutation",
@@ -84,7 +84,8 @@ function card({ doc, carry, reference }: BoardCard, position: number, clock: Clo
   return { publicId, revision, title, status, priority, rank, position, plannedDate, estimateMinutes, followUpDate,
     waitingPerson, waitingReason, deadline, ...(tags?.length && { tags }), ...(source && { deadlineSource: source.source,
       ...(source.signals.length && { deadlineSignals: source.signals }) }),
-    inColumnBecause: carry ? why[carry] : doc.status === "done" ? "completed_from_plan" : "planned",
+    inColumnBecause: carry ? why[carry] : doc.backlogCompletedOn ? "completed_from_backlog"
+      : doc.status === "done" ? "completed_from_plan" : "planned",
     conflicts: conflicts(doc, clock, now), ...(reference && { reference }) };
 }
 

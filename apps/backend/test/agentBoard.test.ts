@@ -101,6 +101,79 @@ async function setup(mode: "automatic" | "review" = "automatic") {
   return { t, ids, now, today, tuesday, created, board, place, preview, agentUpdate, ownerEdit, ownerUndo, undo, appBoard, appColumnsOf, columnsOf, task, counts };
 }
 
+test("Backlog completions appear once on the workspace day, preserving plans and deadlines through undo", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2027-02-25T05:30:00Z")); // Still Feb 24 in Chicago.
+    const f = await setup();
+    expect(f.today).toBe("2027-02-24");
+    const { workspaceId, ownerId } = f.ids;
+    const deadline = { kind: "date", date: f.tuesday } as const;
+    await f.t.run(async ({ db }) => {
+      await db.insert("tasks", taskRecord(workspaceId, "inbox", { status: "inbox" }));
+      await db.insert("tasks", taskRecord(workspaceId, "waiting", { status: "waiting", plannedDate: f.tuesday, deadline }));
+    });
+    const before = await f.counts();
+    await f.ownerEdit("inbox", 1, { status: "done" });
+    await f.agentUpdate("waiting", 1, { status: "done" });
+    const { columns } = await f.board();
+    for (const id of ["inbox", "waiting"]) {
+      expect(await f.appColumnsOf(id)).toEqual([f.today]);
+      expect(f.columnsOf(id, columns)).toEqual([f.today]);
+      expect(columns[0].cards).toContainEqual(expect.objectContaining({
+        publicId: id, status: "done", inColumnBecause: "completed_from_backlog",
+      }));
+    }
+    const owner = f.t.withIdentity({ subject: ownerId });
+    const completed = async () => (await owner.query(anyApi.agenda.today,
+      { workspaceId, localDate: f.today, timezone, asOf: f.now })).completed.items;
+    const rows = await completed();
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ publicId: "inbox", status: "done" });
+    expect(rows[0].plannedDate).toBeUndefined();
+    expect(rows[1]).toMatchObject({ publicId: "waiting", status: "done", plannedDate: f.tuesday, deadline });
+    expect(await f.counts()).toEqual(before);
+    await owner.mutation(anyApi.tasks.apply, { workspaceId, operationId: crypto.randomUUID(),
+      command: { kind: "task.reopen", publicId: "waiting", expectedRevision: 2 } });
+    expect(await f.appColumnsOf("waiting")).toEqual([f.tuesday]);
+    expect(await completed()).toHaveLength(1);
+    await f.ownerUndo(3);
+    expect(await f.appColumnsOf("waiting")).toEqual([f.today]);
+    await f.ownerEdit("waiting", 4, { title: "Updated", plannedDate: f.tuesday });
+    expect(await f.appColumnsOf("waiting")).toEqual([f.today]);
+    await f.ownerEdit("waiting", 5, { plannedDate: addLocalDays(f.today, 1) });
+    expect(await f.appColumnsOf("waiting")).toEqual([addLocalDays(f.today, 1)]);
+    await f.ownerUndo(6);
+    expect(await f.appColumnsOf("waiting")).toEqual([f.today]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("undo returns work to Backlog, normal completions keep their plan and repeats keep their cadence", async () => {
+  const f = await setup();
+  const { workspaceId } = f.ids;
+  const id = await f.t.run(async ({ db }) => {
+    await db.insert("tasks", taskRecord(workspaceId, "planned", { plannedDate: f.tuesday }));
+    await db.insert("tasks", taskRecord(workspaceId, "discovered", { status: "inbox", tracksPullRequest: true }));
+    await db.insert("tasks", taskRecord(workspaceId, "repeat", { status: "waiting", plannedDate: f.tuesday, repeat: "daily" }));
+    return db.insert("tasks", taskRecord(workspaceId, "backlog", { status: "inbox" }));
+  });
+  await f.ownerEdit("backlog", 1, { status: "done" });
+  await f.ownerUndo(2);
+  const restored = await f.t.run(({ db }) => db.get(id));
+  expect(restored?.status).toBe("inbox");
+  expect(restored?.backlogCompletedOn).toBeUndefined();
+  expect(await f.appColumnsOf("backlog")).toEqual([]);
+  for (const name of ["planned", "discovered", "repeat"]) await f.ownerEdit(name, 1, { status: "done" });
+  expect(await f.appColumnsOf("planned")).toEqual([f.tuesday]);
+  expect(await f.appColumnsOf("discovered")).toEqual([]);
+  expect(await f.appColumnsOf("repeat")).toEqual([f.today]);
+  const tasks = await f.t.run(({ db }) => db.query("tasks").collect());
+  const next = tasks.find(row => row.publicId === "repeat")!.repeatSuccessorPublicId;
+  expect(tasks.find(row => row.publicId === next)).toMatchObject({ status: "ready", plannedDate: addLocalDays(f.tuesday, 1) });
+});
+
 test("ERD-2834: Dot places the card on Tuesday and suggests the fix; the owner clears the deadline; both boards agree", async () => {
   const f = await setup();
   const before = await f.counts();

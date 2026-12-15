@@ -7,14 +7,13 @@ import { activeTaskStatuses, earlierPlannedCandidates, taskPriorities } from "./
 
 /**
  * The Day Board's columns, shared by the app's Board and the agent's get_board so both see the same cards in the
- * same order: one column per local day, open work by priority and rank, then work completed from that day's plan.
+ * same order: one column per local day, open work by priority and rank, then tasks completed from the plan or Backlog.
  */
 
 type Task = Doc<"tasks">;
 /** Cards per column. Today also gathers overdue and carried-over work, so it must hold a busy day. */
 export const boardDayLimit = 100;
 export const boardMaxDays = 7;
-const boardStatuses = [...activeTaskStatuses, "done"] as const;
 export type BoardReference = { provider: "linear" | "github"; label: string; url: string };
 /** Why an unplanned-for-today task appears in today's column, as the Today page showed it. */
 export type Carry = "earlier" | "due" | "followUp";
@@ -75,6 +74,17 @@ async function carriedForToday(db: DatabaseReader, workspaceId: Id<"workspaces">
   return carried;
 }
 
+/** A completed task has exactly one column. Preserve the planned-day fallback for all older tasks. */
+export async function completedForDay(db: DatabaseReader, workspaceId: Id<"workspaces">, localDate: string, limit: number) {
+  const [planned, backlog] = await Promise.all([
+    db.query("tasks").withIndex("by_workspace_status_completion_plan", q => q.eq("workspaceId", workspaceId)
+      .eq("status", "done").eq("backlogCompletedOn", undefined).eq("plannedDate", localDate)).take(limit),
+    db.query("tasks").withIndex("by_workspace_status_completion_plan", q => q.eq("workspaceId", workspaceId)
+      .eq("status", "done").eq("backlogCompletedOn", localDate)).take(limit),
+  ]);
+  return [...planned, ...backlog];
+}
+
 /** Planned work for consecutive local days, one column per day. Each column is bounded; `partial` reports more rows than shown. */
 export async function boardColumns(db: DatabaseReader, { workspaceId, role, userId, from, days, today }: {
   workspaceId: Id<"workspaces">; role: string; userId: Id<"users">; from: string; days: number;
@@ -89,20 +99,20 @@ export async function boardColumns(db: DatabaseReader, { workspaceId, role, user
     ? calendarRange(today.localDate, 1, zonedClock(today.timezone)).endAt : undefined;
   const linear = new Map<string, Promise<boolean>>();
   return Promise.all(dates.map(async localDate => {
-    const [slices, carried] = await Promise.all([
-      Promise.all(boardStatuses.map(status => db.query("tasks")
+    const [slices, done, carried] = await Promise.all([
+      Promise.all(activeTaskStatuses.map(status => db.query("tasks")
         .withIndex("by_workspace_status_planned_rank", q =>
           q.eq("workspaceId", workspaceId).eq("status", status).eq("plannedDate", localDate))
         .take(boardDayLimit + 1))),
+      completedForDay(db, workspaceId, localDate, boardDayLimit + 1),
       todayEnd !== undefined && localDate === today!.localDate
         ? carriedForToday(db, workspaceId, localDate, todayEnd) : new Map<string, { doc: Task; carry: Carry }>(),
     ]);
-    const planned = slices.slice(0, -1).flat();
+    const planned = slices.flat();
     for (const doc of planned) carried.delete(doc.publicId);
     const open = [...planned, ...Array.from(carried.values(), entry => entry.doc)].sort((a, b) =>
       taskPriorities.indexOf(a.priority) - taskPriorities.indexOf(b.priority) || a.rank - b.rank ||
       compareValues(a.publicId, b.publicId));
-    const done = slices[slices.length - 1];
     const docs = [...open, ...done];
     const shown = docs.slice(0, boardDayLimit);
     const cards: BoardCard[] = await Promise.all(shown.map(async doc => {

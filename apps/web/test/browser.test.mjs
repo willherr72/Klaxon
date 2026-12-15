@@ -4299,6 +4299,58 @@ test('a workspace without saved planning preferences adopts this device timezone
   assert.equal(extra, 'none');
 });
 
+for (const phone of [false, true]) {
+  test('Quick edit completes a Backlog task on Today without planning it on ' + (phone ? 'phone' : 'desktop'), { timeout: 60_000 }, async t => {
+    const { page, transport } = await openDevelopment(t, { hash: '#/board', touch: phone,
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      timezoneId: 'America/Chicago', now: '2027-02-25T05:30:00Z' });
+    const item = task('backlog', 'File the receipt', 'inbox');
+    const done = { ...item, status: 'done', revision: item.revision + 1 };
+    let completed = false;
+    transport.answer = (path, args) => {
+      if (path === 'planning:getPreferences') return { timezone: 'America/Chicago', revision: 1 };
+      if (path === 'tasks:list' && args.filter.status === 'waiting') return { page: [], isDone: true, continueCursor: 'end' };
+    };
+    transport.board = ({ from }) => ({ from, columns: [{ localDate: from, partial: false,
+      tasks: completed && from === '2027-02-24' ? [done] : [] }] });
+    await signIn(page);
+    await page.getByRole(phone ? 'button' : 'tab', { name: /Backlog/ }).click();
+    assert.deepEqual((await transport.queryAdded.next()).args.filter, { kind: 'backlog', status: 'inbox' });
+    transport.publish([item]);
+    const row = page.locator(phone ? '.board-backlog-title' : '.board-panel-title', { hasText: item.title });
+    if (phone) {
+      const cdp = await page.context().newCDPSession(page);
+      const box = await row.boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y: box.y + 10, id: 1 }] });
+      await page.getByRole('dialog', { name: 'Quick edit' }).waitFor();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    } else await row.click({ button: 'right' });
+    const read = await transport.taskRequested.next();
+    read.respond(item);
+    const dialog = page.getByRole('dialog', { name: 'Quick edit' });
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    const write = await transport.writes.next();
+    assert.deepEqual(write.args.command, { kind: 'task.update', publicId: item.publicId,
+      expectedRevision: item.revision, patch: { status: 'done' } });
+    completed = true;
+    read.respond(done);
+    write.succeed([], { revision: done.revision });
+    transport.publishBoard();
+    await row.waitFor({ state: 'detached' });
+    await dialog.getByRole('button', { name: 'Undo' }).waitFor();
+    await dialog.getByRole('button', { name: 'Close quick edit' }).click();
+    if (phone) {
+      await page.getByRole('dialog', { name: 'Backlog' }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('img', { name: '1 of 1 done' }).waitFor();
+    }
+    const today = page.getByRole('region', { name: 'Today' });
+    await today.locator('.board-card-done', { hasText: item.title }).waitFor();
+    assert.match(await today.locator('.board-day').textContent(), /1 of 1 done/);
+    assert.equal(transport.writes.count, 1);
+  });
+}
+
 test('Quick edit updates only the deadline or status, keeps time, and undoes the latest change', { timeout: 60_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 },
     timezoneId: 'America/Chicago', now: '2026-12-14T19:00:00Z' });

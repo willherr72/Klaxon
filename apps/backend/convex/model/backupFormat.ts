@@ -50,7 +50,7 @@ const collections = {
     repeat: v.optional(taskRepeat), repeatSuccessorPublicId: optionalText,
     deadline: v.optional(deadline), estimateMinutes: optionalNumber, source: optionalSource, tags: optionalTexts,
     waitingReason: optionalText, waitingPerson: optionalText, followUpDate: optionalText,
-    completedAt: optionalNumber, archivedAt: optionalNumber, archivedFromStatus: v.optional(unarchivedTaskStatus),
+    completedAt: optionalNumber, backlogCompletedOn: optionalText, archivedAt: optionalNumber, archivedFromStatus: v.optional(unarchivedTaskStatus),
   })),
   taskSteps: v.array(v.object({
     ...mutableFields, taskId: text, title: text, completed: flag, completedAt: optionalNumber, rank: number,
@@ -305,6 +305,11 @@ function validateRecords(payload: BackupPayload) {
     }
     if (task.workstream !== undefined && !project?.workstreams?.includes(task.workstream)) backupError("BACKUP_RELATIONSHIP");
     requireProjectLane(lanes, task.laneId, task.projectId);
+    if (task.backlogCompletedOn !== undefined) {
+      checkDate(task.backlogCompletedOn);
+      const finished = task.status === "done" || (task.status === "archived" && task.archivedFromStatus === "done");
+      if (!finished || task.completedAt === undefined) backupError("BACKUP_INVALID");
+    }
     if (task.deadline?.kind === "date") checkDate(task.deadline.date);
     if (task.deadline?.kind === "instant") {
       if (!Number.isSafeInteger(task.deadline.at)) backupError("BACKUP_INVALID");
