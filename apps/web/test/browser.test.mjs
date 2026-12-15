@@ -3801,6 +3801,60 @@ test('a reminder listed in Upcoming opens that reminder, and closing it leaves R
   assert.equal(await page.getByRole('dialog').count(), 0);
 });
 
+test('the reminder count reads only while the phone More sheet is visible', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 } });
+  transport.board = ({ from }) => ({ from, columns: [{ localDate: from, partial: false, tasks: [] }] });
+  const reads = [];
+  transport.dueReminders = args => {
+    reads.push(args);
+    return Array.from({ length: reads.length }, (_, i) => ({ publicId: 'r' + i }));
+  };
+  await page.clock.install({ time: new Date('2027-02-24T17:00:10Z') });
+  await signIn(page);
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  const advance = async () => {
+    // Supply traffic as the clock advances so the SDK does not treat the fixture as a stalled socket.
+    for (let step = 0; step < 6; step++) {
+      transport.publishBoard();
+      await page.clock.fastForward(10_000);
+    }
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => resolve())));
+  };
+  await more.click();
+  await advance();
+  assert.equal(reads.length, 0, 'desktop More has no reminder count');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.planner-bottom').waitFor();
+  await advance();
+  assert.equal(reads.length, 0, 'idle phone');
+  await more.click();
+  const hint = page.getByRole('link', { name: 'Reminders', exact: true });
+  await hint.getByText('1 due', { exact: true }).waitFor();
+  await advance();
+  await hint.getByText('2 due', { exact: true }).waitFor();
+  assert.equal(reads[1].asOf - reads[0].asOf, 60_000);
+  const visibility = state => page.evaluate(value => {
+    Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, value });
+    globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await visibility('hidden');
+  await advance();
+  assert.equal(reads.length, 2);
+  await visibility('visible');
+  await hint.getByText('3 due', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await advance();
+  assert.equal(reads.length, 3, 'closed sheet');
+  await more.click();
+  await hint.getByText('4 due', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('banner').waitFor();
+  await advance();
+  assert.equal(reads.length, 4, 'return to desktop');
+  assert.ok(reads.every(read => read.limit === 20));
+});
+
 test('the planner opens on the Board by default', { timeout: 120_000 }, async t => {
   const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 760 } });
   await signIn(page);

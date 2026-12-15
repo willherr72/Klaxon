@@ -41,6 +41,7 @@
     dotPending?: number;
     /** Reminders that are due, named on the phone More sheet. */
     remindersDue?: number | string;
+    onPhoneMoreChange?: (open: boolean) => void;
     sync?: SyncState;
   }
 
@@ -67,7 +68,7 @@
 
   let {
     destinations, active, routeKey, onNavigate, children, status, actions, primaryAction, account, workspace, assistant,
-    detail, detailLabel = 'Task details', counts = {}, dotPending, remindersDue, sync,
+    detail, detailLabel = 'Task details', counts = {}, dotPending, remindersDue, onPhoneMoreChange, sync,
   }: Props = $props();
 
   const id = $props.id();
@@ -106,6 +107,13 @@
   const barless = $derived(phone && bottom.length > 0);
   const moreRoutes = $derived(orderedRoutes(phone ? mobileUtilities : desktopUtilities, routes));
   const moreActive = $derived(moreRoutes.some(current));
+  $effect(() => {
+    if (!barless || !moreOpen) return;
+    const notify = onPhoneMoreChange;
+    notify?.(true);
+    return () => notify?.(false);
+  });
+
   /** What each row of the phone More sheet leads to, in a few words. */
   const moreHints = $derived<Partial<Record<PlannerRoute, string>>>({
     today: 'Upcoming, waiting and no date',

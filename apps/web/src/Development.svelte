@@ -242,17 +242,20 @@
   /** What the phone More sheet says beside Dot's plan and Reminders. Conveniences: a failed read only hides them. */
   const dot = suggestions(() => session && workspace ? { client: session.client, workspaceId: workspace._id } : undefined);
   const dotPending = $derived(dot.count());
+  let phoneMoreOpen = $state(false);
   let remindersDue = $state<number | string>();
   $effect(() => {
     const active = session;
     const current = workspace;
     remindersDue = undefined;
-    if (!active || !current) return;
+    // This count is only shown in the phone More sheet. Native alerts own their separate schedule.
+    if (!active || !current || !phoneMoreOpen || !pageVisible) return;
     // Keep the previous count while refreshing the same workspace on the minute.
     let minute = $state(Math.floor(Date.now() / 60_000));
     const timer = setInterval(() => { minute = Math.floor(Date.now() / 60_000); }, 60_000);
     $effect(() => watchQuery(active.client, remindersApi.due, { workspaceId: current._id, asOf: minute * 60_000 + 59_999, limit: 20 },
-      value => { remindersDue = value.partial ? value.items.length + '+' : value.items.length; }, () => { remindersDue = undefined; }));
+      value => { remindersDue = value.partial ? value.items.length + '+' : value.items.length; }, () => { remindersDue = undefined; },
+      { showCached: true }));
     return () => clearInterval(timer);
   });
   $effect(() => {
@@ -1689,7 +1692,8 @@
   <!-- Thoughts is a tab of Notes, so Notes stays the current page in the navigation. -->
   <PlannerShell destinations={workspace ? destinations : []} active={primaryView.id === 'capture' ? 'dayNotes' : primaryView.id} routeKey={routeHref(route)}
     onNavigate={destination => navigate(destination.href)} detail={workspace && detailId ? taskDetail : undefined}
-    counts={shellCounts} {dotPending} {remindersDue} workspace={workspace ? workspaceCard : undefined}
+    counts={shellCounts} {dotPending} {remindersDue} onPhoneMoreChange={open => { phoneMoreOpen = open; }}
+    workspace={workspace ? workspaceCard : undefined}
     sync={!workspace ? undefined : !networkAvailable ? { label: 'Offline', tone: 'offline' }
       : offline && reconnectNoticeDue ? { label: 'Reconnecting…', tone: 'offline' }
       : connected ? { label: 'Synced', tone: 'online' } : { label: 'Connecting…', tone: 'checking' }}>
