@@ -3801,6 +3801,123 @@ test('a reminder listed in Upcoming opens that reminder, and closing it leaves R
   assert.equal(await page.getByRole('dialog').count(), 0);
 });
 
+test('a remembered Backlog reads only while its phone sheet or desktop panel is open', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 390, height: 844 } });
+  await page.evaluate(() => globalThis.localStorage.setItem('klaxon.board.panel', 'backlog'));
+  const reads = transport.controlOverviewReads(['tasks:list'])['tasks:list'];
+  await signIn(page);
+  const button = page.getByRole('button', { name: /Backlog/ });
+  await button.waitFor();
+  await page.getByRole('region', { name: 'Today' }).waitFor();
+  assert.equal(reads.count, 0);
+  const respond = async title => {
+    const pair = [await reads.next(), await reads.next()];
+    assert.deepEqual(pair.map(read => read.args.filter.status).sort(), ['inbox', 'waiting']);
+    for (const read of pair) {
+      read.respond({ page: read.args.filter.status === 'inbox' ? [task('item', title, 'inbox')] : [], isDone: true, continueCursor: 'end' });
+    }
+    await page.getByText(title, { exact: true }).waitFor();
+    return () => Promise.all(pair.map(read => read.removed()));
+  };
+  await button.click();
+  const closed = await respond('First visit');
+  await page.getByRole('dialog', { name: 'Backlog' }).getByRole('button', { name: 'Close' }).click();
+  await closed();
+  await button.click();
+  const dismissed = await respond('Added since closing');
+  await page.keyboard.press('Escape');
+  await dismissed();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const narrowed = await respond('Desktop visit');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await narrowed();
+  await button.waitFor();
+  assert.equal(reads.count, 6);
+});
+
+test('navigation badges pause when hidden and resume with fresh counts and the same PR list', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 390, height: 844 } });
+  const reads = transport.controlOverviewReads(['agenda:navCounts', 'pullRequests:list', 'agentPlans:pending', 'deadlineProposals:pending']);
+  const respond = async count => {
+    const subscriptions = await Promise.all(Object.values(reads).map(read => read.next()));
+    const [nav, prs, plans, deadlines] = subscriptions;
+    nav.respond({ inbox: { count, partial: false }, waiting: { count: 0, partial: false } });
+    assert.deepEqual(prs.args.paginationOpts, { cursor: null, numItems: 50 });
+    prs.respond({ page: Array.from({ length: count }, () => ({ verification: 'verified',
+      pullRequest: { state: 'open', followUp: 'checks_failed' } })), isDone: true, continueCursor: 'end' });
+    plans.respond([]);
+    deadlines.respond([]);
+    await page.getByRole('button', { name: new RegExp('Backlog.*' + count + ' in the inbox') }).waitFor();
+    await page.getByRole('link', { name: new RegExp('PRs.*' + count + ' need attention') }).waitFor();
+    return subscriptions;
+  };
+  const visibility = state => page.evaluate(value => {
+    Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, value });
+    globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await signIn(page);
+  const subscribed = await respond(2);
+  await visibility('hidden');
+  await Promise.all(subscribed.map(read => read.removed()));
+  await visibility('visible');
+  await respond(3);
+  for (const read of Object.values(reads)) assert.equal(read.count, 2);
+});
+
+test('the reminder count reads only while the phone More sheet is visible', { timeout: 45_000 }, async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 } });
+  transport.board = ({ from }) => ({ from, columns: [{ localDate: from, partial: false, tasks: [] }] });
+  const reads = [];
+  transport.dueReminders = args => {
+    reads.push(args);
+    return Array.from({ length: reads.length }, (_, i) => ({ publicId: 'r' + i }));
+  };
+  await page.clock.install({ time: new Date('2027-02-24T17:00:10Z') });
+  await signIn(page);
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  const advance = async () => {
+    // Supply traffic as the clock advances so the SDK does not treat the fixture as a stalled socket.
+    for (let step = 0; step < 6; step++) {
+      transport.publishBoard();
+      await page.clock.fastForward(10_000);
+    }
+    await page.evaluate(() => new Promise(resolve => globalThis.requestAnimationFrame(() => resolve())));
+  };
+  await more.click();
+  await advance();
+  assert.equal(reads.length, 0, 'desktop More has no reminder count');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.planner-bottom').waitFor();
+  await advance();
+  assert.equal(reads.length, 0, 'idle phone');
+  await more.click();
+  const hint = page.getByRole('link', { name: 'Reminders', exact: true });
+  await hint.getByText('1 due', { exact: true }).waitFor();
+  await advance();
+  await hint.getByText('2 due', { exact: true }).waitFor();
+  assert.equal(reads[1].asOf - reads[0].asOf, 60_000);
+  const visibility = state => page.evaluate(value => {
+    Object.defineProperty(globalThis.document, 'visibilityState', { configurable: true, value });
+    globalThis.document.dispatchEvent(new Event('visibilitychange'));
+  }, state);
+  await visibility('hidden');
+  await advance();
+  assert.equal(reads.length, 2);
+  await visibility('visible');
+  await hint.getByText('3 due', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Close', exact: true }).click();
+  await advance();
+  assert.equal(reads.length, 3, 'closed sheet');
+  await more.click();
+  await hint.getByText('4 due', { exact: true }).waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole('banner').waitFor();
+  await advance();
+  assert.equal(reads.length, 4, 'return to desktop');
+  assert.ok(reads.every(read => read.limit === 20));
+});
+
 test('the planner opens on the Board by default', { timeout: 120_000 }, async t => {
   const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 760 } });
   await signIn(page);
@@ -4298,6 +4415,58 @@ test('a workspace without saved planning preferences adopts this device timezone
     new Promise(resolve => setTimeout(() => resolve('none'), 800))]);
   assert.equal(extra, 'none');
 });
+
+for (const phone of [false, true]) {
+  test('Quick edit completes a Backlog task on Today without planning it on ' + (phone ? 'phone' : 'desktop'), { timeout: 60_000 }, async t => {
+    const { page, transport } = await openDevelopment(t, { hash: '#/board', touch: phone,
+      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      timezoneId: 'America/Chicago', now: '2027-02-25T05:30:00Z' });
+    const item = task('backlog', 'File the receipt', 'inbox');
+    const done = { ...item, status: 'done', revision: item.revision + 1 };
+    let completed = false;
+    transport.answer = (path, args) => {
+      if (path === 'planning:getPreferences') return { timezone: 'America/Chicago', revision: 1 };
+      if (path === 'tasks:list' && args.filter.status === 'waiting') return { page: [], isDone: true, continueCursor: 'end' };
+    };
+    transport.board = ({ from }) => ({ from, columns: [{ localDate: from, partial: false,
+      tasks: completed && from === '2027-02-24' ? [done] : [] }] });
+    await signIn(page);
+    await page.getByRole(phone ? 'button' : 'tab', { name: /Backlog/ }).click();
+    assert.deepEqual((await transport.queryAdded.next()).args.filter, { kind: 'backlog', status: 'inbox' });
+    transport.publish([item]);
+    const row = page.locator(phone ? '.board-backlog-title' : '.board-panel-title', { hasText: item.title });
+    if (phone) {
+      const cdp = await page.context().newCDPSession(page);
+      const box = await row.boundingBox();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 10, y: box.y + 10, id: 1 }] });
+      await page.getByRole('dialog', { name: 'Quick edit' }).waitFor();
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    } else await row.click({ button: 'right' });
+    const read = await transport.taskRequested.next();
+    read.respond(item);
+    const dialog = page.getByRole('dialog', { name: 'Quick edit' });
+    await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+    const write = await transport.writes.next();
+    assert.deepEqual(write.args.command, { kind: 'task.update', publicId: item.publicId,
+      expectedRevision: item.revision, patch: { status: 'done' } });
+    completed = true;
+    read.respond(done);
+    write.succeed([], { revision: done.revision });
+    transport.publishBoard();
+    await row.waitFor({ state: 'detached' });
+    await dialog.getByRole('button', { name: 'Undo' }).waitFor();
+    await dialog.getByRole('button', { name: 'Close quick edit' }).click();
+    if (phone) {
+      await page.getByRole('dialog', { name: 'Backlog' }).getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('img', { name: '1 of 1 done' }).waitFor();
+    }
+    const today = page.getByRole('region', { name: 'Today' });
+    await today.locator('.board-card-done', { hasText: item.title }).waitFor();
+    assert.match(await today.locator('.board-day').textContent(), /1 of 1 done/);
+    assert.equal(transport.writes.count, 1);
+  });
+}
 
 test('Quick edit updates only the deadline or status, keeps time, and undoes the latest change', { timeout: 60_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 },

@@ -1,7 +1,8 @@
 import type { DataModelFromSchemaDefinition, GenericDatabaseWriter } from "convex/server";
 import { ConvexError, type GenericId } from "convex/values";
 import type schema from "../schema";
-import { addLocalDays } from "./calendarTime";
+import { addLocalDays, zonedClock } from "./calendarTime";
+import { ownerAutonomy } from "./autonomy";
 import { taskByPublicId } from "./reads";
 import { markTaskPlansStale } from "./scheduling";
 import type { TaskDomainCommand } from "./taskDomainCommands";
@@ -332,10 +333,21 @@ export async function applyTaskDomainCommand(
         if (patch.status !== undefined && patch.status !== task.status) {
           if (task.status === "archived") invalidState();
           patch.completedAt = patch.status === "done" ? now : undefined;
+          patch.backlogCompletedOn = undefined;
           if (patch.status === "done" && !options?.undo) {
+            // Keep the actual plan for reopening and repeats. A Linear sync can arrive days after completion.
+            const inBacklog = !task.tracksPullRequest && (task.status === "inbox" || task.status === "waiting");
+            if (inBacklog && !options?.fromLinear) {
+              const { timezone } = await ownerAutonomy(db, workspaceId);
+              patch.backlogCompletedOn = zonedClock(timezone).date(now);
+            }
             createdSuccessor = await createRepeatSuccessor(db, { ...task, ...patch }, now);
             if (createdSuccessor) patch.repeatSuccessorPublicId = createdSuccessor.publicId;
           }
+        }
+        // An explicit later move of a completed card takes precedence over its automatic placement.
+        if (task.backlogCompletedOn && "plannedDate" in patch && patch.plannedDate !== task.plannedDate) {
+          patch.backlogCompletedOn = undefined;
         }
         if ((patch.rank !== undefined && patch.rank !== task.rank) ||
             ("laneId" in patch && patch.laneId !== task.laneId)) {
@@ -346,7 +358,7 @@ export async function applyTaskDomainCommand(
         patch = { status: "archived", archivedAt: now, archivedFromStatus: task.status };
       } else if (command.kind === "task.reopen") {
         if (task.status !== "done") invalidState();
-        patch = { status: "ready", completedAt: undefined };
+        patch = { status: "ready", completedAt: undefined, backlogCompletedOn: undefined };
       } else {
         if (task.status !== "archived") invalidState();
         patch = {

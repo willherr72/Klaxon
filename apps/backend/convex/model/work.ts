@@ -143,6 +143,8 @@ export const workTables = {
     waitingPerson: v.optional(v.string()),
     followUpDate: v.optional(localDate),
     completedAt: v.optional(instant),
+    // A backlog completion belongs to this workspace day even if its plan is empty or for another day.
+    backlogCompletedOn: v.optional(localDate),
     archivedAt: v.optional(instant),
     archivedFromStatus: v.optional(unarchivedTaskStatus),
     // Set on a task GitHub discovery made for a pull request. Such a task is listed on the
@@ -154,6 +156,7 @@ export const workTables = {
     .index("by_workspace_status_backlog_rank", ["workspaceId", "status", "tracksPullRequest", "rank", "rankTieBreak"])
     .index("by_workspace_status_planned_date", ["workspaceId", "status", "plannedDate"])
     .index("by_workspace_status_planned_rank", ["workspaceId", "status", "plannedDate", "rank", "publicId"])
+    .index("by_workspace_status_completion_plan", ["workspaceId", "status", "backlogCompletedOn", "plannedDate", "rank", "publicId"])
     .index("by_workspace_status_planned_priority_rank", ["workspaceId", "status", "plannedDate", "priority", "rank", "publicId"])
     .index("by_workspace_status_deadline_date", ["workspaceId", "status", "deadline.date"])
     .index("by_workspace_status_deadline_at", ["workspaceId", "status", "deadline.at"])

@@ -111,6 +111,26 @@ async function setup() {
     foreign: backend.withIdentity({ subject: foreignId }) };
 }
 
+test("portable restore keeps the Backlog completion day separate from the planned date", async () => {
+  const { backend, owner, workspaceId } = await setup();
+  await backend.run(({ db }) => db.insert("tasks", taskRecord(workspaceId, "finished", {
+    status: "done", completedAt: Date.parse("2027-02-25T05:30Z"), backlogCompletedOn: "2027-02-24", plannedDate: "2027-02-26",
+  })));
+  const { archive } = await owner.query(exportWorkspace, { workspaceId });
+  expect(JSON.parse(archive).payload.tasks).toContainEqual(expect.objectContaining({
+    publicId: "finished", backlogCompletedOn: "2027-02-24", plannedDate: "2027-02-26",
+  }));
+  const restored = await owner.mutation(restoreWorkspace, restoreArgs(archive));
+  expect(await owner.query(exportWorkspace, { workspaceId: restored.workspaceId })).toEqual({ archive });
+  const invalid = JSON.parse(archive);
+  const task = invalid.payload.tasks.find((row: { publicId: string }) => row.publicId === "finished");
+  task.backlogCompletedOn = "2027-02-30";
+  await expect(owner.mutation(restoreWorkspace, restoreArgs(await rechecksum(invalid)))).rejects.toThrow(/BACKUP_INVALID/);
+  task.backlogCompletedOn = "2027-02-24";
+  task.status = "inbox";
+  await expect(owner.mutation(restoreWorkspace, restoreArgs(await rechecksum(invalid)))).rejects.toThrow(/BACKUP_INVALID/);
+});
+
 test("portable restore preserves the ranked Inbox when public IDs and saved timestamps differ from creation order", async () => {
   const { backend, owner, workspaceId, rankedInbox } = await setup();
   await backend.run(async ({ db }) => {

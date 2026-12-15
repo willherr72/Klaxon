@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import schema from "../convex/schema";
 import { ensurePersonalWorkspace } from "../convex/model/access";
+import { parseFeed } from "../convex/model/calendarFeedParse";
 import { recordVersion } from "./fixtures";
 
 vi.mock("@convex-dev/auth/server", () => ({
@@ -147,7 +148,7 @@ test("each read updates moved events, adds new ones, removes deleted ones and le
   expect((await h.events()).filter(row => row.deletedAt !== undefined)).toHaveLength(4);
 });
 
-test("a read identical to the last one leaves the stored events unread; a change applies in full", async () => {
+test("an identical feed skips the event store and a changed feed reconciles affected events", async () => {
   const h = await setup();
   await h.connect();
   await h.run();
@@ -165,6 +166,55 @@ test("a read identical to the last one leaves the stored events unread; a change
   vi.advanceTimersByTime(15 * minute);
   await h.run();
   expect((await h.live()).map(row => row.title)).toEqual(["Dentist moved"]);
+});
+
+test("one meeting change reads one ID range, even after upgrading an older calendar", async () => {
+  const h = await setup();
+  const meetings = Array.from({ length: 200 }, (_, i) =>
+    event("meeting-" + i, "20261207T150000Z", "20261207T160000Z", "Appointment " + i));
+  served.text = calendar(meetings);
+  await h.connect();
+  await h.run();
+  const before = await h.live();
+  expect(before).toHaveLength(200);
+  const original = before.find(row => row.title === "Appointment 0")!;
+  const siblings = before.filter(row => row.externalEventId[5] === original.externalEventId[5]);
+  const window = { startAt: Date.parse("2026-12-01T00:00Z"), endAt: Date.parse("2026-12-31T00:00Z") };
+  const checkpoint = await h.t.run(async ({ db }) => (await db.query("syncCheckpoints").collect())[0]);
+  const apply = async (contentHash: string) => {
+    const { instances } = (await parseFeed(calendar(meetings), window))!;
+    return h.t.mutation(async ctx => {
+      const { written } = await ctx.runMutation(api.apply, { checkpointId: checkpoint._id,
+        connectionRevision: checkpoint.icalFeed!.connectionRevision, window, instances, contentHash, truncated: false });
+      const { documentsRead, bytesRead, bytesWritten } = await ctx.meta.getTransactionMetrics();
+      return { written, reads: documentsRead.used, bytes: bytesRead.used + bytesWritten.used };
+    });
+  };
+
+  // Pre-upgrade checkpoints have only a whole-feed digest. The first change must reconcile all rows.
+  await h.t.run(({ db }) => db.patch(checkpoint._id, { icalFeed: { ...checkpoint.icalFeed!, bucketHashes: undefined } }));
+  meetings[0] = event("meeting-0", "20261207T170000Z", "20261207T180000Z", "Moved");
+  const full = await apply("first");
+  expect(full.written).toBe(1);
+  expect(full.reads).toBeGreaterThanOrEqual(200);
+  meetings[0] = event("meeting-0", "20261207T180000Z", "20261207T190000Z", "Moved again");
+  const single = await apply("second");
+  const same = await apply("second");
+  expect(single.written).toBe(1);
+  expect(full.reads - single.reads).toBe(before.length - siblings.length);
+  expect(single.bytes).toBeLessThan(full.bytes / 4);
+  expect(same.written).toBe(0);
+  expect(same.reads).toBeLessThan(10);
+  expect((await h.live()).find(row => row._id === original._id)).toMatchObject({ title: "Moved again", revision: 3 });
+
+  meetings.reverse();
+  expect((await apply("reordered")).reads).toBe(same.reads);
+  const removed = meetings.pop()!;
+  expect(await apply("removed")).toMatchObject({ written: 1, reads: single.reads });
+  expect(await h.live()).toHaveLength(199);
+  meetings.push(removed);
+  expect(await apply("restored")).toMatchObject({ written: 1, reads: single.reads });
+  expect((await h.live()).find(row => row._id === original._id)).toMatchObject({ title: "Moved again", revision: 5 });
 });
 
 test("only a Google Calendar private address is accepted, and only from the workspace owner", async () => {
@@ -185,9 +235,15 @@ test("only a Google Calendar private address is accepted, and only from the work
 test("pasting a reset address for the same calendar replaces the old one instead of adding a second", async () => {
   const h = await setup();
   const first = await h.connect();
+  await h.run();
+  // A new connection revision must reconcile even when all the feed hashes match.
+  const original = (await h.live()).find(row => row.title === "Dentist")!;
+  await h.t.run(({ db }) => db.patch(original._id, { title: "Stale title" }));
   const second = await h.connect(address.replace("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"));
+  await h.run();
   expect(second.publicId).toBe(first.publicId);
   expect(await h.status()).toHaveLength(1);
+  expect((await h.live()).find(row => row._id === original._id)).toMatchObject({ title: "Dentist", revision: 2 });
 });
 
 test("a failed read keeps the events and backs off; refresh now is limited to once a minute", async () => {

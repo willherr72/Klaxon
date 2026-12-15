@@ -19,7 +19,7 @@ export type Today = Record<Exclude<keyof typeof sections, 'earlierPlanned'>, Sec
   needsReplan: boolean;
   reviewTasks?: { items: Pick<Task, 'publicId' | 'title'>[]; partial: boolean };
   nextDeadlineAt?: number;
-  /** Tasks finished from this day's plan. Older backends omit it. */
+  /** Tasks completed from this day's plan or finished in Backlog on this day. Older backends omit it. */
   completed?: Section;
 };
 type UpcomingItem = { date: string; at?: number; publicId: string; title: string; tags?: string[] } & (

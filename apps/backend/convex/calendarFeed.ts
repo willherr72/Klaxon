@@ -193,12 +193,14 @@ export const apply = internalMutation({
     // Most reads return exactly what was last written. Comparing every stored event again would read the
     // whole calendar each time, so an identical fingerprint under the same connection revision skips it.
     // An event leaving or entering the window changes the instances, and with them the fingerprint.
-    const unchanged = contentHash !== undefined && feed.appliedHash === contentHash && feed.appliedRevision === connectionRevision;
-    const written = unchanged ? 0 : await applyFeedInstances(ctx, current.connection, window, instances);
+    const sameRevision = feed.appliedRevision === connectionRevision;
+    const unchanged = sameRevision && contentHash !== undefined && feed.appliedHash === contentHash;
+    const { written, bucketHashes } = unchanged ? { written: 0, bucketHashes: feed.bucketHashes }
+      : await applyFeedInstances(ctx, current.connection, window, instances, sameRevision ? feed.bucketHashes : undefined);
     const now = Date.now();
     await scheduleFeedRead(ctx, current.connection, now + intervalMs, { lastSuccessAt: now, lastError: undefined, lastErrorAt: undefined,
       failures: 0, eventCount: instances.length, truncated: truncated ? true : undefined,
-      appliedHash: contentHash, appliedRevision: contentHash === undefined ? undefined : connectionRevision });
+      bucketHashes, appliedHash: contentHash, appliedRevision: contentHash === undefined ? undefined : connectionRevision }, current.row);
     return { written };
   },
 });
@@ -214,7 +216,7 @@ export const fail = internalMutation({
     const failures = (current.row.icalFeed?.failures ?? 0) + 1;
     const now = Date.now();
     const delay = Math.min(intervalMs * 2 ** Math.min(failures - 1, 5), 6 * 3_600_000);
-    await scheduleFeedRead(ctx, current.connection, now + delay, { lastError: error, lastErrorAt: now, failures });
+    await scheduleFeedRead(ctx, current.connection, now + delay, { lastError: error, lastErrorAt: now, failures }, current.row);
     return null;
   },
 });

@@ -62,6 +62,9 @@
   let inboxMore = $state(false);
   let waiting = $state<BacklogTask[]>();
   let pullRequests = $state<TrackedPullRequest[]>();
+  let sheetOpen = $state(false);
+  // The selected tab is saved across launches. On phones it can belong to a closed sheet.
+  const openPanel = $derived(!phone || sheetOpen ? panel : undefined);
   let reminders = $state<{ items: Reminder[]; partial: boolean }>();
   let errors = $state<Partial<Record<BoardPanel, string>>>({});
   let denied = false;
@@ -91,20 +94,20 @@
         if (code === 'UNAUTHENTICATED') onUnauthenticated();
         else onWorkspaceUnavailable();
       } else errors[tab] = `Could not load ${boardPanelLabels[tab].toLowerCase()}.`;
-    // The panel only displays these reads, and the app shell already watches the same pull requests and due reminders.
+    // Display-only reads may already be live in the shell or the Board.
     }, { showCached: true });
     return () => { active = false; stop(); };
   }
 
   $effect(() => {
     schedule = undefined;
-    if (panel !== 'calendar' || !timezone || !localDate) return;
+    if (openPanel !== 'calendar' || !timezone || !localDate) return;
     return watch(queries.schedule, { workspaceId, localDate, timezone, view: 'day' }, 'calendar', value => { schedule = value; });
   });
   $effect(() => {
     inbox = undefined;
     waiting = undefined;
-    if (panel !== 'backlog') return;
+    if (openPanel !== 'backlog') return;
     if (tag) {
       return watch(tagsApi.tagged, { workspaceId, tag }, 'backlog', value => {
         inbox = value.inbox; waiting = value.waiting; inboxMore = value.partial;
@@ -118,13 +121,13 @@
   });
   $effect(() => {
     pullRequests = undefined;
-    if (panel !== 'pullRequests') return;
+    if (openPanel !== 'pullRequests') return;
     return watch(pullRequestQueries.list, { workspaceId, paginationOpts: { cursor: null, numItems: 50 } }, 'pullRequests',
       value => { pullRequests = value.page; });
   });
   $effect(() => {
     reminders = undefined;
-    if (panel !== 'reminders') return;
+    if (openPanel !== 'reminders') return;
     // Re-read on the minute so reminders cross into "due" without a reload.
     const asOf = Math.floor(now / 60_000) * 60_000 + 59_999;
     return watch(remindersApi.due, { workspaceId, asOf, limit: 20 }, 'reminders', value => { reminders = value; });
@@ -303,7 +306,6 @@
     ? `Schedule · ${sheetDay.format(new Date(localDate + 'T12:00:00Z'))}` : panel === 'calendar' ? 'Schedule' : boardPanelLabels[panel]);
 
   let sheet = $state<HTMLDialogElement>();
-  let sheetOpen = $state(false);
   let opener: HTMLElement | undefined;
   $effect(() => {
     if (!sheet) return;

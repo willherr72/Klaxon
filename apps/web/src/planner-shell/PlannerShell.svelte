@@ -41,6 +41,7 @@
     dotPending?: number;
     /** Reminders that are due, named on the phone More sheet. */
     remindersDue?: number | string;
+    onPhoneMoreChange?: (open: boolean) => void;
     sync?: SyncState;
   }
 
@@ -67,7 +68,7 @@
 
   let {
     destinations, active, routeKey, onNavigate, children, status, actions, primaryAction, account, workspace, assistant,
-    detail, detailLabel = 'Task details', counts = {}, dotPending, remindersDue, sync,
+    detail, detailLabel = 'Task details', counts = {}, dotPending, remindersDue, onPhoneMoreChange, sync,
   }: Props = $props();
 
   const id = $props.id();
@@ -106,6 +107,13 @@
   const barless = $derived(phone && bottom.length > 0);
   const moreRoutes = $derived(orderedRoutes(phone ? mobileUtilities : desktopUtilities, routes));
   const moreActive = $derived(moreRoutes.some(current));
+  $effect(() => {
+    if (!barless || !moreOpen) return;
+    const notify = onPhoneMoreChange;
+    notify?.(true);
+    return () => notify?.(false);
+  });
+
   /** What each row of the phone More sheet leads to, in a few words. */
   const moreHints = $derived<Partial<Record<PlannerRoute, string>>>({
     today: 'Upcoming, waiting and no date',
@@ -271,10 +279,12 @@
   <ul class="planner-links">
     {#each items as destination (destination.id)}
       {@const count = showCounts ? counts[destination.id] : undefined}
+      {@const label = destination.id === 'today' ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}
       <li>
         <a href={destination.href} aria-current={current(destination) ? 'page' : undefined}
           onclick={(event) => navigate(event, destination)}><Icon name={destination.id === 'today' ? 'list' : icons[destination.id]}
-            class="planner-icon" /><span class="planner-link-label">{destination.id === 'today' ? 'Tasks' : destination.id === 'dayNotes' ? 'Notes' : routeLabels[destination.id]}</span>{#if count !== undefined && count !== 0}<span
+            class="planner-icon" />{#if destination.id === 'pullRequests'}<span class="planner-pr-short"
+            aria-hidden="true">PRs</span>{/if}<span class="planner-link-label">{label}</span>{#if count !== undefined && count !== 0}<span
             class="planner-count"><span aria-hidden="true">{count}</span><span class="planner-sr">, {countLabel(count)}</span></span>{/if}</a>
       </li>
     {/each}
@@ -318,7 +328,7 @@
       {/if}
       <div class="planner-header-controls">
         {#if sync}
-          <output class="planner-sync" data-tone={sync.tone} aria-label="Sync">
+          <output class="planner-sync" data-tone={sync.tone} title={sync.label} aria-label="Sync">
             <span class="planner-dot" aria-hidden="true"></span>{sync.label}</output>
         {/if}
         {@render actions?.()}
@@ -390,7 +400,7 @@
         </nav>
         <div class="planner-sheet-foot">
           {#if sync}
-            <span class="planner-sync" data-tone={sync.tone}><span class="planner-dot" aria-hidden="true"></span></span>
+            <span class="planner-sync" data-tone={sync.tone} title={sync.label}><span class="planner-dot" aria-hidden="true"></span></span>
           {/if}
           {#if workspace}<div class="planner-sheet-workspace">{@render workspace()}</div>{/if}
           {#if sync}<output class="planner-sheet-sync" aria-label="Sync">{sync.label}</output>{/if}

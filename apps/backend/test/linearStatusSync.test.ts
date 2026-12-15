@@ -169,6 +169,17 @@ test("Klaxon and Linear keep status in step both ways without echoing each other
   expect(after.pushes).toMatchObject([{ state: "done" }]);
 });
 
+test("receiving a completion from Linear does not count the sync day as a local Backlog completion", async () => {
+  vi.useFakeTimers();
+  const h = await fixture();
+  await h.poll(node("Todo", "2028-01-01T00:00:00.000Z"));
+  expect((await h.task()).status).toBe("inbox");
+  await h.poll(node("Done", "2028-01-02T00:00:00.000Z", { completedAt: "2028-01-02T00:00:00.000Z" }));
+  const task = await h.task();
+  expect(task.status).toBe("done");
+  expect(task.backlogCompletedOn).toBeUndefined();
+});
+
 test("a Linear change does not undo a newer Klaxon change still on its way", async () => {
   vi.useFakeTimers();
   const h = await fixture();

@@ -27,8 +27,8 @@ export function taskInverse(before: Doc<"tasks">, command: TaskDomainCommand, re
     }
     default: return;
   }
-  const {completedAt,archivedAt,archivedFromStatus,rankTieBreak} = before;
-  return {command:inverse,completedAt,archivedAt,archivedFromStatus,rankTieBreak};
+  const {completedAt,backlogCompletedOn,archivedAt,archivedFromStatus,rankTieBreak} = before;
+  return {command:inverse,completedAt,backlogCompletedOn,archivedAt,archivedFromStatus,rankTieBreak};
 }
 
 type TaskGuard = (before: Doc<"tasks">, after: Doc<"tasks">, organizesWork?: boolean) => Promise<void>;
@@ -88,8 +88,8 @@ export async function undoTaskEvent(db: DatabaseWriter, event: Doc<"activityEven
   if (!task || task.workspaceId !== workspaceId || task.publicId !== event.targetPublicId) throw new ConvexError({code:"NOT_FOUND"});
   requireExpectedRevision(expectedRevision,task.revision);
   const change = await applyTaskDomainCommand(db,workspaceId,inverse.command,{undo:true,scheduler});
-  const {completedAt,archivedAt,archivedFromStatus,rankTieBreak} = inverse;
-  await db.patch(task._id,{completedAt,archivedAt,archivedFromStatus,rankTieBreak});
+  const {completedAt,backlogCompletedOn,archivedAt,archivedFromStatus,rankTieBreak} = inverse;
+  await db.patch(task._id,{completedAt,backlogCompletedOn,archivedAt,archivedFromStatus,rankTieBreak});
   if (checkTask) await checkTask(task,(await db.get(task._id))!,event.action === "task.move");
   const orderChanges = await restoreNeighborRanks(db,event,checkTask);
   await db.delete(inverse._id);

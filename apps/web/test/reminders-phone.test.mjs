@@ -422,14 +422,16 @@ test('on a phone the add row is a composer at the bottom of the screen, with its
   await shot(page, 'reminders-composer-times-phone.png');
   await button(times, 'Tomorrow').click();
   const toast = page.locator('.k-toast');
-  await toast.getByText('Added “Call the dentist” for tomorrow, 9:00 am').waitFor();
+  // The live region repeats this text on the next frame. Measure the visible confirmation.
+  const confirmation = toast.locator('span[aria-hidden="true"]');
+  await confirmation.filter({ hasText: 'Added “Call the dentist” for tomorrow, 9:00 am' }).waitFor();
   assert.equal(await field.inputValue(), '');
   // The message shows above the composer, so the field can take the next reminder straight away.
   const [toastBox, after] = [await toast.boundingBox(), await composer.boundingBox()];
   assert.ok(toastBox.y + toastBox.height <= after.y, `the message ends at ${toastBox.y + toastBox.height}, the composer starts at ${after.y}`);
   await field.fill('Water the plants');
   await button(times, 'In 1 hour').click();
-  await page.getByText('Added “Water the plants” for today, 5:30 pm').first().waitFor();
+  await confirmation.filter({ hasText: 'Added “Water the plants” for today, 5:30 pm' }).waitFor();
   await shot(page, 'reminders-composer-added-phone.png');
 });
 

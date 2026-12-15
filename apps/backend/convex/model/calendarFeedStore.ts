@@ -5,6 +5,7 @@ import { internal } from "../_generated/api";
 import { overlapFields } from "./calendarOverlap";
 import { zonedClock, type Interval } from "./calendarTime";
 import { validGrantedScopes } from "./connectionPolicy";
+import { sha256 } from "./operations";
 
 /** Storing a calendar feed's instances and keeping its 15-minute schedule. */
 
@@ -50,9 +51,11 @@ async function cancel(ctx: MutationCtx, jobId?: Id<"_scheduled_functions">) {
 }
 
 /** Schedules the feed's next read at `at`, replacing any pending one. Creates the checkpoint on first use. */
-export async function scheduleFeedRead(ctx: MutationCtx, connection: Connection, at: number, fields: Partial<Feed> = {}) {
+export async function scheduleFeedRead(ctx: MutationCtx, connection: Connection, at: number, fields: Partial<Feed> = {},
+  checkpoint?: Checkpoint) {
   const now = Date.now();
-  let row = await feedCheckpoint(ctx.db, connection);
+  // Scheduled reads have already loaded this checkpoint in the same transaction.
+  let row = checkpoint ?? await feedCheckpoint(ctx.db, connection);
   if (!row) {
     const id = await ctx.db.insert("syncCheckpoints", { workspaceId: connection.workspaceId, connectionId: connection._id,
       stream: feedStream, revision: 0, publicId: crypto.randomUUID(), createdAt: now, updatedAt: now });
@@ -87,22 +90,43 @@ function projection(instance: StoredInstance) {
 
 const compared = ["startAt", "endAt", "allDay", "timezone", "localDate", "endLocalDate", "title", "seriesId", "availability"] as const;
 
-/**
- * Makes the stored events inside the window match the feed: adds new instances, updates changed ones and marks
- * ones no longer in the feed as deleted. Unchanged rows are not written.
- */
-export async function applyFeedInstances(ctx: MutationCtx, connection: Connection, window: Interval, instances: StoredInstance[]) {
-  const { db } = ctx;
-  const now = Date.now();
-  const existing = await db.query("calendarEvents").withIndex("by_workspace_connection_external_id", q =>
-    q.eq("workspaceId", connection.workspaceId).eq("connectionId", connection._id)).take(maxStoredRows);
-  const byId = new Map(existing.map(row => [row.externalEventId, row]));
+// The external ID is a hash of the event and recurrence identity. Moving a meeting
+// keeps it in the same indexed range. Hash empty ranges too so the last deletion is seen.
+const prefixes = "0123456789abcdef";
+
+export async function applyFeedInstances(ctx: MutationCtx, connection: Connection, window: Interval,
+  instances: StoredInstance[], previous?: string[]) {
+  const buckets = Array.from(prefixes, () => [] as StoredInstance[]);
   const seen = new Set<string>();
-  let written = 0;
   for (const instance of instances) {
     if (!/^ical-[0-9a-f]{48}$/.test(instance.externalEventId) || seen.has(instance.externalEventId)) throw new ConvexError("INVALID_FEED_EVENT");
     if (instance.title !== undefined && instance.title.length > 1024) throw new ConvexError("INVALID_FEED_EVENT");
     seen.add(instance.externalEventId);
+    buckets[prefixes.indexOf(instance.externalEventId[5])].push(instance);
+  }
+  const encoder = new TextEncoder();
+  const bucketHashes = await Promise.all(buckets.map(async bucket => {
+    // Feeds may return simultaneous events in a different order. Keep 128 bits per range.
+    bucket.sort((a, b) => a.externalEventId < b.externalEventId ? -1 : 1);
+    return (await sha256(encoder.encode(JSON.stringify(bucket)))).slice(0, 32);
+  }));
+  const changed = buckets.map((_, i) => i).filter(i => previous?.[i] !== bucketHashes[i]);
+  const { db } = ctx;
+  const now = Date.now();
+  // First sync and connection changes reconcile the entire feed. Subsequent updates
+  // read only the changed ranges, including any old rows that need to be removed.
+  const existing = changed.length === buckets.length
+    ? await db.query("calendarEvents").withIndex("by_workspace_connection_external_id", q =>
+      q.eq("workspaceId", connection.workspaceId).eq("connectionId", connection._id)).take(maxStoredRows)
+    : (await Promise.all(changed.map(i => {
+      const prefix = "ical-" + prefixes[i];
+      return db.query("calendarEvents").withIndex("by_workspace_connection_external_id", q =>
+        q.eq("workspaceId", connection.workspaceId).eq("connectionId", connection._id)
+          .gte("externalEventId", prefix).lt("externalEventId", prefix + "g")).take(maxStoredRows);
+    }))).flat();
+  const byId = new Map(existing.map(row => [row.externalEventId, row]));
+  let written = 0;
+  for (const instance of changed.flatMap(i => buckets[i])) {
     const fields = projection(instance);
     const row = byId.get(instance.externalEventId);
     if (!row) {
@@ -120,5 +144,5 @@ export async function applyFeedInstances(ctx: MutationCtx, connection: Connectio
     await db.patch(row._id, { deletedAt: now, updatedAt: now, revision: row.revision + 1 });
     written++;
   }
-  return written;
+  return { written, bucketHashes };
 }

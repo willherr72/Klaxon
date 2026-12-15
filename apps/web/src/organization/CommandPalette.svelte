@@ -86,9 +86,9 @@
 </script>
 
 <svelte:window onkeydown={shortcut}/>
-<button {disabled} onclick={show} aria-label="Search and commands" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" class="palette-trigger"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.25 15.25 20 20" /></svg><span>Search</span></button>
-<dialog bind:this={modal} aria-label="Search and commands" onkeydown={moveFocus} onclose={() => {
-  if (!modal.open) { open = false; text = ''; }
+<button {disabled} onclick={show} aria-label="Search and commands" title="Search and commands (Ctrl+K)" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" class="palette-trigger"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.25 15.25 20 20" /></svg><span>Search</span></button>
+<dialog bind:this={modal} aria-label="Search and commands" onkeydown={moveFocus} onclose={event => {
+  if (!event.currentTarget.open) { open = false; text = ''; }
 }}>
   <header>
     <h2>Search and commands</h2>
