@@ -25,10 +25,10 @@ export function weekStart(date: string) {
 const dayLabel = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric' });
 export const labelDate = (date: string) => dayLabel.format(Date.parse(`${date}T00:00:00Z`));
 
-export function calendarClock(timezone: string) {
+export function calendarClock(timezone: string, { extendedYears = false } = {}) {
   const fields = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone, calendar: 'iso8601', numberingSystem: 'latn', hourCycle: 'h23',
-    year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    era: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
   });
   const label = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const hourLabel = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hour: 'numeric', minute: '2-digit' });
@@ -36,19 +36,25 @@ export function calendarClock(timezone: string) {
 
   function wall(instant: number) {
     const parts = Object.fromEntries(fields.formatToParts(instant).map(({ type, value }) => [type, value]));
-    return `${parts.year.padStart(4, '0')}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+    // Timed task deadlines can also fall outside the four-digit calendar.
+    const year = parts.era === 'BC' ? 1 - Number(parts.year) : Number(parts.year);
+    const isoYear = year >= 0 && year <= 9999 ? String(year).padStart(4, '0')
+      : (year < 0 ? '-' : '+') + String(Math.abs(year)).padStart(6, '0');
+    return `${isoYear}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
   }
 
   function wallAt(instant: number) { return Date.parse(`${wall(instant)}Z`); }
 
   function samples(local: string) {
-    if (!validDate(local.slice(0, 10)) || !/T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/.test(local.slice(10))) return undefined;
+    if (!/^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?$/.test(local)) return undefined;
+    if (!extendedYears && !validDate(local.slice(0, 10))) return undefined;
     const timestamp = Date.parse(`${local}Z`);
+    if (!Number.isFinite(timestamp) || (extendedYears && !new Date(timestamp).toISOString().startsWith(local.split('T')[0] + 'T'))) return undefined;
     const whole = Math.floor(timestamp / 1000) * 1000;
     const candidates = [-36, -12, 0, 12, 36].map(hours => {
       const probe = whole + hours * hourMs;
-      return whole - (wallAt(probe) - probe);
-    });
+      return Math.abs(probe) <= 8.64e15 ? whole - (wallAt(probe) - probe) : NaN;
+    }).filter(candidate => Math.abs(candidate) <= 8.64e15);
     const exact = [...new Set(candidates.filter(candidate => wallAt(candidate) === whole))]
       .sort((a, b) => a - b).map(candidate => candidate + timestamp - whole);
     return { whole, candidates, exact };
@@ -91,6 +97,7 @@ export function calendarClock(timezone: string) {
 
   return {
     date: (instant: number) => wall(instant).slice(0, 10),
+    minute: (instant: number) => wall(instant).slice(0, -3),
     midnight: (date: string) => resolve(`${date}T00:00`, true),
     label: (instant: number) => label.format(instant),
     /** "9 AM" on the hour; zones with a half-hour offset keep their minutes ("9:30 AM"). */

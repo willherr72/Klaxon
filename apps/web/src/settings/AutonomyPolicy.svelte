@@ -267,7 +267,7 @@
       if (code) attempt = undefined;
       authFailure(reason);
       error = code === 'REVISION_CONFLICT' ? 'Planning settings changed. Reload the latest policy before saving.' :
-        code === 'INVALID_ARGUMENT' ? 'Check your project selection, exclusions and overlapping run hours.' :
+        code === 'INVALID_ARGUMENT' ? 'Check your project selection, exclusions and overlapping plan hours.' :
         code ? 'The workspace rejected the planning policy.' : 'Could not confirm the save. Retry to check the same update.';
     }
     busy = false;
@@ -309,6 +309,7 @@
       <button type="button" class="ks-btn" aria-label="Edit planning policy" disabled={disabled} onclick={edit}>Edit</button>
     {/if}
   </div>
+  <p class="ks-note">These settings apply when a connected agent calls Klaxon. Set recurring runs in Dot.</p>
   {#if loadError}
     <p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>Could not load the planning policy.</span></p>
     <button type="button" class="ks-btn policy-start" disabled={disabled} onclick={() => refresh++}>Retry loading policy</button>
@@ -374,8 +375,8 @@
           if (draft) draft.excludedTaskPublicIds = draft.excludedTaskPublicIds.filter(item => item !== id);
         })}
         <fieldset>
-          <legend>Automatic run hours</legend>
-          <p>Times use {snapshot.timezone}. Leave the list empty to allow automatic runs at any time.</p>
+          <legend>When Dot may apply plans</legend>
+          <p>Use {snapshot.timezone}. Leave empty to allow automatic plan changes at any time.</p>
           {#each draft.schedule as window, index (window)}
             <div class="window">
               <label>Day
@@ -391,12 +392,12 @@
                 <input type="time" required value={clockValue(window.endMinute)}
                   onchange={event => window.endMinute = parseTime(event.currentTarget.value, true)} />
               </label>
-              <button type="button" aria-label={`Remove run window ${index + 1}`}
+              <button type="button" aria-label={`Remove allowed hours ${index + 1}`}
                 onclick={() => draft?.schedule.splice(index, 1)}>Remove</button>
             </div>
           {/each}
           <button type="button" disabled={draft.schedule.length >= 56}
-            onclick={() => draft?.schedule.push({ weekday: 0, startMinute: 540, endMinute: 1020 })}>Add run window</button>
+            onclick={() => draft?.schedule.push({ weekday: 0, startMinute: 540, endMinute: 1020 })}>Add allowed hours</button>
         </fieldset>
       </fieldset>
       {#if stale && !attempt}<p role="alert">Planning settings changed while you were editing.</p>{/if}
@@ -416,11 +417,11 @@
     </div>
   {:else}
     <div class="ks-list">
-      <div class="ks-row"><span class="ks-txt">When Dot has a new plan<span class="ks-sub">{
-        snapshot.policy.planApplication === 'automatic' ? 'Apply it' : 'Ask me first'}</span></span></div>
+      <div class="ks-row"><span class="ks-txt">Plan application<span class="ks-sub">{
+        snapshot.policy.planApplication === 'automatic' ? 'Apply automatically' : 'Require owner approval'}</span></span></div>
       <div class="ks-row"><span class="ks-txt">Tasks Dot may plan<span class="ks-sub">{scopeSummary(snapshot.policy)}</span></span></div>
-      <div class="ks-row"><span class="ks-txt">Hours Dot may run on its own<span class="ks-sub">{
-        hoursSummary(snapshot.policy.schedule, snapshot.timezone)}</span></span></div>
+      <div class="ks-row"><span class="ks-txt">When Dot may apply plans<span class="ks-sub">{
+        snapshot.policy.planApplication === 'review' ? 'Only with your approval' : hoursSummary(snapshot.policy.schedule, snapshot.timezone)}</span></span></div>
     </div>
   {/if}
   {#if snapshot && notice}<p class="ks-note" role="status">{notice}</p>{/if}

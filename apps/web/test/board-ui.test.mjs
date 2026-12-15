@@ -720,7 +720,7 @@ test('on phones a right swipe offers Ready, Waiting, Inbox and Tomorrow, and eac
   // The task is in progress, so the sheet offers the other statuses and tomorrow.
   const sheet = page.getByRole('dialog', { name: 'Move “Fix CSV export dropping time zones”' });
   await sheet.waitFor();
-  assert.deepEqual(await sheet.locator('.board-move-option b').allTextContents(), ['Ready', 'Waiting', 'Inbox', 'Tomorrow']);
+  assert.deepEqual(await sheet.locator('.board-move-option b').allTextContents(), ['Ready', 'Waiting', 'Inbox', 'Send to backlog', 'Tomorrow']);
   for (const option of await sheet.getByRole('button').all()) {
     const target = await option.boundingBox();
     assert.ok(target.height >= 44 && target.width >= 44, `option ${target.width}x${target.height}`);
@@ -733,13 +733,13 @@ test('on phones a right swipe offers Ready, Waiting, Inbox and Tomorrow, and eac
   assert.deepEqual((await mutations(page)).at(-1).command,
     { kind: 'task.update', publicId: 't-linear', expectedRevision: 3, patch: { plannedDate: tomorrow } });
 
-  // A ready task: Inbox takes it back to the backlog with no date, and Undo puts it back.
+  // A ready task: Send to backlog explicitly clears its planned day, and Undo puts it back.
   await swipe(page, 't-review', 0.15, 0.5);
   const review = page.getByRole('dialog', { name: 'Move “Review the sync window change”' });
   await review.waitFor();
-  assert.deepEqual(await review.locator('.board-move-option b').allTextContents(), ['Waiting', 'Inbox', 'Tomorrow']);
-  await review.getByRole('button', { name: /^Inbox/ }).click();
-  await said(page, 'Moved “Review the sync window change” back to the inbox').waitFor();
+  assert.deepEqual(await review.locator('.board-move-option b').allTextContents(), ['Waiting', 'Inbox', 'Send to backlog', 'Tomorrow']);
+  await review.getByRole('button', { name: /^Send to backlog/ }).click();
+  await said(page, 'Sent “Review the sync window change” to the backlog and cleared its planned day').waitFor();
   assert.deepEqual((await mutations(page)).at(-1).command.patch, { status: 'inbox', plannedDate: null });
   await undoButton(page).click();
   await said(page, 'Put “Review the sync window change” back').waitFor();
@@ -754,6 +754,21 @@ test('on phones a right swipe offers Ready, Waiting, Inbox and Tomorrow, and eac
   await page.keyboard.press('Escape');
   assert.equal(await page.getByRole('dialog').count(), 0);
   assert.equal((await mutations(page)).filter(entry => entry.name === 'tasks:apply').length, 2);
+});
+
+test('Inbox preserves a repeating task’s planned day and never offers to clear it', async t => {
+  const page = await open(t, { width: 390, height: 844, touch: true });
+  await page.getByRole('button', { name: 'Next day' }).click();
+  await card(page, 't-tomorrow').waitFor();
+  await swipe(page, 't-tomorrow', 0.15, 0.5);
+  const sheet = page.getByRole('dialog', { name: /Move “Ship the release/ });
+  await sheet.waitFor();
+  assert.equal(await sheet.getByText('Send to backlog').count(), 0);
+  await sheet.getByRole('button', { name: /^Inbox/ }).click();
+  await said(page, 'Moved “Ship the release” to Inbox').waitFor();
+  assert.deepEqual((await mutations(page)).at(-1).command.patch, { status: 'inbox' });
+  await undoButton(page).click();
+  await said(page, 'Put “Ship the release” back').waitFor();
 });
 
 test('on phones a short swipe springs back, a vertical drag scrolls, and taps still open and complete', async t => {

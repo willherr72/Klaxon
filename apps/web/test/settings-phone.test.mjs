@@ -69,6 +69,7 @@ before(async () => {
         const refresh = { refreshState: 'ready', retryAt: null, checkpointRevision: 4,
           cadence: { revision: 1, intervalHours: 6, nextAt: now + 2 * hour } };
         const page = rows => ({ page: rows, isDone: true, continueCursor: 'end' });
+        let grants = page(credentials);
         const reads = [];
         /** The next write gets no reply, as when the connection drops after sending. */
         let lose = false;
@@ -86,7 +87,7 @@ before(async () => {
             excludedIssueIds: [], globalFiltersApplied: false };
           if (name === 'linearStatusSync:get') return { publicId: args.publicId, revision: 1, enabled: false, canWrite: false, pending: 0 };
           if (name === 'linearWebhooks:status') return { enabled: false, callbackUrl: 'https://backend.test/integrations/linear/webhook', revision: 0 };
-          if (name === 'agentPlans:pending') return [];
+          if (name === 'agentPlans:pending' || name === 'deadlineProposals:pending') return [];
           if (name === 'connections:linearTeams') return ['ENG', 'OPS'].map(teamId => ({ ...refresh, teamId, hasNextPage: false,
             lastSuccessAt: now - hour, lastCompleteScanAt: now - 5 * hour }));
           if (name === 'connections:githubRepositories') return ['klaxon/planner', 'klaxon/firmware-tools'].map(repository => ({ ...refresh, repository }));
@@ -97,7 +98,7 @@ before(async () => {
           if (name === 'projects:list') return page([{ _id: 'p1', publicId: 'klaxon', name: 'Klaxon', area: 'Work', rank: 0, revision: 1 },
             { _id: 'p2', publicId: 'house', name: 'House', area: 'Personal', rank: 1, revision: 1 }]);
           if (name === 'autonomy:searchTasks') return [{ publicId: 't1', name: 'Renew parking permit' }];
-          if (name === 'agentCredentials:list') return page(credentials);
+          if (name === 'agentCredentials:list') return grants;
           if (name === 'workspaces:getStartupPreference') return { revision: 1, isStartup: scenario !== 'mixed' && scenario !== 'empty', isPersonal: true };
           if (name === 'workspaces:list') return page(workspaces);
           if (name === 'imports:reviewSummary') return { publicId: 'run-20261130-01', archiveHash: 'deadbeef'.repeat(8), state: 'needs_reconciliation',
@@ -145,7 +146,10 @@ before(async () => {
             return { revision };
           },
         };
-        globalThis.fixture = { reads, loseNext: () => { lose = true; }, request: value => { settingsPage.request = value; }, pending: () => settingsPage.request,
+        globalThis.fixture = { publishAgents: (rows, options) => {
+          grants = { ...page(rows.map(({ label, ...fields }) => credential(label, fields))), ...options };
+          for (const sub of subscriptions) if (sub.name === 'agentCredentials:list') deliver(sub);
+        }, reads, loseNext: () => { lose = true; }, request: value => { settingsPage.request = value; }, pending: () => settingsPage.request,
           setTheme: value => { theme.value = value; } };
       </script>
       <!-- The shell's content area: 16px around the page on phones, on the page background. -->
@@ -309,7 +313,7 @@ test('the list matches the artboard: appearance, planner, workspace and data', a
     // What needs a sign-in comes before the count; the two connections that are syncing are counted.
     ['Connections', 'Outlook calendar needs you to sign in · 2 connected', 'warning'],
     // One valid credential: the revoked and the expired one are not counted.
-    ['Dot and agents', 'Asks before changing your plan · 1 agent', ''],
+    ['Dot and agents', '1 agent · Read only · Never used', ''],
     ['Tags', 'code, hw', ''],
     ['Workspaces', 'Personal · opens at startup', ''],
     ['Activity', 'Recent changes, with undo', ''],
@@ -390,7 +394,7 @@ test('each row opens its page, and Back returns to the row', async t => {
   // Row, page title, the line under it, and the groups the page holds.
   const pages = [
     ['connections', 'Connections', 'Where your tasks, pull requests and meetings come from', ['Work', 'Calendars', 'Add']],
-    ['agents', 'Dot and agents', 'What Dot may change on its own, and which apps can reach your planner',
+    ['agents', 'Dot and agents', '1 agent · Read only · Never used',
       ['What Dot may do on its own', 'Waiting for you', 'Agents with access', 'Add an agent']],
     ['tags', 'Tags', 'Short labels that say what a task is for', ['Task tags']],
     ['workspaces', 'Workspaces', 'Which workspace opens at startup, and the others you own', ['Startup workspace', 'Your workspaces']],
@@ -703,6 +707,41 @@ test('pausing writes at once, a lost reply is retried as the same change, and di
   await settled(page, 'Dirty', 'no');
 });
 
+test('agent access follows the grant, approval policy and expiry on resume', async t => {
+  const page = await open(t, 'planning');
+  await openRow(page, 'agents', 'Dot and agents');
+  const head = page.locator('.settings-head');
+  await head.getByText('1 agent · Read only · Never used').waitFor();
+  await head.getByText('For plan proposals, reconnect with Preview plans.').waitFor();
+  assert.equal(await head.getByRole('link', { name: 'Activity' }).getAttribute('href'), '#/activity');
+  await page.evaluate(() => globalThis.fixture.publishAgents([
+    { label: 'Reader', scopes: ['planning:read', 'planning:preview'] },
+    { label: 'Other', scopes: ['planning:apply'] },
+  ]));
+  await head.getByText('2 agents · Permissions vary · Never used').waitFor();
+  await page.evaluate(() => globalThis.fixture.publishAgents([{ label: 'Dot', scopes: ['planning:read', 'planning:preview'] }]));
+  await head.getByText('1 agent · Can preview plans · Never used').waitFor();
+  await head.getByText('Require owner approval to review previews').waitFor();
+
+  await page.evaluate(() => globalThis.fixture.publishAgents([{
+    label: 'Dot', scopes: ['planning:read', 'planning:preview', 'planning:apply'], lastUsedAt: Date.now() - 60000,
+    expiresAt: Date.now() + 60000, oauthGrant: { clientName: 'ChatGPT', redirectHost: 'chatgpt.com' },
+  }], { oauthPairing: { mcpUrl: 'https://fixture.convex.site/mcp' } }));
+  await head.getByText(/^1 agent · Can apply plans in allowed hours · Last used /).waitFor();
+  await page.getByRole('button', { name: 'Edit planning policy' }).click();
+  await page.getByLabel('Plan application').selectOption('review');
+  await page.getByRole('button', { name: 'Save planning policy' }).click();
+  await head.getByText(/^1 agent · Plans need approval · Last used /).waitFor();
+  await page.clock.setFixedTime(new Date(Date.parse(time) + 60000));
+  await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+  await head.getByText('Access expired · Reconnect').waitFor();
+  await head.getByText('Under Add an agent, choose Connect an app.').waitFor();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await row(page, 'agents').getByText('Access expired · Reconnect').waitFor();
+  await page.evaluate(() => globalThis.fixture.publishAgents([], { isDone: false }));
+  await row(page, 'agents').getByText('More agents to check').waitFor();
+});
+
 test('Dot and agents shows the policy, what waits for you, and each agent on a page of its own', async t => {
   const page = await open(t);
   await openRow(page, 'agents', 'Dot and agents');
@@ -799,8 +838,8 @@ test('what is typed on one page is still there after a visit to the list and to 
   await settled(page, 'Dirty', 'yes');
   await back.click();
   await title(page, 'Settings').waitFor();
-  // The saved policy still shows on the list, and the page still counts as unsaved.
-  assert.equal(await row(page, 'agents').locator('.ks-sub').textContent(), 'Asks before changing your plan · 1 agent');
+  // The list still shows the agent’s actual access, and the page still counts as unsaved.
+  assert.equal(await row(page, 'agents').locator('.ks-sub').textContent(), '1 agent · Read only · Never used');
   assert.equal(await output(page, 'Dirty'), 'yes');
 
   // A second draft, on another page. While it is unsaved its own way back is held, and the back button still reaches the list.
@@ -828,9 +867,9 @@ test('what is typed on one page is still there after a visit to the list and to 
   await page.getByRole('button', { name: 'Save planning policy' }).click();
   await page.getByText('Planning policy saved.').waitFor();
   assert.deepEqual((await sent(page)).map(entry => [entry.name, entry.args.policy.planApplication]), [['autonomy:update', 'automatic']]);
-  // The list follows the saved policy; the consent draft still counts as unsaved.
+  // An automatic policy cannot elevate read-only access. The consent draft is still unsaved.
   await back.click();
-  await row(page, 'agents').getByText('Applies plans on its own, in set hours · 1 agent').waitFor();
+  await row(page, 'agents').getByText('1 agent · Read only · Never used').waitFor();
   assert.equal(await output(page, 'Dirty'), 'yes');
 });
 
@@ -888,7 +927,7 @@ test('each row says only what is known: other states, nothing set up, failed rea
   assert.deepEqual((await rows(mixed)).slice(0, 4), [
     // Consent is saved for GitHub but its sign-in has not happened; the count is of connections that are switched on.
     ['Connections', 'GitHub needs you to sign in · 2 connected', 'warning'],
-    ['Dot and agents', 'Applies plans on its own, in set hours · No agents', ''],
+    ['Dot and agents', 'No agents connected', ''],
     ['Tags', 'code, hw', ''],
     ['Workspaces', 'Personal', ''],
   ]);
@@ -926,7 +965,7 @@ test('each row says only what is known: other states, nothing set up, failed rea
   await row(empty, 'agents').getByText('No agents').waitFor();
   assert.deepEqual((await rows(empty)).slice(0, 4), [
     ['Connections', 'Nothing connected yet', ''],
-    ['Dot and agents', 'Applies plans on its own · No agents', ''],
+    ['Dot and agents', 'No agents connected', ''],
     ['Tags', 'None yet', ''],
     ['Workspaces', 'Team workspace', ''],
   ]);
@@ -935,6 +974,7 @@ test('each row says only what is known: other states, nothing set up, failed rea
   assert.equal(await empty.locator('.settings-version').textContent(), 'Klaxon Planner');
   await openRow(empty, 'agents', 'Dot and agents');
   await empty.getByText('No agents have access.').waitFor();
+  await empty.getByText('Under Add an agent, choose Create a token.').waitFor();
 
   // A read that fails leaves its row without a status; the rows still open their pages.
   const failed = await open(t, 'failed');

@@ -61,8 +61,7 @@ export async function normalizeAutonomy(db: DatabaseReader, workspaceId: Id<"wor
 }
 
 export async function enforceAutonomy(db: DatabaseReader, workspaceId: Id<"workspaces">,
-  tasks: readonly (Pick<Doc<"tasks">, "workspaceId" | "publicId" | "projectId">
-    | { workspaceId: Id<"workspaces">; projectId: Id<"projects">; publicId?: never })[],
+  tasks: readonly ScopeTarget[],
   now: number, phase: "preview" | "apply" | "review") {
   const { policy, timezone } = await ownerAutonomy(db, workspaceId);
   if (phase === "apply" && policy.planApplication === "review") calendarError("AUTONOMY_APPROVAL_REQUIRED");
@@ -77,19 +76,26 @@ export async function enforceAutonomy(db: DatabaseReader, workspaceId: Id<"works
     }
   }
 
+  const inScope = await planningScope(db, workspaceId, policy, tasks);
+  if (!tasks.every(inScope)) calendarError("AUTONOMY_OUT_OF_SCOPE");
+}
+
+type ScopeTarget = Pick<Doc<"tasks">, "workspaceId" | "publicId" | "projectId">
+  | { workspaceId: Id<"workspaces">; projectId: Id<"projects">; publicId?: never };
+
+/** Share the same scope check between Board guidance and the write transaction.
+ * Report eligibility for visible cards without disclosing the owner's other excluded IDs. */
+export async function planningScope(db: DatabaseReader, workspaceId: Id<"workspaces">, policy: AutonomyPolicy,
+  tasks: readonly ScopeTarget[]) {
   const { scope } = policy;
   const projectIds = new Set(tasks.flatMap(task => task.projectId ? [task.projectId] : []));
   const projects = new Map(await Promise.all([...projectIds].map(async id => [id, await db.get("projects", id)] as const)));
-  for (const task of tasks) {
+  return (task: ScopeTarget) => {
     const project = task.projectId ? projects.get(task.projectId) : null;
     if (task.workspaceId !== workspaceId || (task.projectId && project?.workspaceId !== workspaceId) ||
         (task.publicId !== undefined && policy.excludedTaskPublicIds.includes(task.publicId)) ||
-        (project && policy.excludedProjectPublicIds.includes(project.publicId))) {
-      calendarError("AUTONOMY_OUT_OF_SCOPE");
-    }
-    if ((scope.kind === "projects" && (!project || !scope.projectPublicIds.includes(project.publicId))) ||
-        ((scope.kind === "work" || scope.kind === "personal") && classifyProjectArea(project?.area) !== scope.kind)) {
-      calendarError("AUTONOMY_OUT_OF_SCOPE");
-    }
-  }
+        (project && policy.excludedProjectPublicIds.includes(project.publicId))) return false;
+    if (scope.kind === "projects") return !!project && scope.projectPublicIds.includes(project.publicId);
+    return scope.kind === "all" || classifyProjectArea(project?.area) === scope.kind;
+  };
 }

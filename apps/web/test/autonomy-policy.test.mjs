@@ -100,20 +100,26 @@ async function openPolicy(t) {
 test('owner edits review, project scope, task exclusions and hours, then retries an unconfirmed save', async t => {
   const page = await openPolicy(t);
   const button = name => page.getByRole('button', { name, exact: true });
+  await page.getByText('When Dot may apply plans').waitFor();
+  await page.getByText('Any time', { exact: true }).waitFor();
+  await page.getByText('Set recurring runs in Dot.').waitFor();
   await button('Edit planning policy').click();
+  await page.getByRole('group', { name: 'When Dot may apply plans' }).waitFor();
+  await page.getByText('Leave empty to allow automatic plan changes at any time.').waitFor();
   await page.getByText('Dirty', { exact: true }).waitFor();
   await page.getByLabel('Plan application').selectOption('review');
   await page.getByLabel('Planning scope').selectOption('projects');
   await page.getByLabel('Include projects').selectOption('test-project');
   await page.getByLabel('Exclude individual tasks').fill('Skip weekly report');
   await button('Exclude Skip weekly report').click();
-  await button('Add run window').click();
+  await button('Add allowed hours').click();
   await page.getByRole('combobox', { name: 'Day', exact: true }).selectOption('4');
   await page.getByLabel('Start', { exact: true }).fill('10:15');
   await page.getByLabel('End', { exact: true }).fill('00:00');
   await button('Save planning policy').click();
   await button('Retry save').click();
   await page.getByText('Planning policy saved.').waitFor();
+  await page.getByText('Only with your approval').waitFor();
   await page.getByText('Clean', { exact: true }).waitFor();
   const [first, retry] = await page.evaluate(() => globalThis.writes);
   assert.deepEqual(first, retry);

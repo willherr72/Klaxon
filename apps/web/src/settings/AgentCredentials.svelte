@@ -2,7 +2,8 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { onDestroy, tick, untrack } from 'svelte';
-  import { SvelteDate } from 'svelte/reactivity';
+  import { connectionHint, credentialList, lastUsed, scopeLabels,
+    type Credential, type CredentialPage, type OAuthPrincipal, type Scope } from './agent-summary';
   import { blockInstallWhile } from './install-guard';
   import { errorCode } from '../contracts';
   import { backLayer } from '../ui/back-layer.svelte';
@@ -12,42 +13,7 @@
   import './settings.css';
   import './ks.css';
 
-  const scopeLabels = {
-    'tasks:read': 'Read tasks',
-    'tasks:write': 'Write tasks',
-    'planning:read': 'Read planning',
-    'planning:preview': 'Preview plans',
-    'planning:apply': 'Apply plans',
-    'reminders:write': 'Write reminders',
-    'deadlines:write': 'Change deadlines directly',
-    'captures:read': 'Read captures',
-    'captures:write': 'Create captures',
-    'activity:read': 'Read activity',
-    'activity:undo': 'Undo agent task changes',
-  } as const;
-  type Scope = keyof typeof scopeLabels;
-  type OAuthPrincipal = { issuer: string; subject: string; clientId: string };
-  type Credential = {
-    publicId: string;
-    label: string;
-    scopes: Scope[];
-    expiresAt: number;
-    revokedAt?: number;
-    oauthBindingAvailable?: boolean;
-    oauthBound?: boolean;
-    oauthCandidate?: OAuthPrincipal;
-    lastUsedAt?: number;
-    // Present when the grant came from Klaxon's own OAuth sign-in page.
-    oauthGrant?: { clientName: string; redirectHost: string; refreshedAt?: number };
-  };
-  // Present when Klaxon's built-in OAuth sign-in is enabled on the deployment.
-  type Pairing = { mcpUrl: string; armedUntil?: number };
-  type CredentialPage = { page: Credential[]; isDone: boolean; continueCursor: string; oauthPairing?: Pairing };
   type Issue = { workspaceId: string; label: string; scopes: Scope[]; expiresAt: number; tokenHash: string };
-  const list = makeFunctionReference<'query',
-    { workspaceId: string; paginationOpts: { cursor: string | null; numItems: number } }, CredentialPage>(
-    'agentCredentials:list',
-  );
   const issue = makeFunctionReference<'mutation', Issue, Credential>('agentCredentials:issue');
   const revoke = makeFunctionReference<'mutation', { workspaceId: string; publicId: string }, Credential>(
     'agentCredentials:revoke',
@@ -60,9 +26,10 @@
       'agentCredentials:bindOAuth',
     );
   /** `onOpenChange` hears true while one agent or one of the two ways to add an agent is open in place of the list. */
-  let { client, workspaceId, workspacePublicId, disabled, home = 0, onDirtyChange, onUnauthenticated, onOpenChange }: {
+  let { client, workspaceId, workspacePublicId, disabled, home = 0, now = $bindable(Date.now()), onDirtyChange, onUnauthenticated, onOpenChange }: {
     /** Changes when Settings asks for the list of agents again. */
     home?: number;
+    now?: number;
     client: ConvexClient;
     workspaceId: string;
     workspacePublicId: string;
@@ -102,8 +69,8 @@
   let pairingPending = $state(false);
   blockInstallWhile(() => pairingPending || Boolean(label));
   let pairingMessage = $state('');
-  let now = $state(Date.now());
-  const ticker = setInterval(() => { now = Date.now(); }, 15_000);
+  function refreshTime() { now = Date.now(); }
+  const ticker = setInterval(refreshTime, 15_000);
   const pairing = $derived(page?.oauthPairing);
   const pairingOpen = $derived(pairing?.armedUntil !== undefined && pairing.armedUntil > now);
   let error = $state('');
@@ -177,29 +144,12 @@
     return new Date(at).getFullYear() === new Date(now).getFullYear() ? dayOnly.format(at) : dayYear.format(at);
   }
 
-  /** "9:14 AM" today, "yesterday", then the date. */
-  function lastUsed(at: number) {
-    const today = new SvelteDate(now).setHours(0, 0, 0, 0);
-    return at >= today ? timeOnly.format(at) : at >= today - 86_400_000 ? 'yesterday' : shortDate(at);
-  }
-
-  /** "Tasks, planning and reminders": the areas a token reaches, without each permission. */
-  function access(scopes: Scope[]) {
-    const areas = [...new Set(scopes.map(scope => scope.split(':')[0]))];
-    if (!areas.length) return 'No permissions';
-    const shown = areas.length > 3 ? [...areas.slice(0, 2), `${areas.length - 2} more`] : areas;
-    const text = shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}` : shown[0];
-    return text[0].toUpperCase() + text.slice(1);
-  }
-
   function statusLine(row: Credential): { text: string; warn?: boolean } {
     if (row.revokedAt !== undefined) return { text: `Revoked ${shortDate(row.revokedAt)}` };
-    if (row.expiresAt <= now) return { text: `Expired ${shortDate(row.expiresAt)}`, warn: true };
-    const parts = row.oauthGrant ? ['Signed in through Klaxon', row.oauthGrant.redirectHost]
-      : [access(row.scopes), row.oauthBound ? 'OAuth enabled' : ''];
-    if (row.lastUsedAt !== undefined) parts.push(`last used ${lastUsed(row.lastUsedAt)}`);
-    if (!row.oauthGrant) parts.push(`expires ${shortDate(row.expiresAt)}`);
-    return { text: parts.filter(Boolean).join(' · ') };
+    if (row.expiresAt <= now) return { text: `Expired ${shortDate(row.expiresAt)} · ${lastUsed(row.lastUsedAt)}`, warn: true };
+    const source = row.oauthGrant ? 'Signed in through Klaxon' : row.oauthBound ? 'OAuth enabled' : '';
+    const permissions = row.scopes.map(scope => scopeLabels[scope]).join(', ');
+    return { text: [source, row.oauthGrant?.redirectHost, permissions, lastUsed(row.lastUsedAt), `Expires ${shortDate(row.expiresAt)}`].filter(Boolean).join(' · ') };
   }
 
   onDestroy(() => {
@@ -214,7 +164,7 @@
     let subscribed = true;
     page = undefined;
     loadError = false;
-    const unsubscribe = watchQuery(client, list, { workspaceId, paginationOpts: { cursor: cursors.at(-1) ?? null, numItems: 25 } },
+    const unsubscribe = watchQuery(client, credentialList, { workspaceId, paginationOpts: { cursor: cursors.at(-1) ?? null, numItems: 25 } },
       value => {
         if (!subscribed || !alive || retry !== refresh) return;
         page = value;
@@ -380,6 +330,8 @@
 
 </script>
 
+<svelte:document onvisibilitychange={refreshTime} />
+<svelte:window onfocus={refreshTime} onpageshow={refreshTime} />
 
 {#snippet messages()}
   {#if error && !selection}<p class="ks-callout" data-tone="error" role="alert"><Icon name="alert" /><span>{error}</span></p>{/if}
@@ -486,15 +438,15 @@
         <h2 class="ks-group">Access</h2>
         <div class="ks-list">
           <div class="ks-row ks-row-block">
-            <span>May do</span>
+            <span>{active ? 'May do' : 'Previous permissions'}</span>
             <span class="ks-chips">
               {#each row.scopes as scope (scope)}<span class="ks-chip">{scopeLabels[scope]}</span>{/each}
             </span>
           </div>
-          {#if row.lastUsedAt !== undefined}
-            <div class="ks-row"><span class="ks-txt">Last used<span class="ks-sub"><time datetime={new Date(row.lastUsedAt).toISOString()}>{
-              format.format(row.lastUsedAt)}</time></span></span></div>
-          {/if}
+          <div class="ks-row"><span class="ks-txt">Last used<span class="ks-sub">
+            {#if row.lastUsedAt !== undefined}<time datetime={new Date(row.lastUsedAt).toISOString()}>{format.format(row.lastUsedAt)}</time>
+            {:else}Never{/if}
+          </span></span></div>
           {#if row.revokedAt !== undefined}
             <div class="ks-row"><span class="ks-txt">Revoked<span class="ks-sub"><time datetime={new Date(row.revokedAt).toISOString()}>{
               format.format(row.revokedAt)}</time></span></span></div>
@@ -503,6 +455,9 @@
               datetime={new Date(row.expiresAt).toISOString()}>{format.format(row.expiresAt)}</time></span></span></div>
           {/if}
         </div>
+        {#if !active}
+          <p class="ks-note">{connectionHint(pairing, row)}</p>
+        {/if}
         {#if !row.oauthGrant}
           <h2 class="ks-group">OAuth setup identifiers</h2>
           <div class="ks-list">

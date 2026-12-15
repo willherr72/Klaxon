@@ -8,7 +8,9 @@
   import WorkstreamSelect from '../projects/WorkstreamSelect.svelte';
   import { assignWorkstream, workstreamOf } from '../projects/workstreams';
   import { detailApi, type DetailPatch, type TaskDetail } from '../task-detail/detail-contract';
-  import { localDateTime, taskDraft, taskPatch } from '../task-detail/draft';
+  import { deadlineInput, deadlineLabel, deviceEquivalent } from '../task-detail/deadline';
+  import { workspaceDates } from '../task-detail/workspace-dates.svelte';
+  import { taskDraft, taskPatch } from '../task-detail/draft';
   import { backLayer } from '../ui/back-layer.svelte';
   import { sheetDrag } from '../ui/gestures';
   import Icon from '../ui/Icon.svelte';
@@ -23,11 +25,11 @@
 
   const icons = { inbox: 'inbox', ready: 'circle', in_progress: 'progress', waiting: 'hourglass', done: 'checkcircle' } as const;
   const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   const label = (date: string) => shortDate.format(Date.parse(date + 'T12:00:00Z'));
-  let today = $state(localDateTime(Date.now()).slice(0, 10));
-  const monday = $derived(addDays(today, 7 - (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7));
-  const presets = $derived([['Today', today], ['Tomorrow', addDays(today, 1)], ['Next Mon', monday]]);
+  const dates = workspaceDates(() => ({ client, workspaceId }));
+  const today = $derived(dates.today);
+  const monday = $derived(today && addDays(today, 7 - (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7));
+  const presets = $derived(today ? [['Today', today], ['Tomorrow', addDays(today, 1)], ['Next Mon', monday]] : []);
   let dialog: HTMLDialogElement;
   // Releasing the finger that opened the sheet can generate a click on the backdrop or a control under it.
   let pressedInside = false;
@@ -47,13 +49,16 @@
   let reload = $state(0);
   let error = $state('');
   let message = $state('');
-  let calendar = $state.raw<TaskDetail>();
+  let calendar = $state.raw<{ task: TaskDetail; timezone: string }>();
   let undo = $state.raw<FunctionArgs<typeof undoChange>>();
   let alive = true;
   const workstream = $derived(task && workstreamOf(task, task.projectWorkstreams));
   const due = $derived(task?.deadline);
-  const date = $derived(due?.kind === 'instant' ? localDateTime(due.at).split('T')[0] : due?.date);
-  const time = $derived(due?.kind === 'instant' ? localDateTime(due.at).split('T')[1] : '');
+  const timezone = $derived((due?.kind === 'instant' && due.timezone) || dates.timezone);
+  const wall = $derived(due?.kind === 'instant' && timezone ? deadlineInput(due.at, timezone) : '');
+  const date = $derived(due?.kind === 'date' ? due.date : wall.split('T')[0]);
+  const time = $derived(wall.split('T')[1] ?? '');
+  const equivalent = $derived(due?.kind === 'instant' && timezone ? deviceEquivalent(due.at, timezone) : '');
   const ready = $derived(!busy && !failed && connectionCount !== undefined && observed === connectionCount &&
     task && task.revision >= requiredRevision && task.status !== 'archived');
 
@@ -78,13 +83,11 @@
     const observer = new ResizeObserver(position);
     observer.observe(dialog);
     window.addEventListener('resize', resize);
-    const timer = setInterval(() => { today = localDateTime(Date.now()).slice(0, 10); }, 30_000);
     return () => {
       alive = false;
       delete row.dataset.quickOpen;
       observer.disconnect();
       window.removeEventListener('resize', resize);
-      clearInterval(timer);
       dialog.close();
     };
   });
@@ -172,12 +175,17 @@
 
   function setDue(day: string, at: string) {
     if (!task || !ready) return;
-    if (calendar && calendar.revision !== task.revision) {
+    if (calendar && calendar.task.revision !== task.revision) {
       calendar = undefined;
       error = 'This task changed while you were choosing a date. Review it and try again.';
       return;
     }
-    const draft = taskDraft(task);
+    if (calendar && calendar.timezone !== timezone) {
+      calendar = undefined;
+      error = 'The time zone changed. Review the date and try again.';
+      return;
+    }
+    const draft = taskDraft(task, dates.timezone);
     try {
       void change(taskPatch(task, { ...draft, deadlineType: at ? 'instant' : 'date',
         deadlineDate: day, deadlineTime: day + 'T' + at }));
@@ -206,20 +214,26 @@
     {:else if !task}
       <p role="status">{connectionCount === undefined ? 'Reconnect to edit this task.' : 'Loading task…'}</p>
     {:else}
+      {#if dates.failed}
+        <p role="alert">Could not load the workspace time zone. <button onclick={dates.retry}>Retry</button></p>
+      {/if}
       {#if calendar}
-        <DueCalendar initial={date ?? today} initialTime={time} {today} disabled={!ready} onBack={back} onSet={setDue} />
+        <DueCalendar initial={date || today} initialTime={time} {today} timezone={calendar.timezone} saved={calendar.task.deadline}
+          disabled={!ready || !today} onBack={back} onSet={setDue} />
       {:else}
         <section aria-label="Due date">
           <div class="line label"><Icon name="flag" size={14} />Due date
-            <strong>{date ? label(date) : 'No date'}{due?.kind === 'instant' ? ' · ' + clock.format(due.at) : ''}</strong>
+            <strong>{due?.kind === 'instant' ? (timezone ? deadlineLabel(due.at, timezone) : 'Time zone unavailable')
+              : date ? label(date) : 'No date'}</strong>
           </div>
+          {#if equivalent}<div class="equivalent">On this device {equivalent}</div>{/if}
           <div class="days">
             {#each presets as [name, day] (name)}
               <button disabled={!ready} aria-pressed={day === date} onclick={() => setDue(day, time)}>{name}<small>{label(day)}</small></button>
             {/each}
           </div>
           <div class="line dates">
-            <button disabled={!ready} onclick={() => { calendar = task ?? undefined; error = ''; }}>
+            <button disabled={!ready || !today} onclick={() => { if (task) calendar = { task, timezone }; error = ''; }}>
               <Icon name="calendar" size={15} />Pick date &amp; time <Icon name="right" size={13} />
             </button>
             {#if due}<button disabled={!ready} onclick={() => change({ deadline: null })}>Clear date</button>{/if}
@@ -273,6 +287,7 @@
   section { padding: 13px 14px; }
   .label { margin-bottom: 10px; font-size: 12px; color: var(--planner-text-secondary); font-weight: 590; }
   .label strong { margin-left: auto; color: var(--planner-accent); font-weight: 520; }
+  .equivalent { text-align: right; color: var(--planner-text-secondary); font-size: 12px; margin: -6px 0 10px; }
   .days { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
   .days button { display: block; border: 1px solid color-mix(in srgb, var(--planner-border) 78%, var(--planner-text-muted));
     padding: 7px 1px; border-radius: 7px; color: var(--planner-text); line-height: 18px; font-weight: 550; font-size: 12.5px; }

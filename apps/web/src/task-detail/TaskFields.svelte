@@ -8,15 +8,18 @@
   import { canEditRepeat, priorities, repeatOptions, type Project, type TaskDetail } from './detail-contract';
   import { cleanTagName, isPlanningTag, listedTag, tagInputLimit, tagKey, tagState } from '../tags/tags.svelte';
   import '../tags/tags.css';
+  import { addDays } from '../overview/queries';
+  import { deadlineInstant, deadlineLabel, deviceEquivalent } from './deadline';
   import { draftTags, estimateLimit, type TaskDraft } from './draft';
 
   let {
-    part, task, showWorkstreams = false, draft = $bindable(), projects = [], projectError = '', projectsLoading = false, moreProjects = false, loadProjects,
+    part, task, today = '', showWorkstreams = false, draft = $bindable(), projects = [], projectError = '', projectsLoading = false, moreProjects = false, loadProjects,
     locked, lead, statusNote, onFlush, onMore,
   }: {
     /** The task itself (title, the four quick chips and notes), or the less used fields behind More options. */
     part: 'main' | 'more';
     task: TaskDetail;
+    today?: string;
     showWorkstreams?: boolean;
     draft: TaskDraft;
     projects?: Project[];
@@ -65,26 +68,23 @@
 
   const weekday = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short' });
   const monthDay = new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
-  const instantFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  function localDay(offset = 0) {
-    const now = new Date();
-    return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate() + offset)).toISOString().slice(0, 10);
-  }
-  /** "Today", "Tomorrow", a weekday within the coming week, otherwise "Dec 12". */
+  const dueAt = $derived(draft.deadlineType === 'instant'
+    ? deadlineInstant(draft.deadlineTime, draft.deadlineTimezone, task.deadline) : undefined);
+  const equivalent = $derived(deviceEquivalent(dueAt, draft.deadlineTimezone));
   function dayLabel(date: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return date;
-    if (date === localDay()) return 'Today';
-    if (date === localDay(1)) return 'Tomorrow';
-    if (date === localDay(-1)) return 'Yesterday';
     const at = new Date(date + 'T12:00:00Z');
-    return date > localDay() && date < localDay(7) ? weekday.format(at) : monthDay.format(at);
+    if (today) {
+      if (date === today) return 'today';
+      if (date === addDays(today, 1)) return 'tomorrow';
+      if (date === addDays(today, -1)) return 'yesterday';
+      if (date > today && date < addDays(today, 7)) return weekday.format(at);
+    }
+    return monthDay.format(at);
   }
   const dueLabel = $derived.by(() => {
-    if (draft.deadlineType === 'date' && draft.deadlineDate) return `Due ${dayLabel(draft.deadlineDate).replace(/^T/, 't')}`;
-    if (draft.deadlineType === 'instant' && draft.deadlineTime) {
-      const at = Date.parse(draft.deadlineTime);
-      return Number.isFinite(at) ? `Due ${instantFormat.format(at)}` : 'Due';
-    }
+    if (draft.deadlineType === 'date' && draft.deadlineDate) return `Due ${dayLabel(draft.deadlineDate)}`;
+    if (dueAt !== undefined) return 'Due ' + deadlineLabel(dueAt, draft.deadlineTimezone);
     return 'Due date';
   });
   const priorityLabel = $derived(draft.priority === 'urgent' ? 'P1' : draft.priority === 'high' ? 'P2'
@@ -153,7 +153,7 @@
       <!-- Quick chips: each shows its value and is its own control, so one tap changes it. -->
       <div class="task-detail-chips">
         <span class="task-detail-chip" data-set={draft.plannedDate ? '' : undefined}>
-          <Icon name="calendar" /><span aria-hidden="true">{draft.plannedDate ? dayLabel(draft.plannedDate) : 'No date'}</span>
+          <Icon name="calendar" /><span aria-hidden="true">{draft.plannedDate ? 'Planned ' + dayLabel(draft.plannedDate) : 'Not planned'}</span>
           <input type="date" aria-label="Planned date" bind:value={draft.plannedDate} required={Boolean(draft.repeat)} onclick={openPicker} />
         </span>
         <span class="task-detail-chip" data-set={draft.estimateMinutes ? '' : undefined}>
@@ -279,21 +279,26 @@
           <select aria-label="Deadline type" bind:value={draft.deadlineType}>
             <option value="none">No deadline</option>
             <option value="date">Date only</option>
-            <option value="instant">Specific date and time</option>
+            <option value="instant" disabled={!draft.deadlineTimezone}>Specific date and time</option>
           </select>
         </label>
         {#if draft.deadlineType === 'date'}
           <label class="task-detail-row"><span class="task-detail-label">Deadline date</span>
             <input type="date" bind:value={draft.deadlineDate} required /></label>
         {:else if draft.deadlineType === 'instant'}
-          <!-- One field, in this device's time. The saved time zone follows the device when the time is changed. -->
-          <label class="task-detail-row"><span class="task-detail-label">Deadline time</span>
+          <div class="task-detail-row">
+            <label class="task-detail-label" for={fieldId + '-time'}>Deadline time</label>
             {#if usesExtendedYear}
-              <input value={draft.deadlineTime} onchange={event => { draft.deadlineTime = event.currentTarget.value; }} required />
+              <input id={fieldId + '-time'} aria-describedby={fieldId + '-zone'} value={draft.deadlineTime}
+                onchange={event => { draft.deadlineTime = event.currentTarget.value; }} required />
             {:else}
-              <input type="datetime-local" bind:value={draft.deadlineTime} required />
+              <input id={fieldId + '-time'} aria-describedby={fieldId + '-zone'} type="datetime-local"
+                bind:value={draft.deadlineTime} disabled={!draft.deadlineTimezone} required />
             {/if}
-          </label>
+            <small class="task-detail-hint" id={fieldId + '-zone'}>
+              {draft.deadlineTimezone || 'Workspace time zone unavailable'}{equivalent ? ' · On this device ' + equivalent : ''}
+            </small>
+          </div>
         {/if}
         <label class="task-detail-row"><span class="task-detail-label">Waiting for</span>
           <input bind:value={draft.waitingPerson} maxlength="512" placeholder="Nobody" /></label>

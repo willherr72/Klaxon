@@ -63,10 +63,14 @@ before(async () => {
             startAt: at('2026-12-04T17:30:00Z'), endAt: at('2026-12-04T19:00:00Z') }],
           unscheduled: [{ taskPublicId: 'permit', taskTitle: 'Renew parking permit', reason: 'missing_estimate', remainingMinutes: 30 }],
           carryForwards: [{ taskPublicId: 'login', taskTitle: 'Flaky Android login test', expectedRevision: 4, fromDate: '2026-12-01', toDate: '2026-12-04' }] };
-        let plans = scenario === 'empty' ? [] : scenario === 'detailed' ? [detailed] : [plan, carry];
+        let plans = ['empty', 'deadlines-only', 'deadline-error'].includes(scenario) ? [] : scenario === 'detailed' ? [detailed] : [plan, carry];
+        if (scenario === 'clock-change') plans = [{ ...detailed, localDate: '2028-11-05', placements: [{
+          ...detailed.placements[0], previousStartAt: at('2028-11-05T06:15Z'), previousEndAt: at('2028-11-05T07:15Z'),
+          startAt: at('2028-11-05T08:00Z'), endAt: at('2028-11-05T09:00Z'),
+        }] }];
         // Dot's own deadline suggestions: two imported placeholders, one imported date that may be real, one changed task.
         const placeholder = { kind: 'instant', at: at('2026-11-18T21:23:00Z') };
-        let deadlines = scenario === 'deadlines' ? [{ publicId: 'deadlines-1', revision: 1, reason: 'Clear imported placeholders from Today',
+        let deadlines = scenario.startsWith('deadlines') ? [{ publicId: 'deadlines-1', revision: 1, reason: 'Clear imported placeholders from Today',
           createdAt: at('2026-12-04T15:00:00Z'), expiresAt: at('2026-12-05T15:00:00Z'), timezone, agentLabel: 'Dot', items: [
             { taskPublicId: 'erd-393', title: 'ERD-393 — ToolHub Mobile Android foundation', status: 'ready', plannedDate: null,
               before: placeholder, after: null, signals: ['source:legacy_import', 'imported_without_time_zone', 'equals_creation_time'],
@@ -104,7 +108,12 @@ before(async () => {
             queueMicrotask(() => {
               if (stopped || scenario === 'offline') return;
               reads = [...reads, { name, args }];
-              if (name === 'planning:getPreferences') deliver({ timezone, publicId: 'prefs', revision: 1 });
+              if (name === 'agentCredentials:list') {
+                if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
+                else deliver({ page: [{ label: 'Dot', expiresAt: at('2027-12-01T00:00Z'),
+                  scopes: ['planning:read', 'planning:preview', 'planning:apply'] }], isDone: true, continueCursor: 'end' });
+              } else if (name === 'activity:list') deliver({ page: [{ actor: 'Agent - Dot', action: 'planning.apply', createdAt: at('2026-12-02T13:00Z') }] });
+              else if (name === 'planning:getPreferences') deliver({ timezone, publicId: 'prefs', revision: 1 });
               else if (name === 'agenda:today') {
                 if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
                 else deliver({ needsReplan: false, ...(scenario === 'empty' ? {} : { briefing: ${JSON.stringify(briefing)} }) });
@@ -114,7 +123,10 @@ before(async () => {
                   planApplication: scenario === 'detailed' || scenario === 'windows' ? 'automatic' : 'review',
                   schedule: scenario === 'windows' ? [{ weekday: 0, startMinute: 540, endMinute: 1020 }] : [],
                   scope: { kind: 'all' }, excludedTaskPublicIds: [], excludedProjectPublicIds: [] } });
-              } else if (name === 'deadlineProposals:pending') deliver(deadlines);
+              } else if (name === 'deadlineProposals:pending') {
+                if (scenario === 'deadline-error') fail(new Error('No deadline read'));
+                else deliver(deadlines);
+              }
               else if (name !== 'agentPlans:pending') fail(new Error('Unexpected query ' + name));
               else if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
               else if (scenario === 'signed-out') fail(new ConvexError('UNAUTHENTICATED'));
@@ -262,7 +274,7 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual((await box(brief.locator('svg'))).slice(2), [16, 16]);
   // It is the planner's today that is read, not the device's.
   const reads = await output(page, 'Reads');
-  assert.deepEqual(reads.map(read => read.name).sort(), ['agenda:today', 'agentPlans:pending', 'autonomy:get', 'deadlineProposals:pending', 'planning:getPreferences']);
+  assert.deepEqual(reads.map(read => read.name).sort(), ['activity:list', 'agenda:today', 'agentCredentials:list', 'agentPlans:pending', 'autonomy:get', 'deadlineProposals:pending', 'planning:getPreferences']);
   assert.deepEqual(reads.find(read => read.name === 'agenda:today').args,
     { workspaceId: 'w', localDate: '2026-12-02', timezone: 'America/Chicago', asOf: Date.parse(now) });
   assert.deepEqual(reads.find(read => read.name === 'agentPlans:pending').args, { workspaceId: 'w' });
@@ -275,16 +287,16 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
     ['Plan for today', 'Carry two tasks to tomorrow']);
 
   // The first card: the plan's reason and expiry, three time blocks in the plan's time zone and one task without a place.
-  assert.equal(await today.locator('.dot-card-sub').textContent(), 'Three time blocks around your meetings · expires at 6:00 pm');
+  assert.equal(await today.locator('.dot-card-sub').textContent(), 'Three time blocks around your meetings · Expires Dec 2, 6:00 PM CST');
   assert.deepEqual(await rows(today), [
-    ['9:30 – 11:00', 'Fix CSV export dropping time zones'],
-    ['1:00 – 1:45', 'Review PR: Refresh Outlook sync window daily'],
-    ['3:30 – 4:30', 'Draft Q1 test plan for firmware release'],
+    ['9:30 am – 11:00 am', 'Fix CSV export dropping time zones'],
+    ['1:00 pm – 1:45 pm', 'Review PR: Refresh Outlook sync window daily'],
+    ['3:30 pm – 4:30 pm', 'Draft Q1 test plan for firmware release'],
     ['Not placed', 'Renew parking permit No free time left that day'],
   ]);
   assert.deepEqual((await rows(today, true)).map(row => row[0]), ['9:30 am to 11:00 am', '1:00 pm to 1:45 pm', '3:30 pm to 4:30 pm', 'Not placed']);
   assert.equal(await today.getByRole('list', { name: 'Changes' }).getByRole('listitem').count(), 4);
-  assert.deepEqual(await box(today), [16, 250, 358, 290]);
+  assert.deepEqual(await box(today), [16, 250, 358, 308]);
   assert.deepEqual(await style(today, 'background-color', 'border-radius', 'padding-top', 'padding-left', 'row-gap'),
     ['rgb(27, 29, 35)', '10px', '12px', '12px', '10px']);
   assert.match((await style(today, 'box-shadow'))[0], /^rgba\(255, 255, 255, 0\.06\) 0px 0px 0px 1px, rgba\(0, 0, 0, 0\.6\) 0px 1px 3px 0px$/);
@@ -304,8 +316,8 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   // Buttons are drawn 36px tall and take touches over 44px.
   const approve = today.getByRole('button', { name: 'Approve' });
   const reject = today.getByRole('button', { name: 'Reject' });
-  assert.deepEqual(await box(approve), [28, 492, 87, 36]);
-  assert.deepEqual((await box(reject)).slice(0, 2), [123, 492]);
+  assert.deepEqual(await box(approve), [28, 510, 87, 36]);
+  assert.deepEqual((await box(reject)).slice(0, 2), [123, 510]);
   assert.deepEqual(await style(approve, 'background-color', 'color', 'font-weight', 'border-radius'), ['rgb(114, 207, 210)', 'rgb(4, 42, 46)', '500', '8px']);
   assert.deepEqual(await style(reject, 'background-color', 'border-top-color', 'font-weight'), ['rgba(0, 0, 0, 0)', 'rgb(44, 46, 54)', '400']);
   for (const button of await page.getByRole('button').all()) {
@@ -322,15 +334,15 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
 
   // The second card moves two tasks to another day.
   const carried = card(page, 'Carry two tasks to tomorrow');
-  assert.equal(await carried.locator('.dot-card-sub').textContent(), 'They were planned for yesterday and are still open · expires at 6:00 pm');
-  assert.deepEqual(await rows(carried), [['To Thu, Dec 3', 'Flaky Android login test'], ['To Thu, Dec 3', 'Write MergeLane migration notes']]);
-  assert.deepEqual(await carried.locator('time').evaluateAll(times => times.map(time => time.dateTime)), ['2026-12-03', '2026-12-03']);
+  assert.equal(await carried.locator('.dot-card-sub').textContent(), 'They were planned for yesterday and are still open · Expires Dec 2, 6:00 PM CST');
+  assert.deepEqual(await rows(carried), [['To Thu, Dec 3', 'Flaky Android login test From Tue, Dec 1'], ['To Thu, Dec 3', 'Write MergeLane migration notes From Tue, Dec 1']]);
+  assert.deepEqual(await carried.locator('time').evaluateAll(times => times.map(time => time.dateTime)), ['2026-12-03', '2026-12-01', '2026-12-03', '2026-12-01']);
   assert.equal((await style(carried.locator('.dot-bar').first(), 'background-color'))[0], 'rgb(121, 168, 250)');
-  assert.equal((await box(carried))[1], 548);
+  assert.equal((await box(carried))[1], 566);
 
   // The last row opens Settings on what Dot may do.
   const row = page.getByRole('link', { name: /What Dot may do on its own/ });
-  assert.equal(await row.locator('.kp-sub').textContent(), 'Asks before changing your plan');
+  assert.equal(await row.locator('.kp-sub').textContent(), '1 agent · Plans need approval · Never used');
   assert.equal(await row.getAttribute('href'), '#/settings');
   const rowBox = await box(row);
   assert.deepEqual([rowBox[0], rowBox[2], rowBox[3]], [16, 358, 52]);
@@ -355,12 +367,30 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   if (process.env.KLAXON_SCREENSHOT_DIR) await light.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone-light.png') });
 });
 
+test('a deadline alone counts once, expires on resume, and a failed read never means zero', async t => {
+  const page = await open(t, { scenario: 'deadlines-only' });
+  await page.getByText('Dot suggests 4 deadline changes').waitFor();
+  assert.equal(await subtitle(page), '1 suggestion waiting for you');
+  assert.equal(await page.getByText(/Nothing waiting/).count(), 0);
+  await page.clock.setFixedTime(new Date('2026-12-05T15:00:01Z'));
+  await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByText(/Nothing waiting/).waitFor();
+  assert.equal(await subtitle(page), 'No suggestions waiting');
+  assert.equal(await page.getByRole('article').count(), 0);
+  const failed = await open(t, { scenario: 'deadline-error' });
+  await failed.getByText('Suggestions could not be loaded.').waitFor();
+  assert.equal(await subtitle(failed), 'Could not check for suggestions');
+  assert.equal(await failed.getByText(/Nothing waiting/).count(), 0);
+});
+
 test('Dot’s deadline suggestions pre-select only imported placeholders and apply exactly what is selected', async t => {
   const page = await open(t, { scenario: 'deadlines' });
   const card = page.getByRole('article', { name: 'Dot suggests 4 deadline changes' });
   await card.waitFor();
+  assert.equal(await subtitle(page), '3 suggestions waiting for you');
   const box = name => card.getByRole('checkbox', { name });
   assert.equal(await box(/ERD-393/).isChecked(), true);
+  assert.match(await card.locator('.deadline-change').first().textContent(), /3:23 PM CST/);
   assert.equal(await box(/ERD-1590/).isChecked(), true);
   // An imported date that may be real is left for the owner, and a task that changed cannot be selected.
   assert.equal(await box(/Rotation Stick/).isChecked(), false);
@@ -378,11 +408,33 @@ test('Dot’s deadline suggestions pre-select only imported placeholders and app
   assert.equal(await card.count(), 0);
 });
 
-test('one tap on Approve sends the decision once and the card leaves the list', async t => {
-  const page = await open(t, { scenario: 'slow' });
+async function decide(card, decision) {
+  await card.getByRole('button', { name: decision, exact: true }).click();
+  await card.getByRole('button', { name: decision === 'Approve' ? 'Confirm approval' : 'Confirm rejection' }).click();
+}
+
+test('a cancelled or superseded confirmation never writes a decision', async t => {
+  const page = await open(t);
   const today = card(page, 'Plan for today');
   await today.getByRole('button', { name: 'Approve' }).click();
-  // No second step: the decision is already out, and nothing else can be decided meanwhile.
+  await today.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await today.locator('button:focus').textContent(), 'Approve');
+  await today.getByRole('button', { name: 'Reject' }).click();
+  await today.getByRole('button', { name: 'Cancel' }).press('Enter');
+  assert.equal(await today.locator('button:focus').textContent(), 'Reject');
+  await today.getByRole('button', { name: 'Reject' }).click();
+  await today.getByRole('button', { name: 'Confirm rejection' }).waitFor();
+  await page.evaluate(() => globalThis.revise('plan-today'));
+  await today.getByRole('button', { name: 'Approve' }).waitFor();
+  assert.deepEqual(await writes(page), []);
+  await page.getByRole('link', { name: /Activity.*Agent - Dot.*Daily plan updated/ }).waitFor();
+});
+
+test('confirming approval sends the decision once and the card leaves the list', async t => {
+  const page = await open(t, { scenario: 'slow' });
+  const today = card(page, 'Plan for today');
+  await decide(today, 'Approve');
+  // After confirmation the decision is out, and nothing else can be decided meanwhile.
   await today.getByRole('button', { name: 'Approving…' }).waitFor();
   assert.equal(await page.getByRole('button', { name: /Confirm/ }).count(), 0);
   assert.equal(await today.getByRole('button', { name: 'Approving…' }).isDisabled(), true);
@@ -405,7 +457,7 @@ test('one tap on Approve sends the decision once and the card leaves the list', 
   assert.match(sent.args.operationId, /^[0-9a-f-]{36}$/);
   assert.deepEqual({ ...sent.args, operationId: '' }, { workspaceId: 'w', publicId: 'plan-today', expectedRevision: 3, operationId: '' });
   // The other suggestion can be decided next, as its own operation.
-  await other.getByRole('button', { name: 'Approve' }).click();
+  await decide(other, 'Approve');
   await page.waitForFunction(() => globalThis.document.querySelectorAll('article').length === 0);
   const second = (await writes(page))[1];
   assert.deepEqual([second.name, second.args.publicId, second.args.expectedRevision], ['agentPlans:approve', 'plan-carry', 1]);
@@ -414,10 +466,10 @@ test('one tap on Approve sends the decision once and the card leaves the list', 
   await page.getByText('Nothing waiting. Dot\'s suggestions show up here.').waitFor();
 });
 
-test('one tap on Reject sends the rejection once and the card leaves the list', async t => {
+test('confirming rejection sends the rejection once and the card leaves the list', async t => {
   const page = await open(t, { scenario: 'slow' });
   const carried = card(page, 'Carry two tasks to tomorrow');
-  await carried.getByRole('button', { name: 'Reject' }).click();
+  await decide(carried, 'Reject');
   await carried.getByRole('button', { name: 'Rejecting…' }).waitFor();
   assert.equal(await carried.getByRole('button', { name: 'Approve' }).isDisabled(), true);
   await page.getByRole('status').filter({ hasText: 'Suggestion rejected.' }).waitFor();
@@ -431,7 +483,7 @@ test('one tap on Reject sends the rejection once and the card leaves the list', 
 test('a schedule that changed keeps the card, explains itself and only allows rejecting', async t => {
   const page = await open(t, { scenario: 'stale' });
   const today = card(page, 'Plan for today');
-  await today.getByRole('button', { name: 'Approve' }).click();
+  await decide(today, 'Approve');
   await today.getByRole('alert').filter({ hasText: 'The schedule changed after the agent generated this suggestion.' }).waitFor();
   await today.getByText('This revision can no longer be applied.').waitFor();
   assert.equal(await today.getByRole('button', { name: 'Approve' }).isDisabled(), true);
@@ -439,7 +491,7 @@ test('a schedule that changed keeps the card, explains itself and only allows re
   assert.equal(await pending(page), 'no');
   // The other suggestion is not affected.
   assert.equal(await card(page, 'Carry two tasks to tomorrow').getByRole('button', { name: 'Approve' }).isEnabled(), true);
-  await today.getByRole('button', { name: 'Reject' }).click();
+  await decide(today, 'Reject');
   await page.getByRole('status').filter({ hasText: 'Suggestion rejected.' }).waitFor();
   assert.equal(await today.count(), 0);
   assert.equal(await page.getByRole('alert').count(), 0);
@@ -447,7 +499,7 @@ test('a schedule that changed keeps the card, explains itself and only allows re
     [['agentPlans:approve', 'plan-today', 3], ['agentPlans:reject', 'plan-today', 3]]);
   // A newer revision of a refused suggestion can be approved again.
   const revised = await open(t, { scenario: 'stale' });
-  await card(revised, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
+  await decide(card(revised, 'Plan for today'), 'Approve');
   await card(revised, 'Plan for today').getByText('This revision can no longer be applied.').waitFor();
   await revised.evaluate(() => globalThis.revise('plan-today'));
   await revised.waitForFunction(() => !globalThis.document.body.textContent.includes('This revision can no longer be applied.'));
@@ -459,7 +511,7 @@ test('a decision that could not be confirmed is tried again as the same operatio
   // The request is lost: the card stays and offers the retry itself.
   const page = await open(t, { scenario: 'lost-request' });
   const today = card(page, 'Plan for today');
-  await today.getByRole('button', { name: 'Approve' }).click();
+  await decide(today, 'Approve');
   await today.getByRole('alert').filter({ hasText: 'The decision could not be confirmed. Retry the same decision.' }).waitFor();
   assert.equal(await pending(page), 'yes');
   assert.equal(await today.getByRole('button', { name: 'Approve' }).count(), 0);
@@ -481,7 +533,7 @@ test('a decision that could not be confirmed is tried again as the same operatio
 
   // The answer is lost: the suggestion is already gone from the list, so the retry is offered above it.
   const answered = await open(t, { scenario: 'lost-answer' });
-  await card(answered, 'Carry two tasks to tomorrow').getByRole('button', { name: 'Reject' }).click();
+  await decide(card(answered, 'Carry two tasks to tomorrow'), 'Reject');
   await answered.getByRole('alert').filter({ hasText: 'The decision could not be confirmed. Retry the same decision.' }).waitFor();
   assert.equal(await card(answered, 'Carry two tasks to tomorrow').count(), 0);
   assert.equal(await pending(answered), 'yes');
@@ -498,7 +550,7 @@ test('a decision that could not be confirmed is tried again as the same operatio
 test('refused decisions say why', async t => {
   // The suggestion changed under the decision: it leaves the list and the reason is shown above it.
   const gone = await open(t, { scenario: 'gone' });
-  await card(gone, 'Plan for today').getByRole('button', { name: 'Reject' }).click();
+  await decide(card(gone, 'Plan for today'), 'Reject');
   await gone.getByRole('alert').filter({ hasText: 'The suggestion changed or is no longer available.' }).waitFor();
   assert.equal(await card(gone, 'Plan for today').count(), 0);
   assert.equal(await subtitle(gone), '1 suggestion waiting for you');
@@ -507,14 +559,14 @@ test('refused decisions say why', async t => {
   // A refusal that leaves the suggestion as it was is shown in its card, and it can be decided again.
   const limit = await open(t, { scenario: 'limit' });
   const today = card(limit, 'Plan for today');
-  await today.getByRole('button', { name: 'Approve' }).click();
+  await decide(today, 'Approve');
   await today.getByRole('alert').filter({ hasText: 'This change exceeds the number of scheduled records Klaxon can check at once.' }).waitFor();
   assert.equal(await today.getByRole('button', { name: 'Approve' }).isEnabled(), true);
   assert.equal(await pending(limit), 'no');
 
   // A session that ended hands over to the app.
   const session = await open(t, { scenario: 'expired-session' });
-  await card(session, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
+  await decide(card(session, 'Plan for today'), 'Approve');
   await session.getByRole('alert').filter({ hasText: 'Sign in again to review suggestions.' }).waitFor();
   assert.equal(await session.getByRole('status', { name: 'Signed out' }).textContent(), 'yes');
   assert.equal(await session.getByRole('article').count(), 0);
@@ -537,7 +589,7 @@ test('a suggestion expires in place, without buttons', async t => {
   // A decision that is still unconfirmed when its suggestion expires can be settled all the same.
   const unsettled = await open(t, { scenario: 'lost-request' });
   const today = card(unsettled, 'Plan for today');
-  await today.getByRole('button', { name: 'Approve' }).click();
+  await decide(today, 'Approve');
   await today.getByRole('button', { name: 'Retry decision' }).waitFor();
   await unsettled.clock.setFixedTime(new Date('2026-12-03T00:00:01Z'));
   await unsettled.evaluate(() => globalThis.revise('plan-carry'));
@@ -548,33 +600,42 @@ test('a suggestion expires in place, without buttons', async t => {
   assert.equal(await unsettled.getByRole('status', { name: 'Decision pending' }).textContent(), 'no');
 });
 
+test('phone review distinguishes both ends of a move across the repeated hour', async t => {
+  const page = await open(t, { scenario: 'clock-change' });
+  const plan = card(page, 'Plan for Sun, Nov 5');
+  await plan.waitFor();
+  assert.deepEqual((await rows(plan))[0],
+    ['2:00 am CST – 3:00 am CST', 'Draft Q1 test plan Moved from 1:15 am CDT to 1:15 am CST']);
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
+});
+
 test('a plan shows everything it changes', async t => {
   const page = await open(t, { scenario: 'detailed' });
   const friday = card(page, 'Plan for Fri, Dec 4');
   await friday.waitFor();
   // Without a reason from Dot the card counts its changes.
   assert.equal(await friday.locator('.dot-card-sub').textContent(),
-    '1 time block, 1 task not placed, 1 task carried forward · expires at 8:10 am');
+    '1 time block, 1 task not placed, 1 task carried forward · Expires Dec 2, 8:10 AM CST');
   // A date wider than the column keeps its one line.
   assert.equal((await friday.locator('.dot-change[data-kind="carry"] .dot-when').boundingBox()).height, 18);
   assert.deepEqual(await rows(friday), [
-    ['11:30 – 1:00', 'Draft Q1 test plan Moved from 9:00'],
+    ['11:30 am – 1:00 pm', 'Draft Q1 test plan Moved from 9:00 am to 10:00 am'],
     ['Not placed', 'Renew parking permit Needs an estimate first · 30 min remaining'],
-    ['To Fri, Dec 4', 'Flaky Android login test'],
+    ['To Fri, Dec 4', 'Flaky Android login test From Tue, Dec 1'],
   ]);
-  assert.deepEqual((await rows(friday, true))[0], ['11:30 am to 1:00 pm', 'Draft Q1 test plan Moved from 9:00 am']);
+  assert.deepEqual((await rows(friday, true))[0], ['11:30 am to 1:00 pm', 'Draft Q1 test plan Moved from 9:00 am to 10:00 am']);
   assert.equal(await friday.getByRole('heading', { level: 4, name: 'New briefing' }).count(), 1);
-  assert.equal(await friday.locator('.dot-new-briefing p').textContent(), 'Friday is for the firmware test plan.');
+  assert.deepEqual(await friday.locator('.dot-new-briefing p').allTextContents(), ['Nothing planned yet.', 'Friday is for the firmware test plan.']);
   await friday.getByText('Adds Draft Q1 test plan to day focus.').waitFor();
   await friday.getByText('Keeps the scheduled time of Standup notes and clears its review flag.').waitFor();
   await friday.getByText('Outlook availability may be out of date for this plan.').waitFor();
   // Dot may apply plans itself in this workspace, and the last row says so.
-  assert.equal(await page.getByRole('link', { name: /What Dot may do on its own/ }).locator('.kp-sub').textContent(), 'Applies plans on its own');
+  assert.equal(await page.getByRole('link', { name: /What Dot may do on its own/ }).locator('.kp-sub').textContent(), '1 agent · Can apply plans any time · Never used');
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390);
   if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, 'dot-phone-detailed.png'), fullPage: true });
 
   const windows = await open(t, { scenario: 'windows' });
-  await windows.getByText('Applies plans on its own, in set hours').waitFor();
+  await windows.getByText('1 agent · Can apply plans in allowed hours · Never used').waitFor();
 });
 
 test('empty, loading, offline, failed and locked states explain themselves', async t => {
@@ -583,7 +644,7 @@ test('empty, loading, offline, failed and locked states explain themselves', asy
   await empty.getByText('Nothing waiting. Dot\'s suggestions show up here.').waitFor();
   assert.equal(await subtitle(empty), 'No suggestions waiting');
   const brief = empty.getByRole('region', { name: 'Today\'s briefing' });
-  assert.equal(await brief.locator('p').textContent(), 'No briefing for today yet. Dot adds one when it plans your day.');
+  assert.equal(await brief.locator('p').textContent(), 'No briefing for today yet. Ask Dot to plan your day.');
   assert.equal(await brief.locator('svg[data-icon="spark"]').count(), 1);
   assert.equal((await style(brief, 'background-color'))[0], 'rgb(23, 53, 57)');
   assert.equal(await empty.getByRole('article').count(), 0);
@@ -621,7 +682,7 @@ test('empty, loading, offline, failed and locked states explain themselves', asy
   await page.evaluate(() => globalThis.setConnection());
   await page.waitForFunction(() => [...globalThis.document.querySelectorAll('article button')].every(button => button.disabled));
   await page.evaluate(() => globalThis.setConnection(2));
-  await card(page, 'Plan for today').getByRole('button', { name: 'Approve' }).click();
+  await decide(card(page, 'Plan for today'), 'Approve');
   await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
 });
 
@@ -680,6 +741,9 @@ test('on a computer the page is a centred column with pointer-sized buttons, and
     await page.keyboard.press('Shift+Tab');
     assert.equal((await style(approve, 'outline-style'))[0], 'solid');
     if (theme === 'dark' && desktop.width === 1440) await shot(page, 'dot-desktop-focus.png');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => globalThis.document.activeElement?.textContent.trim() === 'Confirm approval');
+    assert.deepEqual(await writes(page), []);
     await page.keyboard.press('Enter');
     await page.getByRole('status').filter({ hasText: 'Suggestion approved.' }).waitFor();
     assert.equal(await today.count(), 0);

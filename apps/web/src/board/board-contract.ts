@@ -7,7 +7,7 @@ export type BoardTask = {
   publicId: string; title: string; status: TaskStatus; revision: number;
   priority: 'none' | 'low' | 'normal' | 'high' | 'urgent';
   plannedDate?: string; estimateMinutes?: number; rank: number;
-  deadline?: { kind: 'instant'; at: number } | { kind: 'date'; date: string };
+  deadline?: { kind: 'instant'; at: number; timezone?: string } | { kind: 'date'; date: string };
   waitingPerson?: string; followUpDate?: string;
   origin?: TaskOrigin; originProvider?: string; repeats?: true; reference?: BoardReference; tags?: string[];
   /** Why an open task not planned for today is in today's column: planned earlier, due, or a follow-up date. */

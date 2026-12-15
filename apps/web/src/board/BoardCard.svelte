@@ -8,7 +8,7 @@
 
   let { task, busy = false, disabled = false, deadlineLabel, timeLabel, carryLabel, onToggle, onOpen, onDragStart, onDragEnd }: {
     task: BoardTask; busy?: boolean; disabled?: boolean;
-    /** Formatted deadline in the planner's time zone, when the task has one. */
+    /** Formatted deadline, including its time zone for timed tasks. */
     deadlineLabel?: string;
     /** Start of the task's time block on the shown day. */
     timeLabel?: string;
@@ -51,7 +51,7 @@
       {/if}
       {#if priority}<span class="board-priority" data-priority={task.priority}><span aria-hidden="true">{priority.label}</span><span
         class="board-sr">{priority.spoken}</span></span>{/if}
-      {#if deadlineLabel}<span class="board-meta-item"><Icon name="flag" size={12} /><span class="board-sr">Due </span>{deadlineLabel}</span>{/if}
+      {#if deadlineLabel}<span class="board-meta-item"><Icon name="flag" size={12} />{deadlineLabel}</span>{/if}
       {#if status}<span class="board-meta-item" data-status={task.status}>{status}</span>{/if}
       {#if task.repeats}<span class="board-meta-item">Repeats</span>{/if}
       <TagChips tags={task.tags} />

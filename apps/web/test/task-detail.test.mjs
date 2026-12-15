@@ -145,6 +145,11 @@ before(async () => {
           connectionState: () => ({ connectionCount: 1 }),
           onUpdate(ref, args, callback, fail) {
             reads.push([getFunctionName(ref), args]);
+            if (getFunctionName(ref) === 'planning:getPreferences') {
+              let live = true;
+              queueMicrotask(() => { if (live) callback({ timezone: 'America/Chicago', revision: 1 }); });
+              return () => { live = false; };
+            }
             if (getFunctionName(ref) === 'tags:list') {
               let live = true;
               queueMicrotask(() => { if (live) callback([{ publicId: 'tag-code', name: 'code', color: 'blue', rank: 0, revision: 1 },
@@ -367,7 +372,8 @@ after(() => browser?.close());
 
 async function openFixture(t, mode, nativeDevice, options = {}) {
   const fixtureOrigin = nativeDevice ? 'http://tauri.localhost' : origin;
-  const context = await browser.newContext({ viewport: { width: 320, height: 720 }, timezoneId: 'America/Chicago', serviceWorkers: 'block' });
+  const context = await browser.newContext({ viewport: options.viewport ?? { width: 320, height: 720 },
+    timezoneId: options.timezoneId ?? 'America/Chicago', serviceWorkers: 'block' });
   t.after(() => context.close());
   // These tests work in the fields and links behind More options, so they start with it open, as a returning user can.
   if (!options.moreClosed) await context.addInitScript(() => globalThis.localStorage.setItem('klaxon.task.more', 'open'));
@@ -390,7 +396,8 @@ async function openFixture(t, mode, nativeDevice, options = {}) {
     await route.fulfill({ body, contentType });
   });
   const page = await context.newPage();
-  await page.goto(`${fixtureOrigin}${path}?mode=${mode}${transport ? '#/inbox' : ''}`);
+  if (options.now) await page.clock.setFixedTime(new Date(options.now));
+  await page.goto(`${fixtureOrigin}${path}?mode=${mode}${transport ? options.hash ?? '#/inbox' : ''}`);
   return { page, transport };
 }
 
@@ -1025,7 +1032,7 @@ test('tags are switched on from the workspace list or typed new, and save like a
   await page.getByRole('button', { name: 'Tags: none' }).waitFor();
 });
 
-test('a deadline is shown and typed in the device time, saves once, then the task can be completed and closed', async t => {
+test('a deadline is shown and typed in its saved zone, saves once, then the task can be completed and closed', async t => {
   const page = await open(t);
   const time = page.getByLabel('Deadline time');
   // The saved 18:30:45 UTC deadline shows as 12:30 in Chicago, and there is no separate time zone field.
@@ -1048,6 +1055,97 @@ test('a deadline is shown and typed in the device time, saves once, then the tas
   const all = await writes(page);
   assert.equal(all.length, 2);
   assert.deepEqual(all[1].command.patch, { status: 'done' });
+});
+
+const tokyo = { timezoneId: 'Asia/Tokyo', now: '2027-02-25T05:30:00Z' };
+const chicagoDeadline = { kind: 'instant', at: Date.parse('2027-03-15T03:30:45.123Z'), timezone: 'America/Chicago' };
+
+test('task details use the workspace day and show the saved due time alongside the Tokyo equivalent', async t => {
+  const { page } = await openFixture(t, '', undefined, tokyo);
+  page.setDefaultTimeout(5_000);
+  await page.getByLabel('Deadline time').waitFor();
+  await page.evaluate(deadline => globalThis.fixture.remoteUpdate({ plannedDate: '2027-02-24', deadline }), chicagoDeadline);
+  await page.getByText('Planned today', { exact: true }).waitFor();
+  await page.getByText('Due Mar 14, 10:30 PM CDT', { exact: true }).waitFor();
+  await page.getByText('America/Chicago · On this device Mar 15, 12:30 PM GMT+9', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Deadline time').inputValue(), '2027-03-14T22:30');
+  await page.getByRole('button', { name: 'Close task' }).click();
+  await panelClosed(page);
+  assert.deepEqual(await writes(page), []);
+});
+
+test('task details preserve date-only days, resolve unzoned times in Chicago and reject the DST gap', async t => {
+  const { page } = await openFixture(t, '', undefined, tokyo);
+  page.setDefaultTimeout(5_000);
+  const time = page.getByLabel('Deadline time');
+  await time.waitFor();
+  await page.evaluate(() => globalThis.fixture.remoteUpdate({ deadline: { kind: 'date', date: '2027-02-25' } }));
+  await page.getByText('Due tomorrow', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Due date', { exact: true }).inputValue(), '2027-02-25');
+  await page.evaluate(at => globalThis.fixture.remoteUpdate({ deadline: { kind: 'instant', at } }), chicagoDeadline.at);
+  await page.getByText('Due Mar 14, 10:30 PM CDT', { exact: true }).waitFor();
+  await time.fill('2027-03-14T02:30');
+  await page.getByRole('alert').filter({ hasText: 'Enter a valid deadline time.' }).waitFor();
+  assert.deepEqual(await writes(page), []);
+  await time.fill('2027-03-14T01:30');
+  await page.getByText('Due Mar 14, 1:30 AM CST', { exact: true }).waitFor();
+  await page.getByText('Saved', { exact: true }).waitFor();
+  assert.deepEqual((await writes(page)).map(write => write.command.patch),
+    [{ deadline: { ...chicagoDeadline, at: Date.parse('2027-03-14T07:30Z') } }]);
+});
+
+test('a saved zone overrides Chicago and opening the second occurrence of 1:30 preserves it', async t => {
+  const { page } = await openFixture(t, '', undefined, tokyo);
+  page.setDefaultTimeout(5_000);
+  const time = page.getByLabel('Deadline time');
+  await time.waitFor();
+  await page.evaluate(() => globalThis.fixture.remoteUpdate({ deadline: {
+    kind: 'instant', at: Date.parse('2027-11-07T09:30:25Z'), timezone: 'America/Los_Angeles',
+  } }));
+  await page.getByText('Due Nov 7, 1:30 AM PST', { exact: true }).waitFor();
+  assert.equal(await time.inputValue(), '2027-11-07T01:30');
+  await page.getByLabel('Planned date').fill('2027-11-05');
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await time.fill('2027-11-07T01:15');
+  await page.getByText('Due Nov 7, 1:15 AM PST', { exact: true }).waitFor();
+  await page.waitForFunction(() => globalThis.fixture.writes.length === 2);
+  assert.deepEqual((await writes(page)).map(write => write.command.patch), [
+    { plannedDate: '2027-11-05' },
+    { deadline: { kind: 'instant', at: Date.parse('2027-11-07T09:15Z'), timezone: 'America/Los_Angeles' } },
+  ]);
+});
+
+test('Board and Quick edit show saved zones in Tokyo and move due times using the Chicago workspace day', { timeout: 30_000 }, async t => {
+  const { page, transport } = await openFixture(t, 'planner', undefined,
+    { ...tokyo, viewport: { width: 1440, height: 900 }, hash: '#/board' });
+  page.setDefaultTimeout(5_000);
+  const item = { ...task, plannedDate: '2027-02-24', deadline: chicagoDeadline };
+  transport.answer = path => path === 'planning:getPreferences' ? { timezone: 'America/Chicago', revision: 1 } : undefined;
+  transport.board = args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: [
+    item, { ...item, publicId: 'other', title: 'Other zone', deadline: { ...chicagoDeadline, timezone: 'America/Los_Angeles' } },
+  ] }] });
+  await page.getByLabel('Username').fill('test-owner');
+  await page.getByLabel('Password').fill('inert-password');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const card = page.locator('[data-task="task-public"]').first();
+  await card.getByText('Due Mar 14, 10:30 PM CDT', { exact: true }).waitFor();
+  await page.locator('[data-task="other"]').first().getByText('Due Mar 14, 8:30 PM PDT', { exact: true }).waitFor();
+  await card.getByRole('button', { name: item.title, exact: true }).click({ button: 'right' });
+  (await transport.taskRequested.next()).respond(item);
+  const quick = page.getByRole('dialog', { name: 'Quick edit' });
+  const button = name => quick.getByRole('button', { name });
+  await quick.getByText('Mar 14, 10:30 PM CDT', { exact: true }).waitFor();
+  await quick.getByText('On this device Mar 15, 12:30 PM GMT+9').waitFor();
+  await button(/^Today.*Feb 24/).waitFor();
+  await button(/^Tomorrow.*Feb 25/).waitFor();
+  await button('Pick date & time').click();
+  assert.equal(await quick.getByLabel('Due time').inputValue(), '22:30');
+  assert.equal(await button('March 14, 2027').getAttribute('aria-pressed'), 'true');
+  await button('Set date').click();
+  await button(/^Today/).click();
+  const sent = await transport.writes.next();
+  assert.deepEqual(sent.args.command.patch, { deadline: { ...chicagoDeadline, at: Date.parse('2027-02-25T04:30Z') } });
+  sent.succeed([], { revision: 5, activityEventId: 'date-change' });
 });
 
 test('a draft the workspace refused can be kept or discarded when closing', async t => {

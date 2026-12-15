@@ -1585,6 +1585,8 @@ for (const phone of [false, true]) {
     const project = page.locator('.projects');
     const timeline = page.getByRole('region', { name: 'Project timeline' });
     assert.equal(await project.locator('.kp-card').count(), 11);
+    await project.locator('[data-quick-task="validation"] .kp-meta').getByText('Planned Mar 10').waitFor();
+    await project.locator('[data-quick-task="board"] .kp-meta').getByText('Planned Tomorrow').waitFor();
     if (!phone) await choose('Board');
     const grouping = project.getByRole('combobox', { name: 'Group by' });
     await grouping.selectOption('workstream');
@@ -1649,6 +1651,7 @@ for (const phone of [false, true]) {
     const detail = page.getByRole('region', { name: 'Task details' });
     await detail.getByRole('button', { name: 'Close task' }).click();
     await timeline.waitFor();
+    if (!phone) assert.equal(await timeline.getByLabel('Jump to date').inputValue(), '2027-03-22');
     await choose('List');
     assert.equal(await project.locator('.kp-card').count(), 11);
     if (!phone) {
@@ -4299,6 +4302,7 @@ test('a workspace without saved planning preferences adopts this device timezone
 test('Quick edit updates only the deadline or status, keeps time, and undoes the latest change', { timeout: 60_000 }, async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 900 },
     timezoneId: 'America/Chicago', now: '2026-12-14T19:00:00Z' });
+  transport.answer = path => path === 'planning:getPreferences' ? { timezone: 'America/Chicago', revision: 1 } : undefined;
   let item = { ...task('release', 'Review release notes', 'ready'), plannedDate: '2026-12-14',
     deadline: { kind: 'instant', at: Date.parse('2026-12-15T22:00:00Z'), timezone: 'America/Chicago' } };
   transport.board = args => ({ from: args.from, columns: [{ localDate: args.from, partial: false, tasks: [item] }] });
@@ -4590,3 +4594,61 @@ for (const width of [1360, 390]) {
     assert.equal(transport.writes.count, 6);
   });
 }
+
+for (const phone of [false, true]) {
+  test('a deadline alone reaches Dot through the ' + (phone ? 'phone' : 'desktop') + ' menus and expires on resume', async t => {
+    const viewport = phone ? { width: 390, height: 844 } : { width: 1440, height: 940 };
+    const { page, transport } = await openDevelopment(t, { hash: '#/board', touch: phone, viewport, now: '2027-02-25T05:30Z' });
+    transport.answer = path => path === 'deadlineProposals:pending' ? [{
+      publicId: 'proposal', revision: 1, reason: 'Check this date', agentLabel: 'Dot', timezone: 'America/Chicago',
+      createdAt: Date.parse('2027-02-24T05:31Z'), expiresAt: Date.parse('2027-02-25T05:31Z'),
+      items: [{ taskPublicId: 'fixture', title: 'Fixture task', status: 'ready', plannedDate: null, before: null,
+        after: { kind: 'date', date: '2027-03-19' }, signals: ['no_deadline'], stale: false, recommended: false }],
+    }] : undefined;
+    await signIn(page);
+    const more = page.getByRole('button', { name: 'More', exact: true });
+    if (!phone) {
+      await page.getByRole('button', { name: 'Dot has 1 suggestion' }).click();
+      const panel = page.getByRole('region', { name: 'Agent plan proposals' });
+      await panel.getByText('1 suggestion waiting for you').waitFor();
+      assert.equal(await panel.getByRole('link', { name: /Review deadline changes/ }).getAttribute('href'), '#/dot');
+      await page.getByRole('link', { name: 'Planning settings' }).click();
+      await page.getByRole('heading', { name: 'Dot and agents', exact: true }).waitFor();
+      const waiting = page.getByRole('region', { name: 'Waiting for you' });
+      await waiting.getByText('1 suggestion waiting for you').waitFor();
+      assert.equal(await waiting.getByText('No pending proposals.').count(), 0);
+      await waiting.getByRole('link', { name: /Review deadline changes/ }).click();
+      await page.getByText('Dot suggests a deadline change').waitFor();
+      await openRoute(page, 'Board');
+    }
+    await more.click();
+    const link = page.locator(phone ? '.planner-sheet-row[href="#/dot"]' : '.k-assistant-card');
+    await link.getByText('1 suggestion waiting for you').waitFor();
+    await link.click();
+    await page.getByText('Dot suggests a deadline change').waitFor();
+    await page.locator('main').getByText('1 suggestion waiting for you').waitFor();
+    assert.equal(await page.getByText(/Nothing waiting/).count(), 0);
+    assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), viewport.width);
+    await page.clock.setFixedTime(new Date('2027-02-25T05:31:01Z'));
+    await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText(/Nothing waiting/).waitFor();
+    await more.click();
+    await link.getByText('No suggestions waiting').waitFor();
+  });
+}
+
+test('searching for Today opens Board and Tasks still opens the task views', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/board', viewport: { width: 1440, height: 940 } });
+  transport.answer = (path, args) => path === 'tasks:list' ? { page: [], isDone: true, continueCursor: 'end' }
+    : path === 'agenda:upcomingPage' ? { items: [], nextCursor: null, from: args.from, timezone: args.timezone } : undefined;
+  await signIn(page);
+  await page.getByRole('region', { name: 'Board', exact: true }).waitFor();
+  for (const name of ['Tasks', 'Today']) {
+    await page.keyboard.press('Control+k');
+    const palette = page.getByRole('dialog', { name: 'Search and commands' });
+    await palette.getByRole('searchbox').fill(name);
+    await palette.getByRole('button', { name, exact: true }).click();
+    if (name === 'Tasks') await page.getByRole('tablist', { name: 'Task views' }).waitFor();
+    else await page.getByRole('region', { name: 'Board', exact: true }).waitFor();
+  }
+});

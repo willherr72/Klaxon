@@ -246,3 +246,27 @@ test("the board lists each calendar's freshness and the owner's rules", async ()
     label: "Outlook calendar", state: "active", stale: true }] });
   expect(JSON.stringify(stale)).not.toMatch(/https?:/);
 });
+
+test("each visible card reflects project and task exclusions without publishing the exclusion list", async () => {
+  const f = await setup();
+  const { workspaceId } = f.ids;
+  await f.t.run(async ({ db }) => {
+    const projectId = await db.insert("projects", { workspaceId, publicId: "chosen", name: "Chosen", rank: 0, ...recordVersion });
+    for (const publicId of ["allowed", "excluded"]) {
+      await db.insert("tasks", taskRecord(workspaceId, publicId, { plannedDate: f.today, projectId }));
+    }
+    const preferences = (await db.query("preferences").unique())!;
+    await db.patch(preferences._id, { autonomyPolicy: { ...preferences.autonomyPolicy,
+      scope: { kind: "projects", projectPublicIds: ["chosen"] }, excludedTaskPublicIds: ["excluded", "private-id"] } });
+  });
+  const board = await f.board();
+  const cards = board.columns[0].cards;
+  expect(cards).toEqual(expect.arrayContaining([
+    expect.objectContaining({ publicId: "allowed", inPlanningScope: true }),
+    expect.objectContaining({ publicId: "excluded", inPlanningScope: false }),
+    expect.objectContaining({ publicId: "real-deadline", inPlanningScope: false }),
+  ]));
+  expect(JSON.stringify(board)).not.toContain("private-id");
+  await expect(f.place("excluded", 1, f.tuesday)).rejects.toThrow("AUTONOMY_OUT_OF_SCOPE");
+  await expect(f.place("allowed", 1, f.tuesday)).resolves.toMatchObject({ revision: 2 });
+});

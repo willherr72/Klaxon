@@ -20,14 +20,20 @@ Operator, once per deployment:
 
 Owner, in Klaxon and then in Dot (ChatGPT):
 
-1. In Klaxon, open Settings → Agent credentials → **Connect Dot / ChatGPT**, copy the MCP URL and choose **Open connection window**. The next steps must finish within 10 minutes.
+1. Open **Settings → Dot and agents → Agents with access**. Check the app name, permissions and expiry. If you need a connection and built-in OAuth is enabled, go to **Add an agent → Connect an app**, choose **Copy URL**, then **Open connection window**. Finish connecting within ten minutes. The window closes after one approval.
 2. Add a custom MCP connector in ChatGPT with that URL (`https://<deployment>.convex.site/mcp`) and choose OAuth. Leave the client ID and secret empty, because ChatGPT registers itself.
 3. ChatGPT opens Klaxon's sign-in page. Check that it returns to `chatgpt.com` and was registered moments ago, then sign in with your Klaxon username and password.
-4. Pick the workspace, clear any permissions Dot should not have, and choose **Allow access**. This closes the connection window.
-   **Change deadlines directly** starts unticked. Ticking it lets this connection change any deadline it can reach with no approval in Klaxon. Klaxon cannot verify that you asked for a particular change. Dot is instructed to use it only for changes you ask for, and to send deadline changes it thinks of itself to the Dot page for your approval, but that split is Dot's behavior, not something Klaxon can enforce once the permission is granted. Without it, every deadline change waits for you on the Dot page. An existing connection gets the permission only through a new connection window; a token refresh cannot add it.
-5. Ask Dot to list ready tasks. Each Dot connection appears in Klaxon Settings → Agent credentials as **OAuth sign-in**, with its last use. **Revoke** there disconnects Dot at its next call.
+4. Pick the workspace, clear any permissions Dot should not have, and choose **Allow access**. For a read-only planning check, keep just the permission to see the day’s planning context.
+5. In **Agents with access**, open the app to check **OAuth sign-in**, its permissions and **Last used**. **Revoke** disconnects it at its next call. Access lasts up to six months. After expiry or revocation, or to grant additional permissions, open a new connection window and sign in again. Revoke any old grant you no longer need.
 
-Access lasts up to six months. To reconnect after that, or after a revocation, open a new connection window first. If ChatGPT calls Klaxon's revocation endpoint when you remove the connector, the grant ends there too. Otherwise revoke it in Settings.
+**Change deadlines directly** starts unchecked. It allows direct deadline changes on eligible tasks without approval or plan-hour restrictions. Klaxon cannot verify who requested the change. Without this grant, Dot can propose replacements for existing deadlines with **Write tasks**. That permission also allows an initial deadline on an undated task when the planning policy permits it. A planning-only connection can leave both permissions off.
+
+## Planning permissions and recurring runs
+
+- First ask Dot to call `get_board` and `get_planning_context`, report the workspace day and calendar freshness, and make no changes. **Last used** records credential access, including reads and requests that may later fail. Check Dot’s response to verify the read.
+- For day plans, check **Read planning** and **Preview plans** on the same connection. Under **What Dot may do on its own → Edit**, check the scope and exclusions. **Require owner approval** puts previews on the Dot page for review. Check promptly because day plans expire within ten minutes.
+- **Apply automatically** also needs **Apply plans** for Dot to apply a preview. Automatic mode does not queue unapplied previews for review. **When Dot may apply plans** limits automatic changes to the listed hours in the workspace time zone. An empty list allows any time. Neither setting starts Dot.
+- Set recurring runs in Dot. First verify that an unattended run can read through this connector with Klaxon closed. Check the run result in Dot, then verify any changes in the day plan and **Activity**. The one-time browser check below used a different connection.
 
 ## Scheduled browser fallback
 
