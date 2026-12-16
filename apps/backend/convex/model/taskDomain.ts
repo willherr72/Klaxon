@@ -337,9 +337,12 @@ export async function applyTaskDomainCommand(
           if (patch.status === "done" && !options?.undo) {
             // Keep the actual plan for reopening and repeats. A Linear sync can arrive days after completion.
             const inBacklog = !task.tracksPullRequest && (task.status === "inbox" || task.status === "waiting");
-            if (inBacklog && !options?.fromLinear) {
+            const plannedDate = "plannedDate" in patch ? patch.plannedDate : task.plannedDate;
+            if (!options?.fromLinear && (inBacklog || plannedDate)) {
               const { timezone } = await ownerAutonomy(db, workspaceId);
-              patch.backlogCompletedOn = zonedClock(timezone).date(now);
+              const today = zonedClock(timezone).date(now);
+              // A carried card stays in Today's Done list instead of jumping back to its original plan.
+              if (inBacklog || (plannedDate && plannedDate < today)) patch.backlogCompletedOn = today;
             }
             createdSuccessor = await createRepeatSuccessor(db, { ...task, ...patch }, now);
             if (createdSuccessor) patch.repeatSuccessorPublicId = createdSuccessor.publicId;

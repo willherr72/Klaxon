@@ -81,10 +81,11 @@ function card({ doc, carry, reference }: BoardCard, position: number, clock: Clo
   const { publicId, revision, title, status, priority, rank, plannedDate, deadline, estimateMinutes, followUpDate,
     waitingPerson, waitingReason, tags } = doc;
   const source = deadlineSource(doc);
+  const completedFromBacklog = doc.backlogCompletedOn && (!plannedDate || plannedDate >= doc.backlogCompletedOn);
   return { publicId, revision, title, status, priority, rank, position, plannedDate, estimateMinutes, followUpDate,
     waitingPerson, waitingReason, deadline, ...(tags?.length && { tags }), ...(source && { deadlineSource: source.source,
       ...(source.signals.length && { deadlineSignals: source.signals }) }),
-    inColumnBecause: carry ? why[carry] : doc.backlogCompletedOn ? "completed_from_backlog"
+    inColumnBecause: carry ? why[carry] : completedFromBacklog ? "completed_from_backlog"
       : doc.status === "done" ? "completed_from_plan" : "planned",
     conflicts: conflicts(doc, clock, now), ...(reference && { reference }) };
 }
