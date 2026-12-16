@@ -5,6 +5,16 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.29] — 2026-12-16
+
+### Klaxon Planner
+
+- **Less empty space on Timeline.** Scroll back one week before the first scheduled week. If work starts in the future, Timeline keeps last week and today in view.
+- **Dot can archive and restore tasks.** Agents with Write tasks access can clear a card from Backlog without marking it Done. Restoring brings back its previous status. You can undo either change in Activity.
+- **Linked Linear issues stay as they are.** Archiving, restoring or undoing either action in Klaxon leaves the Linear workflow state alone.
+- **Reminders return after restore.** If you undo a restore and later bring the task back again, its reminders come back with it.
+- **Unfinished tasks carry forward once.** On the Day Board, unfinished work from past days appears in Today. Completed work stays on its original day.
+
 ## [2.0.28] — 2026-12-15
 
 ### Klaxon Planner
