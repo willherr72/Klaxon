@@ -28,6 +28,8 @@ Owner, in Klaxon and then in Dot (ChatGPT):
 
 **Change deadlines directly** starts unchecked. It allows direct deadline changes on eligible tasks without approval or plan-hour restrictions. Klaxon cannot verify who requested the change. Without this grant, Dot can propose replacements for existing deadlines with **Write tasks**. That permission also allows an initial deadline on an undated task when the planning policy permits it. A planning-only connection can leave both permissions off.
 
+**Write tasks** lets Dot archive and restore individual cards under the workspace's existing task policy. For a backlog cleanup, have Dot confirm the selected cards, then use `archive_task` on each one with its current revision. Archiving stops open task reminders and leaves the card out of Today’s Done list. Use `restore_task` to bring the card back to its previous status. Neither operation changes the linked Linear issue.
+
 ## Planning permissions and recurring runs
 
 - First ask Dot to call `get_board` and `get_planning_context`, report the workspace day and calendar freshness, and make no changes. **Last used** records credential access, including reads and requests that may later fail. Check Dot’s response to verify the read.

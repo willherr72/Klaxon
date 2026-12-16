@@ -14,6 +14,10 @@ const moveStep = v.object({ ...finishStep.fields, ...placement });
 const moveTask = v.object({ ...edit, lanePublicId: v.union(v.string(), v.null()), ...placement });
 const lifecycle = v.object(edit);
 
+export function isArchiveAction(action: string) {
+  return action === "task.archive" || action === "task.restore";
+}
+
 export const taskAction = v.union(
   v.object({ kind: v.literal("step.create"), ...addStep.fields }),
   v.object({ kind: v.literal("step.update"), ...changeStep.fields }),
@@ -22,6 +26,8 @@ export const taskAction = v.union(
   v.object({ kind: v.literal("task.move"), ...moveTask.fields }),
   v.object({ kind: v.literal("task.complete"), ...edit }),
   v.object({ kind: v.literal("task.reopen"), ...edit }),
+  v.object({ kind: v.literal("task.archive"), ...edit }),
+  v.object({ kind: v.literal("task.restore"), ...edit }),
 );
 
 export const taskActionEndpoints = [
@@ -45,4 +51,10 @@ export const taskActionEndpoints = [
     scope: "tasks:write", schema: lifecycle, description: "Complete a task with a task-specific reason and its current revision." },
   { name: "reopen_task", path: "tasks/reopen", handler: "agentTaskActions:write", command: "task.reopen", kind: "mutation",
     scope: "tasks:write", schema: lifecycle, description: "Return a completed task to ready at its expected revision." },
+  { name: "archive_task", path: "tasks/archive", handler: "agentTaskActions:write", command: "task.archive", kind: "mutation",
+    scope: "tasks:write", schema: lifecycle, description: "Archive one Klaxon task without marking it done or changing Linear. " +
+      "Open task reminders stop. Use the current revision, a UUID operation ID and a task-specific reason." },
+  { name: "restore_task", path: "tasks/restore", handler: "agentTaskActions:write", command: "task.restore", kind: "mutation",
+    scope: "tasks:write", schema: lifecycle, description: "Restore one archived Klaxon task to its previous status without changing Linear. " +
+      "Use the current revision, a UUID operation ID and a task-specific reason." },
 ] as const satisfies readonly AgentEndpoint[];
