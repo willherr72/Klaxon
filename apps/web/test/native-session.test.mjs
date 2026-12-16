@@ -55,14 +55,14 @@ async function serveBundle(context, url, bundle) {
 }
 
 async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate,
-  viewport, update, offline = false } = {}) {
+  viewport, update, offline = false, hash = '#/inbox', saved = true } = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block', viewport });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
   transport.androidOwner = owner && platform === 'android';
   await serveBundle(context, entry, bundle);
 
-  const slot = { available: true, saved: true, commands: new Set() };
+  const slot = { available: true, saved, commands: new Set() };
   const unexpected = [];
   t.after(() => assert.deepEqual(unexpected, []));
   await context.exposeFunction('invokeNative', async (command, args) => {
@@ -120,7 +120,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         return slot.takeShare?.(args) ?? null;
       case 'android_reminder_session': return [];
       case 'android_save_workspace_document': return slot.saveDocument(args);
-      case 'windows_capture_ready': return false;
+      case 'windows_capture_ready': return slot.captureRequested ?? false;
       case 'windows_window':
         assert.equal(args.action, 'state');
         return false;
@@ -147,7 +147,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
   }, { origin: settingsOrigin, platform, owner });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
-  await page.goto(entry + '#/inbox');
+  await page.goto(entry + hash);
   return { page, context, transport, slot };
 }
 
@@ -156,6 +156,8 @@ for (const platform of ['windows', 'android']) {
   const phone = platform === 'android';
   const viewport = phone ? { width: 360, height: 800 } : undefined;
   const release = { version: '9.1.0', size: 12_500_000 };
+  const current = JSON.parse(readFileSync(new URL('../../native/package.json', import.meta.url), 'utf8')).version;
+  const versionKey = 'klaxon.planner.lastVersion:' + origin;
   let bundle;
   async function installed(t, update, offline = false) {
     bundle ??= await buildOwnerAssets(platform, origin, true);
@@ -172,6 +174,102 @@ for (const platform of ['windows', 'android']) {
       else globalThis.dispatchEvent(new Event('focus'));
     }, phone);
   }
+
+  test(platform + ' shows the installed changelog once on upgrade and keeps it in App updates', async t => {
+    bundle ??= await buildOwnerAssets(platform, origin, true);
+    const { page } = await openPlanner(t, platform, { origin, bundle, owner: true, viewport, hash: '', update: () => release });
+    const notes = page.getByRole('dialog', { name: 'What’s new' });
+    const gotIt = notes.getByRole('button', { name: 'Got it' });
+    await gotIt.waitFor();
+    assert.ok((await notes.innerText()).includes('Klaxon Planner · ' + current));
+    assert.ok((await notes.getByRole('listitem').count()) > 0);
+    assert.doesNotMatch(await notes.innerText(), /\*\*|###|9\.1\.0/);
+    assert.ok(await notes.evaluate(el => el.scrollWidth === el.clientWidth));
+    assert.ok(await gotIt.evaluate(el => el.getBoundingClientRect().bottom <= globalThis.innerHeight));
+    await foreground(page);
+    if (phone) await page.goBack();
+    else await gotIt.click();
+    await notes.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !globalThis.history.state?.klaxonLayer);
+    await foreground(page);
+    await page.reload();
+    await page.locator('.board-column').first().waitFor();
+    await openRoute(page, 'Settings');
+    const settingsLayer = await page.evaluate(() => globalThis.history.state?.klaxonLayer);
+    await page.getByRole('button', { name: 'What’s new in ' + current }).click();
+    await gotIt.waitFor();
+    await page.keyboard.press('Escape');
+    await notes.waitFor({ state: 'detached' });
+    await page.waitForFunction(layer => globalThis.history.state?.klaxonLayer === layer, settingsLayer);
+    await page.getByRole('button', { name: 'Download update' }).waitFor();
+
+    // Simulate a later upgrade, including a multi-digit version comparison.
+    await page.evaluate(key => globalThis.localStorage.setItem(key, '2.0.9'), versionKey);
+    await page.goto(entry + '?launch=again');
+    await gotIt.click();
+    assert.equal(await page.evaluate(key => globalThis.localStorage.getItem(key), versionKey), current);
+  });
+
+  test(platform + ' gives capture and notification launches priority over the changelog', async t => {
+    const { page, slot, transport } = await installed(t, () => null);
+    const notes = page.getByRole('dialog', { name: 'What’s new' });
+    const lastVersion = () => page.evaluate(key => globalThis.localStorage.getItem(key), versionKey);
+    if (phone) slot.takeShare = () => 'Shared thought';
+    else slot.captureRequested = true;
+    await page.goto(entry + '?launch=capture');
+    assert.equal(await page.getByLabel('New thought').inputValue(), phone ? 'Shared thought' : '');
+    assert.equal(await notes.count(), 0);
+    assert.equal(await lastVersion(), null);
+
+    slot.captureRequested = false;
+    slot.takeShare = undefined;
+    const action = { key: 'open', kind: 'open', scope: transport.nativeGrant.userId + '/personal-workspace', reminder: 'example' };
+    slot.alerts = args => args.action === 'take' ? { actions: [action] } : (phone ? androidAlertsReply : alertsReply)(args);
+    await page.goto(entry + '?launch=notification');
+    await page.waitForURL(url => url.hash === '#/reminders/example');
+    assert.equal(await notes.count(), 0);
+    assert.equal(await lastVersion(), null);
+
+    slot.alerts = undefined;
+    await page.goto(entry + '?launch=board');
+    await notes.waitFor();
+    await notes.getByRole('button', { name: 'Got it' }).click();
+  });
+
+  test(platform + ' skips the changelog on downgrade or when storage is unavailable', async t => {
+    const { page } = await installed(t, () => null);
+    const notes = page.getByRole('dialog', { name: 'What’s new' });
+    await page.evaluate(key => globalThis.localStorage.setItem(key, '10.0.0'), versionKey);
+    await page.goto(entry + '?launch=downgrade');
+    await page.locator('.board-column').first().waitFor();
+    await openRoute(page, 'Settings');
+    assert.equal(await page.evaluate(key => globalThis.localStorage.getItem(key), versionKey), '10.0.0');
+    await page.addInitScript(key => {
+      const read = globalThis.Storage.prototype.getItem;
+      globalThis.Storage.prototype.getItem = function (name) {
+        if (name === key) throw new Error('Storage blocked');
+        return read.call(this, name);
+      };
+    }, versionKey);
+    await page.goto(entry + '?launch=blocked');
+    await page.locator('.board-column').first().waitFor();
+    await openRoute(page, 'Settings');
+    await page.getByRole('button', { name: /^What’s new in / }).click();
+    await notes.getByRole('button', { name: 'Got it' }).click();
+  });
+
+  test(platform + ' records the first signed-out install silently', async t => {
+    bundle ??= await buildOwnerAssets(platform, origin, true);
+    const { page, slot } = await openPlanner(t, platform, { origin, bundle, owner: true, viewport, hash: '',
+      saved: false, update: () => null });
+    // The form is visible but disabled while native session recovery is still in progress.
+    await page.locator('#username:enabled').waitFor();
+    assert.equal(await page.evaluate(key => globalThis.localStorage.getItem(key), versionKey), current);
+    slot.saved = true;
+    await page.reload();
+    await page.locator('.board-column').first().waitFor();
+    assert.equal(await page.getByRole('dialog', { name: 'What’s new' }).count(), 0);
+  });
 
   test(platform + ' Planner quietly discovers updates on launch and foreground, with guarded navigation', async t => {
     const first = Promise.withResolvers();
@@ -273,7 +371,6 @@ for (const platform of ['windows', 'android']) {
     const install = button(phone ? 'Install update' : 'Install and restart');
     await check.waitFor();
     assert.equal(await page.locator('.settings').getAttribute('data-layout'), phone ? 'phone' : 'desktop');
-    const current = JSON.parse(readFileSync(new URL('../../native/package.json', import.meta.url), 'utf8')).version;
     assert.ok((await updates.innerText()).includes('Current version ' + current));
     await updates.getByText(/up to date/).waitFor();
     assert.deepEqual(calls, [['planner_check_update', undefined]]);

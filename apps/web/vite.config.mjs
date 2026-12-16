@@ -3,6 +3,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vite';
 import { developmentOrigin, requireDeploymentOrigin } from './build-config.mjs';
 import { plannerPwa } from './src/pwa/build.mjs';
+import { releaseNotes } from '../../scripts/prepare-release.mjs';
 
 // The release version, shown at the foot of Settings. The native package carries the same number as the installers.
 const { version } = JSON.parse(readFileSync(new URL('../native/package.json', import.meta.url), 'utf8'));
@@ -18,6 +19,13 @@ export default defineConfig(({ mode }) => {
   const ownerOrigin = ownerPlatform
     ? requireDeploymentOrigin(process.env.KLAXON_PLANNER_ORIGIN, 'KLAXON_PLANNER_ORIGIN') : null;
   const sideBySide = Boolean(ownerPlatform && process.env.KLAXON_PLANNER_SIDE_BY_SIDE === '1');
+  // Ship only this version's user-facing notes. The app renders text, never Markdown or HTML.
+  const changes = sideBySide ? releaseNotes(readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8'), version)
+    .split(/^[-*] /m).slice(1).map(item => {
+      const line = item.split(/^#/m)[0].trim();
+      const heading = /^\*\*(.+?)\*\*\s*/.exec(line);
+      return { title: heading?.[1], text: line.slice(heading?.[0].length ?? 0).replaceAll('**', '').replaceAll('`', '') };
+    }) : [];
   const taskScheme = ownerOrigin
     ? (sideBySide ? 'klaxon-planner-' : 'klaxon-v2-') + new URL(ownerOrigin).hostname.split('.')[0]
     : 'klaxon-dev';
@@ -39,6 +47,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.KLAXON_PLANNER_ORIGIN': JSON.stringify(ownerOrigin ?? plannerOrigin),
       'import.meta.env.KLAXON_PWA_DIRECTORY': JSON.stringify(pwaDirectory),
       'import.meta.env.KLAXON_VERSION': JSON.stringify(version),
+      'import.meta.env.KLAXON_CHANGES': JSON.stringify(changes),
     },
     plugins: [
       svelte(),

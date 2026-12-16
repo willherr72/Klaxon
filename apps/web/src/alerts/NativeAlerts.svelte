@@ -11,7 +11,7 @@
   import { alertKeysApi, alertPlatform, alertsEvent, planItems, scheduleAsOf, scheduleLimit, scopeOf, type AlertAction, type AlertCheck,
     type AlertItem, type AlertPlan, type AlertState, type AlertsInvoke } from './alert-contract';
 
-  let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen }: {
+  let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen, onReady }: {
     invoke: AlertsInvoke;
     platform?: 'windows' | 'android';
     /** The signed-in workspace on screen. Undefined while starting, while a session is being renewed, and signed out. */
@@ -19,6 +19,8 @@
     /** The owner is known to be signed out, which is different from not yet knowing: only this silences the device. */
     signedOut: boolean;
     connected: boolean;
+    /** The initial check for a queued Open has finished for the active workspace. */
+    onReady?: () => void;
     /** An alert's Open: show this reminder. */
     onOpen: (reminderPublicId: string) => void;
   } = $props();
@@ -145,8 +147,10 @@
   async function drain() {
     if (draining) { again = true; return; }
     draining = true;
+    let checkedScope: string | undefined;
     try {
       do {
+        checkedScope = scope;
         again = false;
         const { actions } = await invoke<{ actions: AlertAction[] }>({ action: 'take' });
         const settled: string[] = [];
@@ -167,6 +171,7 @@
       // The native side could not be reached; the answers stay with it for the next attempt.
     } finally {
       draining = false;
+      if (alive && checkedScope && checkedScope === scope) onReady?.();
     }
   }
 

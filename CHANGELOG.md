@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.28] — 2026-12-15
+
+### Klaxon Planner
+
+- **What’s new.** After an update, Windows and Android show the release notes once when you open Planner normally.
+- **Read them again.** Open **Settings → App updates → What’s new** to see the notes for your installed version.
+
 ## [2.0.27] — 2026-12-15
 
 ### Klaxon Planner
