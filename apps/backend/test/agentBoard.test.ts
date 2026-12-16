@@ -87,8 +87,8 @@ async function setup(mode: "automatic" | "review" = "automatic") {
   };
   const undo = (eventPublicId: string, expectedRevision: number) => t.mutation(anyApi.agentHistory.undo,
     { ...auth, eventPublicId, expectedRevision, ...op("Owner asked to undo") });
-  const appBoard = () => owner.query(anyApi.agenda.board, { workspaceId: ids.workspaceId, from: today, days: 7,
-    today: { localDate: today, timezone } });
+  const appBoard = (from = today) => owner.query(anyApi.agenda.board, { workspaceId: ids.workspaceId, from, days: 7,
+    today: { localDate: clock.date(Date.now()), timezone } });
   const task = () => t.run(({ db }) => db.get("tasks", ids.erd));
   const counts = () => t.run(async ({ db }) => ({ tasks: (await db.query("tasks").collect()).length,
     blocks: (await db.query("timeBlocks").collect()).length, events: (await db.query("calendarEvents").collect()).length }));
@@ -100,6 +100,48 @@ async function setup(mode: "automatic" | "review" = "automatic") {
     .map((column: { localDate: string }) => column.localDate);
   return { t, ids, now, today, tuesday, created, board, place, preview, agentUpdate, ownerEdit, ownerUndo, undo, appBoard, appColumnsOf, columnsOf, task, counts };
 }
+
+test("unfinished cards roll to Today once at local midnight and stay there through completion and undo", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-12-16T05:59:00Z")); // December 15 in Chicago.
+    const f = await setup();
+    const yesterday = f.today;
+    const today = addLocalDays(yesterday, 1);
+    const deadline = { kind: "date", date: yesterday } as const;
+    const { workspaceId } = f.ids;
+    await f.t.run(async ({ db }) => {
+      await db.insert("tasks", taskRecord(workspaceId, "unfinished", { plannedDate: yesterday, status: "in_progress" }));
+      await db.insert("tasks", taskRecord(workspaceId, "overdue", { plannedDate: yesterday, status: "waiting",
+        deadline, followUpDate: today }));
+      await db.insert("tasks", taskRecord(workspaceId, "finished", { plannedDate: yesterday, status: "done" }));
+    });
+    const before = await f.counts();
+    const check = async (id: string, date: string, status: string) => {
+      const { columns } = await f.appBoard(yesterday);
+      const matches = columns.flatMap((column: { localDate: string; tasks: { publicId: string }[] }) =>
+        column.tasks.filter(row => row.publicId === id).map(row => ({ date: column.localDate, ...row })));
+      expect(matches).toEqual([expect.objectContaining({ date, status, plannedDate: yesterday })]);
+      expect(f.columnsOf(id, (await f.board(yesterday)).columns)).toEqual([date]);
+      return matches[0];
+    };
+    await check("unfinished", yesterday, "in_progress");
+    vi.setSystemTime(new Date("2026-12-16T06:00:00Z"));
+    expect(await check("unfinished", today, "in_progress")).toMatchObject({ carry: "earlier", revision: 1 });
+    expect(await check("overdue", today, "waiting")).toMatchObject({ carry: "due", deadline, followUpDate: today });
+    await check("finished", yesterday, "done");
+    expect(await f.counts()).toEqual(before);
+    await f.ownerEdit("unfinished", 1, { status: "done" });
+    expect(await check("unfinished", today, "done")).not.toHaveProperty("carry");
+    expect((await f.board()).columns[0].cards).toContainEqual(expect.objectContaining({
+      publicId: "unfinished", inColumnBecause: "completed_from_plan", plannedDate: yesterday,
+    }));
+    await f.ownerUndo(2);
+    expect(await check("unfinished", today, "in_progress")).toMatchObject({ carry: "earlier", revision: 3 });
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("Backlog completions appear once on the workspace day, preserving plans and deadlines through undo", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });

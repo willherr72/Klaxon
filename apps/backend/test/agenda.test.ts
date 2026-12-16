@@ -215,6 +215,14 @@ test("Board returns consecutive day columns with open work first, completed work
   expect(busy.columns[0].tasks).toHaveLength(100);
   expect(busy.columns[0].partial).toBe(true);
 
+  // Once the day rolls over, unfinished work no longer consumes the old column's card limit.
+  await t.run(({ db }) => db.insert("tasks", taskRecord(workspaceId, "finished-busy", { plannedDate: "2026-11-10", status: "done" })));
+  const rolled = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-10", days: 2,
+    today: { localDate: "2026-11-11", timezone: "UTC" } });
+  expect(rolled.columns[0]).toMatchObject({ partial: false, tasks: [{ publicId: "finished-busy" }] });
+  expect(rolled.columns[1].tasks).toHaveLength(100);
+  expect(rolled.columns[1].partial).toBe(true);
+
   for (const days of [0, 8, 1.5]) {
     await expect(owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days })).rejects.toThrow(/INVALID_ARGUMENT/);
   }
@@ -253,7 +261,17 @@ test("Board's today column also lists carried-over, due and follow-up work, labe
   const rows = (index: number) => board.columns[index].tasks.map((task: { publicId: string; carry?: string }) => [task.publicId, task.carry]);
   expect(rows(0)).toEqual([["planned", undefined], ["rolled", "earlier"], ["late", "due"], ["tonight", "due"],
     ["both", "due"], ["chase", "followUp"], ["planned-late", undefined]]);
-  // Only the viewer's today carries work; other days list what is planned on them.
+  // Yesterday and older days retain completions only, even on a separate page from Today.
+  const history = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-01", days: 5, today });
+  expect(history.columns.slice(0, 3).map((column: { tasks: { publicId: string }[] }) =>
+    column.tasks.map(task => task.publicId))).toEqual([[], ["rolled-done"], []]);
+  expect(history.columns.slice(3)).toEqual(board.columns);
+  const past = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-02", days: 1, today });
+  expect(past.columns[0]).toEqual(history.columns[1]);
+  // Omitting the viewer's day still returns the saved plan.
+  const original = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-02", days: 1 });
+  expect(original.columns[0].tasks.map((task: { publicId: string }) => task.publicId)).toEqual(["rolled", "rolled-done"]);
+  // Future plans stay on their own day.
   expect(rows(1)).toEqual([["moved-on", undefined]]);
   const later = await owner.query(anyApi.agenda.board, { workspaceId, from: "2026-11-05", days: 1, today });
   expect(later.columns[0].tasks.map((task: { publicId: string }) => task.publicId)).toEqual(["moved-on"]);

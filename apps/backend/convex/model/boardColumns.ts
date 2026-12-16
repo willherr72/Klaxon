@@ -76,13 +76,13 @@ async function carriedForToday(db: DatabaseReader, workspaceId: Id<"workspaces">
 
 /** A completed task has exactly one column. Preserve the planned-day fallback for all older tasks. */
 export async function completedForDay(db: DatabaseReader, workspaceId: Id<"workspaces">, localDate: string, limit: number) {
-  const [planned, backlog] = await Promise.all([
+  const [planned, finishedOnDay] = await Promise.all([
     db.query("tasks").withIndex("by_workspace_status_completion_plan", q => q.eq("workspaceId", workspaceId)
       .eq("status", "done").eq("backlogCompletedOn", undefined).eq("plannedDate", localDate)).take(limit),
     db.query("tasks").withIndex("by_workspace_status_completion_plan", q => q.eq("workspaceId", workspaceId)
       .eq("status", "done").eq("backlogCompletedOn", localDate)).take(limit),
   ]);
-  return [...planned, ...backlog];
+  return [...planned, ...finishedOnDay];
 }
 
 /** Planned work for consecutive local days, one column per day. Each column is bounded; `partial` reports more rows than shown. */
@@ -95,12 +95,14 @@ export async function boardColumns(db: DatabaseReader, { workspaceId, role, user
     throw new ConvexError({ code: "INVALID_ARGUMENT", field: "days" });
   }
   const dates = Array.from({ length: days }, (_, offset) => addLocalDays(from, offset));
-  const todayEnd = today && dates.includes(today.localDate)
-    ? calendarRange(today.localDate, 1, zonedClock(today.timezone)).endAt : undefined;
+  const todayEnd = today && calendarRange(today.localDate, 1, zonedClock(today.timezone)).endAt;
   const linear = new Map<string, Promise<boolean>>();
   return Promise.all(dates.map(async localDate => {
+    // Earlier open plans already belong to Today, even if this page only shows past days.
+    // Skip those index reads entirely so they cannot crowd completed cards out of the day limit.
+    const past = today && localDate < today.localDate;
     const [slices, done, carried] = await Promise.all([
-      Promise.all(activeTaskStatuses.map(status => db.query("tasks")
+      past ? [] : Promise.all(activeTaskStatuses.map(status => db.query("tasks")
         .withIndex("by_workspace_status_planned_rank", q =>
           q.eq("workspaceId", workspaceId).eq("status", status).eq("plannedDate", localDate))
         .take(boardDayLimit + 1))),

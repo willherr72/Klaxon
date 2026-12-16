@@ -143,7 +143,7 @@ export const workTables = {
     waitingPerson: v.optional(v.string()),
     followUpDate: v.optional(localDate),
     completedAt: v.optional(instant),
-    // A backlog completion belongs to this workspace day even if its plan is empty or for another day.
+    // Workspace completion day for Backlog and carried cards. The original plan stays intact.
     backlogCompletedOn: v.optional(localDate),
     archivedAt: v.optional(instant),
     archivedFromStatus: v.optional(unarchivedTaskStatus),
