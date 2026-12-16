@@ -47,14 +47,18 @@
 
   // Keep the time axis bounded, even when a project has dates years apart.
   const weekCount = 24;
-  let anchor = $state('');
-  const start = $derived(addDays(monday(anchor || today), -9 * 7));
+  const minimum = $derived(scheduled.length ? addDays(monday(scheduled[0].marks[0].date), -7) : '');
+  const bounded = (week: string) => week < minimum ? minimum : week;
+  let selectedWeek = $state('');
+  let windowStart = $state('');
+  const first = $derived(bounded(selectedWeek || addDays(monday(today), -7)));
+  // Clamp the rendered weeks too, so native scrolling stops at the same boundary as the controls.
+  const start = $derived(bounded(windowStart || addDays(first, -8 * 7)));
   const dates = $derived(Array.from({ length: weekCount }, (_, index) => addDays(start, index * 7)));
   let viewport = $state<HTMLDivElement>();
   let header = $state<HTMLDivElement>();
-  let offset = $state(8);
+  const offset = $derived(daysBetween(start, first) / 7);
   let visible = $state(8);
-  const first = $derived(dates[offset]);
   const last = $derived(addDays(first, visible * 7 - 1));
   const eventDates = $derived(scheduled.flatMap(row => row.marks.flatMap(mark => mark.end ? [mark.date, mark.end] : [mark.date])).sort());
   const earlier = $derived(eventDates.filter(date => date < first).at(-1));
@@ -64,6 +68,10 @@
   function scrollToWeek(index: number) {
     if (viewport && header) viewport.scrollLeft = index * header.getBoundingClientRect().width / weekCount;
   }
+  $effect(() => {
+    // Loading more tasks or source dates can move the left edge without resizing the chart.
+    if (viewport && minimum) void tick().then(() => scrollToWeek(offset));
+  });
   $effect(() => {
     if (!viewport || !header) return;
     const observer = new ResizeObserver(() => {
@@ -77,8 +85,8 @@
   });
   async function goTo(date: string) {
     if (!date || date < '0002-01-01' || date > '9998-12-31') return;
-    anchor = date;
-    offset = 8;
+    selectedWeek = bounded(addDays(monday(date), -7));
+    windowStart = '';
     await tick();
     scrollToWeek(offset);
   }
@@ -126,11 +134,11 @@
     <p class="kp-empty">No open tasks in this project.</p>
   {:else if wide && scheduled.length && today}
     <div class="toolbar">
-      <button class="kp-sm" aria-label="Previous week" onclick={() => move(-1)}><Icon name="left" size={15} /></button>
+      <button class="kp-sm" aria-label="Previous week" disabled={first === minimum} onclick={() => move(-1)}><Icon name="left" size={15} /></button>
       <button class="kp-sm" onclick={() => goTo(today)}>Today</button>
       <button class="kp-sm" aria-label="Next week" onclick={() => move(1)}><Icon name="right" size={15} /></button>
       <label class="range" title="Jump to date">{day(first)}{first.slice(0,4) !== last.slice(0,4) ? ', ' + first.slice(0,4) : ''} – {day(last)}, {last.slice(0,4)}
-        <input type="date" min="0002-01-01" max="9998-12-31" aria-label="Jump to date" value={first} onchange={event => { void goTo(event.currentTarget.value); event.currentTarget.value = first; }} />
+        <input type="date" min={minimum} max="9998-12-31" aria-label="Jump to date" value={first} onchange={event => { void goTo(event.currentTarget.value); event.currentTarget.value = first; }} />
       </label>
       {#if earlier}<button class="kp-sm" onclick={() => goTo(earlier!)}><Icon name="left" size={13} />{day(earlier)}, {earlier.slice(0,4)}</button>{/if}
       {#if later}<button class="kp-sm" onclick={() => goTo(later!)}>{day(later)}, {later.slice(0,4)}<Icon name="right" size={13} /></button>{/if}
@@ -141,7 +149,14 @@
     <div class="viewport" bind:this={viewport} onscroll={() => {
       // A task drawer can temporarily hide this view while a scroll event is queued.
       const width = header?.getBoundingClientRect().width;
-      if (viewport && width) offset = Math.max(0, Math.min(weekCount - visible, Math.round(viewport.scrollLeft * weekCount / width)));
+      if (viewport && width) {
+        const index = Math.max(0, Math.min(weekCount - visible, Math.round(viewport.scrollLeft * weekCount / width)));
+        if (index !== offset) {
+          // Keep the current window fixed while scrolling within it.
+          windowStart = start;
+          selectedWeek = dates[index];
+        }
+      }
     }}>
       <div class="chart" style:--visible={visible} style:--today={position(today) + '%'}>
         <div class="axis">

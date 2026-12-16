@@ -953,7 +953,8 @@ for (const viewport of [desktop, { width: 390, height: 844 }]) {
     const date = timeline.getByLabel('Jump to date');
     await layout.getByRole('button', { name: 'Timeline' }).click();
     if (viewport === desktop) {
-      await page.waitForFunction(() => globalThis.document.querySelector('.viewport')?.scrollLeft > 0);
+      assert.equal(await date.inputValue(), '2026-11-23');
+      assert.equal(await timeline.getByRole('button', { name: 'Previous week' }).isDisabled(), true);
       await timeline.getByRole('button', { name: 'Next week' }).click();
       await page.waitForFunction(() => globalThis.document.querySelector('.range input').value === '2026-11-30');
     }
@@ -983,7 +984,11 @@ for (const viewport of [desktop, { width: 390, height: 844 }]) {
     const page = await open(t, 'data', viewport);
     const layout = page.getByRole('group', { name: 'Layout' });
     const tab = name => layout.getByRole('button', { name, exact: true });
-    const back = () => page.getByRole('button', { name: 'Back to Projects' }).click();
+    const back = async () => {
+      await page.getByRole('button', { name: 'Back to Projects' }).click();
+      // Closing a project steps back asynchronously. Let that finish before reopening or reloading.
+      await page.waitForFunction(() => !globalThis.history.state?.klaxonLayer);
+    };
     const timeline = page.getByRole('region', { name: 'Project timeline' });
     // Simulate an upgrade from a version with a single saved Board preference.
     await page.evaluate(() => globalThis.localStorage.setItem('klaxon.projects.layout', 'board'));
