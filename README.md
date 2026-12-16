@@ -2,7 +2,7 @@
 
 Plan your day on Windows and pick it up on Android. Klaxon puts tasks beside your meetings, tracks project milestones across weeks, and reminds you when something needs attention.
 
-**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.28-planner.1/Klaxon_2.0.28_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.28-planner.1/klaxon-2.0.28-arm64.apk)** · [2.0.28 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.28-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
+**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.29-planner.1/Klaxon_2.0.29_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.29-planner.1/klaxon-2.0.29-arm64.apk)** · [2.0.29 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.29-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
 
 ![Klaxon Board on Windows showing three days of tasks beside today's calendar, with a morning task scheduled between meetings](docs/screenshots/planner-board-windows.png)
 
@@ -41,7 +41,7 @@ Use **Project options → Workstreams** to group work by type. For example, a ma
 
 In **Settings → Connections**, bring in Linear issues, GitHub pull requests or Outlook meetings. Linked Linear deadlines stay read-only. You can plan work locally without changing the source issue.
 
-Dot shows a daily briefing and proposed time blocks for your tasks. In **Settings → Dot and agents**, choose what Dot can change and what needs your approval. A connected [MCP client](docs/api/README.md#mcp-and-optional-oauth) can work with tasks, workstreams and project schedules within the permissions you grant. A hosted agent may send workspace content to its model provider. [What leaves your device](apps/README.md#what-leaves-your-device)
+Dot shows a daily briefing and proposed time blocks for your tasks. In **Settings → Dot and agents**, choose what Dot can change and what needs your approval. A connected [MCP client](docs/api/README.md#mcp-and-optional-oauth) can work with tasks, workstreams and project schedules within the permissions you grant. With **Write tasks** access, Dot can archive and restore tasks without changing their linked Linear issues. A hosted agent may send workspace content to its model provider. [What leaves your device](apps/README.md#what-leaves-your-device)
 
 ## Update Planner
 
