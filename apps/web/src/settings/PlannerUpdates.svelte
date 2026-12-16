@@ -99,7 +99,11 @@
 </script>
 
 <script lang="ts">
+  import Icon from '../ui/Icon.svelte';
+  import WhatsNew, { hasReleaseNotes, recordVersion } from './WhatsNew.svelte';
+
   let { version, platform, blocked }: { version: string; platform: 'windows' | 'android'; blocked: boolean } = $props();
+  let showChanges = $state(false);
 
   function install() {
     if (!release || !verified || blocked) return;
@@ -113,6 +117,9 @@
 
 <section class="ks-stack" aria-labelledby="updates-heading" tabindex="-1" id="app-updates">
   <h2 class="ks-group" id="updates-heading">App updates</h2>
+  {#if showChanges}
+    <WhatsNew {version} onClose={() => { showChanges = false; }} />
+  {/if}
   <div class="ks-list">
     <div class="ks-row ks-row-wrap">
       <div class="ks-txt" id="update-status" role="status" aria-atomic="true">
@@ -140,6 +147,15 @@
         <button class="ks-btn" aria-describedby="update-status" disabled={Boolean(progress)} onclick={() => check()}>Check for updates</button>
       {/if}
     </div>
+    {#if hasReleaseNotes}
+      <button class="ks-row ks-row-slim" aria-haspopup="dialog" onclick={() => {
+        recordVersion(version);
+        showChanges = true;
+      }}>
+        <span class="ks-txt">What’s new in {version}</span>
+        <Icon name="right" class="ks-chev" />
+      </button>
+    {/if}
   </div>
 </section>
 

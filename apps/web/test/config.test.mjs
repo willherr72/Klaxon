@@ -21,6 +21,7 @@ test('side-by-side owner builds scope task links and local records to the pinned
         const scheme = JSON.parse(define['import.meta.env.KLAXON_TASK_LINK_SCHEME']);
         assert.equal(scheme, (stable ? 'klaxon-planner-' : 'klaxon-v2-') + slug);
         assert.equal(JSON.parse(define['import.meta.env.KLAXON_NATIVE_STORAGE_SCOPE']), stable ? origin : null);
+        assert.equal(JSON.parse(define['import.meta.env.KLAXON_CHANGES']).length > 0, stable);
         const link = nativeTaskLink('workspace', 'review/1', scheme);
         assert.deepEqual(parseNativeTaskLink(link, scheme), { workspaceId: 'workspace', taskId: 'review/1' });
         assert.equal(parseNativeTaskLink(link, scheme + '-other'), undefined);

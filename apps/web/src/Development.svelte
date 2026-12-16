@@ -56,6 +56,7 @@
   import PublicAccountForm from './PublicAccountForm.svelte';
   import Settings from './settings/Settings.svelte';
   import { discoverPlannerUpdate, updateSummary } from './settings/PlannerUpdates.svelte';
+  import WhatsNew, { hasReleaseNotes, recordVersion } from './settings/WhatsNew.svelte';
   import TaskDetail from './task-detail/TaskDetail.svelte';
   import { createDraftRecovery } from './draft-recovery';
   import './development.css';
@@ -216,6 +217,8 @@
   const phoneQuery = '(max-width: 50rem)';
   /** The release version, set at build time; fixture builds have none. */
   const appVersion = import.meta.env.KLAXON_VERSION as string | undefined;
+  let launchNotes = $state<'waiting' | 'ready' | 'open' | 'done'>('waiting');
+  let alertsReady = $state(!nativeAlerts);
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
   /** What the screen's width says now. `phone` follows it, except while a page holds unsaved work. */
   let narrow = $state(untrack(() => phone));
@@ -300,6 +303,14 @@
   const uncertainWrite = $derived(Boolean(pending || recovery?.kind === 'unconfirmed' || captureDraft?.attempt || workspaceCreationUncertain
     || startupWritePending || newTaskState === 'uncertain'));
   const navigationLocked = $derived(!connected || Boolean(pending || detailId) || editDirty || captureDirty || confirmSignOut);
+  // Only a normal launch on the Board may interrupt with release notes. Let the
+  // native share, reminder, capture and task-link handlers take priority.
+  $effect(() => {
+    if (!hasReleaseNotes || !appVersion || launchNotes !== 'ready' || !alertsReady || !workspace || !pageVisible) return;
+    const eligible = entryRoute.view.id === 'board' && primaryView.id === 'board' && !detailId && !accountBusy
+      && !hasDraft && !newTaskOpen && !quickTarget && !document.querySelector('dialog:modal');
+    launchNotes = eligible && recordVersion(appVersion) ? 'open' : 'done';
+  });
   const tasks = $derived.by(() => {
     const rows = page?.page ?? [];
     if (!pageCurrent || !pending || pending.status !== filter || pending.cursor !== cursors[pageIndex]) return rows;
@@ -377,7 +388,8 @@
 
   function openWindowsCapture() {
     if (!nativeCaptureScope || accountBusy
-      || destroyed || uncertainWrite || restoringHistory || document.querySelector('dialog:modal')) return;
+      || destroyed || uncertainWrite || restoringHistory
+      || (launchNotes !== 'open' && document.querySelector('dialog:modal'))) return;
     if (routeHref(route) === thoughtsHref) {
       createFocus = 'capture';
     } else {
@@ -494,6 +506,7 @@
       } while (androidIntentsRequested && !destroyed && androidIntentScope !== undefined);
     } finally {
       takingAndroidIntents = false;
+      if (androidIntentScope && launchNotes === 'waiting') launchNotes = 'ready';
     }
   }
 
@@ -626,6 +639,7 @@
     const previous = route;
     routePosition = position;
     if (routeHref(next) === routeHref(previous) && next.view.id === previous.view.id) return;
+    launchNotes = 'done';
     routeWarning = '';
     shareMessage = '';
     childRecovery.restore();
@@ -806,6 +820,7 @@
 
   /** `renewing` keeps this device's reminder delivery: the same sign-in continues on a new connection. */
   function clearSession(message = '', preserveDraft = false, renewing = false) {
+    launchNotes = 'done';
     windowsStartupCapture = 'idle';
     startupOwnerTaskLink = null;
     if (preserveDraft && !renewing && session && workspace) {
@@ -936,6 +951,7 @@
         : await signIn(origin, login, secret, events);
       resumeRetry = undefined;
       if (!opened) {
+        if (appVersion) recordVersion(appVersion, true);
         windowsStartupCapture = 'idle';
         startupOwnerTaskLink = null;
         return;
@@ -1023,6 +1039,7 @@
       windowsStartupCapture = 'idle';
       if (captureRequested) openWindowsCapture();
       else if (taskLink) openNativeTaskLink(taskLink, active, selected);
+      else if (ownerWindows && launchNotes === 'waiting') launchNotes = 'ready';
     } catch (error) {
       if (active !== session || destroyed) return;
       windowsStartupCapture = 'idle';
@@ -1640,6 +1657,7 @@
   <!-- The native app rings for reminders itself. Only a known sign-out silences it; a session still being confirmed does not. -->
   <NativeAlerts invoke={nativeAlerts} {connected} signedOut={!session && !signingIn && !signingOut && !resumeRetry}
     active={session && workspace ? { client: session.client, userId: session.userId, workspaceId: workspace._id, workspacePublicId: workspace.publicId } : undefined}
+    onReady={() => { alertsReady = true; }}
     onOpen={publicId => { if (validReminderLinkId(publicId)) navigate(reminderHref(publicId)); }} />
 {/if}
 {#snippet settingsPage(active: Session, personal: Workspace)}
@@ -1749,6 +1767,9 @@
         <button onclick={() => loadWorkspace()} disabled={!connected}>Retry opening workspace</button>
       </div>
     {:else if workspace}
+      {#if launchNotes === 'open' && appVersion}
+        <WhatsNew version={appVersion} onClose={() => { launchNotes = 'done'; }} />
+      {/if}
       <div class="planner-page" hidden={signingOut || Boolean(signOutError)} use:quickEdit={target => {
         if (accountBusy || quickTarget || editDirty || recovery || uncertainWrite) return;
         if (target.publicId === detailId && detailDirty) {
