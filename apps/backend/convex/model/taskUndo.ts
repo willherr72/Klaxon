@@ -89,7 +89,10 @@ export async function undoTaskEvent(db: DatabaseWriter, event: Doc<"activityEven
   requireExpectedRevision(expectedRevision,task.revision);
   const change = await applyTaskDomainCommand(db,workspaceId,inverse.command,{undo:true,scheduler});
   const {completedAt,backlogCompletedOn,archivedAt,archivedFromStatus,rankTieBreak} = inverse;
-  await db.patch(task._id,{completedAt,backlogCompletedOn,archivedAt,archivedFromStatus,rankTieBreak});
+  // Undoing a restore just closed the task's reminders again. Keep the new archive time
+  // so the next restore can match those reminders without reopening unrelated ones.
+  await db.patch(task._id, { completedAt, backlogCompletedOn, archivedFromStatus, rankTieBreak,
+    ...(inverse.command.kind !== "task.archive" && { archivedAt }) });
   if (checkTask) await checkTask(task,(await db.get(task._id))!,event.action === "task.move");
   const orderChanges = await restoreNeighborRanks(db,event,checkTask);
   await db.delete(inverse._id);

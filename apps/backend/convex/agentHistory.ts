@@ -4,6 +4,7 @@ import { agentAuthArgs, authorizeAgent } from "./model/agentCredentials";
 import { listActivityArgs, undoArgs, calendarArgs } from "./model/agentHistory";
 import { checkedReason, portableReceipt } from "./model/agentTasks";
 import { checkAgentTaskChange, undoAllowance } from "./model/agentTaskPolicy";
+import { isArchiveAction } from "./model/agentTaskActions";
 import { planningContextArgs, getAgentDayPlan } from "./model/agentPlanningContext";
 import { calendarRange, zonedClock } from "./model/calendarTime";
 import { blocksInRange, blockTask, eventsInRange, outlookMayBeStale, visibleEvent } from "./model/calendarStore";
@@ -37,7 +38,7 @@ export const list = internalQuery({
 
 export const undo = internalMutation({
   args:{ ...authFields, ...undoArgs.fields, origin:v.optional(v.literal("mcp")) },
-  handler:async ({db}, {eventPublicId, expectedRevision, operationId, reason, origin, ...proof}) => {
+  handler:async ({db, scheduler}, {eventPublicId, expectedRevision, operationId, reason, origin, ...proof}) => {
     const {workspace, actor, scopes} = await authorizeAgent(db, proof, "activity:undo");
     if (!scopes.includes("tasks:write")) throw new ConvexError("FORBIDDEN");
     const agentReason = checkedReason(reason);
@@ -47,7 +48,8 @@ export const undo = internalMutation({
     const result = await runOperation(db,{workspace,actor,origin:origin ?? "api",action:"activity.undo",operationId,
       targetPublicId:event.targetPublicId,expectedRevision,input:{eventPublicId,reason:agentReason}},async ({ now }) => {
       const change = await undoTaskEvent(db,event,expectedRevision,
-        (before, after, organizesWork) => checkAgentTaskChange(db, before, after, now, organizesWork, undoAllowance(event.action)));
+        (before, after, organizesWork) => checkAgentTaskChange(db, before, after, now, organizesWork, undoAllowance(event.action)),
+        isArchiveAction(event.action) ? { db, scheduler } : undefined);
       return {...change,beforeRevision:expectedRevision,agentReason};
     });
     return portableReceipt(db,result);

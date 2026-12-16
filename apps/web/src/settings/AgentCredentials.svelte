@@ -552,7 +552,7 @@
                         aria-describedby={scope === 'planning:read' ? 'planning-access' : scope.startsWith('tasks:') ? 'task-access' : undefined} /> {scopeLabels[scope]}</label>
                     {/each}
                   </div>
-                  <small id="task-access">Read tasks includes projects and workstreams. Write tasks includes editing project workstreams and task timelines.</small>
+                  <small id="task-access">Read tasks includes projects and workstreams. Write tasks lets agents archive and restore tasks, edit project workstreams and change task timelines.</small>
                   <small id="planning-access">Read planning includes calendar events, time blocks, reminders, and planning preferences.</small>
                 </fieldset>
                 <div class="row-actions">

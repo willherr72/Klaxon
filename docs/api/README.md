@@ -18,6 +18,8 @@ conflict.
 | `/api/v1/tasks/get` | `publicId` | A task object |
 | `/api/v1/tasks/create` | `publicId`, `operationId`, `reason`, `task` | A write receipt |
 | `/api/v1/tasks/update` | `publicId`, `operationId`, `reason`, `expectedRevision`, `patch` | A write receipt |
+| `/api/v1/tasks/archive` | `publicId`, `operationId`, `reason`, `expectedRevision` | A write receipt |
+| `/api/v1/tasks/restore` | `publicId`, `operationId`, `reason`, `expectedRevision` | A write receipt |
 
 Success returns HTTP 200. A write receipt has `workspacePublicId`, `publicId`,
 `revision`, and `activityEventPublicId`. Read responses include task fields,
@@ -57,11 +59,17 @@ clear a value other than `title`, `status`, `priority` or the `timeline` object.
 
 Task reads include the owner-configured `repeat` cadence (`daily` or `weekly`) when present. Completing a repeating task can create one Ready successor. The agent must be authorized for both changes. After completion, `repeatSuccessorPublicId` identifies the existing next occurrence, including after reopening the earlier one. Set or remove the cadence in the planner’s Task details.
 
-Write statuses are `inbox`, `ready`, `in_progress`, `waiting`, and `done`.
+Create and update accept the statuses `inbox`, `ready`, `in_progress`, `waiting`, and `done`.
 Priorities are `none`, `low`, `normal`, `high` and `urgent`. A deadline is
 `{ "kind": "date", "date": "2026-12-01" }` or an object with
 `"kind": "instant"`, an `at` value in UTC epoch milliseconds and an optional
 IANA `timezone`. `tags` is an array of strings.
+
+## Archive and restore
+
+Use `archive_task` to put away a task without recording a completion or creating a repeat successor. Use `restore_task` to bring it back to its previous status. A previously completed task keeps its original completion time. Archiving closes open reminders for the task. Restoring reopens the reminders that were closed by that archive and have remained untouched.
+
+Both operations require `tasks:write` and respect the workspace's task exclusions, review policy and schedule. Send one request per task with its current revision, a separate UUID and a reason. Reuse that UUID only for an identical retry. A fresh archive of an archived task or restore of an active task returns `INVALID_STATE`. Each change has its own activity event and supports `undo_change` with the usual permissions and revision checks. Archive, restore and their inverses leave linked Linear workflow states alone.
 
 ## Project workstreams and Timeline
 
@@ -176,6 +184,7 @@ Clients can use the annotations from `tools/list` to explain an operation before
 | `list_tags` | `tags/list` | Task read. The owner's task tags (such as `code` or `hw`) with their colors, in the owner's order. Tasks carry these names in `tags`. A `tags` value on `create_task` or `update_task` replaces the task's tags; names match the list without regard to case and take its spelling, and a new name joins the list. |
 | `search_tasks`, `list_waiting` | `tasks/search`, `tasks/waiting` | Task read. Search accepts text and an optional title or description field. Waiting lists tasks with follow-up information. Both accept a cursor and limit. |
 | `complete_task`, `reopen_task`, `move_task` | `tasks/complete`, `tasks/reopen`, `tasks/move` | Task write, task public ID and expected revision. Move takes the destination lane public ID or null. An optional beforePublicId identifies a neighbor in that project and lane. Omit it to append. |
+| `archive_task`, `restore_task` | `tasks/archive`, `tasks/restore` | Task write, task public ID and expected revision. [Archive and restore](#archive-and-restore) affect only Klaxon. |
 | `list_steps`, `add_step`, `update_step`, `move_step`, `complete_step` | `steps/list`, `steps/create`, `steps/update`, `steps/move`, `steps/complete` | Task read for list and task write for edits. Supply the parent task public ID. Existing steps require their public ID and expected revision. Move names an optional neighbor in the same task. |
 | `create_reminder`, `update_reminder`, `snooze_reminder` | `reminders/create`, `reminders/update`, `reminders/snooze` | Reminder write. Supply the reminder public ID. Edits require its expected revision. Snooze takes a future UTC timestamp and optionally the current occurrence public ID. The receipt preserves the normalized reminder as originally written. Device enrollment and delivery remain independently opt-in. |
 | `get_reminder` | `reminders/get` | Reminder read under the reminder write grant, which already returns whole reminders in its receipts. Returns the reminder's description (its notes and to-dos), revision, repeat rule, linked task public ID and current occurrence, or `NOT_FOUND`. |

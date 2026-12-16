@@ -355,7 +355,7 @@ test("the full flow signs the owner in, issues a scoped grant, serves MCP and ro
   expect(page.response.headers.get("set-cookie")).toMatch(/HttpOnly; SameSite=Strict/u);
   expect(page.body).toContain("ChatGPT");
   expect(page.body).toContain("<code>chatgpt.com</code>");
-  expect(page.body).toContain("Create, edit, complete and reschedule tasks");
+  expect(page.body).toContain("Create, edit, complete, reschedule, archive and restore tasks");
   expect(page.body).not.toMatch(/<script|https?:\/\/(?!chatgpt)/u);
 
   const consent = await submit(t, page.browser, { handle: page.handle, action: "signin", username: "owner", password });
