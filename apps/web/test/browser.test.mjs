@@ -1614,7 +1614,7 @@ for (const phone of [false, true]) {
       assert.match(text, /Today · Feb 24, 2027/);
       assert.match(text, /Week of Mar 29, 2027/);
     } else {
-      await page.waitForFunction(() => globalThis.document.querySelector('.viewport').scrollLeft > 0);
+      assert.equal(await timeline.locator('.weeks span').first().innerText(), 'Feb 15');
       assert.equal(await timeline.locator('.bar').count(), 3);
       assert.equal(await timeline.locator('.row', { hasText: 'Firmware validation' }).locator('.bar').count(), 0);
       assert.equal(await timeline.locator('.track i.linear').count(), 2);
@@ -1625,9 +1625,15 @@ for (const phone of [false, true]) {
       ]);
       await timeline.locator('.today').waitFor();
       const date = timeline.getByLabel('Jump to date');
+      assert.equal(await date.getAttribute('min'), '2027-02-15');
       assert.equal(await date.inputValue(), '2027-02-15');
+      const previous = timeline.getByRole('button', { name: 'Previous week' });
+      assert.equal(await previous.isDisabled(), true);
       await timeline.getByRole('button', { name: 'Next week' }).click();
       await page.waitForFunction(() => globalThis.document.querySelector('.range input').value === '2027-02-22');
+      await previous.click();
+      await previous.and(page.locator(':disabled')).waitFor();
+      assert.equal(await date.inputValue(), '2027-02-15');
       await timeline.getByRole('button', { name: 'Today' }).click();
     }
     if (process.env.KLAXON_SCREENSHOT_DIR) {
@@ -1671,6 +1677,79 @@ for (const phone of [false, true]) {
     assert.equal(transport.writes.count, 0);
   });
 }
+
+test('Projects Timeline keeps the week before today when work starts months later', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width: 1280, height: 880 }, now: '2026-10-01T18:00:00Z' });
+  transport.answer = dartSchedule();
+  await signIn(page);
+  await page.locator('[data-project="project-dart"]').click();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  const view = page.getByRole('region', { name: 'Project timeline' });
+  const date = view.getByLabel('Jump to date');
+  const previous = view.getByRole('button', { name: 'Previous week' });
+  assert.equal(await date.getAttribute('min'), '2026-09-21');
+  assert.equal(await date.inputValue(), '2026-09-21');
+  assert.equal(await view.locator('.weeks .current').innerText(), 'Sep 28');
+  assert.equal(await previous.isDisabled(), true);
+  await view.getByRole('button', { name: 'Feb 22, 2027' }).click();
+  assert.equal(await date.inputValue(), '2027-02-15');
+  await view.getByRole('button', { name: 'Today' }).click();
+  assert.equal(await date.inputValue(), '2026-09-21');
+  assert.equal(await view.locator('.viewport').evaluate(element => element.scrollLeft), 0);
+  assert.equal(await previous.isDisabled(), true);
+  assert.equal(transport.writes.count, 0);
+});
+
+test('Projects Timeline stops one week before the first scheduled week as dates change', async t => {
+  const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width: 1280, height: 880 }, now: '2027-01-06T18:00:00Z' });
+  const answer = dartSchedule();
+  const reads = transport.controlOverviewReads();
+  transport.answer = (path, args) => path === 'tasks:list' ? undefined : answer(path, args);
+  await signIn(page);
+  const projectRead = await reads['tasks:list'].next();
+  const item = { ...task('chassis', 'Chassis design', 'ready'), projectId: 'project-dart' };
+  const publish = rows => projectRead.respond({ page: rows, isDone: true, continueCursor: 'end' });
+  const due = { ...item, deadline: { kind: 'date', date: '2027-01-03' } };
+  publish([due]);
+  await page.locator('[data-project="project-dart"]').click();
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click();
+  const view = page.getByRole('region', { name: 'Project timeline' });
+  const date = view.getByLabel('Jump to date');
+  const previous = view.getByRole('button', { name: 'Previous week' });
+  const viewport = view.locator('.viewport');
+  const waitForWeek = week => page.waitForFunction(value => globalThis.document.querySelector('.range input').value === value, week);
+  // A Sunday deadline belongs to the Monday week that started in the previous year.
+  assert.equal(await date.getAttribute('min'), '2026-12-21');
+  assert.equal(await date.inputValue(), '2026-12-28');
+  assert.equal(await previous.isEnabled(), true);
+  await date.fill('2028-02-16');
+  await waitForWeek('2028-02-07');
+  await previous.click();
+  await waitForWeek('2028-01-31');
+  await view.getByRole('button', { name: 'Today' }).click();
+  await waitForWeek('2026-12-28');
+  await date.fill('2027-02-10');
+  await waitForWeek('2027-02-01');
+  await viewport.evaluate(element => { element.scrollLeft = 0; });
+  await waitForWeek('2026-12-21');
+  assert.equal(await previous.isDisabled(), true);
+  await view.getByRole('button', { name: 'Next week' }).click();
+  await waitForWeek('2026-12-28');
+  await date.fill('2024-01-01');
+  await waitForWeek('2026-12-21');
+  assert.equal(await viewport.evaluate(element => element.scrollLeft), 0);
+
+  const earlier = { ...task('board', 'Board design', 'ready'), projectId: item.projectId, plannedDate: '2026-12-11' };
+  publish([due, earlier]);
+  await view.getByText('Planned Dec 11').waitFor();
+  assert.equal(await date.getAttribute('min'), '2026-11-30');
+  await previous.click();
+  await waitForWeek('2026-12-14');
+  publish([due]);
+  await waitForWeek('2026-12-21');
+  assert.equal(await previous.isDisabled(), true);
+  assert.equal(transport.writes.count, 0);
+});
 
 test('a single Due date in task details schedules a Timeline item and a linked span follows deadline changes', async t => {
   const { page, transport } = await openDevelopment(t, { hash: '#/projects', viewport: { width: 1280, height: 880 }, now: '2027-03-01T18:00:00Z' });
