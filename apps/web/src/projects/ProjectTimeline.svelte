@@ -47,7 +47,8 @@
 
   // Keep the time axis bounded, even when a project has dates years apart.
   const weekCount = 24;
-  const minimum = $derived(scheduled.length ? addDays(monday(scheduled[0].marks[0].date), -7) : '');
+  const earliest = $derived(scheduled[0]?.marks[0].date);
+  const minimum = $derived(today && earliest ? addDays(monday(earliest < today ? earliest : today), -7) : '');
   const bounded = (week: string) => week < minimum ? minimum : week;
   let selectedWeek = $state('');
   let windowStart = $state('');
