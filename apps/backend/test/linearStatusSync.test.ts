@@ -99,6 +99,7 @@ async function fixture(options: { scopes?: string[]; sync?: boolean } = {}) {
     "../convex/linearStatusSync.ts": () => import("../convex/linearStatusSync"),
     "../convex/linearApiKey.ts": () => import("../convex/linearApiKey"),
     "../convex/tasks.ts": () => import("../convex/tasks"),
+    "../convex/activity.ts": () => import("../convex/activity"),
     "../convex/offlineLinear.ts": async () => ({ poll: defineAssignedIssuesPoll(read) }),
   } });
   const connection = await t.run(async ({ db }) => {
@@ -167,6 +168,35 @@ test("Klaxon and Linear keep status in step both ways without echoing each other
   const after = await h.rows();
   expect(after.events.filter(action => action === "linear.task_status")).toHaveLength(3);
   expect(after.pushes).toMatchObject([{ state: "done" }]);
+});
+
+test("archive, restore and their inverses never push a local status over a newer Linear state", async () => {
+  vi.useFakeTimers();
+  const h = await fixture();
+  const { send, calls } = linear([]);
+  vi.stubGlobal("fetch", send);
+  await h.poll(node("Todo", "2028-01-01T00:00:00.000Z"));
+  await h.poll(node("Blocked", "2028-01-02T00:00:00.000Z"));
+  const { publicId, revision } = await h.task();
+  const workspaceId = h.connection.workspaceId;
+  const apply = (kind: "task.archive" | "task.restore", expectedRevision: number) =>
+    h.owner.mutation(anyApi.tasks.apply, { workspaceId, operationId: crypto.randomUUID(), command: { kind, publicId, expectedRevision } });
+  const undo = (receipt: { activityEventId: string; revision: number }) => h.owner.mutation(anyApi.activity.undo,
+    { workspaceId, operationId: crypto.randomUUID(), eventId: receipt.activityEventId, expectedRevision: receipt.revision });
+
+  const archived = await apply("task.archive", revision);
+  await h.poll(node("In Progress", "2028-01-03T00:00:00.000Z"));
+  expect(await h.task()).toMatchObject({ status: "archived", archivedFromStatus: "waiting" });
+  const reversed = await undo(archived);
+  expect((await h.task()).status).toBe("waiting");
+  const again = await apply("task.archive", reversed.revision);
+  const restored = await apply("task.restore", again.revision);
+  expect((await h.task()).status).toBe("waiting");
+  await undo(restored);
+  expect((await h.task()).status).toBe("archived");
+  expect((await h.rows()).pushes).toEqual([]);
+  await h.t.finishAllScheduledFunctions(vi.runAllTimers);
+  expect(calls).toEqual([]);
 });
 
 test("receiving a completion from Linear does not count the sync day as a local Backlog completion", async () => {

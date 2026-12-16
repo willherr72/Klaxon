@@ -77,6 +77,24 @@ test("review permits metadata edits while preventing planning changes, and prote
   await expect(update({ projectPublicId: "work" }, 2)).rejects.toThrow("AUTONOMY_OUT_OF_SCOPE");
 });
 
+test("archive, restore and undo respect current task exclusions and review policy", async () => {
+  const { t, task, mode, write, undo } = await setup();
+  const archive = (publicId = "task") => write({ kind: "task.archive", publicId, expectedRevision: 1 });
+  await expect(archive()).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
+  await mode("automatic");
+  await expect(archive("anchor")).rejects.toThrow("AUTONOMY_OUT_OF_SCOPE");
+  const archived = await archive();
+  await mode("review");
+  await expect(write({ kind: "task.restore", publicId: "task", expectedRevision: 2 })).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
+  await expect(undo(archived.activityEventPublicId, 2)).rejects.toThrow("AUTONOMY_APPROVAL_REQUIRED");
+  expect(await t.run(({ db }) => db.get(task))).toMatchObject({ status: "archived", revision: 2 });
+  await mode("automatic");
+  await undo(archived.activityEventPublicId, 2);
+  expect(await t.run(({ db }) => db.get(task))).toMatchObject({
+    status: "ready", revision: 3, plannedDate: "2030-01-01", deadline: { kind: "date", date: "2030-01-10" },
+  });
+});
+
 test("move, excluded step parents, rank normalization, and undo obey current policy", async () => {
   const { t, anchor, mode, update, write, undo } = await setup();
   await expect(t.mutation(anyApi.agentReferences.link, { ...auth, taskPublicId: "anchor",

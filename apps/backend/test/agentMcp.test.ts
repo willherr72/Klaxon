@@ -118,12 +118,12 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan", "propose_deadline_changes",
   ]);
   expect(names(false, true)).toEqual([
-    "apply_plan", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
-    "publish_briefing", "reopen_task", "set_deadlines", "set_planned_date", "set_project_workstreams", "snooze_reminder", "undo_change", "update_reminder",
+    "apply_plan", "archive_task", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
+    "publish_briefing", "reopen_task", "restore_task", "set_deadlines", "set_planned_date", "set_project_workstreams", "snooze_reminder", "undo_change", "update_reminder",
     "update_step",
     "update_task", "write_note_section",
   ]);
-  expect(tools).toHaveLength(46);
+  expect(tools).toHaveLength(48);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
@@ -413,6 +413,80 @@ test("authorizes step commands by parent and task lifecycle changes by revision"
   expect(await call("reopen_task", { ...change, expectedRevision:2, operationId:crypto.randomUUID() })).toMatchObject({revision:3});
   const stored = await t.run(({ db }) => db.query("tasks").first());
   expect(stored?.status).toBe("ready");
+});
+
+test("Dot archives and restores a backlog task across MCP and HTTP without completing or repeating it", async () => {
+  const { t, post, credentialId } = await fixture(["tasks:read", "tasks:write", "activity:undo", "reminders:write"]);
+  const call = async (name: string, args: Record<string, unknown>) =>
+    (await message(await post("tools/call", { name, arguments: args }))).result.structuredContent;
+  const http = async (action: string, args: Record<string, unknown>) => {
+    const response = await t.fetch("/api/v1/tasks/" + action, { method: "POST",
+      headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+      body: JSON.stringify({ workspacePublicId: "mcp-workspace", ...args }) });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  const args = (expectedRevision: number) => ({ publicId: "sample-task", expectedRevision,
+    operationId: crypto.randomUUID(), reason: "Owner reviewed this backlog card" });
+  const task = () => t.run(({ db }) => db.query("tasks").unique());
+  await t.run(async ({ db }) => db.patch((await db.query("tasks").unique())!._id,
+    { status: "waiting", waitingPerson: "Sam", repeat: "weekly", plannedDate: "2030-01-01" }));
+  await call("create_reminder", { publicId: "follow-up", operationId: crypto.randomUUID(), reason: "Fixture",
+    reminder: { title: "Follow up", dueAt: Date.now() + 3_600_000, taskPublicId: "sample-task" } });
+  const reminder = () => call("get_reminder", { publicId: "follow-up" });
+  const archive = args(1);
+  const archived = await call("archive_task", archive);
+  expect(archived).toMatchObject({ publicId: archive.publicId, revision: 2 });
+  expect(await http("archive", archive)).toEqual(archived);
+  expect(await task()).toMatchObject({ status: "archived", archivedFromStatus: "waiting", archivedAt: expect.any(Number) });
+  expect((await task())?.completedAt).toBeUndefined();
+  expect((await task())?.backlogCompletedOn).toBeUndefined();
+  expect(await reminder()).toMatchObject({ state: "completed" });
+  expect(await call("list_tasks", { filter: { kind: "status", status: "archived" } }))
+    .toMatchObject({ items: [{ publicId: archive.publicId, revision: 2 }] });
+  expect(await call("archive_task", args(2))).toMatchObject({ error: { code: "INVALID_STATE" } });
+  expect(await call("restore_task", args(1))).toMatchObject({ error: { code: "REVISION_CONFLICT", currentRevision: 2 } });
+  expect(await call("restore_task", { ...archive, expectedRevision: 2 })).toMatchObject({ error: { code: "OPERATION_ID_CONFLICT" } });
+
+  const restore = args(2);
+  const restored = await http("restore", restore);
+  expect(await call("restore_task", restore)).toEqual(restored);
+  expect(await task()).toMatchObject({ status: "waiting", waitingPerson: "Sam", revision: 3, plannedDate: "2030-01-01" });
+  expect(await reminder()).toMatchObject({ state: "pending" });
+  const events = await t.run(async ({ db }) => (await db.query("activityEvents").collect()).filter(e => e.target.kind === "task"));
+  expect(events).toMatchObject([
+    { action: "task.archive", origin: "mcp", actor: { kind: "agent", credentialId }, reason: archive.reason, undoEligible: true },
+    { action: "task.restore", origin: "api", actor: { kind: "agent", credentialId }, reason: restore.reason, undoEligible: true },
+  ]);
+  const undo = (eventPublicId: string, expectedRevision: number) => call("undo_change",
+    { eventPublicId, expectedRevision, operationId: crypto.randomUUID(), reason: "Reverse this change" });
+  expect(await undo(archived.activityEventPublicId, 2)).toMatchObject({ error: { code: "REVISION_CONFLICT" } });
+  expect(await undo(restored.activityEventPublicId, 3)).toMatchObject({ revision: 4 });
+  expect(await task()).toMatchObject({ status: "archived", archivedFromStatus: "waiting" });
+  expect(await reminder()).toMatchObject({ state: "completed" });
+  // Undoing a restore archived it again. A subsequent restore must still find the reminder it closed.
+  expect(await call("restore_task", args(4))).toMatchObject({ revision: 5 });
+  expect(await reminder()).toMatchObject({ state: "pending" });
+});
+
+test("archive and restore require task write access, the bound workspace and an explicit lifecycle command", async () => {
+  const { t, post } = await fixture(["tasks:write"]);
+  const reader = await fixture(["tasks:read"]);
+  await t.run(async ({ db }) => db.insert("tasks", taskRecord(await insertWorkspace(db, "other"), "foreign")));
+  const args = { publicId: "sample-task", expectedRevision: 1, operationId: crypto.randomUUID(), reason: "Review backlog" };
+  for (const action of ["archive", "restore"]) {
+    const name = action + "_task";
+    const denied = await message(await reader.post("tools/call", { name, arguments: args }));
+    expect(denied.result?.isError ?? !!denied.error).toBe(true);
+    const request = { method: "POST", headers: { authorization: "Bearer " + bearer, "content-type": "application/json" },
+      body: JSON.stringify({ workspacePublicId: "mcp-workspace", ...args }) };
+    expect((await reader.t.fetch("/api/v1/tasks/" + action, request)).status).toBe(403);
+    const foreign = await message(await post("tools/call", { name, arguments: { ...args, publicId: "foreign" } }));
+    expect(foreign.result.structuredContent).toMatchObject({ error: { code: "NOT_FOUND" } });
+  }
+  const patch = await message(await post("tools/call", { name: "update_task", arguments: { ...args, patch: { status: "archived" } } }));
+  expect(patch.result?.isError ?? !!patch.error).toBe(true);
+  expect(await t.run(({ db }) => db.query("activityEvents").collect())).toEqual([]);
 });
 
 test("places a step between tied siblings by public ID and rejects a foreign neighbor", async () => {

@@ -375,8 +375,9 @@ export async function applyTaskDomainCommand(
       await db.patch("tasks", task._id, { ...patch, updatedAt: now, revision });
       await markTaskPlansStale(db, task, patch, now, options?.reviewedPlanId);
       await followTaskReminders(db, task, { ...task, ...patch, updatedAt: now, revision }, now, options?.scheduler, createdSuccessor);
-      // A status that came from Linear is already there; any other status change goes to the mirrored issue.
-      if (patch.status !== undefined && patch.status !== task.status && !options?.fromLinear) {
+      // Archive and restore are local, including undo. The mirrored issue may have moved on while archived.
+      if ((command.kind === "task.update" || command.kind === "task.reopen") &&
+          patch.status !== undefined && patch.status !== task.status && !options?.fromLinear) {
         await queueLinearStatusPush(db, options?.linearScheduler ?? options?.scheduler?.scheduler, task, patch.status, now);
       }
       return { target: { kind: "task", id: task._id }, targetPublicId: publicId, revision,

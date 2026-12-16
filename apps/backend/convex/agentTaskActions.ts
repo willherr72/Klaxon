@@ -2,7 +2,7 @@ import { v, ConvexError } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { agentAuthArgs, authorizeAgent } from "./model/agentCredentials";
 import { checkedReason, listAgentTasks, portableReceipt, portableTask } from "./model/agentTasks";
-import { searchArgs, stepList, taskAction } from "./model/agentTaskActions";
+import { isArchiveAction, searchArgs, stepList, taskAction } from "./model/agentTaskActions";
 import { pageArgs, readAgentPage } from "./model/agentPagination";
 import { taskPosition, stepPosition } from "./model/agentOrdering";
 import { checkAgentTaskChange } from "./model/agentTaskPolicy";
@@ -86,7 +86,9 @@ export const write = internalMutation({
           change = { kind: "task.update", publicId, expectedRevision: command.expectedRevision, patch: { status: "done" } };
           break;
         case "task.reopen":
-          change = { kind: "task.reopen", publicId, expectedRevision: command.expectedRevision };
+        case "task.archive":
+        case "task.restore":
+          change = { kind: command.kind, publicId, expectedRevision: command.expectedRevision };
           break;
         case "step.create":
           change = { kind: "step.create", publicId, taskId: task._id, title: command.title };
@@ -106,7 +108,8 @@ export const write = internalMutation({
             patch: command.kind === "step.complete" ? { completed: true } : { title: command.title } };
         }
       }
-      const { createdSuccessor, ...updated } = await applyTaskDomainCommand(db, workspace._id, change, { linearScheduler: scheduler });
+      const { createdSuccessor, ...updated } = await applyTaskDomainCommand(db, workspace._id, change,
+        isArchiveAction(command.kind) ? { scheduler: { db, scheduler } } : { linearScheduler: scheduler });
       if (updated.target.kind === "task" && command.kind !== "task.move") {
         const after = await db.get("tasks", updated.target.id);
         if (!after) throw new Error("Updated task is unavailable");
