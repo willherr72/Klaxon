@@ -2,7 +2,7 @@
 
 Plan your day on Windows and pick it up on Android. Klaxon puts tasks beside your meetings, tracks project milestones across weeks, and reminds you when something needs attention.
 
-**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.27-planner.1/Klaxon_2.0.27_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.27-planner.1/klaxon-2.0.27-arm64.apk)** · [2.0.27 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.27-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
+**[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.28-planner.1/Klaxon_2.0.28_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.28-planner.1/klaxon-2.0.28-arm64.apk)** · [2.0.28 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.28-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
 
 ![Klaxon Board on Windows showing three days of tasks beside today's calendar, with a morning task scheduled between meetings](docs/screenshots/planner-board-windows.png)
 
@@ -51,6 +51,8 @@ Planner checks GitHub when you open the app. When you return, it checks again if
 - **2.0.22 and earlier Planner builds** need a one-time manual update. Use the downloads above and install over the existing Planner app.
 
 Save your edits before installing. On Android, if prompted, allow installs from Klaxon Planner, return to the app and tap **Install update** again. [How Planner verifies updates](apps/native/README.md#update-planner-from-settings)
+
+After an update, **What’s new** shows the release notes once on each device. To read them again, open **App updates** in Settings and select **What’s new**.
 
 ## Back up your workspace
 
