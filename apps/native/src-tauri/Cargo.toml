@@ -1,6 +1,6 @@
 [package]
 name = "klaxon-v2"
-version = "2.0.29"
+version = "2.0.30"
 edition = "2021"
 publish = false
 
@@ -17,7 +17,7 @@ tauri = { version = "=2.11.0", features = [] }
 [target.'cfg(target_os = "android")'.dependencies]
 jni = { version = "=0.21.1", optional = true }
 
-[target.'cfg(any(windows, target_os = "android"))'.dependencies]
+[target.'cfg(any(windows, target_os = "android", target_os = "linux"))'.dependencies]
 sha2 = { version = "=0.10.9", optional = true }
 semver = { version = "=1.0.28", optional = true }
 regex = { version = "=1.12.3", optional = true }
@@ -29,10 +29,18 @@ serde = { version = "=1.0.228", optional = true, features = ["derive"] }
 serde_json = { version = "=1.0.149", optional = true }
 rustls = { version = "=0.23.44", optional = true, default-features = false, features = ["ring"] }
 webpki-roots = { version = "=1.0.9", optional = true }
-[target.'cfg(windows)'.dependencies]
-form_urlencoded = { version = "=1.2.2", optional = true }
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = { version = "=0.9.12", optional = true }
+ring = { version = "=0.17.14", optional = true }
+libc = { version = "=0.2.186", optional = true }
+zeroize = { version = "=1.9.0", optional = true }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "=2.4.2", optional = true }
 tauri = { version = "=2.11.0", features = ["tray-icon"] }
+
+[target.'cfg(windows)'.dependencies]
+form_urlencoded = { version = "=1.2.2", optional = true }
 windows-sys = { version = "=0.61.2", optional = true, features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security_Cryptography", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(windows)'.dev-dependencies]
@@ -50,6 +58,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("p0-sessio
 [features]
 android-owner-session = ["custom-protocol", "dep:sha2", "dep:semver", "dep:base64", "dep:jni", "dep:klaxon-legacy-import", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
 windows-owner-session = ["custom-protocol", "dep:sha2", "dep:semver", "dep:base64", "dep:klaxon-legacy-import", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tauri-plugin-single-instance", "dep:windows-sys", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
+linux-owner-session = ["custom-protocol", "dep:sha2", "dep:semver", "dep:base64", "dep:klaxon-legacy-import", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tauri-plugin-single-instance", "dep:dbus", "dep:ring", "dep:libc", "dep:zeroize", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
 p0-local-provider = ["dep:base64", "dep:form_urlencoded", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json", "dep:tauri-plugin-single-instance", "dep:windows-sys"]
 p0-hosted-provider = ["p0-local-provider", "reqwest/rustls-no-provider", "dep:rustls", "dep:webpki-roots"]
 android-development = ["dep:jni", "dep:regex", "dep:reqwest", "dep:serde", "dep:serde_json"]

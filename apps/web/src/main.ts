@@ -23,7 +23,7 @@ function browserOrigin() {
 if (nativeOwner) installExternalLinks(url => nativeInvoke('open_external', { url }));
 
 // The Windows app has no title bar; the app draws the window's frame on every screen, signed in or not.
-if (nativeOwner?.platform === 'windows') {
+if (import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' && nativeOwner) {
   void import('./ui/WindowFrame.svelte').then(({ default: WindowFrame }) => { mount(WindowFrame, { target: document.body }); });
 }
 

@@ -1,0 +1,21 @@
+# Binary package. package.mjs stages the payload and supplies its version and digest.
+pkgname=klaxon-planner
+pkgver=${KLAXON_VERSION:?}
+pkgrel=1
+pkgdesc='Klaxon Planner desktop app'
+arch=('x86_64')
+url='https://github.com/willherr72/Klaxon'
+license=('MIT')
+depends=('glibc' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'libsecret'
+         'xdg-utils' 'desktop-file-utils' 'hicolor-icon-theme' 'dbus')
+optdepends=('gnome-keyring: Secret Service provider for sign-in'
+            'mako: notification daemon for Wayland'
+            'jq: optional Hyprland quick capture bindings')
+options=('!strip' '!debug')
+source=('payload.tar')
+sha256sums=("${PAYLOAD_SHA256:?}")
+
+package() {
+  cp -a "$srcdir/usr" "$pkgdir/"
+  ln -s ../share/klaxon-planner/klaxon-omarchy "$pkgdir/usr/bin/klaxon-omarchy"
+}

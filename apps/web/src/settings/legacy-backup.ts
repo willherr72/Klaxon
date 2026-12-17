@@ -1,4 +1,4 @@
-// Opens Klaxon 1 backups in the Windows and Android apps. The native side decrypts each .klaxonbak with its
+// Opens Klaxon 1 backups in the native apps. The native side decrypts each .klaxonbak with its
 // passphrase and returns the three legacy import files (apps/native/src-tauri/src/legacy_backup.rs). A plain browser
 // has no native side, so it keeps the three exported files as its only source.
 import { nativeInvoke, nativeOwner } from '../native-development';
@@ -6,8 +6,8 @@ import { maxRehearsalBytes } from './legacy-rehearsal-capacity';
 
 export const canOpenBackups = Boolean(nativeOwner);
 export const maxBackups = 8;
-// Android's file chooser fails on an extension it has no media type for, so only Windows filters by name.
-export const backupAccept = nativeOwner?.platform === 'windows' ? '.klaxonbak' : undefined;
+// Android's file chooser fails on an extension it has no media type for, so only desktop filters by name.
+export const backupAccept = nativeOwner && nativeOwner.platform !== 'android' ? '.klaxonbak' : undefined;
 const maxBackupBytes = 256 * 1024 * 1024;
 const minBackupBytes = 64;
 // Each piece travels as base64 text in one command, which Android delivers as JSON. 768 KiB is about 1 MiB of text,

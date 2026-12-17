@@ -163,9 +163,9 @@ fn run(archives: Vec<Vec<u8>>, passphrases: Vec<Zeroizing<String>>) -> Result<Co
 }
 
 fn trusted(window: &WebviewWindow) -> bool {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
-        crate::windows_quick_capture::is_activation_window(window)
+        crate::desktop_quick_capture::is_activation_window(window)
     }
     #[cfg(target_os = "android")]
     {

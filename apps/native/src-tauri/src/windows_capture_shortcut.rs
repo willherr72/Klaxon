@@ -187,7 +187,7 @@ pub(super) fn shutdown_on_main_thread() {
 }
 
 pub(super) fn quick_capture(app: AppHandle) -> impl Fn() {
-    move || crate::windows_quick_capture::activate(&app)
+    move || crate::desktop_quick_capture::activate(&app)
 }
 
 pub(super) fn toggle(

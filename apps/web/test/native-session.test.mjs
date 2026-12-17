@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
+import { linuxLocation } from './linux-location.mjs';
 import { interceptDevelopment, task } from './development-transport.mjs';
 // On desktop the Inbox is under More; openRoute opens the menu first when a link is not in the bar.
 import { openRoute } from './planner-fixture.mjs';
@@ -14,7 +15,7 @@ const loopback = 'http://127.0.0.1:3230';
 let browser, assets;
 async function buildAssets(mode) {
   const result = await build({ root: fileURLToPath(new URL('..', import.meta.url)),
-    mode, logLevel: 'silent', build: { write: false } });
+    mode, plugins: mode === 'native-linux-owner' ? [linuxLocation] : [], logLevel: 'silent', build: { write: false } });
   return new Map(result.output.map(file => [file.fileName, file.source ?? file.code]));
 }
 async function buildOwnerAssets(platform, origin, sideBySide = false) {
@@ -40,6 +41,7 @@ after(() => browser?.close());
 /** The native side of reminder alerts with nothing waiting, which is all these tests need of it. */
 const alertsReply = args => args.action === 'take' ? { actions: [] }
   : args.action === 'state' ? { enabled: true, sound: 'default', autostart: false } : null;
+const linuxAlertsReply = args => args.action === 'state' ? { enabled: true, autostart: false } : alertsReply(args);
 /** The same on the phone, with everything allowed. */
 const androidAlertsReply = args => args.action === 'state' ? { enabled: true, notifications: 'granted', categoryOff: false, exactAlarms: true,
   batteryUnrestricted: true, backgroundRestricted: false } : alertsReply(args);
@@ -55,7 +57,7 @@ async function serveBundle(context, url, bundle) {
 }
 
 async function openPlanner(t, platform, { origin = loopback, bundle = assets, settingsOrigin = origin, owner = false, resumeGate,
-  viewport, update, offline = false, hash = '#/inbox', saved = true } = {}) {
+  viewport, update, waybar = false, offline = false, hash = '#/inbox', saved = true } = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block', viewport });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, entry, origin);
@@ -71,6 +73,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 'planner_check_update':
       case 'planner_download_update':
       case 'planner_install_update':
+      case 'linux_show_download':
         if (!update) unexpected.push(command);
         return update?.(command, args);
       case 'local_resume':
@@ -113,20 +116,26 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         if (slot.openFailure) throw new Error(slot.openFailure);
         return null;
       case platform + '_pending_capture_read':
-      case 'windows_take_task_link':
+      case platform + '_take_task_link':
       case 'take_android_task_link':
         return null;
       case 'take_android_share':
         return slot.takeShare?.(args) ?? null;
       case 'android_reminder_session': return [];
       case 'android_save_workspace_document': return slot.saveDocument(args);
-      case 'windows_capture_ready': return slot.captureRequested ?? false;
+      case platform + '_capture_ready': return slot.captureRequested ?? false;
+      case 'linux_waybar':
+        if (!waybar) unexpected.push(command);
+        (slot.indicator ??= []).push(args);
+        return null;
       case 'windows_window':
         assert.equal(args.action, 'state');
         return false;
+      case 'linux_alerts':
       case 'windows_alerts':
       case 'android_alerts':
         if (slot.alerts) return slot.alerts(args);
+        if (command === 'linux_alerts') return linuxAlertsReply(args);
         if (command === 'android_alerts') return androidAlertsReply(args);
         return args.action === 'set' ? slot.saveAlerts(args) : alertsReply(args);
       default:
@@ -135,7 +144,8 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
     }
   });
   if (offline) await context.addInitScript(() => Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false }));
-  await context.addInitScript(({ origin, platform, owner }) => {
+  await context.addInitScript(({ origin, platform, owner, waybar }) => {
+    if (waybar) globalThis.__KLAXON_WAYBAR__ = true;
     if (owner) {
       globalThis.__KLAXON_NATIVE_OWNER_SESSION__ = Object.freeze({ origin, platform });
     } else {
@@ -144,7 +154,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
     }
     globalThis.__TAURI_INTERNALS__ = { invoke: globalThis.invokeNative,
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } } };
-  }, { origin: settingsOrigin, platform, owner });
+  }, { origin: settingsOrigin, platform, owner, waybar });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   await page.goto(entry + hash);
@@ -466,6 +476,74 @@ for (const platform of ['windows', 'android']) {
   });
 }
 
+test('Linux shows the verified Planner package without running an installer', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin, true);
+  for (const appImage of [false, true]) {
+    const calls = [];
+    const version = '9.1.0';
+    const { page, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, update(command, args) {
+      calls.push([command, args]);
+      if (command === 'planner_check_update') return { version, size: 12_000_000, appImage };
+    } });
+    await transport.queryAdded.next();
+    transport.publish([]);
+    await page.getByRole('link', { name: 'Planner update available · ' + version }).click();
+    const updates = page.getByRole('region', { name: 'App updates' });
+    await updates.getByRole('button', { name: 'Download update' }).click();
+    await updates.getByText(appImage ? /AppImage/ : /pacman/).waitFor();
+    assert.equal(await updates.getByRole('button', { name: /Install/ }).count(), 0);
+    await updates.getByRole('button', { name: 'Show download' }).click();
+    await t.waitFor(() => assert.deepEqual(calls, [
+      ['planner_check_update', undefined], ['planner_download_update', { version }], ['linux_show_download', { version }],
+    ]));
+  }
+});
+
+test('Linux only shares upcoming start times with Waybar after opt-in and clears the indicator on sign-out', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin, true);
+  for (const waybar of [false, true]) {
+    const { page, slot, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, waybar, update: () => null });
+    await transport.queryAdded.next();
+    transport.publish([]);
+    const reads = transport.controlOverviewReads(['calendar:list']);
+    const now = Date.parse('2026-12-02T10:00:00Z');
+    await page.clock.install({ time: now });
+    await openRoute(page, 'Board');
+    const schedule = await reads['calendar:list'].next();
+    assert.equal(schedule.args.localDate, '2026-12-02');
+    const meeting = (minutes, fields = {}) => ({
+      startAt: now + minutes * 60_000, endAt: now + (minutes + 60) * 60_000,
+      allDay: false, availability: 'busy', title: 'Private meeting name', publicId: 'private-' + minutes, ...fields,
+    });
+    const first = meeting(15), second = meeting(30);
+    const events = [meeting(-5), meeting(5, { allDay: true }), meeting(10, { availability: 'free' }), second, first];
+    schedule.respond({ ...schedule.args, blocks: [], events });
+    await page.locator('.board-column').first().waitFor();
+    if (waybar) await t.waitFor(() => assert.deepEqual(slot.indicator, [{ next: null }, { next: first.startAt }]));
+    // A title-only change does not write again. The same read handles rescheduling.
+    first.title = 'Changed private name';
+    schedule.respond({ ...schedule.args, blocks: [], events });
+    const sooner = meeting(12);
+    schedule.respond({ ...schedule.args, blocks: [], events: [...events, sooner] });
+    if (waybar) await t.waitFor(() => assert.equal(slot.indicator.at(-1).next, sooner.startAt));
+    await openRoute(page, 'Settings');
+    await schedule.removed();
+    assert.equal(reads['calendar:list'].count, 1);
+    await page.clock.fastForward(16 * 60_000);
+    if (waybar) await t.waitFor(() => assert.equal(slot.indicator.at(-1).next, second.startAt));
+    slot.revoke = () => { slot.saved = false; };
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await page.getByLabel('Password').waitFor();
+    if (waybar) {
+      await t.waitFor(() => assert.deepEqual(slot.indicator, [
+        { next: null }, { next: first.startAt }, { next: sooner.startAt }, { next: second.startAt }, { next: null },
+      ]));
+    } else assert.equal(slot.indicator, undefined);
+  }
+});
+
 test('Windows explains a slow clock during saved-session recovery and allows retry', async t => {
   const gate = Promise.withResolvers();
   const { page, slot, transport } = await openPlanner(t, 'windows', { resumeGate: gate.promise });
@@ -538,7 +616,7 @@ test('Android Settings reports a document saved only after the picker confirms t
   assert.equal(await backup.getByText('Download details', { exact: true }).count(), 0);
 });
 
-for (const [platform, name] of [['windows', 'Windows'], ['android', 'Android']]) {
+for (const [platform, name] of [['windows', 'Windows'], ['linux', 'Linux'], ['android', 'Android']]) {
   test(name + ' owner build hands outside https links to the system browser', { timeout: 90_000 }, async t => {
     const origin = 'https://offline-proof-v2.convex.cloud';
     const bundle = await buildOwnerAssets(platform, origin);
@@ -591,10 +669,11 @@ for (const [platform, name] of [['windows', 'Windows'], ['android', 'Android']])
 }
 
 async function checkOwnerBridge(t, ownerPlatform) {
+  const desktop = ownerPlatform !== 'android';
   const origin = 'https://offline-proof-v2.convex.cloud';
   await assert.rejects(buildOwnerAssets(ownerPlatform, loopback), /KLAXON_PLANNER_ORIGIN/);
   const bundle = await buildOwnerAssets(ownerPlatform, origin);
-  async function launch({ url = entry, markerOrigin = origin, platform = ownerPlatform, frozen = true,
+  async function launch({ url = entry, linuxEntry, embedded = false, markerOrigin = origin, platform = ownerPlatform, frozen = true,
     ownerMarker = true, ipc = true, label = 'main', webview = 'main', developmentMarker = true, source = bundle } = {}) {
     const context = await browser.newContext({ serviceWorkers: 'block' });
     t.after(() => context.close());
@@ -605,7 +684,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
     const alertPlans = [];
     const openedNotes = [];
     const rotated = Promise.withResolvers();
-    let pendingCapture = ownerPlatform === 'windows';
+    let pendingCapture = desktop;
     let pendingTaskLink = 'klaxon-v2-offline-proof-v2://task/personal-public/signed-out-link';
     const androidIntents = {
       take_android_share: 'Shared before sign-in',
@@ -667,8 +746,8 @@ async function checkOwnerBridge(t, ownerPlatform) {
           androidIntents[command] = null;
           return args.accept ? pending : null;
         }
-        case 'windows_take_task_link': {
-          assert.equal(ownerPlatform, 'windows');
+        case ownerPlatform + '_take_task_link': {
+          assert.ok(desktop);
           const link = pendingTaskLink;
           pendingTaskLink = null;
           if (taskLinkHandoff) {
@@ -678,8 +757,8 @@ async function checkOwnerBridge(t, ownerPlatform) {
           }
           return link;
         }
-        case 'windows_capture_ready': {
-          assert.equal(ownerPlatform, 'windows');
+        case ownerPlatform + '_capture_ready': {
+          assert.ok(desktop);
           const requested = pendingCapture;
           pendingCapture = false;
           return requested;
@@ -704,11 +783,13 @@ async function checkOwnerBridge(t, ownerPlatform) {
           return 'revoked';
         case ownerPlatform + '_alerts':
           if (args.action === 'sync') alertPlans.push(JSON.parse(args.payload));
+          if (ownerPlatform === 'linux') return linuxAlertsReply(args);
           return ownerPlatform === 'android' ? androidAlertsReply(args) : alertsReply(args);
         default: throw new Error('Unexpected native command');
       }
     });
-    await context.addInitScript(({ markerOrigin, platform, frozen, ownerMarker, ipc, label, webview, developmentMarker }) => {
+    await context.addInitScript(({ markerOrigin, platform, frozen, ownerMarker, ipc, label, webview, developmentMarker, linuxEntry }) => {
+      if (linuxEntry) globalThis.linuxEntry = linuxEntry;
       const marker = { origin: markerOrigin, platform };
       if (ownerMarker) globalThis.__KLAXON_NATIVE_OWNER_SESSION__ = frozen ? Object.freeze(marker) : marker;
       // A Development marker alone must never select the owner build.
@@ -716,10 +797,11 @@ async function checkOwnerBridge(t, ownerPlatform) {
       if (ipc) globalThis.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label }, currentWebview: { label: webview } }, invoke: globalThis.invokeOwner,
       };
-    }, { markerOrigin, platform, frozen, ownerMarker, ipc, label, webview, developmentMarker });
+    }, { markerOrigin, platform, frozen, ownerMarker, ipc, label, webview, developmentMarker, linuxEntry });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
-    await page.goto(url + '#/inbox');
+    if (embedded) await page.setContent(`<iframe src="${url}#/inbox"></iframe>`);
+    else await page.goto(url + '#/inbox');
     return { page, transport, commands, alertPlans, androidIntents, outbox, openedNotes, rotated: rotated.promise, requestStartupCapture: () => { pendingCapture = true; },
       requestStartupTask: (uri, hold) => {
         pendingTaskLink = uri;
@@ -734,7 +816,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
   await password.waitFor();
   await t.waitFor(() => assert.ok(commands.includes('local_resume')), { timeout: 5000 });
   assert.deepEqual(commands.filter(cmd => !cmd.startsWith('take_android_') && !cmd.endsWith('_alerts')),
-    ownerPlatform === 'windows' ? ['windows_capture_ready', 'windows_take_task_link', 'local_resume'] : ['local_resume']);
+    desktop ? [ownerPlatform + '_capture_ready', ownerPlatform + '_take_task_link', 'local_resume'] : ['local_resume']);
   // With no saved session the app tells its native side that no reminder may ring.
   await t.waitFor(() => assert.deepEqual(alertPlans, [{ scope: null }]));
   assert.equal(await page.getByText(/Development account/).count(), 0);
@@ -751,7 +833,9 @@ async function checkOwnerBridge(t, ownerPlatform) {
     assert.equal(await page.locator('#android-reminder-availability').count(), 0);
   }
   if (ownerPlatform === 'android') await checkAndroidIntents(t, owner, row);
-  if (ownerPlatform === 'windows') {
+  if (desktop) {
+    const label = ownerPlatform === 'linux' ? 'Linux task link' : 'Windows task link';
+    if (ownerPlatform === 'linux') assert.equal(await page.locator('.window-controls, .k-frameless').count(), 0);
     const link = 'klaxon-v2-offline-proof-v2://task/personal-public/owner-session';
     const deliverLink = uri => page.evaluate(detail => globalThis.dispatchEvent(
       new globalThis.CustomEvent('klaxon-windows-task-link', { detail })), uri);
@@ -785,8 +869,8 @@ async function checkOwnerBridge(t, ownerPlatform) {
       if (!await page.locator('details.task-detail-more').evaluate(element => element.open)) {
         await page.getByText('More options', { exact: true }).click();
       }
-      await page.getByText('Windows task link', { exact: true }).click();
-      assert.equal(await page.getByLabel('Windows task link', { exact: true }).inputValue(), link);
+      await page.getByText(label, { exact: true }).click();
+      assert.equal(await page.getByLabel(label, { exact: true }).inputValue(), link);
       // Task edits save by themselves; a draft that cannot be saved (no title) is what holds an incoming link back.
       await title.fill('');
       await deliverLink(link.replace(/owner-session$/, 'another-task'));
@@ -836,7 +920,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
   for (const operation of ['read', 'save', 'clear']) expected.push(ownerPlatform + '_pending_capture_' + operation);
   expected.push(ownerPlatform + '_open_obsidian_note');
   expected.push(ownerPlatform + '_alerts');
-  if (ownerPlatform === 'windows') expected.push('windows_capture_ready', 'windows_take_task_link');
+  if (desktop) expected.push(ownerPlatform + '_capture_ready', ownerPlatform + '_take_task_link');
   else expected.push('take_android_share', 'take_android_task_link');
   assert.deepEqual([...new Set(commands)].sort(), expected.sort());
   // Signed in, the native side had the workspace's reminders; signing out took them away again.
@@ -846,12 +930,17 @@ async function checkOwnerBridge(t, ownerPlatform) {
   assert.equal(commands.filter(command => command === ownerPlatform + '_sign_in').length, 1);
   await page.context().close();
 
-  for (const mismatch of [{ markerOrigin: loopback }, { markerOrigin: 'https://other-offline-proof.convex.cloud' },
+  const invalidEntries = ownerPlatform === 'linux' ? [
+    entry, 'http://localhost/', 'tauri://other/', 'tauri://localhost:9999/', 'tauri://user@localhost/',
+    'tauri://:pass@localhost/', 'tauri://localhost/other.html', 'tauri://localhost.example/',
+  ].map(linuxEntry => ({ linuxEntry })) : [];
+  for (const mismatch of [...invalidEntries, { embedded: true }, { markerOrigin: loopback }, { markerOrigin: 'https://other-offline-proof.convex.cloud' },
     { platform: ownerPlatform === 'android' ? 'windows' : 'android' }, { ownerMarker: false },
     { frozen: false }, { ipc: false }, { label: 'other' }, { webview: 'other' },
     { url: 'https://planner.example.invalid/' }, { source: assets, developmentMarker: false }]) {
     const other = await launch(mismatch);
-    await other.page.locator('#app > main > h1:only-child').filter({ hasText: /^Klaxon$/ }).waitFor();
+    const root = mismatch.embedded ? other.page.frameLocator('iframe') : other.page;
+    await root.locator('#app > main > h1:only-child').filter({ hasText: /^Klaxon$/ }).waitFor();
     assert.deepEqual(other.commands, []);
     assert.equal(other.transport.httpRequests, 0);
     assert.equal(other.transport.sockets.size, 0);
@@ -1408,7 +1497,7 @@ for (const platform of ['android', 'windows']) {
   });
 }
 
-for (const platform of ['windows', 'android']) {
+for (const platform of ['windows', 'linux', 'android']) {
   test(platform + ' Reminders shows native notification settings and never enrolls the webview for Web Push', async t => {
     const origin = 'https://offline-proof-v2.convex.cloud';
     const bundle = await buildOwnerAssets(platform, origin, true);
@@ -1419,7 +1508,7 @@ for (const platform of ['windows', 'android']) {
     });
     await transport.queryAdded.next();
     transport.publish([]);
-    const state = (phone ? androidAlertsReply : alertsReply)({ action: 'state' });
+    const state = (phone ? androidAlertsReply : platform === 'linux' ? linuxAlertsReply : alertsReply)({ action: 'state' });
     const changes = [];
     const delivery = [];
     let unavailable = false;
@@ -1447,7 +1536,10 @@ for (const platform of ['windows', 'android']) {
     assert.doesNotMatch(await dialog.innerText(), /Web Push|This browser|Not requested yet/);
     await dialog.getByRole('button', { name: 'Test alert', exact: true }).waitFor();
     if (phone) await dialog.getByText('Android lets Klaxon notify you at the exact time.').waitFor();
-    else await dialog.getByRole('switch', { name: 'Start Klaxon when I sign in to Windows' }).waitFor();
+    else if (platform === 'linux') {
+      await dialog.getByRole('switch', { name: 'Start Klaxon when I sign in to Linux' }).waitFor();
+      assert.doesNotMatch(await dialog.innerText(), /Windows|Android|phone|Sound/);
+    } else await dialog.getByRole('switch', { name: 'Start Klaxon when I sign in to Windows' }).waitFor();
     assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth));
     if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: process.env.KLAXON_SCREENSHOT_DIR + '/notifications-' + platform + '.png' });
     assert.deepEqual(changes, []);

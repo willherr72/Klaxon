@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Optional Hyprland bindings. Keep one session, draft and reminder scheduler.
+set -eu
+case ${1:-} in
+  waybar)
+    # No account data or additional network access. A stale time after a crash is hidden.
+    file=${XDG_RUNTIME_DIR:?}/klaxon-planner-next
+    [[ -f $file && ! -L $file ]] && read -r ms < "$file" || exit 0
+    [[ $ms =~ ^[0-9]{13}$ ]] && (( ms / 1000 > EPOCHSECONDS )) || exit 0
+    [[ $(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus NameHasOwner s com.klaxon.planner.SingleInstance) == 'b true' ]] || exit 0
+    date -d "@$((ms / 1000))" '+Next %H:%M'
+    exit 0
+    ;;
+  capture) klaxon-planner --quick-capture & ;;
+  open) klaxon-planner & ;;
+  *) echo 'Usage: klaxon-omarchy open|capture|waybar' >&2; exit 2 ;;
+esac
+
+# A cold launch may take longer than an activation over the session bus.
+for ((attempt=0; attempt<60; attempt++)); do
+  address=$(hyprctl -j clients | jq -r 'first(.[] | select(.mapped and
+    (.initialClass | ascii_downcase) == "klaxon-planner") | .address) // empty')
+  [[ $address =~ ^0x[0-9a-fA-F]+$ ]] && break
+  sleep 0.1
+done
+[[ $address =~ ^0x[0-9a-fA-F]+$ ]] || exit 1
+win="address:$address"
+# Current Lua and earlier Hyprlang configurations use different dispatcher syntax.
+if [[ $(hyprctl dispatch "hl.dsp.focus({window='$win'})" 2>/dev/null) == ok ]]; then
+  if [[ $1 == capture ]]; then
+    hyprctl dispatch "hl.dsp.window.float({window='$win',action='set'})"
+    hyprctl dispatch "hl.dsp.window.resize({window='$win',x=540,y=560,relative=false})"
+    hyprctl dispatch "hl.dsp.window.center({window='$win'})"
+  else
+    hyprctl dispatch "hl.dsp.window.float({window='$win',action='unset'})"
+  fi
+else
+  hyprctl dispatch focuswindow "$win"
+  if [[ $1 == capture ]]; then
+    hyprctl dispatch setfloating "$win"
+    hyprctl dispatch resizewindowpixel "exact 540 560,$win"
+    hyprctl dispatch centerwindow
+  else
+    hyprctl dispatch settiled "$win"
+  fi
+fi

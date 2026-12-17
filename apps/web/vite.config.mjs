@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => {
     ? requireDeploymentOrigin(process.env.KLAXON_PUBLIC_PLANNER_ORIGIN, 'KLAXON_PUBLIC_PLANNER_ORIGIN') : null;
   const pwaDirectory = installable ? new URL(plannerOrigin).hostname.split('.')[0] : null;
   const workerPolicy = installable ? "worker-src 'self'; manifest-src 'self'" : "worker-src 'none'";
-  const ownerPlatform = mode === 'native-windows-owner' ? 'windows' : mode === 'native-android-owner' ? 'android' : null;
+  const ownerPlatform = /^native-(windows|linux|android)-owner$/.exec(mode)?.[1] ?? null;
   const ownerOrigin = ownerPlatform
     ? requireDeploymentOrigin(process.env.KLAXON_PLANNER_ORIGIN, 'KLAXON_PLANNER_ORIGIN') : null;
   const sideBySide = Boolean(ownerPlatform && process.env.KLAXON_PLANNER_SIDE_BY_SIDE === '1');

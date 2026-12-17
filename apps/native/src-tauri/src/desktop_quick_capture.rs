@@ -9,7 +9,11 @@ pub(super) fn is_activation_window(window: &WebviewWindow) -> bool {
                 .url()
                 .is_ok_and(|url| crate::packaged_window::is_trusted_origin(window.label(), &url))
     }
-    #[cfg(not(feature = "windows-owner-session"))]
+    #[cfg(feature = "linux-owner-session")]
+    {
+        crate::linux::trusted(window)
+    }
+    #[cfg(not(any(feature = "linux-owner-session", feature = "windows-owner-session")))]
     {
         crate::development::is_fixture_window(window)
     }
@@ -32,7 +36,8 @@ impl CaptureStartup {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(rename = "linux_capture_ready"))]
 pub(super) fn windows_capture_ready(
     window: WebviewWindow,
     startup: State<'_, CaptureStartup>,

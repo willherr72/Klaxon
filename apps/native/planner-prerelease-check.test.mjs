@@ -109,6 +109,31 @@ test('checks the manifest attachment against its own verified file size and dige
   }
 });
 
+test('Linux publication evidence requires both versioned packages and the manifest with matching digests', () => {
+  const input = evidence(true);
+  for (const asset of [
+    { file: 'klaxon-planner-2.0.0-1-x86_64.pkg.tar.zst', size: 3000, sha256: '1'.repeat(64) },
+    { file: 'Klaxon_Planner_2.0.0_amd64.AppImage', size: 4000, sha256: '2'.repeat(64) },
+  ]) {
+    input.verifiedAssets.push(asset);
+    input.plannerRelease.assets.push(uploaded(asset, 20 + input.verifiedAssets.length, tag));
+  }
+  verifyPlannerPrerelease(input);
+  for (const index of [2, 3, 4]) {
+    const missing = structuredClone(input);
+    missing.verifiedAssets.splice(index, 1);
+    missing.plannerRelease.assets.splice(index, 1);
+    assert.throws(() => verifyPlannerPrerelease(missing), /asset/i);
+    const changed = structuredClone(input);
+    changed.plannerRelease.assets[index].digest = 'sha256:' + '0'.repeat(64);
+    assert.throws(() => verifyPlannerPrerelease(changed), /asset/i);
+  }
+  for (const stable of [input.latestV1Before, input.latestV1After]) {
+    stable.assets[0].digest = input.plannerRelease.assets[3].digest;
+  }
+  assert.throws(() => verifyPlannerPrerelease(input), /v1.*Planner installer/);
+});
+
 test('requires the explicitly selected Planner tag on its own published prerelease', () => {
   for (const change of [
     { draft: true }, { prerelease: false }, { tag_name: 'v2.0.0-other' }, { id: 1 },

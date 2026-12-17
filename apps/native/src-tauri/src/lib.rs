@@ -1,17 +1,32 @@
-#[cfg(windows)]
+#[cfg(feature = "linux-owner-session")]
+mod linux;
+#[cfg(feature = "linux-owner-session")]
+mod linux_session;
+#[cfg(feature = "linux-owner-session")]
+mod linux_alerts;
+#[cfg(any(windows, feature = "linux-owner-session"))]
 mod tray;
 
-#[cfg(all(windows, any(feature = "windows-owner-session", feature = "p0-local-provider")))]
-mod windows_quick_capture;
+#[cfg(any(
+    feature = "linux-owner-session",
+    all(windows, any(feature = "windows-owner-session", feature = "p0-local-provider"))
+))]
+mod desktop_quick_capture;
 
-#[cfg(all(windows, feature = "windows-owner-session"))]
-mod windows_owner_activation;
+#[cfg(any(
+    feature = "linux-owner-session",
+    all(windows, feature = "windows-owner-session")
+))]
+mod desktop_owner_activation;
 #[cfg(all(windows, feature = "windows-owner-session"))]
 mod windows_owner_session;
 #[cfg(all(windows, feature = "windows-owner-session"))]
 mod windows_window;
 // Reminder alerts: what rings and when, the tones, and the Windows windows, sound and startup entry.
-#[cfg(all(windows, feature = "windows-owner-session"))]
+#[cfg(any(
+    feature = "linux-owner-session",
+    all(windows, feature = "windows-owner-session")
+))]
 mod alert_plan;
 #[cfg(all(windows, feature = "windows-owner-session"))]
 mod alert_tone;
@@ -29,6 +44,7 @@ mod android_document;
 mod android_owner_contract;
 // Outside https:// links from the planner open in the system browser.
 #[cfg(any(
+    feature = "linux-owner-session",
     test,
     all(windows, feature = "windows-owner-session"),
     all(target_os = "android", feature = "android-owner-session")
@@ -36,24 +52,28 @@ mod android_owner_contract;
 mod external_link;
 
 #[cfg(any(
+    feature = "linux-owner-session",
     all(windows, any(feature = "windows-owner-session", feature = "p0-local-provider")),
     all(target_os = "android", any(feature = "android-development", feature = "android-owner-session"))
 ))]
 mod packaged_window;
 
 #[cfg(any(
+    feature = "linux-owner-session",
     all(windows, feature = "windows-owner-session"),
     all(target_os = "android", feature = "android-owner-session")
 ))]
 mod legacy_backup;
 
 #[cfg(any(
+    feature = "linux-owner-session",
     all(windows, feature = "windows-owner-session"),
     all(target_os = "android", feature = "android-owner-session")
 ))]
 mod planner_update;
 
 #[cfg(any(
+    feature = "linux-owner-session",
     all(windows, feature = "windows-owner-session"),
     all(target_os = "android", feature = "android-owner-session"),
     all(windows, debug_assertions, feature = "p0-local-provider"),
@@ -129,8 +149,10 @@ pub fn run() {
     #[cfg(all(windows, any(feature = "windows-owner-session", all(not(test), debug_assertions, feature = "p0-local-provider"))))]
     let builder = builder.manage(windows_note::NoteOpener(windows_note::shell_open));
     #[cfg(all(windows, feature = "windows-owner-session"))]
-    let builder = windows_owner_activation::install(builder);
-    #[cfg(windows)]
+    let builder = desktop_owner_activation::install(builder);
+    #[cfg(feature = "linux-owner-session")]
+    let builder = linux::install(desktop_owner_activation::install(builder));
+    #[cfg(any(windows, feature = "linux-owner-session"))]
     let builder = builder.plugin(tray::plugin());
     #[cfg(all(windows, feature = "windows-owner-session"))]
     let builder = windows_owner_session::install(builder).plugin(windows_alerts::plugin());
@@ -191,6 +213,7 @@ mod fixture_http {
     }
 }
 #[cfg(any(
+    feature = "linux-owner-session",
     all(windows, feature = "windows-owner-session"),
     all(target_os = "android", feature = "android-owner-session"),
     all(windows, debug_assertions, feature = "p0-local-provider"),

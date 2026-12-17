@@ -14,6 +14,8 @@ fn trusted(window: &WebviewWindow) -> Result<(), &'static str> {
     let owner = crate::windows_owner_session::is_trusted_owner_window(window);
     #[cfg(target_os = "android")]
     let owner = crate::android_owner_session::trusted_window(window);
+    #[cfg(target_os = "linux")]
+    let owner = crate::linux::trusted(window);
     if owner && env!("KLAXON_PLANNER_SIDE_BY_SIDE") == "true" {
         Ok(())
     } else {
@@ -30,11 +32,19 @@ fn directory(window: &WebviewWindow) -> Result<std::path::PathBuf, &'static str>
 }
 
 async fn check(client: &reqwest::Client) -> Result<Option<Update>, &'static str> {
+    #[cfg(target_os = "linux")]
+    let platform = if crate::linux::is_appimage() {
+        "linux-appimage"
+    } else {
+        "linux-arch"
+    };
+    #[cfg(not(target_os = "linux"))]
+    let platform = std::env::consts::OS;
     channel::check(
         client,
         env!("CARGO_PKG_VERSION"),
         env!("KLAXON_PLANNER_ORIGIN"),
-        std::env::consts::OS,
+        platform,
     )
     .await
 }
@@ -70,6 +80,28 @@ pub(super) async fn planner_download_update(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[tauri::command]
+pub(super) async fn linux_show_download(
+    window: WebviewWindow,
+    updates: State<'_, Updates>,
+    version: String,
+) -> Result<(), &'static str> {
+    trusted(&window)?;
+    let staged = updates.0.try_lock().map_err(|_| "busy")?;
+    let update = staged
+        .as_ref()
+        .filter(|u| u.version == version)
+        .ok_or("changed")?;
+    let dir = directory(&window)?;
+    cache::verify(&dir.join(&update.file), update)?;
+    // Installation belongs to pacman or the user who owns the AppImage.
+    crate::linux::open(dir.into_os_string())
+        .await
+        .map_err(|_| "open-folder")
+}
+
+#[cfg(not(target_os = "linux"))]
 #[tauri::command]
 pub(super) async fn planner_install_update(
     window: WebviewWindow,

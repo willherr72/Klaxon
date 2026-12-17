@@ -4,7 +4,7 @@ use tauri::WebviewWindow;
 /// here. Every action answers with whether the window is maximized afterwards, which picks the middle button's icon.
 #[tauri::command]
 pub(super) fn windows_window(window: WebviewWindow, action: String) -> Result<bool, &'static str> {
-    if !crate::windows_quick_capture::is_activation_window(&window) {
+    if !crate::desktop_quick_capture::is_activation_window(&window) {
         return Err("unavailable");
     }
     let maximized = window.is_maximized().map_err(|_| "unavailable")?;

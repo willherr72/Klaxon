@@ -58,7 +58,13 @@ mod send_failure_tests {
     use std::{io::Read, net::TcpListener, thread};
 
     fn post(url: &str) -> Result<(u16, Vec<u8>), &'static str> {
-        post_mutation(url, &serde_json::json!({"path": "auth:refreshSession"}), false, Ok)
+        // Owner builds opt out of reqwest's global crypto provider. Use the
+        // same explicit TLS configuration even for these loopback probes.
+        #[cfg(any(feature = "linux-owner-session", feature = "windows-owner-session", feature = "android-owner-session"))]
+        let configure = super::super::provider_tls::configure;
+        #[cfg(not(any(feature = "linux-owner-session", feature = "windows-owner-session", feature = "android-owner-session")))]
+        let configure = Ok;
+        post_mutation(url, &serde_json::json!({"path": "auth:refreshSession"}), false, configure)
     }
 
     #[test]

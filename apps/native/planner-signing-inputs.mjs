@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import { validateWindowsVersion } from '../../scripts/release-check.mjs';
 import { verifyWindowsFileVersions, verifyWindowsPayload } from '../../scripts/windows-payload.mjs';
 import { checkAndroidIdentity, fingerprint } from './inspect-candidate-pair.mjs';
 import { androidOwnerPackage, ownerAndroidSettings } from './package-android-planner.mjs';
+import { plannerLinuxPackages } from './planner-prerelease-check.mjs';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const applicationId = 'com.klaxon.planner';
@@ -51,6 +52,28 @@ for issue in report:
 function matchesFileReport(report, name) {
   return report?.file === name && Number.isSafeInteger(report.size) && report.size > 0 &&
     typeof report.sha256 === 'string' && sha256.test(report.sha256);
+}
+
+// Treat the Linux packages as opaque bytes. Only the trusted version selects paths.
+export async function verifyPlannerLinuxInputs(linuxDir, { sourceCommit, version, origin }) {
+  const packages = plannerLinuxPackages(version);
+  const entries = await readdir(linuxDir, { withFileTypes: true });
+  assert.deepEqual(entries.map(entry => entry.name).sort(), ['linux.json', ...packages.map(pkg => pkg.file)].sort(),
+    'Expected exactly the Linux receipt and both versioned packages');
+  assert.ok(entries.every(entry => entry.isFile()), 'Linux inputs must be regular files');
+  const receipt = JSON.parse(await readFile(join(linuxDir, 'linux.json'), 'utf8'));
+  assert.ok(receipt?.sourceCommit === sourceCommit && receipt.version === version && receipt.origin === origin,
+    'Expected a Linux receipt for the selected commit, version and origin');
+  assert.ok(Array.isArray(receipt.assets) && receipt.assets.length === packages.length, 'Expected both Linux fingerprints');
+  const verified = [];
+  for (const { file } of packages) {
+    const expected = receipt.assets.find(asset => asset?.file === file);
+    assert.ok(matchesFileReport(expected, file), `Invalid Linux fingerprint for ${file}`);
+    const actual = await fingerprint(join(linuxDir, file));
+    assert.deepEqual(actual, expected, `Linux package does not match its receipt: ${file}`);
+    verified.push(actual);
+  }
+  return verified;
 }
 
 function checkPairReport(pair, { sourceCommit, version, origin }) {
@@ -169,14 +192,17 @@ if (import.meta.main) {
   try {
     const { values } = parseArgs({ options: {
       'source-commit': { type: 'string' }, version: { type: 'string' }, origin: { type: 'string' },
-      pair: { type: 'string' }, apk: { type: 'string' }, installer: { type: 'string' },
+      pair: { type: 'string' }, apk: { type: 'string' }, installer: { type: 'string' }, 'linux-dir': { type: 'string' },
     } });
     assert.ok(values.pair && values.apk && values.installer,
       'Specify the retained --pair, --apk and --installer files');
-    console.log(JSON.stringify(await verifyPlannerSigningInputs({
+    assert.ok(values['linux-dir'], 'Specify the retained --linux-dir');
+    const approved = await verifyPlannerSigningInputs({
       sourceCommit: values['source-commit'], version: values.version, origin: values.origin,
       pairFile: values.pair, apkFile: values.apk, installerFile: values.installer,
-    }), null, 2));
+    });
+    const linux = await verifyPlannerLinuxInputs(values['linux-dir'], approved);
+    console.log(JSON.stringify({ ...approved, linux }, null, 2));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

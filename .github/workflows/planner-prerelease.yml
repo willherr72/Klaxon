@@ -124,10 +124,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  linux:
+    needs: source
+    uses: ./.github/workflows/planner-linux.yml
+    with:
+      commit: ${{ needs.source.outputs.commit }}
+
   sign:
     name: Verify Planner signing
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign && inputs.publish == false
-    needs: [source, build]
+    needs: [source, build, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release
@@ -159,10 +165,21 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
           "${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;36.0.0'
           command -v 7z
+      - name: Require both retained artifact IDs
+        shell: bash
+        env:
+          PAIR_ID: ${{ needs.build.outputs.artifact_id }}
+          LINUX_ID: ${{ needs.linux.outputs.artifact_id }}
+        run: '[[ "$PAIR_ID" =~ ^[1-9][0-9]*$ && "$LINUX_ID" =~ ^[1-9][0-9]*$ && "$PAIR_ID" != "$LINUX_ID" ]]'
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           artifact-ids: ${{ needs.build.outputs.artifact_id }}
           path: ${{ runner.temp }}/planner-inputs
+          merge-multiple: true
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ needs.linux.outputs.artifact_id }}
+          path: ${{ runner.temp }}/planner-linux
           merge-multiple: true
       - name: Verify retained unsigned inputs before loading signing credentials
         shell: bash
@@ -170,7 +187,7 @@ jobs:
           set -euo pipefail
           pair="$RUNNER_TEMP/planner-inputs"
           node apps/native/planner-signing-inputs.mjs --source-commit "$PLANNER_COMMIT" --version "$PLANNER_VERSION" \
-            --origin "$KLAXON_PLANNER_RELEASE_ORIGIN" --pair "$pair/pair.json" \
+            --origin "$KLAXON_PLANNER_RELEASE_ORIGIN" --pair "$pair/pair.json" --linux-dir "$RUNNER_TEMP/planner-linux" \
             --apk "$pair/klaxon-planner-aarch64-unsigned.apk" --installer "$pair/Klaxon Planner_${PLANNER_VERSION}_x64-setup.exe"
       - name: Sign a copy with the existing production Android identity
         shell: bash
@@ -191,7 +208,7 @@ jobs:
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false \
             --out "$RUNNER_TEMP/planner-signed.apk" "$RUNNER_TEMP/planner-inputs/klaxon-planner-aarch64-unsigned.apk"
-      - name: Verify the signer, signed payload and exact three release files
+      - name: Verify the signer, signed payload and exact five release files
         shell: bash
         run: |
           set -euo pipefail
@@ -199,7 +216,7 @@ jobs:
           node apps/native/planner-signed-artifacts.mjs --source-commit "$PLANNER_COMMIT" --version "$PLANNER_VERSION" --tag "$PLANNER_TAG" \
             --origin "$KLAXON_PLANNER_RELEASE_ORIGIN" --pair "$pair/pair.json" --apk "$pair/klaxon-planner-aarch64-unsigned.apk" \
             --installer "$pair/Klaxon Planner_${PLANNER_VERSION}_x64-setup.exe" --signed-apk "$RUNNER_TEMP/planner-signed.apk" \
-            --output-dir "$RUNNER_TEMP/planner-final" > "$RUNNER_TEMP/verified-planner.json"
+            --linux-dir "$RUNNER_TEMP/planner-linux" --output-dir "$RUNNER_TEMP/planner-final" > "$RUNNER_TEMP/verified-planner.json"
       - name: Retain verified file digests for the signing rehearsal
         if: inputs.publish == false
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -227,7 +244,7 @@ jobs:
   publish:
     name: Sign and publish the Planner prerelease
     if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.ref_name == inputs.tag && inputs.sign && inputs.publish
-    needs: [source, build]
+    needs: [source, build, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release

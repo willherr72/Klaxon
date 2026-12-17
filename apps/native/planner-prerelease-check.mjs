@@ -19,6 +19,18 @@ function installerNames(version) {
   return [`Klaxon_${version}_x64-setup.exe`, `klaxon-${version}-arm64.apk`];
 }
 
+export function plannerLinuxPackages(version) {
+  assert.ok(typeof version === 'string' && versionNumber.test(version), 'Expected a numeric Planner version');
+  return [
+    { platform: 'linux-arch', file: `klaxon-planner-${version}-1-x86_64.pkg.tar.zst` },
+    { platform: 'linux-appimage', file: `Klaxon_Planner_${version}_amd64.AppImage` },
+  ];
+}
+
+export function plannerReleaseNames(version) {
+  return [...installerNames(version), ...plannerLinuxPackages(version).map(asset => asset.file), releaseManifest];
+}
+
 function positiveInteger(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
@@ -100,8 +112,10 @@ export function verifyPlannerPrerelease({ version, tag, draftId, sourceCommit, v
   assert.ok(isDeepStrictEqual(before.assets, after.assets), 'Latest v1 assets changed');
 
   assert.ok(Array.isArray(verifiedAssets), 'Expected verified Planner asset metadata');
-  const names = installerNames(version);
-  if (verifiedAssets.some(asset => asset?.file === releaseManifest)) names.push(releaseManifest);
+  // Historical evidence can contain the original pair with or without a manifest.
+  // Any larger set must include both Linux packages and the manifest.
+  const names = verifiedAssets.length > 3 ? plannerReleaseNames(version) : installerNames(version);
+  if (verifiedAssets.length === 3) names.push(releaseManifest);
   const approved = new Map();
   for (const asset of verifiedAssets) {
     const { file, size, sha256: digest } = asset ?? {};

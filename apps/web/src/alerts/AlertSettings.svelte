@@ -5,12 +5,13 @@
    */
   import { blockInstallWhile } from '../settings/install-guard';
   import { onMount } from 'svelte';
+  import type { NativePlatform } from '../native-development';
   import { alertIssues, alertLevels, alertPlatform, alertSounds, alertsEvent, nativeAlerts, type AlertFix, type AlertLevel, type AlertSound,
     type AlertState, type AlertsInvoke } from './alert-contract';
 
   let { invoke = nativeAlerts, platform = alertPlatform, onState }: {
     invoke?: AlertsInvoke;
-    platform?: 'windows' | 'android';
+    platform?: NativePlatform;
     /** The device's state whenever it is read or changes, for a summary elsewhere. */
     onState?: (state: AlertState | undefined) => void;
   } = $props();
@@ -120,6 +121,9 @@
               When a reminder comes due, Klaxon shows it on this computer and plays a sound. Low priority shows a small card that
               leaves by itself, normal a card that stays, and high or urgent fills the screen. Klaxon rings while it is running,
               including from the tray.
+            {:else if platform === 'linux'}
+              While Klaxon is running, it sends a desktop notification when a reminder comes due.
+              Your desktop notification settings control how it appears.
             {:else}
               When a reminder comes due, this phone notifies you, also when Klaxon is closed and after a restart. Low priority arrives
               silently, normal with the notification sound, and high or urgent appears over what you are doing with the alarm sound.
@@ -208,15 +212,21 @@
       <section class="k-settings-section" aria-labelledby="alerts-autostart-heading">
         <div class="k-settings-row">
           <div class="k-settings-row-text">
-            <h2 class="k-settings-title" id="alerts-autostart-heading">Start with Windows</h2>
-            <p class="k-settings-desc" id="alerts-autostart-desc">Klaxon starts in the tray when you sign in to Windows, so reminders ring without
-              opening it first. Without this, nothing rings until Klaxon has been opened.</p>
+            <h2 class="k-settings-title" id="alerts-autostart-heading">Start with {platform === 'linux' ? 'Linux' : 'Windows'}</h2>
+            <p class="k-settings-desc" id="alerts-autostart-desc">
+              {#if platform === 'linux'}
+                Start Klaxon when you sign in so it can send reminders without you opening it first.
+              {:else}
+                Klaxon starts in the tray when you sign in to Windows, so reminders ring without opening it first.
+                Without this, nothing rings until Klaxon has been opened.
+              {/if}
+            </p>
           </div>
           <div class="k-settings-row-control">
             <label class="alert-switch">
               <input type="checkbox" role="switch" checked={device.autostart} disabled={busy} aria-describedby="alerts-autostart-desc"
-                onchange={event => toggle(event.currentTarget, 'autostart', 'Windows did not accept the change.')} />
-              <span>Start Klaxon when I sign in to Windows</span>
+                onchange={event => toggle(event.currentTarget, 'autostart', platform === 'linux' ? 'Could not change automatic startup.' : 'Windows did not accept the change.')} />
+              <span>Start Klaxon when I sign in to {platform === 'linux' ? 'Linux' : 'Windows'}</span>
             </label>
           </div>
         </div>

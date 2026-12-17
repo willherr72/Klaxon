@@ -1,9 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fingerprint } from './inspect-candidate-pair.mjs';
-import { checkV1InstallerContents, latestV1, verifyPlannerPrerelease } from './planner-prerelease-check.mjs';
+import { checkV1InstallerContents, latestV1, plannerReleaseNames, verifyPlannerPrerelease } from './planner-prerelease-check.mjs';
 import { allReleases, api, checkSource, gh, verifyPlannerDraft } from './planner-release-source.mjs';
+
+async function verifyReleaseFiles(dir, names, verifiedAssets) {
+  const entries = await readdir(dir, { withFileTypes: true });
+  assert.deepEqual(entries.map(entry => entry.name).sort(), names.toSorted(), 'Unexpected Planner release file set');
+  assert.ok(entries.every(entry => entry.isFile()), 'Expected regular Planner release files');
+  const files = names.map(name => join(dir, name));
+  for (const file of files) {
+    const digest = await fingerprint(file);
+    assert.deepEqual(digest, verifiedAssets.find(a => a.file === digest.file), `Planner release file changed: ${digest.file}`);
+  }
+  return files;
+}
 
 export async function publishPlanner({ temp, repo, origin, check = checkSource, list = allReleases, read = api, cli = gh }) {
   const { version, tag, commit } = await check({ signing: true });
@@ -12,13 +24,9 @@ export async function publishPlanner({ temp, repo, origin, check = checkSource, 
   assert.equal(report.version, version);
   assert.equal(report.tag, tag);
   assert.equal(report.origin, origin);
-  const names = ['Klaxon_' + version + '_x64-setup.exe', 'klaxon-' + version + '-arm64.apk', 'release-manifest.json'];
-  const files = names.map(name => join(temp, 'planner-final', name));
-  assert.deepEqual(report.verifiedAssets.map(a => a.file).sort(), names.toSorted());
-  for (const file of files) {
-    const digest = await fingerprint(file);
-    assert.deepEqual(digest, report.verifiedAssets.find(a => a.file === digest.file));
-  }
+  const names = plannerReleaseNames(version);
+  assert.deepEqual(report.verifiedAssets.map(a => a.file).sort(), names.toSorted(), 'Incomplete or unexpected Planner release assets');
+  const files = await verifyReleaseFiles(join(temp, 'planner-final'), names, report.verifiedAssets);
   const latestV1Before = read('releases/latest');
   const before = latestV1(latestV1Before, 'Latest v1 before creating draft');
   const downloadedV1Assets = [];
@@ -44,7 +52,7 @@ export async function publishPlanner({ temp, repo, origin, check = checkSource, 
   verifyPlannerDraft(read(releasePath), report, draftId);
   const downloaded = await mkdtemp(join(temp, 'uploaded-planner-'));
   await cli('release', 'download', tag, '--repo', repo, '--dir', downloaded);
-  for (const expected of report.verifiedAssets) assert.deepEqual(await fingerprint(join(downloaded, expected.file)), expected);
+  await verifyReleaseFiles(downloaded, names, report.verifiedAssets);
   await check({ signing: true, ownDraft: draftId });
   assert.deepEqual(latestV1(read('releases/latest'), 'Latest v1 before publishing'), before, 'Latest v1 changed before publication');
   verifyPlannerDraft(read(releasePath), report, draftId);
