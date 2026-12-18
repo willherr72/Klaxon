@@ -200,6 +200,7 @@ test('a wide window shows more days instead of an empty stretch', async t => {
 
 test('docking and scaling keep navigation and actions in one draggable Windows title bar', async t => {
   const { page, transport } = await open(t, { width: 1600, height: 900 });
+  transport.navCounts = { inbox: { count: 39, partial: false }, waiting: { count: 0, partial: false } };
   transport.answer = name => name === 'pullRequests:list' ? {
     page: Array.from({ length: 12 }, () => ({ verification: 'verified', pullRequest: { state: 'open', followUp: 'checks_failed' } })),
     isDone: true, continueCursor: 'end',
@@ -237,14 +238,37 @@ test('docking and scaling keep navigation and actions in one draggable Windows t
     assert.equal(await pageScrolls(page), false);
   }
 
+  // Only the title bar is horizontal. More must keep every destination and Dot in separate rows.
+  async function checkMore() {
+    const menu = header.getByRole('region', { name: 'More', exact: true });
+    await menu.getByRole('link', { name: /Inbox.*39 items/ }).waitFor();
+    assert.equal(await menu.evaluate(el => el.scrollWidth <= el.clientWidth), true, 'More scrolls sideways');
+    const box = await rect(menu);
+    const links = await menu.getByRole('link').all();
+    assert.equal(links.length, 6);
+    let edge = box.y;
+    for (const link of links) {
+      const row = await rect(link);
+      assert.ok(row.y >= edge && row.bottom <= box.bottom && row.x >= box.x && row.right <= box.right,
+        'More should show a full row for ' + await link.textContent());
+      edge = row.bottom;
+    }
+  }
+
+  async function scaledShot(name) {
+    if (!process.env.KLAXON_SCREENSHOT_DIR) return;
+    const { data } = await cdp.send('Page.captureScreenshot');
+    await writeFile(join(process.env.KLAXON_SCREENSHOT_DIR, name), Buffer.from(data, 'base64'));
+  }
+
   // A 1510 physical pixel window at 150% scale has about 1007 CSS pixels.
   await resize(1007, 1.5);
-  if (process.env.KLAXON_SCREENSHOT_DIR) {
-    const { data } = await cdp.send('Page.captureScreenshot');
-    await writeFile(join(process.env.KLAXON_SCREENSHOT_DIR, 'frame-scaled.png'), Buffer.from(data, 'base64'));
-  }
+  await scaledShot('frame-scaled.png');
   await header.getByRole('button', { name: 'More', exact: true }).click();
+  await checkMore();
+  await scaledShot('frame-more.png');
   await resize(801, 1.75);
+  await checkMore();
   assert.ok((await rect(header.locator('.planner-menu'))).right <= 801);
   await page.keyboard.press('Escape');
   await header.getByRole('button', { name: 'Search and commands' }).click();
