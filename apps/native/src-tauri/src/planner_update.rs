@@ -1,5 +1,7 @@
 //! The renderer can name only the version it was offered. URLs, hashes and
 //! installer paths stay native. Nothing runs until a separate install request.
+#[cfg(target_os = "linux")]
+mod arch;
 mod cache;
 mod channel;
 
@@ -101,7 +103,6 @@ pub(super) async fn linux_show_download(
         .map_err(|_| "open-folder")
 }
 
-#[cfg(not(target_os = "linux"))]
 #[tauri::command]
 pub(super) async fn planner_install_update(
     window: WebviewWindow,
@@ -115,7 +116,10 @@ pub(super) async fn planner_install_update(
         .filter(|u| u.version == version)
         .ok_or("changed")?;
     let path = directory(&window)?.join(&update.file);
+    #[cfg(target_os = "linux")]
+    return arch::install(window.app_handle(), &path, update).await;
     // Recheck the actual file, including when returning from Android Settings.
+    #[cfg(not(target_os = "linux"))]
     let _verified = cache::verify(&path, update)?;
     #[cfg(target_os = "android")]
     return crate::android_owner_session::install_update(&window, &path).await;

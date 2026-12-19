@@ -35,6 +35,10 @@
     switch (reason) {
       case 'permission': return 'In Android settings, allow installs from this source. Then return here and tap Install update again.';
       case 'open-folder': return 'Could not open the download folder. Check your file manager and try again.';
+      case 'cancelled': return 'Installation canceled. You can try again when ready.';
+      case 'authorization': return 'Could not authorize installation. Try again or use Show download to install manually.';
+      case 'pacman': return 'Pacman could not install the update. Wait for other updates to finish or use Show download to install manually.';
+      case 'restart': return 'Update installed. Quit Planner from the tray and reopen it.';
       case 'install': return 'Could not open the installer. Try installing again.';
       case 'network': return 'Check your internet connection and try again.';
       case 'storage': return 'Free up space on this device and try again.';
@@ -58,7 +62,7 @@
     try {
       await action();
     } catch (reason) {
-      failed = true;
+      failed = reason !== 'cancelled';
       notice = failure(reason);
     } finally {
       progress = '';
@@ -106,15 +110,31 @@
   let { version, platform, blocked }: { version: string; platform: 'windows' | 'android' | 'linux'; blocked: boolean } = $props();
   let showChanges = $state(false);
 
+  const canInstall = $derived(platform !== 'linux' || release?.appImage === false);
+  let installing = $state<HTMLDialogElement>();
+
+  function showDownload() {
+    if (!verified || !release) return;
+    const { version } = release;
+    return run('Opening download folder…', () => nativeInvoke('linux_show_download', { version }));
+  }
+
   function install() {
-    if (!release || !verified) return;
+    if (!release || !verified || !canInstall || blocked) return;
     const target = release.version;
     if (platform === 'linux') {
-      return run('Opening download folder…', async () => {
-        await nativeInvoke('linux_show_download', { version: target });
+      const dialog = installing;
+      if (!dialog) return;
+      return run('Installing update…', async () => {
+        dialog.showModal();
+        try {
+          await nativeInvoke('planner_install_update', { version: target });
+          notice = 'Update installed. Restarting Planner…';
+        } finally {
+          dialog.close();
+        }
       });
     }
-    if (blocked) return;
     return run('Opening installer…', async () => {
       await nativeInvoke('planner_install_update', { version: target });
       notice = 'Installer opened. If you canceled, you can install again.';
@@ -124,6 +144,13 @@
 
 <section class="ks-stack" aria-labelledby="updates-heading" tabindex="-1" id="app-updates">
   <h2 class="ks-group" id="updates-heading">App updates</h2>
+  {#if platform === 'linux'}
+    <dialog bind:this={installing} aria-label="Installing update" oncancel={event => event.preventDefault()}>
+      <strong>Installing Klaxon Planner {release?.version}</strong>
+      <p>Approve the system prompt to continue. Planner will reopen when installation finishes.</p>
+      <progress aria-label="Installing update"></progress>
+    </dialog>
+  {/if}
   {#if showChanges}
     <WhatsNew {version} onClose={() => { showChanges = false; }} />
   {/if}
@@ -143,15 +170,21 @@
         {#if verified && release && platform === 'linux'}
           <span class="ks-sub">{release.appImage
             ? 'Quit Planner, replace your AppImage with the verified download and mark it executable.'
-            : 'Quit Planner and install the downloaded package with pacman -U.'}</span>
-        {:else if verified && blocked}
+            : 'Approve the system prompt to install with pacman. Planner will restart automatically.'}</span>
+        {/if}
+        {#if verified && canInstall && blocked}
           <span class="ks-sub" data-tone="warning">Save or discard edits and wait for pending changes before installing.</span>
         {/if}
       </div>
       {#if verified}
-        <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress) || (platform !== 'linux' && blocked)} onclick={install}>
-          {platform === 'linux' ? 'Show download' : platform === 'windows' ? 'Install and restart' : 'Install update'}
-        </button>
+        {#if canInstall}
+          <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress) || blocked} onclick={install}>
+            {platform === 'android' ? 'Install update' : 'Install and restart'}
+          </button>
+        {/if}
+        {#if platform === 'linux'}
+          <button class="ks-btn" class:ks-btn-primary={!canInstall} aria-describedby="update-status" disabled={Boolean(progress)} onclick={showDownload}>Show download</button>
+        {/if}
       {:else if release}
         <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress)} onclick={download}>Download update</button>
       {:else}
@@ -171,5 +204,12 @@
 </section>
 
 <style>
+  dialog {
+    box-sizing: border-box; margin: auto; width: min(380px, calc(100% - 32px)); padding: 20px;
+    border: 1px solid var(--planner-border); border-radius: 16px; background: var(--planner-surface-raised);
+    color: var(--planner-text); box-shadow: var(--planner-shadow); font: inherit;
+  }
+  dialog::backdrop { background: var(--planner-scrim); }
+  dialog p { margin-block: 8px 16px; color: var(--planner-text-secondary); }
   progress { display: block; inline-size: 100%; block-size: 6px; margin-block-start: 4px; accent-color: var(--planner-accent); }
 </style>
