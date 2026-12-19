@@ -1007,9 +1007,8 @@ html:has(.planner-shell) body {
     gap: 2px;
   }
 
-  .planner-shell .planner-topnav .planner-links {
+  .planner-shell .planner-topnav > nav .planner-links {
     display: flex;
-    gap: 2px;
   }
 
   .planner-shell .planner-topnav > nav .planner-links a,
