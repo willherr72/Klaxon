@@ -3,6 +3,7 @@ use std::{
     env, fs,
     os::unix::fs::{symlink, DirBuilderExt, PermissionsExt},
     process::Command,
+    time::{Duration, Instant},
 };
 
 const OP: &str = "ba677105-ec52-41ed-9f40-74cdcb03af4b";
@@ -252,7 +253,16 @@ fn private_keyring() {
             env::var_os("XDG_RUNTIME_DIR").as_deref(),
             Some(home.as_os_str())
         );
-        assert!(home.join(".local/share/keyrings/login.keyring").is_file());
+        // The daemon can fork and return before it creates the login keyring.
+        let keyring = home.join(".local/share/keyrings/login.keyring");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !keyring.is_file() {
+            assert!(
+                Instant::now() < deadline,
+                "private login keyring did not appear"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         exercise_private_profile(&home);
         return;
     }
