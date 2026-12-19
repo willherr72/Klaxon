@@ -1,6 +1,5 @@
 /*
- * The Windows app draws its own window frame (see WindowFrame.svelte). `app-region: drag` makes an area behave as a
- * title bar: it moves the window, a double click maximizes it and a right click opens the system menu.
+ * WebView2 reads app-region directly. WindowFrame.svelte reads the inherited region on Linux.
  */
 html.k-frameless {
   --window-controls: 138px;
@@ -29,17 +28,20 @@ html.k-frameless .planner-shell.planner-barless {
   z-index: 2147483000;
   inset: 0 0 auto;
   block-size: var(--window-strip);
+  --window-region: drag;
   app-region: drag;
 }
 
 html.k-frameless .planner-shell .planner-header {
   padding-inline-end: calc(8px + var(--window-controls));
+  --window-region: drag;
   app-region: drag;
 }
 
 /* Everything that takes a click keeps it. A drag area would otherwise swallow the click, whatever is drawn on top. */
 html.k-frameless .planner-header :is(a, button, input, select, textarea, label, summary, output, [role='button'], [tabindex]),
 html.k-frameless :is(dialog, [popover], .planner-menu, .planner-menu-scrim, .planner-sheet, .planner-detail, .k-toast, .window-controls) {
+  --window-region: no-drag;
   app-region: no-drag;
 }
 

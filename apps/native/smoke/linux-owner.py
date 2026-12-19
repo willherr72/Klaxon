@@ -16,6 +16,14 @@ def controls(node):
             yield from controls(child)
 
 
+def check_frameless():
+    # Xvfb has no window manager. Verify GTK asks for zero decorations even there.
+    hints = subprocess.check_output(["xprop", "-name", "Klaxon Planner", "_MOTIF_WM_HINTS"], text=True)
+    values = [int(part, 0) for part in hints.partition("=")[2].split(",") if part.strip()]
+    if len(values) < 3 or not (values[0] & 2) or values[2] != 0:
+        raise RuntimeError(f"Expected a frameless Planner window, got {hints}")
+
+
 def inspect(executable):
     env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1")
     proc = subprocess.Popen([executable, "--background"], env=env, start_new_session=True)
@@ -43,8 +51,10 @@ def inspect(executable):
             if (proc.poll() is None and tree.count(("frame", "Klaxon Planner")) == 1
                     and ("heading", "Sign in") in tree and ("entry", "Username") in tree
                     and ("password text", "Password") in tree):
-                print(f"Verified packaged sign-in form and single-instance launch for {executable}")
-                return
+                check_frameless()
+                if {"Minimize", "Maximize", "Close"}.issubset(name for _, name in tree):
+                    print(f"Verified frameless sign-in, window controls and single-instance launch for {executable}")
+                    return
             time.sleep(0.25)
         raise RuntimeError(f"Expected one usable sign-in window, got {tree}")
     finally:

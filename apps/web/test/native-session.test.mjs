@@ -128,6 +128,10 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
         if (!waybar) unexpected.push(command);
         (slot.indicator ??= []).push(args);
         return null;
+      case 'linux_window':
+        (slot.windowActions ??= []).push(args.action);
+        if (args.action === 'maximize') slot.maximized = !slot.maximized;
+        return !!slot.maximized;
       case 'windows_window':
         assert.equal(args.action, 'state');
         return false;
@@ -475,6 +479,31 @@ for (const platform of ['windows', 'android']) {
     assert.equal(await install.count(), 0);
   });
 }
+
+test('Linux uses the planner header for window actions and leaves navigation clickable', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin);
+  const { page, slot, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true });
+  await transport.queryAdded.next();
+  transport.publish([]);
+  const header = page.locator('.planner-header');
+  await header.waitFor();
+  const controls = page.getByRole('group', { name: 'Window', exact: true });
+  await controls.waitFor();
+  await header.getByRole('button', { name: 'More', exact: true }).click();
+  await page.keyboard.press('Escape');
+  const brand = header.locator('.planner-header-brand');
+  await brand.click({ button: 'right' });
+  await brand.hover();
+  await page.mouse.down();
+  await page.mouse.move(150, 20, { steps: 3 });
+  await page.mouse.up();
+  await brand.dblclick();
+  await controls.getByRole('button', { name: 'Restore' }).click();
+  await controls.getByRole('button', { name: 'Minimize' }).click();
+  await controls.getByRole('button', { name: 'Close' }).click();
+  await t.waitFor(() => assert.deepEqual(slot.windowActions, ['drag', 'maximize', 'maximize', 'minimize', 'close']));
+});
 
 test('Linux shows the verified Planner package without running an installer', async t => {
   const origin = 'https://offline-proof-v2.convex.cloud';
@@ -835,7 +864,7 @@ async function checkOwnerBridge(t, ownerPlatform) {
   if (ownerPlatform === 'android') await checkAndroidIntents(t, owner, row);
   if (desktop) {
     const label = ownerPlatform === 'linux' ? 'Linux task link' : 'Windows task link';
-    if (ownerPlatform === 'linux') assert.equal(await page.locator('.window-controls, .k-frameless').count(), 0);
+    await page.locator('html.k-frameless .window-controls').waitFor();
     const link = 'klaxon-v2-offline-proof-v2://task/personal-public/owner-session';
     const deliverLink = uri => page.evaluate(detail => globalThis.dispatchEvent(
       new globalThis.CustomEvent('klaxon-windows-task-link', { detail })), uri);

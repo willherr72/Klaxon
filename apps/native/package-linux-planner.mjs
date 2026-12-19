@@ -25,7 +25,7 @@ await writeFile(config, JSON.stringify({
   app: {
     enableGTKAppId: true,
     windows: [{ label: 'main', url: '/index.html', title: 'Klaxon Planner', width: 1280, height: 800, minWidth: 360,
-      minHeight: 480, preventOverflow: true, create: false, dragDropEnabled: false }],
+      minHeight: 480, decorations: false, preventOverflow: true, create: false, dragDropEnabled: false }],
     security: { csp: "default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; connect-src "
       + hostedProviderConnections(origin) },
   },

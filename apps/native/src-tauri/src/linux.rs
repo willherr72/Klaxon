@@ -134,6 +134,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
         .invoke_handler(tauri::generate_handler![
             crate::desktop_quick_capture::windows_capture_ready,
             crate::desktop_owner_activation::windows_take_task_link,
+            crate::desktop_window::desktop_window,
             crate::linux_alerts::linux_alerts,
             linux_waybar,
             linux_open_obsidian_note,

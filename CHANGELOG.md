@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.31] — 2026-12-19
+
+### Klaxon Planner
+
+- **One title bar on Linux.** Drag the Planner header to move the window or double-click it to maximize and restore. Minimize, maximize and close now sit alongside the navigation. Closing still leaves Planner running in the tray.
+
 ## [2.0.30] — 2026-12-17
 
 ### Klaxon Planner

@@ -22,8 +22,8 @@ function browserOrigin() {
 // The planner window cannot open new windows itself: outside links go to the system browser.
 if (nativeOwner) installExternalLinks(url => nativeInvoke('open_external', { url }));
 
-// The Windows app has no title bar; the app draws the window's frame on every screen, signed in or not.
-if (import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' && nativeOwner) {
+// Desktop Planner draws the window controls even before sign-in.
+if ((import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' || import.meta.env.KLAXON_OWNER_PLATFORM === 'linux') && nativeOwner) {
   void import('./ui/WindowFrame.svelte').then(({ default: WindowFrame }) => { mount(WindowFrame, { target: document.body }); });
 }
 
