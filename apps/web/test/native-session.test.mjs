@@ -505,27 +505,61 @@ test('Linux uses the planner header for window actions and leaves navigation cli
   await t.waitFor(() => assert.deepEqual(slot.windowActions, ['drag', 'maximize', 'maximize', 'minimize', 'close']));
 });
 
-test('Linux shows the verified Planner package without running an installer', async t => {
+test('Linux offers a guarded pacman install only for Arch and keeps the verified download available', async t => {
   const origin = 'https://offline-proof-v2.convex.cloud';
   const bundle = await buildOwnerAssets('linux', origin, true);
   for (const appImage of [false, true]) {
     const calls = [];
     const version = '9.1.0';
+    let installing;
     const { page, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, update(command, args) {
       calls.push([command, args]);
       if (command === 'planner_check_update') return { version, size: 12_000_000, appImage };
+      if (command === 'planner_install_update') return installing.promise;
     } });
     await transport.queryAdded.next();
     transport.publish([]);
     await page.getByRole('link', { name: 'Planner update available · ' + version }).click();
     const updates = page.getByRole('region', { name: 'App updates' });
+    const install = updates.getByRole('button', { name: 'Install and restart' });
+    const folder = updates.getByRole('button', { name: 'Show download' });
+    assert.equal(await install.count(), 0);
     await updates.getByRole('button', { name: 'Download update' }).click();
     await updates.getByText(appImage ? /AppImage/ : /pacman/).waitFor();
-    assert.equal(await updates.getByRole('button', { name: /Install/ }).count(), 0);
-    await updates.getByRole('button', { name: 'Show download' }).click();
+    assert.equal(await install.count(), appImage ? 0 : 1);
+    await folder.click();
     await t.waitFor(() => assert.deepEqual(calls, [
       ['planner_check_update', undefined], ['planner_download_update', { version }], ['linux_show_download', { version }],
     ]));
+    if (appImage) continue;
+    await page.locator('[data-row="agents"]').click();
+    await page.getByRole('button', { name: 'Edit planning policy' }).click();
+    await page.locator('[data-row="general"]').click();
+    assert.equal(await install.isDisabled(), true);
+    assert.equal(await folder.isEnabled(), true);
+    await page.locator('[data-row="agents"]').click();
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await page.locator('[data-row="general"]').click();
+    for (const [error, message] of [['cancelled', /canceled/i], ['authorization', /authorize/i],
+      ['pacman', /pacman could not/i], ['verify', /Could not verify/]]) {
+      const before = calls.length;
+      installing = Promise.withResolvers();
+      await install.click();
+      await page.getByRole('dialog', { name: /Installing/ }).waitFor();
+      assert.equal(await install.isDisabled(), true);
+      await t.waitFor(() => assert.deepEqual(calls.slice(before), [['planner_install_update', { version }]]));
+      installing.reject(error);
+      await updates.getByText(message).waitFor();
+    }
+    assert.equal(await install.count(), 0);
+    await updates.getByRole('button', { name: 'Download update' }).click();
+    installing = Promise.withResolvers();
+    await install.click();
+    await t.waitFor(() => assert.deepEqual(calls.slice(7), [
+      ['planner_download_update', { version }], ['planner_install_update', { version }],
+    ]));
+    installing.resolve();
+    await updates.getByText(/Restarting Planner/).waitFor();
   }
 });
 

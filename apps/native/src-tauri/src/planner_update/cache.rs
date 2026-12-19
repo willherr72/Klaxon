@@ -75,6 +75,12 @@ pub(super) async fn save(
 // Keep the verified handle open through CreateProcess so another writer
 // cannot replace the Windows installer between checking and launching it.
 pub(super) fn verify(path: &Path, update: &Update) -> Result<File, &'static str> {
+    let mut file = open(path, update)?;
+    verify_contents(&mut file, update)?;
+    Ok(file)
+}
+
+pub(super) fn open(path: &Path, update: &Update) -> Result<File, &'static str> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
@@ -86,11 +92,14 @@ pub(super) fn verify(path: &Path, update: &Update) -> Result<File, &'static str>
     if !metadata.is_file() || !is_plain(&metadata) || metadata.len() != update.size {
         return Err("verify");
     }
-    let mut file = options.open(path).map_err(|_| "storage")?;
+    options.open(path).map_err(|_| "storage")
+}
+
+pub(super) fn verify_contents(file: &mut File, update: &Update) -> Result<(), &'static str> {
     let mut sha = Sha256::new();
-    let length = io::copy(&mut file, &mut sha).map_err(|_| "storage")?;
+    let length = io::copy(file, &mut sha).map_err(|_| "storage")?;
     if length != update.size || format!("{:x}", sha.finalize()) != update.sha256 {
         return Err("verify");
     }
-    Ok(file)
+    Ok(())
 }

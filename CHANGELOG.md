@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.32] — 2026-12-19
+
+### Klaxon Planner
+
+- **Install updates on Arch and Omarchy.** After downloading a future update, choose **Install and restart** and approve the system prompt. Planner reopens when pacman finishes. You can still choose **Show download** for manual installation.
+- **Desktop More menu.** The menu now lists its links vertically even when the navigation fits on one line.
+
 ## [2.0.31] — 2026-12-19
 
 ### Klaxon Planner

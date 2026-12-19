@@ -89,11 +89,21 @@ quit and relaunch without `--waybar`, then update any startup entry.
 ### Updates
 
 Planner checks for newer Linux releases at startup and on return after four
-hours. In **Settings → General → App updates**, choose **Download update**
-and then **Show download**. Planner checks the file against the release
-manifest and GitHub digest. Save your edits and quit from the tray before
-installing the package with `pacman -U` or replacing your portable image.
-The app never runs a command as root.
+hours. In **Settings → General → App updates**, choose **Download update**.
+Planner verifies the file against the release manifest and GitHub digest.
+
+**Arch and Omarchy from 2.0.32 onward** — Save your edits and choose
+**Install and restart**. Approve the desktop authentication prompt. Planner
+checks a sealed copy of the package before passing it to pacman through
+polkit. Planner reopens under your account when installation succeeds.
+Canceling leaves the verified download available for another attempt.
+
+**Manual upgrade** — Use this for 2.0.30 and 2.0.31 or if your desktop
+has no polkit authentication agent. Choose **Show download**, quit Planner
+from the tray and [run pacman in the download folder](#arch-and-omarchy).
+
+**AppImage** — Choose **Show download**, quit Planner from the tray,
+replace your portable image and [mark it executable](#appimage).
 
 ## AppImage
 

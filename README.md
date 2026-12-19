@@ -52,7 +52,7 @@ Planner checks GitHub when you open the app. When you return, it checks again if
 - **2.0.23** can download this update from Settings. Automatic checks start in 2.0.24.
 - **2.0.22 and earlier Planner builds** need a one-time manual update. Use the downloads above and install over the existing Planner app.
 
-Save your edits before installing. On Linux, choose **Show download**, quit Planner and install the verified Arch package or replace your AppImage. On Android, if prompted, allow installs from Klaxon Planner, return to the app and tap **Install update** again. [How Planner verifies updates](apps/native/README.md#update-planner-from-settings)
+Save your edits before installing. On Arch and Omarchy from 2.0.32 onward, choose **Install and restart** and approve the system prompt. For earlier Linux versions or an AppImage, choose **Show download** and [install manually](apps/native/linux/README.md#updates). On Android, if prompted, allow installs from Klaxon Planner, return to the app and tap **Install update** again. [How Planner verifies updates](apps/native/README.md#update-planner-from-settings)
 
 After an update, **What’s new** shows the release notes once on each device. To read them again, open **App updates** in Settings and select **What’s new**.
 

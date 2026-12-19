@@ -36,7 +36,7 @@ pub(crate) struct Update {
     pub version: String,
     pub size: u64,
     #[serde(rename = "appImage", skip_serializing_if = "Option::is_none")]
-    app_image: Option<bool>,
+    pub(super) app_image: Option<bool>,
     #[serde(skip)]
     pub file: String,
     #[serde(skip)]
@@ -367,6 +367,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pacman_receives_only_the_sealed_verified_arch_package() {
+        use super::super::arch;
+        use std::io::{Read, Write};
+        let mut update = Update {
+            version: "2.0.10".into(),
+            size: 4,
+            app_image: Some(false),
+            file: "klaxon-planner-2.0.10-1-x86_64.pkg.tar.zst".into(),
+            sha256: format!("{:x}", Sha256::digest(b"test")),
+            tag: "v2.0.10-planner.1".into(),
+        };
+        for invalid in ["tes", "test!", "fake"] {
+            assert_eq!(
+                arch::snapshot(invalid.as_bytes(), &update).unwrap_err(),
+                "verify"
+            );
+        }
+        let mut package = arch::snapshot("test".as_bytes(), &update).unwrap();
+        assert!(package.write_all(b"x").is_err());
+        assert!(package.set_len(0).is_err());
+        let mut data = String::new();
+        package.read_to_string(&mut data).unwrap();
+        assert_eq!(data, "test");
+        update.app_image = Some(true);
+        assert_eq!(
+            arch::snapshot("test".as_bytes(), &update).unwrap_err(),
+            "unavailable"
+        );
     }
 
     #[test]

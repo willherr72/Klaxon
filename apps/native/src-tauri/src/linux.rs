@@ -149,6 +149,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             crate::linux_session::local_revoke,
             crate::planner_update::planner_check_update,
             crate::planner_update::planner_download_update,
+            crate::planner_update::planner_install_update,
             crate::planner_update::linux_show_download,
             crate::legacy_backup::legacy_backup_begin,
             crate::legacy_backup::legacy_backup_chunk,

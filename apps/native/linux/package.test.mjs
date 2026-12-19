@@ -56,7 +56,7 @@ test('builds both formats and forwards task links with a disposable ELF', async 
   const metadata = extract('.PKGINFO').toString().split('\n');
   for (const line of ['pkgname = klaxon-planner', `pkgver = ${version}-1`, 'arch = x86_64',
     'depend = webkit2gtk-4.1', 'depend = libayatana-appindicator', 'depend = libsecret',
-    'depend = xdg-utils']) assert.ok(metadata.includes(line), line);
+    'depend = xdg-utils', 'depend = polkit']) assert.ok(metadata.includes(line), line);
   assert.deepEqual(extract('usr/bin/klaxon-planner'), stub);
   assert.deepEqual(extract('usr/share/klaxon-planner/klaxon-omarchy'),
     await readFile(join(here, 'klaxon-omarchy')));

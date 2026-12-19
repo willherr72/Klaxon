@@ -67,8 +67,8 @@ if (nativeOwner?.platform === 'windows' || nativeOwner?.platform === 'linux') {
 }
 if (waybarEnabled) ownerCommands.push('linux_waybar');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');
-if (plannerUpdates) ownerCommands.push('planner_check_update', 'planner_download_update',
-  plannerUpdates === 'linux' ? 'linux_show_download' : 'planner_install_update');
+if (plannerUpdates) ownerCommands.push('planner_check_update', 'planner_download_update', 'planner_install_update');
+if (plannerUpdates === 'linux') ownerCommands.push('linux_show_download');
 // Reminder alerts: the planner's side of the native schedule (src/alerts).
 if (nativeOwner) ownerCommands.push(`${ownerPlatform}_alerts`);
 
