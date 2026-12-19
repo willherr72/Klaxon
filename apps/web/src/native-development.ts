@@ -1,8 +1,10 @@
-type Settings = { origin: string; platform: 'windows' | 'android'; userId?: string; androidLoopback: boolean; interactiveSignIn?: boolean };
+export type NativePlatform = 'windows' | 'linux' | 'android';
+type Settings = { origin: string; platform: NativePlatform; userId?: string; androidLoopback: boolean; interactiveSignIn?: boolean };
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 const nativeWindow = window as Window & {
   __KLAXON_NATIVE_DEVELOPMENT__?: Settings;
+  __KLAXON_WAYBAR__?: boolean;
   __KLAXON_NATIVE_OWNER_SESSION__?: { origin: string; platform: string };
   __TAURI_INTERNALS__?: {
     invoke: Invoke;
@@ -27,13 +29,21 @@ export const nativeDevelopment = expectedOrigin && settings
 
 const ownerMarker = nativeWindow.__KLAXON_NATIVE_OWNER_SESSION__;
 const ownerOrigin = import.meta.env.KLAXON_PLANNER_ORIGIN as string | null;
-const ownerPlatform = import.meta.env.KLAXON_OWNER_PLATFORM as Settings['platform'] | null;
+const ownerPlatform = import.meta.env.KLAXON_OWNER_PLATFORM as NativePlatform | null;
 const internals = nativeWindow.__TAURI_INTERNALS__;
+// WebKit can report a null origin for tauri://. Check the packaged URL itself, including any port and credentials.
+function packagedPage(url: URL) {
+  if (url.username || url.password || (url.pathname !== '/' && url.pathname !== '/index.html')) return false;
+  return ownerPlatform === 'linux'
+    ? url.protocol === 'tauri:' && url.host === 'localhost'
+    : url.protocol === 'http:' && url.host === 'tauri.localhost';
+}
+
 export const nativeOwner = ownerPlatform && ownerOrigin
-  && window.top === window && location.origin === 'http://tauri.localhost'
-  && (location.pathname === '/' || location.pathname === '/index.html')
+  && window.top === window && packagedPage(new URL(location.href))
   && ownerMarker?.origin === ownerOrigin && ownerMarker.platform === ownerPlatform
-  && Object.isFrozen(ownerMarker) && Object.keys(ownerMarker).length === 2
+  && Object.isFrozen(ownerMarker) && Reflect.ownKeys(ownerMarker).length === 2
+  && Object.hasOwn(ownerMarker, 'origin') && Object.hasOwn(ownerMarker, 'platform')
   && typeof internals?.invoke === 'function' && internals.metadata?.currentWindow?.label === 'main'
   && internals.metadata.currentWebview?.label === 'main'
   ? Object.freeze({ origin: ownerOrigin, platform: ownerPlatform, androidLoopback: false, interactiveSignIn: true })
@@ -41,6 +51,7 @@ export const nativeOwner = ownerPlatform && ownerOrigin
 export const nativeSession: Settings | undefined = nativeOwner ?? nativeDevelopment;
 export const nativeServerLabel = nativeOwner?.origin ?? (pinnedPlatform ? expectedOrigin : 'the local Klaxon server');
 
+export const waybarEnabled = nativeOwner?.platform === 'linux' && nativeWindow.__KLAXON_WAYBAR__ === true;
 export const plannerUpdates = nativeOwner && import.meta.env.KLAXON_NATIVE_STORAGE_SCOPE === nativeOwner.origin
   ? nativeOwner.platform : undefined;
 
@@ -51,9 +62,13 @@ const ownerCommands = nativeOwner
     'legacy_backup_begin', 'legacy_backup_chunk', 'legacy_backup_convert',
     // Outside https:// links open in the system browser (src/external-links.ts).
     'open_external'] : [];
-if (nativeOwner?.platform === 'windows') ownerCommands.push('windows_capture_ready', 'windows_take_task_link', 'windows_window');
+if (nativeOwner?.platform === 'windows' || nativeOwner?.platform === 'linux') {
+  ownerCommands.push(`${ownerPlatform}_capture_ready`, `${ownerPlatform}_take_task_link`, `${ownerPlatform}_window`);
+}
+if (waybarEnabled) ownerCommands.push('linux_waybar');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');
-if (plannerUpdates) ownerCommands.push('planner_check_update', 'planner_download_update', 'planner_install_update');
+if (plannerUpdates) ownerCommands.push('planner_check_update', 'planner_download_update',
+  plannerUpdates === 'linux' ? 'linux_show_download' : 'planner_install_update');
 // Reminder alerts: the planner's side of the native schedule (src/alerts).
 if (nativeOwner) ownerCommands.push(`${ownerPlatform}_alerts`);
 

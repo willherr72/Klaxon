@@ -71,7 +71,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
                     windows_sign_in,
                     windows_session_owner,
                     crate::windows_note::windows_open_obsidian_note,
-                    crate::windows_quick_capture::windows_capture_ready,
+                    crate::desktop_quick_capture::windows_capture_ready,
                     crate::windows_pending_capture::windows_pending_capture_read,
                     crate::windows_pending_capture::windows_pending_capture_save,
                     crate::windows_pending_capture::windows_pending_capture_clear,

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { requireNewer, requireSourceChannel, releaseNotes } from '../../scripts/prepare-release.mjs';
 import { checkVersions } from '../../scripts/verify.mjs';
 import { requireDeploymentOrigin } from '../web/build-config.mjs';
-import { latestV1 } from './planner-prerelease-check.mjs';
+import { latestV1, plannerReleaseNames } from './planner-prerelease-check.mjs';
 
 const numeric = '(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)';
 const planner = new RegExp('^v(' + numeric + ')-planner\\.[1-9]\\d*$');
@@ -53,7 +53,7 @@ export function verifyPlannerDraft(draft, report, draftId) {
   assert.ok(Number.isSafeInteger(draftId) && draftId > 0 && draft.id === draftId && draft.draft === true && draft.prerelease === true &&
     (draft.make_latest === undefined || [false, 'false'].includes(draft.make_latest)) &&
     draft.tag_name === report.tag && draft.target_commitish === report.sourceCommit, 'Unexpected prerelease draft');
-  const names = ['Klaxon_' + report.version + '_x64-setup.exe', 'klaxon-' + report.version + '-arm64.apk', 'release-manifest.json'];
+  const names = plannerReleaseNames(report.version);
   assert.deepEqual(report.verifiedAssets.map(a => a.file).sort(), names.toSorted());
   assert.deepEqual(draft.assets.map(a => a.name).sort(), names.toSorted());
   assert.equal(new Set(draft.assets.map(a => a.id)).size, names.length);

@@ -1,6 +1,6 @@
 {
   "name": "klaxon-v2-native",
-  "version": "2.0.29",
+  "version": "2.0.31",
   "private": true,
   "engines": {
     "node": "24.12.0"
@@ -8,6 +8,8 @@
   "scripts": {
     "build:windows": "node package.mjs windows",
     "build:windows:planner": "node package-windows-planner.mjs",
+    "build:linux:planner": "node package-linux-planner.mjs",
+    "package:linux:planner": "node linux/package.mjs",
     "build:android": "node package.mjs android",
     "build:android:planner": "node package-android-planner.mjs",
     "build:android:local": "node package-android-local.mjs",

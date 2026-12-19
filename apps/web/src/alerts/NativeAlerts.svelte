@@ -4,6 +4,7 @@
    * It draws nothing. The native side owns the clock: it rings while this page is hidden and its timers are slowed.
    */
   import { onMount } from 'svelte';
+  import type { NativePlatform } from '../native-development';
   import type { ConvexClient } from 'convex/browser';
   import { errorCode } from '../contracts';
   import { remindersApi } from '../reminders/reminder-contract';
@@ -13,7 +14,7 @@
 
   let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen, onReady }: {
     invoke: AlertsInvoke;
-    platform?: 'windows' | 'android';
+    platform?: NativePlatform;
     /** The signed-in workspace on screen. Undefined while starting, while a session is being renewed, and signed out. */
     active?: { client: ConvexClient; userId: string; workspaceId: string; workspacePublicId: string };
     /** The owner is known to be signed out, which is different from not yet knowing: only this silences the device. */

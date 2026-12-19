@@ -486,7 +486,7 @@ fn present(app: &AppHandle, shared: &Arc<Shared>) {
 /// Tells the planner's page that answers wait for it or the device's state changed.
 fn notify_planner(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(crate::tray::MAIN_WINDOW) {
-        if crate::windows_quick_capture::is_activation_window(&window) {
+        if crate::desktop_quick_capture::is_activation_window(&window) {
             let _ = window.eval("window.dispatchEvent(new Event('klaxon-native-alerts'))");
         }
     }
@@ -586,7 +586,7 @@ pub(super) async fn windows_alerts(
     action: String,
     payload: Option<String>,
 ) -> Result<Value, &'static str> {
-    if !crate::windows_quick_capture::is_activation_window(&window) {
+    if !crate::desktop_quick_capture::is_activation_window(&window) {
         return Err(UNAVAILABLE);
     }
     let payload = payload.as_deref();

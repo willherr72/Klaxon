@@ -56,7 +56,7 @@ export type AlertState = {
   enabled: boolean;
   /** Windows plays the sound itself. Android's sound belongs to its notification channels. */
   sound?: AlertSound;
-  /** Windows: Klaxon starts, hidden, when the owner signs in to Windows. */
+  /** Desktop: Klaxon starts when the owner signs in. */
   autostart?: boolean;
   /** Android: what the system currently allows. Unasked: Android has not yet shown its own question. */
   notifications?: 'granted' | 'denied' | 'unasked';
@@ -72,7 +72,7 @@ export type AlertFix = 'notifications' | 'exactAlarms' | 'battery';
 /** Something Android does that keeps a reminder from arriving, or may make it late, with the way to change it. */
 export type AlertIssue = { key: string; text: string; action: string; fix: AlertFix; blocking: boolean };
 
-/** What stands between this phone and a reminder arriving on time, worst first. Empty on Windows and when all is allowed. */
+/** What stands between this phone and a reminder arriving on time, worst first. Empty on desktop and when all is allowed. */
 export function alertIssues(state: AlertState | undefined): AlertIssue[] {
   if (!state?.enabled || state.notifications === undefined) return [];
   const issues: AlertIssue[] = [];

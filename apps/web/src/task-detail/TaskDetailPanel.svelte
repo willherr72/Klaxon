@@ -31,7 +31,8 @@
   /** `paused` is a close asked for while an edit waits for the connection: it is unsaved, not refused. */
   type Confirmation = { kind: 'close'; paused?: boolean } | { kind: 'delete'; step: Step };
   const confirmationId = $props.id();
-  const taskLinkLabel = nativeSession?.platform === 'android' ? 'Android task link' : 'Windows task link';
+  const taskLinkLabel = nativeSession?.platform === 'android' ? 'Android task link'
+    : nativeSession?.platform === 'linux' ? 'Linux task link' : 'Windows task link';
   let editor: HTMLDivElement;
   let completeButton = $state<HTMLButtonElement>();
 

@@ -14,6 +14,8 @@ const commit = 'a'.repeat(40);
 const origin = 'https://release-west-123.convex.cloud';
 const version = '2.0.0';
 const tag = 'v2.0.0-planner.1';
+const names = ['Klaxon_2.0.0_x64-setup.exe', 'klaxon-2.0.0-arm64.apk',
+  'klaxon-planner-2.0.0-1-x86_64.pkg.tar.zst', 'Klaxon_Planner_2.0.0_amd64.AppImage', 'release-manifest.json'];
 const base = { event: 'workflow_dispatch', ref: 'refs/heads/main', commit, head: commit, onMain: true,
   version, tag, origin, sign: true, publish: false };
 const publication = { ...base, publish: true, ref: 'refs/tags/' + tag, tagCommit: commit };
@@ -68,20 +70,22 @@ test('requires a new version and Android code across both release lines', () => 
   assert.throws(() => checkPlannerHistory(current, [stable], () => ({ version: '0.0.1' })));
 });
 
-test('only the verified three-file prerelease draft can be made visible', () => {
-  const names = ['Klaxon_2.0.0_x64-setup.exe', 'klaxon-2.0.0-arm64.apk', 'release-manifest.json'];
+test('only the verified five-file prerelease draft can be made visible', () => {
   const files = names.map((file, index) => ({ file, size: 1 + index, sha256: String(index).repeat(64) }));
   const draft = { id: 5, draft: true, prerelease: true, tag_name: tag, target_commitish: commit,
     assets: files.map((asset, index) => ({ name: asset.file, size: asset.size, id: index + 1, state: 'uploaded', digest: 'sha256:' + asset.sha256 })) };
   verifyPlannerDraft(draft, { tag, version, sourceCommit: commit, verifiedAssets: files }, 5);
   for (const bad of [{ draft: false }, { prerelease: false }, { make_latest: true }, { id: 6 }, { target_commitish: 'main' },
     { assets: draft.assets.slice(1) }, { assets: [...draft.assets, draft.assets[0]] },
+    { assets: draft.assets.filter(a => a.name !== names[2]) },
+    { assets: draft.assets.map(a => a.name === names[3] ? { ...a, digest: draft.assets[2].digest } : a) },
     { assets: draft.assets.map(a => ({ ...a, digest: null })) }]) {
     assert.throws(() => verifyPlannerDraft({ ...draft, ...bad }, { tag, version, sourceCommit: commit, verifiedAssets: files }, 5));
   }
 });
 
-for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'latest changed', 'draft asset changed',
+for (const scenario of ['success', 'legacy report', 'extra receipt', 'changed staged Arch package', 'changed AppImage download',
+  'ambiguous v1 APK', 'download changed', 'latest changed', 'draft asset changed',
   'renamed Planner asset', 'digestless v1 differs', 'digestless v1 matches', 'digestless v1 replaced',
   'publication response lost', 'publication refused', 'publication readback unavailable',
   'latest changed after publication', 'release target changed after publication']) {
@@ -90,7 +94,6 @@ for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'late
     t.after(() => rm(temp, { recursive: true, force: true }));
     const dir = join(temp, 'planner-final');
     await mkdir(dir);
-    const names = ['Klaxon_2.0.0_x64-setup.exe', 'klaxon-2.0.0-arm64.apk', 'release-manifest.json'];
     const verifiedAssets = [];
     for (const name of names) {
       const file = join(dir, name);
@@ -98,6 +101,9 @@ for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'late
       verifiedAssets.push(await fingerprint(file));
     }
     const report = { sourceCommit: commit, tag, version, origin, verifiedAssets };
+    if (scenario === 'legacy report') report.verifiedAssets = [verifiedAssets[0], verifiedAssets[1], verifiedAssets.at(-1)];
+    if (scenario === 'extra receipt') await writeFile(join(dir, 'linux.json'), '{}');
+    if (scenario === 'changed staged Arch package') await writeFile(join(dir, names[2]), 'changed');
     await writeFile(join(temp, 'verified-planner.json'), JSON.stringify(report));
     const assets = verifiedAssets.map((a, i) => ({ id: 10 + i, name: a.file, size: a.size, digest: 'sha256:' + a.sha256,
       state: 'uploaded', browser_download_url: 'https://github.test/' + a.file }));
@@ -120,7 +126,7 @@ for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'late
       if (args[0] === 'release' && args[1] === 'create') {
         assert.equal(args[2], tag);
         for (const flag of ['--draft', '--verify-tag', '--prerelease', '--latest=false']) assert.ok(args.includes(flag));
-        assert.deepEqual(args.slice(-3), names.map(name => join(dir, name)));
+        assert.deepEqual(args.slice(-names.length), names.map(name => join(dir, name)));
         draft = { id: 2, tag_name: tag, target_commitish: commit, prerelease: true, draft: true, assets };
       } else if (args[0] === 'release' && args[1] === 'download' && args[2] === stable.tag_name) {
         assert.equal(draft, undefined);
@@ -135,6 +141,7 @@ for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'late
         const output = args[args.indexOf('--dir') + 1];
         for (const name of names) await copyFile(join(dir, name), join(output, name));
         if (scenario === 'download changed') await writeFile(join(output, names[0]), 'replaced');
+        if (scenario === 'changed AppImage download') await writeFile(join(output, names[3]), 'replaced');
         downloaded = true;
       } else {
         assert.deepEqual(args, ['api', '--method', 'PATCH', 'repos/owner/project/releases/2', '-F', 'draft=false',
@@ -166,6 +173,9 @@ for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'late
     };
     const operation = publishPlanner({ temp, repo: 'owner/project', origin, check, read, list: () => [draft, latest], cli });
     const refusal = {
+      'legacy report': /unexpected Planner release assets/,
+      'extra receipt': /unexpected Planner release file set/i,
+      'changed staged Arch package': /release file changed: .*pkg\.tar\.zst/,
       'ambiguous v1 APK': /v1.*ambiguous updater assets/i,
       'renamed Planner asset': /v1.*Planner installer/i,
       'digestless v1 matches': /v1.*Planner installer/i,
@@ -200,7 +210,7 @@ for (const scenario of ['success', 'ambiguous v1 APK', 'download changed', 'late
       });
     } else {
       assert.ok(!published && draft.draft);
-      assert.ok(['download changed', 'latest changed', 'draft asset changed'].includes(scenario));
+      assert.ok(['download changed', 'changed AppImage download', 'latest changed', 'draft asset changed'].includes(scenario));
     }
   });
 }

@@ -40,6 +40,7 @@
   import PwaControls from './pwa/PwaControls.svelte';
   import AndroidReminders from './reminders/AndroidReminders.svelte';
   import { clearReminderPushDevice, reconcileReminderPushBinding } from './reminders/push-device';
+  import { createWaybarIndicator } from './waybar';
   import { nativeTaskLink, parseNativeTaskLink } from './native-task-link';
   import {
     captureHref, dayNoteHref, destinations, readRoute, reminderHref, routeHref, taskHref, validReminderLinkId, type Route,
@@ -204,10 +205,15 @@
   let stopWatching: (() => void) | undefined;
   let watchGeneration = 0;
   let destroyed = false;
-  // Only an initial automatic Windows resume may carry a capture request across authentication.
-  let windowsStartupCapture: 'idle' | 'waiting' | 'requested' = 'idle';
+  // Only an initial automatic desktop resume may carry a capture request across authentication.
+  let startupCapture: 'idle' | 'waiting' | 'requested' = 'idle';
 
-  const ownerWindows = nativeOwner?.platform === 'windows' ? nativeOwner : undefined;
+  const desktop = nativeSession?.platform === 'windows' || nativeSession?.platform === 'linux' ? nativeSession.platform : undefined;
+  const desktopOwner = desktop && nativeOwner;
+  const waybar = createWaybarIndicator();
+  $effect(() => {
+    if (!workspace) waybar?.([]);
+  });
   const taskLinkScheme = import.meta.env.KLAXON_TASK_LINK_SCHEME as string;
   let startupOwnerTaskLink: string | null = null;
 
@@ -325,22 +331,22 @@
 
   onMount(() => {
     discoverPlannerUpdate();
-    const windows = nativeSession?.platform === 'windows';
     const launchLink = nativeDevelopment?.platform === 'windows' && location.hash.startsWith('#taskLink=')
       ? new URLSearchParams(location.hash.slice(1)).get('taskLink') : null;
     function activateTask(event: Event) {
       if (event instanceof CustomEvent && typeof event.detail === 'string') {
-        if (ownerWindows && windowsStartupCapture !== 'idle') {
+        if (desktopOwner && startupCapture !== 'idle') {
           if (parseNativeTaskLink(event.detail, taskLinkScheme)) startupOwnerTaskLink = event.detail;
         } else {
           openNativeTaskLink(event.detail, session, workspace);
         }
       }
     }
-    if (windows) {
-      windowsStartupCapture = nativeDevelopment && location.hash === '#quickCapture=1' ? 'requested' : 'waiting';
+    // Linux and Windows dispatch the same desktop activation events.
+    if (desktop) {
+      startupCapture = nativeDevelopment && location.hash === '#quickCapture=1' ? 'requested' : 'waiting';
       window.addEventListener('klaxon-windows-task-link', activateTask);
-      window.addEventListener('klaxon-windows-quick-capture', requestWindowsCapture);
+      window.addEventListener('klaxon-windows-quick-capture', requestDesktopCapture);
     }
     routePosition = { ...routePosition, taskView: detailId ? route.view.id : undefined };
     // The old Capture address opens Thoughts with its composer ready, once the workspace is open.
@@ -374,19 +380,19 @@
         document.removeEventListener('visibilitychange', resumeAndroidIntents);
         androidIntentsMounted = false;
       }
-      if (windows) {
+      if (desktop) {
         window.removeEventListener('klaxon-windows-task-link', activateTask);
-        window.removeEventListener('klaxon-windows-quick-capture', requestWindowsCapture);
+        window.removeEventListener('klaxon-windows-quick-capture', requestDesktopCapture);
       }
     };
   });
 
-  function requestWindowsCapture() {
-    if (windowsStartupCapture === 'idle') openWindowsCapture();
-    else windowsStartupCapture = 'requested';
+  function requestDesktopCapture() {
+    if (startupCapture === 'idle') openDesktopCapture();
+    else startupCapture = 'requested';
   }
 
-  function openWindowsCapture() {
+  function openDesktopCapture() {
     if (!nativeCaptureScope || accountBusy
       || destroyed || uncertainWrite || restoringHistory
       || (launchNotes !== 'open' && document.querySelector('dialog:modal'))) return;
@@ -413,6 +419,7 @@
 
   onDestroy(() => {
     destroyed = true;
+    waybar?.([]);
     watchGeneration++;
     stopWatching?.();
     session?.dispose();
@@ -821,7 +828,7 @@
   /** `renewing` keeps this device's reminder delivery: the same sign-in continues on a new connection. */
   function clearSession(message = '', preserveDraft = false, renewing = false) {
     launchNotes = 'done';
-    windowsStartupCapture = 'idle';
+    startupCapture = 'idle';
     startupOwnerTaskLink = null;
     if (preserveDraft && !renewing && session && workspace) {
       void clearReminderPushDevice(session.client, workspaceScope(session, workspace), false);
@@ -909,16 +916,16 @@
     signInMessage = '';
     accountNotice = '';
     try {
-      if (resume && windowsStartupCapture !== 'idle') {
+      if (resume && desktop && startupCapture !== 'idle') {
         try {
-          if (await nativeInvoke<boolean>('windows_capture_ready')) windowsStartupCapture = 'requested';
+          if (await nativeInvoke<boolean>(`${desktop}_capture_ready`)) startupCapture = 'requested';
         } catch {
           // A failed tray handoff must still allow the protected planner session to resume.
         }
         if (destroyed) return;
-        if (ownerWindows) {
+        if (desktopOwner) {
           try {
-            const uri = await nativeInvoke<string | null>('windows_take_task_link');
+            const uri = await nativeInvoke<string | null>(`${desktop}_take_task_link`);
             // A warm event can arrive after the native take but before its reply.
             if (uri && parseNativeTaskLink(uri, taskLinkScheme)) startupOwnerTaskLink ??= uri;
           } catch {
@@ -952,7 +959,7 @@
       resumeRetry = undefined;
       if (!opened) {
         if (appVersion) recordVersion(appVersion, true);
-        windowsStartupCapture = 'idle';
+        startupCapture = 'idle';
         startupOwnerTaskLink = null;
         return;
       }
@@ -1033,16 +1040,16 @@
       workspace = selected;
       void reconcileReminderPushBinding(active.client, workspaceScope(active, selected));
       watchPage();
-      const captureRequested = windowsStartupCapture === 'requested';
+      const captureRequested = startupCapture === 'requested';
       const taskLink = startupOwnerTaskLink ?? launchLink;
       startupOwnerTaskLink = null;
-      windowsStartupCapture = 'idle';
-      if (captureRequested) openWindowsCapture();
+      startupCapture = 'idle';
+      if (captureRequested) openDesktopCapture();
       else if (taskLink) openNativeTaskLink(taskLink, active, selected);
-      else if (ownerWindows && launchNotes === 'waiting') launchNotes = 'ready';
+      else if (desktopOwner && launchNotes === 'waiting') launchNotes = 'ready';
     } catch (error) {
       if (active !== session || destroyed) return;
-      windowsStartupCapture = 'idle';
+      startupCapture = 'idle';
       startupOwnerTaskLink = null;
       if (errorCode(error) === 'UNAUTHENTICATED') active.expire();
       else if (selectedPublicId === null && !personalEntry && errorCode(error) === 'WORKSPACE_UNAVAILABLE') {
@@ -1781,7 +1788,7 @@
         {#if primaryView.kind === 'board'}
           {#key [active, workspace._id]}
             {@const selectedWorkspace = workspace}
-            <BoardView client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts} {dotPending}
+            <BoardView onTodayEvents={waybar} client={active.client} workspaceId={selectedWorkspace._id} counts={navCounts} {dotPending}
               connectionCount={connected ? connection?.connectionCount : undefined}
               disabled={accountBusy} onOpenTask={openTaskFrom} onUnauthenticated={active.expire}
               onWorkspaceUnavailable={() => workspaceUnavailable(active, selectedWorkspace)} />

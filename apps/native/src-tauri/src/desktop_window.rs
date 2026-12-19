@@ -2,14 +2,17 @@ use tauri::WebviewWindow;
 
 /// The Planner window has no title bar, so the planner draws minimize, maximize and close itself and asks for them
 /// here. Every action answers with whether the window is maximized afterwards, which picks the middle button's icon.
-#[tauri::command]
-pub(super) fn windows_window(window: WebviewWindow, action: String) -> Result<bool, &'static str> {
-    if !crate::windows_quick_capture::is_activation_window(&window) {
+#[cfg_attr(windows, tauri::command(rename = "windows_window"))]
+#[cfg_attr(target_os = "linux", tauri::command(rename = "linux_window"))]
+pub(super) fn desktop_window(window: WebviewWindow, action: String) -> Result<bool, &'static str> {
+    if !crate::desktop_quick_capture::is_activation_window(&window) {
         return Err("unavailable");
     }
     let maximized = window.is_maximized().map_err(|_| "unavailable")?;
     let done = match action.as_str() {
         "state" => return Ok(maximized),
+        #[cfg(target_os = "linux")]
+        "drag" => window.start_dragging().map(|()| maximized),
         "minimize" => window.minimize().map(|()| maximized),
         "maximize" if maximized => window.unmaximize().map(|()| false),
         "maximize" => window.maximize().map(|()| true),

@@ -25,10 +25,11 @@
   } from './board-contract';
   import './board.css';
 
-  let { client, workspaceId, connectionCount, disabled = false, counts, dotPending, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
+  let { client, workspaceId, connectionCount, disabled = false, counts, dotPending, onTodayEvents, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
     client: ConvexClient; workspaceId: string; connectionCount?: number; disabled?: boolean; counts?: NavCounts;
     /** How many of Dot's suggestions wait for a decision. The desktop toolbar offers them. */
     dotPending?: number;
+    onTodayEvents?: (events: Schedule['events']) => void;
     onOpenTask: (publicId: string) => void; onUnauthenticated: () => void; onWorkspaceUnavailable: () => void;
   } = $props();
 
@@ -170,7 +171,10 @@
     const day = from;
     // Best effort: without the schedule, cards just show no times.
     return watchQuery(client, queries.schedule, { workspaceId, localDate: day, timezone, view: 'day' },
-      value => { schedule = { localDate: day, value }; }, () => {});
+      value => {
+        schedule = { localDate: day, value };
+        if (day === today) onTodayEvents?.(value.events);
+      }, () => {});
   });
 
   const blockStarts = $derived.by(() => {

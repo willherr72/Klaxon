@@ -1,4 +1,4 @@
-use crate::windows_quick_capture::{self, CaptureStartup};
+use crate::desktop_quick_capture::{self, CaptureStartup};
 use std::{ffi::OsStr, sync::Mutex};
 use tauri::{Manager, State, WebviewWindow};
 
@@ -9,7 +9,14 @@ enum Activation {
 }
 
 fn link_prefix() -> &'static str {
-    env!("KLAXON_WINDOWS_OWNER_LINK_PREFIX")
+    #[cfg(target_os = "linux")]
+    {
+        env!("KLAXON_LINUX_LINK_PREFIX")
+    }
+    #[cfg(windows)]
+    {
+        env!("KLAXON_WINDOWS_OWNER_LINK_PREFIX")
+    }
 }
 
 fn component_literal(byte: u8) -> bool {
@@ -92,12 +99,13 @@ impl TaskLinks {
     }
 }
 
-#[tauri::command]
+#[cfg_attr(windows, tauri::command)]
+#[cfg_attr(target_os = "linux", tauri::command(rename = "linux_take_task_link"))]
 pub(super) fn windows_take_task_link(
     window: WebviewWindow,
     links: State<'_, Mutex<TaskLinks>>,
 ) -> Result<Option<String>, &'static str> {
-    if !windows_quick_capture::is_activation_window(&window) {
+    if !desktop_quick_capture::is_activation_window(&window) {
         return Err("unavailable");
     }
     Ok(links.lock().map_err(|_| "unavailable")?.take())
@@ -106,7 +114,10 @@ pub(super) fn windows_take_task_link(
 pub(super) fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     let capture = CaptureStartup::default();
     let mut links = TaskLinks::default();
-    match activation(std::env::args_os().skip(1)) {
+    let args = std::env::args_os().skip(1);
+    #[cfg(target_os = "linux")]
+    let args = args.filter(|arg| arg != "--waybar");
+    match activation(args) {
         Some(Activation::QuickCapture) => {
             capture.dispatch_or_remember();
         }
@@ -119,14 +130,21 @@ pub(super) fn install(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tau
         .manage(capture)
         .manage(Mutex::new(links))
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            match activation(args.iter().skip(1)) {
-                Some(Activation::QuickCapture) => windows_quick_capture::activate(app),
+            #[cfg(target_os = "linux")]
+            if args.get(1).is_some_and(|arg| arg == "--background") {
+                return;
+            }
+            let args = args.iter().skip(1);
+            #[cfg(target_os = "linux")]
+            let args = args.filter(|arg| arg.as_str() != "--waybar");
+            match activation(args) {
+                Some(Activation::QuickCapture) => desktop_quick_capture::activate(app),
                 Some(Activation::TaskLink(uri)) => {
                     let links = app.state::<Mutex<TaskLinks>>();
                     let deliver = links.lock().ok().and_then(|mut links| links.receive(uri));
                     let window = crate::tray::show_main(app);
                     if let (Some(window), Some(uri)) = (window, deliver) {
-                        if windows_quick_capture::is_activation_window(&window) {
+                        if desktop_quick_capture::is_activation_window(&window) {
                             let detail = serde_json::Value::String(uri);
                             let _ = window.eval(format!("window.dispatchEvent(new CustomEvent('klaxon-windows-task-link', {{detail:{detail}}}))"));
                         }
@@ -144,8 +162,12 @@ mod tests {
     #[test]
     fn accepts_only_one_exact_candidate_argument() {
         let uri = format!("{}a/b", link_prefix());
-        let slug = env!("KLAXON_PLANNER_ORIGIN").strip_prefix("https://").unwrap().strip_suffix(".convex.cloud").unwrap();
-        let other_package = if env!("KLAXON_WINDOWS_OWNER_IDENTIFIER") == "com.klaxon.planner" {
+        let slug = env!("KLAXON_PLANNER_ORIGIN")
+            .strip_prefix("https://")
+            .unwrap()
+            .strip_suffix(".convex.cloud")
+            .unwrap();
+        let other_package = if env!("KLAXON_PLANNER_SIDE_BY_SIDE") == "true" {
             format!("klaxon-v2-{slug}://task/a/b")
         } else {
             format!("klaxon-planner-{slug}://task/a/b")

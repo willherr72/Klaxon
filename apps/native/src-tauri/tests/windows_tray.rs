@@ -4,8 +4,8 @@
 #[path = "../src/development.rs"]
 mod development;
 #[cfg(any(feature = "windows-owner-session", feature = "p0-local-provider"))]
-#[path = "../src/windows_quick_capture.rs"]
-mod windows_quick_capture;
+#[path = "../src/desktop_quick_capture.rs"]
+mod desktop_quick_capture;
 #[cfg(any(feature = "windows-owner-session", feature = "p0-local-provider"))]
 #[path = "../src/packaged_window.rs"]
 mod packaged_window;
@@ -103,7 +103,7 @@ fn windows_tray_lifecycle() {
     let builder = tauri::Builder::default();
     #[cfg(any(feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
     let builder = builder
-        .manage(windows_quick_capture::CaptureStartup::default())
+        .manage(desktop_quick_capture::CaptureStartup::default())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("early-capture-test")
                 .setup(|app, _| {
@@ -173,11 +173,11 @@ fn windows_tray_lifecycle() {
                     .unwrap();
                 wait_for(&|| window.url().unwrap().fragment() == Some("listener-ready"));
                 assert!(
-                    windows_quick_capture::windows_capture_ready(window.clone(), handle.state())
+                    desktop_quick_capture::windows_capture_ready(window.clone(), handle.state())
                         .unwrap()
                 );
                 assert!(
-                    !windows_quick_capture::windows_capture_ready(window.clone(), handle.state())
+                    !desktop_quick_capture::windows_capture_ready(window.clone(), handle.state())
                         .unwrap()
                 );
             }

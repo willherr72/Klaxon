@@ -31,6 +31,8 @@ fn prepare(dir: &Path) -> io::Result<()> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let installer = (name.starts_with("Klaxon_") && name.ends_with("_x64-setup.exe"))
+            || (name.starts_with("klaxon-planner-") && name.ends_with("-x86_64.pkg.tar.zst"))
+            || (name.starts_with("Klaxon_Planner_") && name.ends_with("_amd64.AppImage"))
             || (name.starts_with("klaxon-") && name.ends_with("-arm64.apk"));
         if (name == "download.part" || installer) && entry.file_type()?.is_file() {
             fs::remove_file(entry.path())?;

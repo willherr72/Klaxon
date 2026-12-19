@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Klaxon Planner
+Comment=Plan your day and capture tasks
+Exec=klaxon-planner %u
+Icon=com.klaxon.planner
+Terminal=false
+Categories=Office;Calendar;
+Keywords=Planner;Tasks;Reminders;
+MimeType=x-scheme-handler/klaxon-planner-@DEPLOYMENT@;
+StartupWMClass=klaxon-planner

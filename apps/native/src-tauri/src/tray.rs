@@ -5,7 +5,7 @@ use tauri::{
     AppHandle, Manager, WebviewWindow, WindowEvent, Wry,
 };
 
-#[cfg(any(feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
+#[cfg(any(feature = "linux-owner-session", feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
 const QUICK_CAPTURE: &str = "tray-quick-capture";
 #[cfg(any(feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
 const TOGGLE_SHORTCUT: &str = "tray-toggle-capture-shortcut";
@@ -15,13 +15,13 @@ pub(super) const SHOW: &str = "tray-show";
 pub(super) const QUIT: &str = "tray-quit";
 
 pub(super) fn plugin() -> TauriPlugin<Wry> {
-    Builder::new("windows-tray")
+    Builder::new("desktop-tray")
         .setup(|app, _| {
             let show = MenuItem::with_id(app, SHOW, "Open Klaxon", true, None::<&str>)?;
             let separator = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, QUIT, "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &separator, &quit])?;
-            #[cfg(any(feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
+            #[cfg(any(feature = "linux-owner-session", feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
             menu.insert(
                 &MenuItem::with_id(app, QUICK_CAPTURE, "Quick capture", true, None::<&str>)?,
                 1,
@@ -43,7 +43,7 @@ pub(super) fn plugin() -> TauriPlugin<Wry> {
                 .ok_or("Missing Klaxon window icon")?;
 
             TrayIconBuilder::with_id(TRAY_ID)
-                .tooltip("Klaxon v2")
+                .tooltip(app.package_info().name.clone())
                 .icon(icon.clone())
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -80,6 +80,10 @@ pub(super) fn plugin() -> TauriPlugin<Wry> {
             if matches!(event, tauri::RunEvent::Exit) {
                 crate::windows_capture_shortcut::shutdown_on_main_thread();
             }
+            #[cfg(target_os = "linux")]
+            if matches!(event, tauri::RunEvent::Exit) {
+                crate::linux::clear_waybar();
+            }
             if let tauri::RunEvent::WindowEvent {
                 label,
                 event: WindowEvent::CloseRequested { api, .. },
@@ -115,8 +119,8 @@ pub(super) fn handle_menu(app: &AppHandle, id: &str) {
         SHOW => {
             show_main(app);
         }
-        #[cfg(any(feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
-        QUICK_CAPTURE => crate::windows_quick_capture::activate(app),
+        #[cfg(any(feature = "linux-owner-session", feature = "windows-owner-session", all(debug_assertions, feature = "p0-local-provider")))]
+        QUICK_CAPTURE => crate::desktop_quick_capture::activate(app),
         QUIT => app.exit(0),
         _ => {}
     }

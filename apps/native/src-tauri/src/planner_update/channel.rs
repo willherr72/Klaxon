@@ -35,6 +35,8 @@ struct Asset {
 pub(crate) struct Update {
     pub version: String,
     pub size: u64,
+    #[serde(rename = "appImage", skip_serializing_if = "Option::is_none")]
+    app_image: Option<bool>,
     #[serde(skip)]
     pub file: String,
     #[serde(skip)]
@@ -122,9 +124,23 @@ impl Release {
             {
                 format!("klaxon-{version}-arm64.apk")
             }
+            "linux-arch" | "linux-appimage"
+                if entry["identifier"] == PACKAGE && entry["arch"] == "x86_64" =>
+            {
+                if platform == "linux-appimage" {
+                    format!("Klaxon_Planner_{version}_amd64.AppImage")
+                } else {
+                    format!("klaxon-planner-{version}-1-x86_64.pkg.tar.zst")
+                }
+            }
             _ => return Err("verify"),
         };
-        let (size, sha256) = self.asset(&file, 128 * 1024 * 1024)?;
+        let limit_mb = if platform == "linux-appimage" {
+            384
+        } else {
+            128
+        };
+        let (size, sha256) = self.asset(&file, limit_mb * 1024 * 1024)?;
         if matches.next().is_some()
             || entry["file"] != file
             || entry["size"] != size
@@ -136,6 +152,9 @@ impl Release {
             version,
             size,
             file,
+            app_image: platform
+                .starts_with("linux-")
+                .then_some(platform == "linux-appimage"),
             sha256: sha256.into(),
             tag: self.tag_name.clone(),
         })
@@ -312,6 +331,41 @@ mod tests {
                 serde_json::to_value(update).unwrap(),
                 json!({"version":"2.0.10","size":4})
             );
+        }
+    }
+
+    #[test]
+    fn linux_download_must_match_the_install_format_and_architecture() {
+        for (platform, file) in [
+            ("linux-arch", "klaxon-planner-2.0.10-1-x86_64.pkg.tar.zst"),
+            ("linux-appimage", "Klaxon_Planner_2.0.10_amd64.AppImage"),
+        ] {
+            let hash = format!("{:x}", Sha256::digest(b"test"));
+            for (arch, candidate, accepted) in [
+                ("x86_64", file, true),
+                ("arm64", file, false),
+                ("x86_64", "../other", false),
+            ] {
+                let mut m = manifest();
+                m["assets"][0] = json!({"platform":platform,"identifier":PACKAGE,"arch":arch,
+                    "file":candidate,"sha256":hash,"size":4});
+                let bytes = serde_json::to_vec(&m).unwrap();
+                let mut r = source(&bytes);
+                r.assets.push(Asset {
+                    name: file.into(),
+                    state: "uploaded".into(),
+                    size: 4,
+                    digest: Some(format!("sha256:{hash}")),
+                });
+                let result = r.validate("2.0.10".into(), ORIGIN, platform, &bytes);
+                assert_eq!(result.is_ok(), accepted);
+                if let Ok(update) = result {
+                    assert_eq!(
+                        serde_json::to_value(update).unwrap(),
+                        json!({"version":"2.0.10","size":4,"appImage":platform=="linux-appimage"})
+                    );
+                }
+            }
         }
     }
 

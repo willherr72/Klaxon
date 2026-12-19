@@ -1,7 +1,7 @@
 <script module lang="ts">
   import { nativeInvoke, plannerUpdates } from '../native-development';
 
-  type Release = { version: string; size: number };
+  type Release = { version: string; size: number; appImage?: boolean };
   // The native download belongs to the app. Keep its progress and verification across Settings visits.
   let release = $state.raw<Release | null>();
   let verified = $state(false);
@@ -34,6 +34,7 @@
   function failure(reason: unknown) {
     switch (reason) {
       case 'permission': return 'In Android settings, allow installs from this source. Then return here and tap Install update again.';
+      case 'open-folder': return 'Could not open the download folder. Check your file manager and try again.';
       case 'install': return 'Could not open the installer. Try installing again.';
       case 'network': return 'Check your internet connection and try again.';
       case 'storage': return 'Free up space on this device and try again.';
@@ -102,12 +103,18 @@
   import Icon from '../ui/Icon.svelte';
   import WhatsNew, { hasReleaseNotes, recordVersion } from './WhatsNew.svelte';
 
-  let { version, platform, blocked }: { version: string; platform: 'windows' | 'android'; blocked: boolean } = $props();
+  let { version, platform, blocked }: { version: string; platform: 'windows' | 'android' | 'linux'; blocked: boolean } = $props();
   let showChanges = $state(false);
 
   function install() {
-    if (!release || !verified || blocked) return;
+    if (!release || !verified) return;
     const target = release.version;
+    if (platform === 'linux') {
+      return run('Opening download folder…', async () => {
+        await nativeInvoke('linux_show_download', { version: target });
+      });
+    }
+    if (blocked) return;
     return run('Opening installer…', async () => {
       await nativeInvoke('planner_install_update', { version: target });
       notice = 'Installer opened. If you canceled, you can install again.';
@@ -133,13 +140,17 @@
         {:else if notice}
           <span class="ks-sub" data-tone={failed ? 'warning' : undefined}>{notice}</span>
         {/if}
-        {#if verified && blocked}
+        {#if verified && release && platform === 'linux'}
+          <span class="ks-sub">{release.appImage
+            ? 'Quit Planner, replace your AppImage with the verified download and mark it executable.'
+            : 'Quit Planner and install the downloaded package with pacman -U.'}</span>
+        {:else if verified && blocked}
           <span class="ks-sub" data-tone="warning">Save or discard edits and wait for pending changes before installing.</span>
         {/if}
       </div>
       {#if verified}
-        <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress) || blocked} onclick={install}>
-          {platform === 'windows' ? 'Install and restart' : 'Install update'}
+        <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress) || (platform !== 'linux' && blocked)} onclick={install}>
+          {platform === 'linux' ? 'Show download' : platform === 'windows' ? 'Install and restart' : 'Install update'}
         </button>
       {:else if release}
         <button class="ks-btn ks-btn-primary" aria-describedby="update-status" disabled={Boolean(progress)} onclick={download}>Download update</button>

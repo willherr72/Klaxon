@@ -40,7 +40,7 @@
     draft = $bindable(), onUnauthenticated, onWorkspaceUnavailable, onOpenTask, tabs,
   }: Props = $props();
   const id = $props.id();
-  const nativeSlot = nativeSession?.platform === 'android' ? 'android_pending_capture' : 'windows_pending_capture';
+  const nativeSlot = `${nativeSession?.platform}_pending_capture`;
 
   let searchInput = $state('');
   let searchText = $state('');
