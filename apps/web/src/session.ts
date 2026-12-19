@@ -30,6 +30,9 @@ export class SignInError extends Error {}
 
 function clockErrorMessage(error: unknown) {
   const code = error instanceof Error ? error.message : error;
+  if (nativeSession?.platform === 'linux' && code === 'clock-behind') {
+    return 'Your computer’s clock is behind the sign-in server. Sync your system clock and try again.';
+  }
   if (nativeSession?.platform === 'windows' && code === 'clock-behind') {
     return 'Your Windows clock is behind the sign-in server. Open Windows Settings → Time & language → Date & time, select Sync now, then try again.';
   }
@@ -80,7 +83,7 @@ export async function openNativeSession(events: Events, resume: boolean, credent
   try {
     if (!resume && credentials) {
       try {
-        await nativeInvoke(nativeSession.platform === 'android' ? 'android_sign_in' : 'windows_sign_in', credentials);
+        await nativeInvoke(`${nativeSession.platform}_sign_in`, credentials);
       } catch (error) {
         const clockMessage = clockErrorMessage(error);
         if (clockMessage) throw new SignInError(clockMessage);
@@ -99,7 +102,7 @@ export async function openNativeSession(events: Events, resume: boolean, credent
       }
     }
     if (owner === undefined && nativeSession.interactiveSignIn) {
-      owner = await nativeInvoke(nativeSession.platform === 'android' ? 'android_session_owner' : 'windows_session_owner');
+      owner = await nativeInvoke(`${nativeSession.platform}_session_owner`);
     }
     if (!nonblank(owner)) throw new SignInError('Could not confirm the signed-in account. Try signing in again.');
   } catch (error) {

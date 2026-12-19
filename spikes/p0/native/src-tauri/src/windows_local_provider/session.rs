@@ -359,10 +359,12 @@ fn require_no_pending(slot: &Slot<'_>) -> Result<(), &'static str> {
     }
 }
 
+#[cfg(windows)]
 fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+#[cfg(windows)]
 fn checked_slot<'a>(path: &'a Path, entropy: &'a [u8]) -> Result<Slot<'a>, &'static str> {
     let slot = Slot::lock_with_context(path, entropy).map_err(|_| UNAVAILABLE)?;
     for file in [path.to_owned(), path.with_extension("signout-pending")] {

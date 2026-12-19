@@ -32,8 +32,8 @@ use windows_sys::{
 mod development;
 #[allow(dead_code)]
 #[cfg(any(feature = "windows-owner-session", feature = "p0-local-provider"))]
-#[path = "../src/windows_quick_capture.rs"]
-mod windows_quick_capture;
+#[path = "../src/desktop_quick_capture.rs"]
+mod desktop_quick_capture;
 #[cfg(any(feature = "windows-owner-session", feature = "p0-local-provider"))]
 #[path = "../src/packaged_window.rs"]
 mod packaged_window;

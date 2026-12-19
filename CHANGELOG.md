@@ -5,6 +5,20 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.31] — 2026-12-19
+
+### Klaxon Planner
+
+- **One title bar on Linux.** Drag the Planner header to move the window or double-click it to maximize and restore. Minimize, maximize and close now sit alongside the navigation. Closing still leaves Planner running in the tray.
+
+## [2.0.30] — 2026-12-17
+
+### Klaxon Planner
+
+- **Planner on Linux.** Install the x86-64 Arch package on Omarchy or use the AppImage. Sign in with your existing account to see the same workspace as on Windows and Android.
+- **Capture and reminders on the desktop.** Open Quick capture from the tray or a keyboard shortcut. Keep Planner running in the background for reminders, and optionally start it at login.
+- **Verified Linux downloads.** Check for updates in Settings. Planner verifies your download and opens its folder so you can install it with your package manager or replace your AppImage.
+
 ## [2.0.29] — 2026-12-16
 
 ### Klaxon Planner

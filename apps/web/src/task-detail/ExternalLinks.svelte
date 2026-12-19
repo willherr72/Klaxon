@@ -242,8 +242,7 @@
     openingNote = attempt;
     failedNote = undefined;
     try {
-      const command = nativeSession.platform === 'android' ? 'android_open_obsidian_note' : 'windows_open_obsidian_note';
-      await nativeInvoke(command, { vault, notePath });
+      await nativeInvoke(`${nativeSession.platform}_open_obsidian_note`, { vault, notePath });
     } catch {
       if (active && openingNote === attempt) failedNote = { id, href };
     } finally {

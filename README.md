@@ -1,16 +1,18 @@
 # Klaxon Planner
 
-Plan your day on Windows and pick it up on Android. Klaxon puts tasks beside your meetings, tracks project milestones across weeks, and reminds you when something needs attention.
+Plan your day on Windows or Linux and pick it up on Android. Klaxon puts tasks beside your meetings, tracks project milestones across weeks, and reminds you when something needs attention.
 
 **[Download for Windows x64](https://github.com/willherr72/Klaxon/releases/download/v2.0.29-planner.1/Klaxon_2.0.29_x64-setup.exe)** · **[Download for Android arm64](https://github.com/willherr72/Klaxon/releases/download/v2.0.29-planner.1/klaxon-2.0.29-arm64.apk)** · [2.0.29 release notes](https://github.com/willherr72/Klaxon/releases/tag/v2.0.29-planner.1) · [All releases](https://github.com/willherr72/Klaxon/releases) · [Changelog](CHANGELOG.md)
 
 ![Klaxon Board on Windows showing three days of tasks beside today's calendar, with a morning task scheduled between meetings](docs/screenshots/planner-board-windows.png)
 
+[Linux build and setup guide](apps/native/linux/README.md) · Arch package for Omarchy, portable AppImage and optional desktop shortcuts
+
 ## Get started
 
-1. Run the Windows installer or open the APK on your Android phone. Android may ask for permission to install from your browser or file manager.
-2. Choose **Create account** and save the recovery code somewhere private. Sign in with the same account on both devices to share your workspace.
-3. Add a task under **Today**. Drag it onto the calendar on Windows, or tap **Calendar** on Android, pick a task under **To schedule**, then tap a time.
+1. Run the Windows installer, follow the [Linux setup guide](apps/native/linux/README.md) or open the APK on your Android phone. Android may ask for permission to install from your browser or file manager.
+2. Choose **Create account** and save the recovery code somewhere private. Sign in with the same account on your devices to share your workspace.
+3. Add a task under **Today**. Drag it onto the calendar on desktop, or tap **Calendar** on Android, pick a task under **To schedule**, then tap a time.
 
 Planner stores your workspace in [Convex](https://www.convex.dev/). Sign in and sync over the internet. Your computer can be off while you use your phone. You can start without connecting a calendar, issue tracker or agent.
 
@@ -22,14 +24,14 @@ Planner stores your workspace in [Convex](https://www.convex.dev/). Sign in and 
 | --- | --- | --- |
 | ![Today's tasks and next meeting on Android](docs/screenshots/planner-board-android.png) | ![Android schedule with two tasks waiting for a time slot](docs/screenshots/planner-calendar-android.png) | ![Android weekly list with milestones for a trail guide](docs/screenshots/planner-timeline-android.png) |
 
-- **Quick edit** a task by right-clicking on Windows or pressing and holding it on Android. Change its status or due date without opening the full editor.
+- **Quick edit** a task by right-clicking on desktop or pressing and holding it on Android. Change its status or due date without opening the full editor.
 - **Plan work around meetings.** Give a task a planned day, then reserve a block of time when you need one. Moving the block leaves the deadline alone.
 - **Capture an idea** in Thoughts or keep a daily note. Turn a thought into a task when you're ready to act on it.
-- **Set a reminder** and choose its priority. In **Reminders**, select **Notifications on this computer** or **Notifications on this phone** to check the device settings and send a test alert. Windows can ring from the tray. Android can ring with the app closed once the phone has synced the reminder.
+- **Set a reminder** and choose its priority. In **Reminders**, select **Notifications on this computer** or **Notifications on this phone** to check the device settings and send a test alert. On Windows and Linux, keep Planner running in the tray for reminders. Android can ring with the app closed once the phone has synced the reminder.
 
 ## Track a project
 
-Open **Projects** on Windows or **More → Projects** on Android. Use **List** to review tasks, **Board** on desktop to see them side by side, or **Timeline** to follow the schedule week by week.
+Open **Projects** on desktop or **More → Projects** on Android. Use **List** to review tasks, **Board** on desktop to see them side by side, or **Timeline** to follow the schedule week by week.
 
 ![A trail guide project on Windows with work grouped into Fieldwork, Design and Publication, including the first proof and launch milestones](docs/screenshots/planner-timeline-windows.png)
 
@@ -45,12 +47,12 @@ Dot shows a daily briefing and proposed time blocks for your tasks. In **Setting
 
 ## Update Planner
 
-Planner checks GitHub when you open the app. When you return, it checks again if the last successful check was at least four hours ago. You choose when to download and install. To check manually, open **Settings → General** on Windows or **More → Settings** on Android and select **Check for updates**.
+Planner checks GitHub when you open the app. When you return, it checks again if the last successful check was at least four hours ago. You choose when to download and install. To check manually, open **Settings → General** on desktop or **More → Settings** on Android and select **Check for updates**.
 
 - **2.0.23** can download this update from Settings. Automatic checks start in 2.0.24.
 - **2.0.22 and earlier Planner builds** need a one-time manual update. Use the downloads above and install over the existing Planner app.
 
-Save your edits before installing. On Android, if prompted, allow installs from Klaxon Planner, return to the app and tap **Install update** again. [How Planner verifies updates](apps/native/README.md#update-planner-from-settings)
+Save your edits before installing. On Linux, choose **Show download**, quit Planner and install the verified Arch package or replace your AppImage. On Android, if prompted, allow installs from Klaxon Planner, return to the app and tap **Install update** again. [How Planner verifies updates](apps/native/README.md#update-planner-from-settings)
 
 After an update, **What’s new** shows the release notes once on each device. To read them again, open **App updates** in Settings and select **What’s new**.
 
@@ -66,7 +68,7 @@ Keep Klaxon 1 installed while you check the import. Export an encrypted `.klaxon
 
 ## Develop and test
 
-Planner uses Svelte, Convex and Tauri. The shared UI lives in [apps/web](apps/web), the backend in [apps/backend](apps/backend), and the Windows and Android packages in [apps/native](apps/native). The root `src` and `src-tauri` directories contain Klaxon 1.
+Planner uses Svelte, Convex and Tauri. The shared UI lives in [apps/web](apps/web), the backend in [apps/backend](apps/backend), and the Windows, Linux and Android packages in [apps/native](apps/native). The root `src` and `src-tauri` directories contain Klaxon 1.
 
 Use the Node.js version in [.node-version](.node-version). From the repository root, run the web and backend checks with local test data.
 

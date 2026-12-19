@@ -44,7 +44,7 @@ pub(super) fn cold_url(args: impl Iterator<Item = OsString>) -> Option<WebviewUr
 
 pub(super) fn activate(app: &AppHandle, activation: Option<Activation>) {
     if matches!(activation, Some(Activation::QuickCapture)) {
-        crate::windows_quick_capture::activate(app);
+        crate::desktop_quick_capture::activate(app);
     } else if let (Some(window), Some(Activation::TaskLink(uri))) =
         (crate::tray::show_main(app), activation)
     {
@@ -90,7 +90,7 @@ pub(super) fn install(
     });
     (
         builder
-            .manage(crate::windows_quick_capture::CaptureStartup::default())
+            .manage(crate::desktop_quick_capture::CaptureStartup::default())
             .plugin(plugin),
         context,
     )

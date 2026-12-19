@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { assetName, verifyProductionApkSignature } from '../../scripts/release-check.mjs';
 import { fingerprint } from './inspect-candidate-pair.mjs';
-import { requirePlannerTag } from './planner-prerelease-check.mjs';
-import { verifyPlannerSigningInputs } from './planner-signing-inputs.mjs';
+import { plannerLinuxPackages, requirePlannerTag } from './planner-prerelease-check.mjs';
+import { verifyPlannerLinuxInputs, verifyPlannerSigningInputs } from './planner-signing-inputs.mjs';
 
 const payloadCheck = fileURLToPath(new URL('./smoke/planner_signed_payload.py', import.meta.url));
 
@@ -27,7 +27,7 @@ export function inspectSignedPlannerPayload(unsignedFile, signedFile) {
   return output;
 }
 
-export function plannerReleaseManifest(approved, tag, windows, signed, signature) {
+export function plannerReleaseManifest(approved, tag, windows, signed, signature, linux) {
   const { version, origin, sourceCommit } = approved;
   requirePlannerTag(version, tag);
   assert.equal(windows.file, assetName('windows', version));
@@ -39,14 +39,27 @@ export function plannerReleaseManifest(approved, tag, windows, signed, signature
   assert.match(signature, /^Verified using v3 scheme \(APK Signature Scheme v3\): true\s*$/m,
     'Expected an APK Signature Scheme v3 signature');
   const certificateSha256 = verifyProductionApkSignature(signature);
+  const packages = plannerLinuxPackages(version);
+  assert.deepEqual(linux.map(asset => asset.file), packages.map(pkg => pkg.file), 'Expected both verified Linux packages');
   return { schemaVersion: 1, distribution: 'side-by-side', tag, version, origin, commit: sourceCommit,
     releaseLint: approved.releaseLint, assets: [
     { ...approved.windows, ...windows, platform: 'windows' },
     { ...approved.android, ...signed, platform: 'android', unsignedSha256: approved.android.sha256, certificateSha256 },
+    ...packages.map(({ platform }, index) => ({ ...linux[index], platform, identifier: 'com.klaxon.planner', arch: 'x86_64' })),
   ] };
 }
 
-export async function stagePlannerArtifacts({ sourceCommit, version, tag, origin, pairFile, apkFile, installerFile, signedFile, outputDir }) {
+export async function stagePlannerLinuxPackages(linuxDir, folder, approved) {
+  const linux = await verifyPlannerLinuxInputs(linuxDir, approved);
+  for (const asset of linux) {
+    const staged = join(folder, asset.file);
+    await copyFile(join(linuxDir, asset.file), staged, constants.COPYFILE_EXCL);
+    assert.deepEqual(await fingerprint(staged), asset, 'Linux package changed during staging');
+  }
+  return linux;
+}
+
+export async function stagePlannerArtifacts({ sourceCommit, version, tag, origin, pairFile, apkFile, installerFile, signedFile, linuxDir, outputDir }) {
   requirePlannerTag(version, tag);
   const approved = await verifyPlannerSigningInputs({ sourceCommit, version, origin, pairFile, apkFile, installerFile });
   const folder = resolve(outputDir);
@@ -59,15 +72,16 @@ export async function stagePlannerArtifacts({ sourceCommit, version, tag, origin
     await copyFile(signedFile, apk, constants.COPYFILE_EXCL);
     const [installerInfo, signedInfo] = await Promise.all([fingerprint(installer), fingerprint(apk)]);
     const signature = inspectSignedPlannerPayload(apkFile, apk);
-    const release = plannerReleaseManifest(approved, tag, installerInfo, signedInfo, signature);
+    const linux = await stagePlannerLinuxPackages(linuxDir, folder, approved);
+    const release = plannerReleaseManifest(approved, tag, installerInfo, signedInfo, signature, linux);
     const [finalUnsigned, finalSigned, finalInstaller] = await Promise.all([fingerprint(apkFile), fingerprint(apk), fingerprint(installer)]);
     assert.equal(finalUnsigned.sha256, approved.android.sha256, 'Unsigned APK changed during payload comparison');
     assert.deepEqual(finalSigned, signedInfo, 'Signed APK changed during inspection');
     assert.deepEqual(finalInstaller, installerInfo, 'Installer changed during staging');
     await writeFile(manifest, JSON.stringify(release, null, 2) + '\n', { flag: 'wx' });
-    return { sourceCommit, version, tag, origin, verifiedAssets: [installerInfo, signedInfo, await fingerprint(manifest)] };
+    return { sourceCommit, version, tag, origin, verifiedAssets: [installerInfo, signedInfo, ...linux, await fingerprint(manifest)] };
   } catch (error) {
-    for (const path of [manifest, apk, installer]) {
+    for (const path of [manifest, apk, installer, ...plannerLinuxPackages(version).map(pkg => join(folder, pkg.file))]) {
       await unlink(path).catch(failure => { if (failure.code !== 'ENOENT') throw failure; });
     }
     await rmdir(folder);
@@ -77,12 +91,13 @@ export async function stagePlannerArtifacts({ sourceCommit, version, tag, origin
 
 if (import.meta.main) {
   try {
-    const names = ['source-commit', 'version', 'tag', 'origin', 'pair', 'apk', 'installer', 'signed-apk', 'output-dir'];
+    const names = ['source-commit', 'version', 'tag', 'origin', 'pair', 'apk', 'installer', 'signed-apk', 'linux-dir', 'output-dir'];
     const { values } = parseArgs({ options: Object.fromEntries(names.map(name => [name, { type: 'string' }])) });
     for (const name of names) assert.ok(values[name], 'Missing --' + name);
     console.log(JSON.stringify(await stagePlannerArtifacts({
       sourceCommit: values['source-commit'], tag: values.tag, version: values.version, origin: values.origin,
-      pairFile: values.pair, apkFile: values.apk, installerFile: values.installer, signedFile: values['signed-apk'], outputDir: values['output-dir'],
+      pairFile: values.pair, apkFile: values.apk, installerFile: values.installer, signedFile: values['signed-apk'],
+      linuxDir: values['linux-dir'], outputDir: values['output-dir'],
     }), null, 2));
   } catch (error) {
     console.error(error.message);

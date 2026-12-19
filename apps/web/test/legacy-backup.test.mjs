@@ -1,4 +1,4 @@
-// Settings → Legacy import rehearsal in the Windows and Android apps, where a Klaxon 1 backup is opened by the
+// Settings → Legacy import rehearsal in the native apps, where a Klaxon 1 backup is opened by the
 // native side. These tests run the component as an app build in a browser with a stand-in for that native side,
 // so they cover what the page sends and shows. The conversion itself is tested in apps/native/legacy-import.
 import assert from 'node:assert/strict';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
+import { linuxLocation } from './linux-location.mjs';
 import { legacyImportDivergentFixture, legacyImportFixture } from '../../backend/test/legacyImportFixture.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -65,9 +66,9 @@ before(async () => {
       </div>
       <output aria-label="Draft">{dirty ? 'dirty' : 'clean'}</output>`),
     ]);
-    // The owner marker, the origin and the platform are what make a build the Windows or the Android app.
-    for (const platform of ['windows', 'android']) {
-      const result = await build({ root: scratch, base: './', configFile: false, plugins: [svelte()], logLevel: 'silent',
+    // The owner marker, the origin and the platform are what make a build a native app.
+    for (const platform of ['windows', 'linux', 'android']) {
+      const result = await build({ root: scratch, base: './', configFile: false, plugins: [svelte(), platform === 'linux' && linuxLocation], logLevel: 'silent',
         define: { 'import.meta.env.KLAXON_PLANNER_ORIGIN': JSON.stringify(origin),
           'import.meta.env.KLAXON_OWNER_PLATFORM': JSON.stringify(platform), 'import.meta.env.KLAXON_NATIVE_ORIGIN': 'null' },
         build: { write: false, modulePreload: false } });
@@ -201,6 +202,20 @@ test('a backup and its passphrase become a reviewed rehearsal, and only Create r
   await page.getByRole('link', { name: 'Open the imported copy' }).waitFor();
   await page.getByText('clean').waitFor();
   assert.equal(await passphrase(page).inputValue(), '');
+});
+
+test('Linux opens a .klaxonbak through the native conversion commands', async t => {
+  const { page, native } = await open(t, { platform: 'linux' });
+  const archive = randomBytes(4096);
+  assert.equal(await backupPicker(page).getAttribute('accept'), '.klaxonbak');
+  await backupPicker(page).setInputFiles(backupFile('linux.klaxonbak', archive));
+  await passphrase(page).fill(phrase);
+  await page.getByLabel('Rehearsal timezone').fill('America/Chicago');
+  await button(page, 'Review rehearsal').click();
+  await page.getByRole('heading', { level: 3, name: 'Review legacy import' }).waitFor();
+  assert.deepEqual(native.commands, ['legacy_backup_begin', 'legacy_backup_chunk', 'legacy_backup_convert']);
+  assert.deepEqual(native.conversions, [{ archives: [archive], passphrases: [phrase] }]);
+  assert.deepEqual(await writes(page), []);
 });
 
 test('a wrong passphrase, an unsupported file and a damaged file each say what to do and keep the chosen file', async t => {

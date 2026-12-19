@@ -2040,14 +2040,17 @@ dependencies = [
 
 [[package]]
 name = "klaxon-v2"
-version = "2.0.29"
+version = "2.0.31"
 dependencies = [
  "base64 0.22.1",
+ "dbus",
  "form_urlencoded",
  "jni 0.21.1",
  "klaxon-legacy-import",
+ "libc",
  "regex",
  "reqwest",
+ "ring",
  "rustls",
  "semver",
  "serde",
@@ -2060,6 +2063,7 @@ dependencies = [
  "webview2-com",
  "windows-core 0.61.2",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,13 +1,18 @@
-#[cfg(any(feature = "p0-hosted-provider", feature = "android-pinned-provider", feature = "windows-owner-session", feature = "android-owner-session"))]
+#[cfg(any(feature = "p0-hosted-provider", feature = "android-pinned-provider", feature = "linux-owner-session", feature = "windows-owner-session", feature = "android-owner-session"))]
 #[path = "../../../spikes/p0/native/src-tauri/src/hosted_origin.rs"]
 mod hosted_origin;
 
 fn main() {
-    #[cfg(any(feature = "windows-owner-session", feature = "android-owner-session"))]
+    #[cfg(any(feature = "linux-owner-session", feature = "windows-owner-session", feature = "android-owner-session"))]
     {
-        #[cfg(all(feature = "windows-owner-session", feature = "android-owner-session"))]
-        compile_error!("Select one owner-session platform.");
-        let target = if cfg!(feature = "android-owner-session") { "android" } else { "windows" };
+        let platforms = [
+            (cfg!(feature = "android-owner-session"), "android"),
+            (cfg!(feature = "windows-owner-session"), "windows"),
+            (cfg!(feature = "linux-owner-session"), "linux"),
+        ];
+        let mut selected = platforms.iter().filter(|(enabled, _)| *enabled);
+        let target = selected.next().unwrap().1;
+        assert!(selected.next().is_none(), "Select one owner-session platform.");
         assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok(target), "Owner session feature must match its platform");
         assert!(!cfg!(any(feature = "p0-local-provider", feature = "android-development")), "Owner session cannot be combined with Development features");
         println!("cargo:rerun-if-env-changed=KLAXON_PLANNER_ORIGIN");
@@ -23,6 +28,10 @@ fn main() {
             _ => panic!("KLAXON_PLANNER_SIDE_BY_SIDE must be 0 or 1"),
         };
         println!("cargo:rustc-env=KLAXON_PLANNER_SIDE_BY_SIDE={side_by_side}");
+        if target == "linux" {
+            assert!(side_by_side, "Linux requires the Planner application identity");
+            println!("cargo:rustc-env=KLAXON_LINUX_LINK_PREFIX=klaxon-planner-{slug}://task/");
+        }
         if target == "windows" {
             let (identifier, scheme, session_dir) = if side_by_side {
                 ("com.klaxon.planner".to_owned(), "klaxon-planner", format!("owner-session-for-{slug}"))

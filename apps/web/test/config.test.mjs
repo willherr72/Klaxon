@@ -11,13 +11,15 @@ test('side-by-side owner builds scope task links and local records to the pinned
     if (previous[index] === undefined) delete process.env[key];
     else process.env[key] = previous[index];
   }));
-  for (const platform of ['windows', 'android']) {
+  for (const platform of ['windows', 'linux', 'android']) {
     for (const slug of ['first-fixture', 'second-fixture']) {
       const origin = 'https://' + slug + '.convex.cloud';
       process.env.KLAXON_PLANNER_ORIGIN = origin;
       for (const stable of [true, false]) {
         process.env.KLAXON_PLANNER_SIDE_BY_SIDE = stable ? '1' : '0';
-        const { define } = plannerConfig({ mode: 'native-' + platform + '-owner' });
+        const { define, build } = plannerConfig({ mode: 'native-' + platform + '-owner' });
+        assert.equal(JSON.parse(define['import.meta.env.KLAXON_OWNER_PLATFORM']), platform);
+        assert.equal(build.outDir, 'dist-' + platform + '-owner');
         const scheme = JSON.parse(define['import.meta.env.KLAXON_TASK_LINK_SCHEME']);
         assert.equal(scheme, (stable ? 'klaxon-planner-' : 'klaxon-v2-') + slug);
         assert.equal(JSON.parse(define['import.meta.env.KLAXON_NATIVE_STORAGE_SCOPE']), stable ? origin : null);
