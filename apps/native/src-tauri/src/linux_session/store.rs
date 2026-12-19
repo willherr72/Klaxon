@@ -124,6 +124,14 @@ struct Directory<'a> {
     lock: File,
 }
 
+impl Drop for Directory<'_> {
+    fn drop(&mut self) {
+        // A concurrent fork can keep the descriptor alive until exec. Release
+        // the lock when our guard ends instead of waiting for the last close.
+        let _ = self.lock.unlock();
+    }
+}
+
 impl<'a> Directory<'a> {
     fn lock(path: &'a Path) -> io::Result<Self> {
         let lock = open_directory(path)?;
@@ -132,9 +140,10 @@ impl<'a> Directory<'a> {
             return Err(invalid());
         }
         lock.try_lock()?;
+        let directory = Self { path, lock };
         // Only an interrupted writer can have left this file behind.
         remove_if_present(&path.join(STAGING))?;
-        Ok(Self { path, lock })
+        Ok(directory)
     }
 
     fn publish(&self, name: &str, bytes: &[u8], replace: bool) -> io::Result<()> {
@@ -338,6 +347,20 @@ mod tests {
     use super::*;
     use crate::linux_session::tests::Temp;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn dropping_the_guard_releases_the_lock_even_with_an_inherited_descriptor() {
+        let dir = Temp::new();
+        let guard = Directory::lock(&dir.0).unwrap();
+        // Model a concurrent process launch between fork and exec.
+        let inherited = guard.lock.try_clone().unwrap();
+        assert!(matches!(Directory::lock(&dir.0), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        drop(guard);
+        let next = Directory::lock(&dir.0).unwrap();
+        drop(inherited);
+        assert!(matches!(Directory::lock(&dir.0), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+        drop(next);
+    }
 
     #[test]
     fn encryption_binds_purpose_session_and_key_without_overwriting_an_existing_record() {

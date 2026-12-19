@@ -248,7 +248,8 @@ pub(crate) fn with_alert_book<T>(
     let state = app.state::<Mutex<Provider>>();
     let _guard = state.lock().map_err(|_| UNAVAILABLE)?;
     let path = storage_path(app, false)?;
-    action(&AlertBook::open(&path)?)
+    let book = AlertBook::open(&path)?;
+    action(&book)
 }
 
 pub(crate) fn install(builder: Builder<Wry>) -> Builder<Wry> {
