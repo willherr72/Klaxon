@@ -32,7 +32,7 @@ const ownerOrigin = import.meta.env.KLAXON_PLANNER_ORIGIN as string | null;
 const ownerPlatform = import.meta.env.KLAXON_OWNER_PLATFORM as NativePlatform | null;
 const internals = nativeWindow.__TAURI_INTERNALS__;
 // WebKit can report a null origin for tauri://. Check the packaged URL itself, including any port and credentials.
-function packagedPage(url: URL) {
+export function packagedPage(url = new URL(location.href)) {
   if (url.username || url.password || (url.pathname !== '/' && url.pathname !== '/index.html')) return false;
   return ownerPlatform === 'linux'
     ? url.protocol === 'tauri:' && url.host === 'localhost'
@@ -40,7 +40,7 @@ function packagedPage(url: URL) {
 }
 
 export const nativeOwner = ownerPlatform && ownerOrigin
-  && window.top === window && packagedPage(new URL(location.href))
+  && window.top === window && packagedPage()
   && ownerMarker?.origin === ownerOrigin && ownerMarker.platform === ownerPlatform
   && Object.isFrozen(ownerMarker) && Reflect.ownKeys(ownerMarker).length === 2
   && Object.hasOwn(ownerMarker, 'origin') && Object.hasOwn(ownerMarker, 'platform')

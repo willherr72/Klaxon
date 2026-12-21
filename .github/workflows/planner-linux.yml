@@ -50,7 +50,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$PLANNER_COMMIT"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev gnome-keyring dbus-x11 \
+            libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev libgtk-layer-shell-dev gnome-keyring dbus-x11 \
             at-spi2-core python3-pyatspi xvfb xauth x11-utils zstd
           cargo fetch --locked --target x86_64-unknown-linux-gnu --manifest-path apps/native/src-tauri/Cargo.toml
           npm ci --prefix apps/web --ignore-scripts --no-audit --no-fund

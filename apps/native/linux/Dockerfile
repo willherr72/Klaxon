@@ -3,7 +3,7 @@ FROM ubuntu:24.04@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
     ca-certificates curl file binutils desktop-file-utils pkg-config \
     libgtk-3-dev librsvg2-dev libwebkit2gtk-4.1-0 libayatana-appindicator3-1 \
-    libsecret-1-0 glib-networking && rm -rf /var/lib/apt/lists/*
+    libsecret-1-0 libgtk-layer-shell0 glib-networking && rm -rf /var/lib/apt/lists/*
 
 # Use the same linuxdeploy, AppRun and GTK plugin as tauri-bundler.
 # Supply the runtime explicitly to avoid appimagetool fetching a moving release.

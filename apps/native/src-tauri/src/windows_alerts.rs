@@ -10,7 +10,8 @@
 //! Titles and descriptions never reach a log or an error message: every failure is the fixed word "unavailable".
 
 use crate::{
-    alert_plan::{Book, Item, Kind, Level, Plan, Sound, MAX_SNOOZE_MINUTES},
+    alert_plan::{Book, Kind, Level, Plan, Sound},
+    desktop_alert::{is_alert_label, now_ms, parse_answer, self_test, shown, sort_queue, test_item, Showing, MARGIN, NORMAL_SIZE, QUIET_LIMIT, QUIET_SIZE},
     alert_tone::{self, Tone},
     packaged_window::APP_ORIGIN,
     windows_store::{Record, Slot},
@@ -27,7 +28,7 @@ use std::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock,
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tauri::{
     plugin::TauriPlugin, AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
@@ -51,31 +52,12 @@ const CONTEXT: &[u8] =
 const MAX_BOOK_BYTES: u64 = 4 * 1024 * 1024;
 /// Started with Windows: the window stays hidden and Klaxon waits in the tray.
 const AUTOSTART_FLAG: &str = "--autostart";
-/// Shows one synthetic alert a few seconds after starting, so a build can be checked on a machine that cannot sign in.
-/// It is read from this process's own command line only, names no reminder and records no answer.
-const SELF_TEST_FLAG: &str = "--alert-self-test=";
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 /// After starting, a reminder that is already overdue waits this long for the planner's current plan before it rings
 /// from the saved one, so one answered elsewhere while this computer was off stays quiet.
 const STARTUP_GRACE: Duration = Duration::from_secs(20);
 /// The clock is read at least this often, which bounds how late an alert can be after sleep or a clock change.
 const LONGEST_WAIT: Duration = Duration::from_secs(5);
-/// A quiet alert leaves by itself. Its page does that after 12 seconds; this is the limit if the page never loads.
-const QUIET_LIMIT: Duration = Duration::from_secs(90);
-/// The corner cards, in logical pixels, and their distance from the edges of the work area.
-const QUIET_SIZE: (f64, f64) = (400.0, 150.0);
-const NORMAL_SIZE: (f64, f64) = (480.0, 260.0);
-const MARGIN: f64 = 24.0;
-
-/// One alert that has rung and waits for its answer.
-struct Showing {
-    item: Item,
-    level: Level,
-    /// The account and workspace it belongs to. `None` for a test alert, whose answers go nowhere.
-    scope: Option<String>,
-    since: Instant,
-}
-
 #[derive(Default)]
 struct Alerts {
     book: Book,
@@ -106,10 +88,6 @@ impl Shared {
         // A panic while holding the lock leaves the book intact; keep ringing.
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 fn wide(text: &str) -> Vec<u16> {
@@ -306,10 +284,6 @@ fn start_sound(shared: &Arc<Shared>, sound: Sound, level: Level) {
 
 // ---- The alert window ----
 
-fn is_alert_label(label: &str) -> bool {
-    label.strip_prefix("alert-").is_some_and(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
-}
-
 /// An alert window of this app, loaded from the packaged page. Nothing else may use the alert window's command.
 /// Asked before the lock is taken: reading the address waits on the main thread, whose window events take the lock.
 fn is_alert_window(window: &WebviewWindow) -> bool {
@@ -410,11 +384,6 @@ fn window_closed(shared: &Arc<Shared>, label: &str) {
         stop_sound(shared);
         shared.wake.notify_all();
     }
-}
-
-fn sort_queue(queue: &mut [Showing]) {
-    // Most urgent first; among equals the one that came due first.
-    queue.sort_by(|a, b| b.level.cmp(&a.level).then_with(|| a.item.at.cmp(&b.item.at)));
 }
 
 /// Brings the screen in line with the queue: opens, replaces or closes the alert window and starts the head's tone.
@@ -535,34 +504,6 @@ fn run(app: AppHandle, shared: Arc<Shared>) {
     }
 }
 
-fn shown(state: &Alerts) -> Value {
-    match state.queue.first() {
-        Some(head) => json!({
-            "id": head.item.id, "title": head.item.title, "description": head.item.description, "level": head.level,
-            "at": head.item.at, "repeats": head.item.repeats, "waiting": state.queue.len() - 1,
-        }),
-        None => Value::Null,
-    }
-}
-
-fn test_item(level: Level) -> Item {
-    let (priority, text) = match level {
-        Level::Quiet => ("low", "A low priority reminder shows this card, which leaves by itself."),
-        Level::Normal => ("normal", "A normal priority reminder shows this card until it is answered."),
-        Level::Urgent => ("high", "A high or urgent reminder fills the screen until it is answered."),
-    };
-    Item {
-        id: format!("test-{}", now_ms()),
-        reminder: "test".to_owned(),
-        revision: 1,
-        title: "Test alert".to_owned(),
-        description: Some(text.to_owned()),
-        priority: priority.to_owned(),
-        at: now_ms(),
-        repeats: false,
-    }
-}
-
 fn ring_test(shared: &Shared, level: Level) {
     let mut state = shared.lock();
     // One test at a time: a second press replaces the first.
@@ -669,25 +610,10 @@ pub(super) async fn windows_alert(
         return Err(UNAVAILABLE);
     }
     match action.as_str() {
-        "current" => Ok(shown(&state)),
+        "current" => Ok(shown(&state.queue)),
         "act" => {
             let kind = kind.ok_or(UNAVAILABLE)?;
-            let answer = match kind.as_str() {
-                "snooze" => Some(Kind::Snooze),
-                "done" => Some(Kind::Done),
-                "dismiss" => Some(Kind::Dismiss),
-                "open" => Some(Kind::Open),
-                // Put aside unanswered: a quiet alert that timed out or was closed.
-                "leave" => None,
-                _ => return Err(UNAVAILABLE),
-            };
-            let until = match (answer, minutes) {
-                (Some(Kind::Snooze), Some(minutes)) if (1..=MAX_SNOOZE_MINUTES).contains(&minutes) => {
-                    Some(now_ms() + i64::from(minutes) * 60_000)
-                }
-                (Some(Kind::Snooze), _) => return Err(UNAVAILABLE),
-                _ => None,
-            };
+            let (answer, until) = parse_answer(&kind, minutes)?;
             // Only the alert on show can be answered. An answer to one that has just been replaced changes nothing.
             if state.queue.first().is_some_and(|head| Some(&head.item.id) == id.as_ref()) {
                 let key = uuid()?;
@@ -697,7 +623,7 @@ pub(super) async fn windows_alert(
                     save(&state);
                 }
                 state.changes += 1;
-                let reply = shown(&state);
+                let reply = shown(&state.queue);
                 drop(state);
                 stop_sound(shared.inner());
                 if answer == Some(Kind::Open) {
@@ -707,22 +633,10 @@ pub(super) async fn windows_alert(
                 shared.wake.notify_all();
                 return Ok(reply);
             }
-            Ok(shown(&state))
+            Ok(shown(&state.queue))
         }
         _ => Err(UNAVAILABLE),
     }
-}
-
-/// `--alert-self-test=<quiet|normal|urgent>,<seconds>` as this process's only argument.
-fn self_test(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<(Level, u64)> {
-    let mut args = args.into_iter();
-    let first = args.next()?;
-    if args.next().is_some() {
-        return None;
-    }
-    let (level, seconds) = first.to_str()?.strip_prefix(SELF_TEST_FLAG)?.split_once(',')?;
-    let seconds: u64 = seconds.parse().ok().filter(|seconds| (1..=120).contains(seconds))?;
-    Some((Level::parse(level)?, seconds))
 }
 
 pub(super) fn plugin() -> TauriPlugin<Wry> {

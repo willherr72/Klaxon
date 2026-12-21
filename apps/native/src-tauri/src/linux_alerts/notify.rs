@@ -1,5 +1,4 @@
-//! Pass reminder text directly to the desktop service, keeping it out of
-//! process arguments. Mako or another notification daemon controls presentation.
+//! Fallback only if the Planner window cannot open. Keep the text out of process arguments.
 use crate::alert_plan::Level;
 use dbus::{
     arg::{PropMap, Variant},
@@ -17,11 +16,7 @@ fn body(description: Option<&str>) -> String {
         .replace('>', "&gt;")
 }
 
-pub(super) fn send(
-    level: Level,
-    title: &str,
-    description: Option<&str>,
-) -> Result<(), &'static str> {
+pub(super) fn send(level: Level, title: &str, description: Option<&str>) -> Result<(), &'static str> {
     let urgency: u8 = match level {
         Level::Quiet => 0,
         Level::Normal => 1,

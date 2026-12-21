@@ -28,7 +28,9 @@ mod desktop_window;
     all(windows, feature = "windows-owner-session")
 ))]
 mod alert_plan;
-#[cfg(all(windows, feature = "windows-owner-session"))]
+#[cfg(any(feature = "linux-owner-session", all(windows, feature = "windows-owner-session")))]
+mod desktop_alert;
+#[cfg(any(feature = "linux-owner-session", all(windows, feature = "windows-owner-session")))]
 mod alert_tone;
 #[cfg(all(windows, feature = "windows-owner-session"))]
 mod windows_alerts;

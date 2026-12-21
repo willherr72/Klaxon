@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.33] — 2026-12-21
+
+### Klaxon Planner
+
+- **Interactive Linux reminders.** Snooze, open or finish a reminder from the same cards as on Windows. Low priority cards fade away, normal cards stay until answered, and high priority reminders fill the screen.
+- **Choose a sound.** In Reminders, open Notifications on this computer to pick a tone, mute alerts or try each priority.
+
 ## [2.0.32] — 2026-12-19
 
 ### Klaxon Planner

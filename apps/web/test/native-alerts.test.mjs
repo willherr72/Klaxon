@@ -1,5 +1,5 @@
 // Reminder alerts in the native apps: what the planner tells the native side to ring, how answers given on an alert
-// reach the server, the Settings section, and the Windows alert window's page. The native side is a stand-in here; the
+// reach the server, the Settings section, and the desktop alert window's page. The native side is a stand-in here; the
 // real windows, sounds and timers are checked on a Windows desktop (apps/native/smoke/windows-alerts.py).
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { chromium } from 'playwright-core';
 import { build } from 'vite';
+import { linuxLocation } from './linux-location.mjs';
 import { interceptDevelopment } from './development-transport.mjs';
 
 const webRoot = fileURLToPath(new URL('..', import.meta.url));
@@ -21,7 +22,7 @@ const windowsEntry = 'http://tauri.localhost/';
 const windowsOrigin = 'https://offline-proof-v2.convex.cloud';
 let browser;
 let assets;
-let windowsBundle;
+let windowsBundle, linuxBundle;
 
 before(async () => {
   const scratch = await mkdtemp(join(webRoot, '.verification-native-alerts-'));
@@ -196,12 +197,15 @@ before(async () => {
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  // The Windows app's own page, as packaged: its main window and its alert window load the same files.
+  // The desktop apps' own pages, as packaged: its main window and its alert window load the same files.
   const previous = process.env.KLAXON_PLANNER_ORIGIN;
   process.env.KLAXON_PLANNER_ORIGIN = windowsOrigin;
   try {
     const result = await build({ root: webRoot, mode: 'native-windows-owner', logLevel: 'silent', build: { write: false } });
     windowsBundle = new Map(result.output.map(file => [file.fileName, file.source ?? file.code]));
+    const linux = await build({ root: webRoot, mode: 'native-linux-owner', plugins: [linuxLocation],
+      logLevel: 'silent', build: { write: false } });
+    linuxBundle = new Map(linux.output.map(file => [file.fileName, file.source ?? file.code]));
   } finally {
     if (previous === undefined) delete process.env.KLAXON_PLANNER_ORIGIN;
     else process.env.KLAXON_PLANNER_ORIGIN = previous;
@@ -813,9 +817,13 @@ test('each answer tells the native side, which hands back the next alert or noth
   // An answer the native side could not record leaves the alert up to be answered again.
   await replaced.evaluate(() => { globalThis.native.fail = true; });
   await replaced.getByRole('button', { name: 'Done', exact: true }).click();
-  await replaced.waitForTimeout(100);
+  await replaced.getByText('Answer not saved').waitFor();
   await replaced.getByRole('alertdialog', { name: 'Came due first' }).waitFor();
   assert.equal(await replaced.getByRole('button', { name: 'Done', exact: true }).isDisabled(), false);
+  await replaced.evaluate(() => { globalThis.native.fail = false; });
+  await replaced.getByRole('button', { name: 'Close', exact: true }).click();
+  await replaced.getByRole('alertdialog', { name: 'Leave for the dentist' }).waitFor();
+  assert.deepEqual((await acts(replaced)).at(-1), { id: 'zero', kind: 'leave' });
 });
 
 test('a custom snooze takes whole minutes up to a week', async t => {
@@ -900,15 +908,15 @@ test('a quiet alert leaves by itself after twelve seconds, unanswered, unless th
   assert.deepEqual((await acts(page)).at(-1), { id: 'three', kind: 'leave' });
 });
 
-// ---- The packaged Windows page ----
+// ---- The packaged desktop pages ----
 
-async function windowsContext(t, viewport) {
+async function desktopContext(t, viewport, bundle = windowsBundle) {
   const context = await browser.newContext({ serviceWorkers: 'block', viewport, timezoneId: 'America/Chicago', locale: 'en-US' });
   t.after(() => context.close());
   const transport = await interceptDevelopment(context, t, windowsEntry, windowsOrigin);
   await context.route(windowsEntry + '**', route => {
     const path = new URL(route.request().url()).pathname.slice(1) || 'index.html';
-    const body = windowsBundle.get(path);
+    const body = bundle.get(path);
     if (!body) return route.abort();
     return route.fulfill({ body: typeof body === 'string' ? body : Buffer.from(body), contentType: path.endsWith('.js') ? 'text/javascript'
       : path.endsWith('.css') ? 'text/css' : path.endsWith('.woff2') ? 'font/woff2' : 'text/html' });
@@ -919,7 +927,7 @@ async function windowsContext(t, viewport) {
 }
 
 test('the Windows app silences its native side while signed out, hands over the workspace’s reminders once signed in, and opens a reminder from an alert', async t => {
-  const { context, transport } = await windowsContext(t, { width: 1280, height: 800 });
+  const { context, transport } = await desktopContext(t, { width: 1280, height: 800 });
   const dueAt = at('2026-12-02T23:00:00Z');
   transport.dueReminders = args => {
     // The planner's own pages ask what is due now. The alerts ask once for everything that is open.
@@ -998,43 +1006,45 @@ test('the Windows app silences its native side while signed out, hands over the 
   await shot(page, 'alert-settings-windows-phone.png');
 });
 
-test('opened in the alert window, the same page shows only the alert: no sign-in, no planner, no connection', async t => {
-  const { context, transport } = await windowsContext(t, { width: 480, height: 260 });
-  const commands = [];
-  await context.exposeFunction('invokeAlert', (command, args) => {
-    commands.push(command);
-    if (command !== 'windows_alert') throw new Error('Unexpected native command ' + command);
-    return args.action === 'current' ? { id: 'o-dentist', title: 'Leave for the dentist', level: 'normal', at: Date.parse('2026-12-02T23:00:00Z'),
-      repeats: false, waiting: 0 } : null;
-  });
-  // The alert window has no owner marker: the native side gives that to the main window alone.
-  await context.addInitScript(() => {
-    globalThis.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'alert-3' }, currentWebview: { label: 'alert-3' } }, invoke: globalThis.invokeAlert };
-  });
-  const page = await context.newPage();
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  t.after(() => assert.deepEqual(errors, [], 'runtime errors'));
-  page.setDefaultTimeout(5000);
-  await page.goto(windowsEntry);
-  await page.getByRole('alertdialog', { name: 'Leave for the dentist' }).waitFor();
-  assert.equal(await page.getByLabel('Password').count(), 0);
-  assert.equal(await page.getByRole('group', { name: 'Window', exact: true }).count(), 0);
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByRole('alertdialog').waitFor({ state: 'hidden' });
-  assert.deepEqual([...new Set(commands)], ['windows_alert']);
-  assert.equal(transport.httpRequests, 0);
-  assert.equal(transport.sockets.size, 0);
+for (const [platform, commandName] of [['windows', 'windows_alert'], ['linux', 'linux_alert']]) {
+  test(platform + ' alert window shows only the alert with no sign-in, planner or connection', async t => {
+    const { context, transport } = await desktopContext(t, { width: 480, height: 260 }, platform === 'linux' ? linuxBundle : windowsBundle);
+    const commands = [];
+    await context.exposeFunction('invokeAlert', (command, args) => {
+      commands.push(command);
+      if (command !== commandName) throw new Error('Unexpected native command ' + command);
+      return args.action === 'current' ? { id: 'o-dentist', title: 'Leave for the dentist', level: 'normal', at: Date.parse('2026-12-02T23:00:00Z'),
+        repeats: false, waiting: 0 } : null;
+    });
+    // The alert window has no owner marker: the native side gives that to the main window alone.
+    await context.addInitScript(() => {
+      globalThis.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: 'alert-3' }, currentWebview: { label: 'alert-3' } }, invoke: globalThis.invokeAlert };
+    });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    t.after(() => assert.deepEqual(errors, [], 'runtime errors'));
+    page.setDefaultTimeout(5000);
+    await page.goto(windowsEntry);
+    await page.getByRole('alertdialog', { name: 'Leave for the dentist' }).waitFor();
+    assert.equal(await page.getByLabel('Password').count(), 0);
+    assert.equal(await page.getByRole('group', { name: 'Window', exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await page.getByRole('alertdialog').waitFor({ state: 'hidden' });
+    assert.deepEqual([...new Set(commands)], [commandName]);
+    assert.equal(transport.httpRequests, 0);
+    assert.equal(transport.sockets.size, 0);
 
-  // Any other label, or the main window's, is not an alert window.
-  for (const label of ['alert', 'alert-x', 'main']) {
-    const other = await context.newPage();
-    await other.addInitScript(name => {
-      globalThis.__TAURI_INTERNALS__.metadata = { currentWindow: { label: name }, currentWebview: { label: name } };
-    }, label);
-    await other.goto(windowsEntry);
-    await other.getByRole('heading', { level: 1, name: 'Klaxon', exact: true }).waitFor();
-    assert.equal(await other.getByRole('alertdialog').count(), 0);
-    await other.close();
-  }
-});
+    // Any other label, or the main window's, is not an alert window.
+    for (const label of ['alert', 'alert-x', 'main']) {
+      const other = await context.newPage();
+      await other.addInitScript(name => {
+        globalThis.__TAURI_INTERNALS__.metadata = { currentWindow: { label: name }, currentWebview: { label: name } };
+      }, label);
+      await other.goto(windowsEntry);
+      await other.getByRole('heading', { level: 1, name: 'Klaxon', exact: true }).waitFor();
+      assert.equal(await other.getByRole('alertdialog').count(), 0);
+      await other.close();
+    }
+  });
+}

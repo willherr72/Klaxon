@@ -15,10 +15,10 @@ Run the same command with a newer package to upgrade. Launch **Klaxon Planner**
 in Walker or run `klaxon-planner`. The package installs the desktop entry and
 icons system-wide. It leaves your key bindings and startup settings alone.
 
-Pacman resolves GTK 3, WebKitGTK 4.1, Ayatana AppIndicator, libsecret and xdg-utils.
+Pacman resolves GTK 3, gtk-layer-shell, WebKitGTK 4.1, Ayatana AppIndicator,
+libsecret, libpulse and xdg-utils.
 In your graphical session you also need a working D-Bus session and an unlocked
-Secret Service provider such as GNOME Keyring for sign-in. Start a notification
-daemon such as Mako for alerts, and enable a StatusNotifier tray such as the
+Secret Service provider such as GNOME Keyring for sign-in. Enable a StatusNotifier tray such as the
 Waybar tray to see the icon. If the launcher caches applications, refresh it
 after installation.
 
@@ -29,9 +29,19 @@ tray to stop it. In **Reminders → Notifications on this computer**, try a test
 alert and optionally enable startup at login. This writes a per-user XDG
 autostart entry. If your session does not read XDG autostart entries, configure
 it to launch `klaxon-planner --background` once at login instead.
-Notifications go to your desktop over D-Bus. The desktop controls their
-appearance and sound. The last synced schedule can ring offline while Planner
-is running. Sign-out clears that account's reminder plan.
+
+Low priority reminders show a corner card that closes after 12 seconds unless
+you interact with it. Normal cards stay open. High and urgent reminders fill
+the screen. Snooze, open or finish a reminder directly on the card. The last
+synced schedule works offline while Planner is running. Answers stay encrypted
+until Planner can sync them. Sign-out clears the local plan and pending answers.
+
+On Hyprland the Arch package uses a Wayland overlay without changing your
+window layout. Other desktops may choose the position. If the card cannot
+open, Planner tries a desktop notification through Mako or another D-Bus
+notification service. Choose a tone or **No sound** in the same settings.
+Tones need `paplay` (Arch `libpulse`, Ubuntu `pulseaudio-utils`) and a running
+PulseAudio or PipeWire Pulse server.
 
 Planner encrypts the saved sign-in, pending capture and reminder files using a
 key in Secret Service. Protect the keyring with a password and use disk
@@ -137,7 +147,7 @@ To select it explicitly, run
 `xdg-mime default com.klaxon.planner.desktop x-scheme-handler/klaxon-planner-<deployment>`
 with the actual deployment slug.
 
-The image bundles GTK, WebKitGTK and its child processes, Ayatana, and libsecret. It still relies on desktop services described
+The image bundles GTK, WebKitGTK and its child processes, Ayatana, gtk-layer-shell and libsecret. It still relies on desktop services described
 above, host xdg-utils, desktop-file-utils for integration, compatible graphics
 drivers, font and display libraries, and
 glibc at least as new as the build requires (target Ubuntu 24.04 or newer).
@@ -151,7 +161,7 @@ AppImage users need a fresh image to get updates to bundled libraries.
 
 Use an x86_64 Linux host, the repository's Node version and rustup. On Ubuntu
 24.04 install the toolchain and development headers with
-`sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev`.
+`sudo apt install build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libsecret-1-dev libgtk-layer-shell-dev`.
 The example uses a test deployment. Supply the correct HTTPS Convex origin
 before building an app for your own account.
 

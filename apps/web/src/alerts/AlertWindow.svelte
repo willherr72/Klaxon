@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The Windows alert window: one reminder that has come due, with its answers. The native side opens this window at
+   * The desktop alert window: one reminder that has come due, with its answers. The native side opens this window at
    * the reminder's time, sizes it for the alert's level (a small corner card that leaves by itself, a corner card that
    * stays, or the whole screen), plays the sound and closes the window when nothing is left to answer.
    *
@@ -24,7 +24,7 @@
   const internals = (window as Window & { __TAURI_INTERNALS__?: Internals }).__TAURI_INTERNALS__;
   const call = <T,>(args: Record<string, unknown>) => {
     if (!internals) throw new Error('Alert window unavailable');
-    return internals.invoke<T>('windows_alert', args);
+    return internals.invoke<T>(import.meta.env.KLAXON_OWNER_PLATFORM === 'linux' ? 'linux_alert' : 'windows_alert', args);
   };
   /** A quiet alert leaves by itself after this long, unless the pointer or the keyboard is on it. */
   const quietStay = 12_000;
@@ -35,6 +35,7 @@
 
   let shown = $state.raw<Shown | null>();
   let busy = $state(false);
+  let failed = $state(false);
   let custom = $state(false);
   let minutes = $state(30);
   let held = $state(false);
@@ -56,6 +57,7 @@
     if (next?.id !== shown?.id) {
       custom = false;
       held = false;
+      failed = false;
       openedAt = performance.now();
     }
     shown = next;
@@ -78,7 +80,8 @@
     try {
       show(await call<Shown | null>({ action: 'act', id: current.id, ...answer }));
     } catch {
-      // Nothing was recorded: the alert stays up to be answered again.
+      // An unavailable keyring must not trap the user behind a full-screen reminder.
+      if (shown?.id === current.id) failed = true;
     } finally {
       busy = false;
     }
@@ -148,9 +151,11 @@
       <header class="alert-head">
         <span class="alert-mark"><KlaxonMark size={shown.level === 'urgent' ? 28 : 18} /></span>
         <span class="alert-kind">{kind}</span>
-        {#if shown.waiting}<span class="alert-more">+{shown.waiting} more</span>{/if}
-        {#if shown.level === 'quiet'}
-          <button class="alert-close" aria-label="Close" disabled={busy} onclick={() => act({ kind: 'leave' })}>
+        {#if failed}
+          <span role="alert" class="alert-failed">Answer not saved</span>
+        {:else if shown.waiting}<span class="alert-more">+{shown.waiting} more</span>{/if}
+        {#if shown.level === 'quiet' || failed}
+          <button class="alert-close" title="Close without answering" aria-label="Close" disabled={busy} onclick={() => act({ kind: 'leave' })}>
             <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" /></svg>
           </button>
         {/if}
@@ -214,6 +219,7 @@
   .alert-mark { display: inline-flex; flex: none; }
   .alert-kind { color: var(--alert-tone); }
   .alert-window[data-level='quiet'] .alert-kind { color: var(--planner-text-secondary); }
+  .alert-failed { margin-inline-start: auto; color: var(--planner-error); font-size: 12px; }
   .alert-more { margin-inline-start: auto; padding: 0 7px; border-radius: 9px; background: var(--planner-hover); color: var(--planner-text-secondary);
     font-weight: 500; line-height: 18px; }
   .alert-close { display: grid; flex: none; place-items: center; inline-size: 24px; block-size: 24px; margin-inline-start: auto; padding: 0;
@@ -260,7 +266,8 @@
     border-color: var(--planner-border); border-radius: 14px; box-shadow: var(--planner-shadow); }
   .alert-window[data-level='urgent'] .alert::before { inline-size: 6px; }
   .alert-window[data-level='urgent'] .alert-head { font-size: 14px; gap: 10px; }
-  .alert-window[data-level='urgent'] .alert-body { flex: none; gap: 10px; }
+  .alert-window[data-level='urgent'] .alert-body { flex: 0 1 auto; gap: 10px; overflow: auto; }
+  .alert-window[data-level='urgent'] .alert-body > * { flex: none; }
   .alert-window[data-level='urgent'] h1 { font-size: clamp(30px, 4.2vw, 46px); line-height: 1.15; letter-spacing: -0.02em; -webkit-line-clamp: 4; line-clamp: 4; }
   .alert-window[data-level='urgent'] .alert-desc { font-size: 17px; -webkit-line-clamp: 6; line-clamp: 6; }
   .alert-window[data-level='urgent'] .alert-when { font-size: 15px; line-height: 22px; }

@@ -20,7 +20,7 @@ ln -s "usr/share/applications/$desktop.desktop" "$app/$desktop.desktop"
 export NO_STRIP=1 PATH="$lib/libgtk-3-0t64:$PATH"
 linuxdeploy.AppImage --appimage-extract-and-run --verbosity 2 --appdir "$app" \
   --library "$lib/libwebkit2gtk-4.1.so.0" --library "$lib/libayatana-appindicator3.so.1" \
-  --library "$lib/libsecret-1.so.0" --plugin gtk >linuxdeploy.log 2>&1 || {
+  --library "$lib/libgtk-layer-shell.so.0" --library "$lib/libsecret-1.so.0" --plugin gtk >linuxdeploy.log 2>&1 || {
   cat linuxdeploy.log >&2
   exit 1
 }

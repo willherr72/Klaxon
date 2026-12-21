@@ -1,5 +1,6 @@
-//! Device preferences are independent of the current login. Neither file contains account or reminder data.
+//! Device preferences are independent of the current login. These files contain no account or reminder data.
 
+use crate::alert_plan::Sound;
 use std::{
     env,
     fs::{self, DirBuilder, OpenOptions},
@@ -18,6 +19,30 @@ pub(super) struct Device {
 }
 
 impl Device {
+    pub fn sound(&self) -> Sound {
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.app_config.join("alert-sound"))
+        else {
+            return Sound::default();
+        };
+        serde_json::from_reader(file.take(32)).unwrap_or_default()
+    }
+
+    pub fn set_sound(&self, sound: Sound) -> io::Result<()> {
+        directory(&self.app_config)?;
+        let tmp = self.app_config.join(format!(".sound-{}", uuid::Uuid::new_v4()));
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        let result = serde_json::to_writer(&mut file, &sound)
+            .map_err(io::Error::other)
+            .and_then(|()| fs::rename(&tmp, self.app_config.join("alert-sound")));
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        result
+    }
+
     pub fn enabled(&self) -> bool {
         matches!(self.app_config.join("alerts-disabled").try_exists(), Ok(false))
     }
@@ -91,7 +116,10 @@ impl Device {
         }
         let mut contents = String::new();
         file.take(8193).read_to_string(&mut contents)?;
-        let exec = contents.strip_prefix(HEADER).and_then(|s| s.strip_prefix('"')).ok_or(ErrorKind::InvalidData)?;
+        let exec = contents
+            .strip_prefix(HEADER)
+            .and_then(|s| s.strip_prefix('"'))
+            .ok_or(ErrorKind::InvalidData)?;
         let (path, _) = exec.split_once('"').ok_or(ErrorKind::InvalidData)?;
         if contents != entry(Path::new(path), contents.ends_with(" --waybar\n"))? {
             return Err(ErrorKind::InvalidData.into());
@@ -149,10 +177,16 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     fn test_device(name: &str) -> Device {
-        let config =
-            env::temp_dir().join(format!("klaxon-alerts-{name}-{}-{}", std::process::id(), super::super::now_ms()));
+        let config = env::temp_dir().join(format!(
+            "klaxon-alerts-{name}-{}-{}",
+            std::process::id(),
+            super::super::now_ms()
+        ));
         DirBuilder::new().mode(0o700).create(&config).unwrap();
-        Device { app_config: config.join("com.klaxon.planner"), config }
+        Device {
+            app_config: config.join("com.klaxon.planner"),
+            config,
+        }
     }
 
     #[test]
@@ -161,6 +195,9 @@ mod tests {
         let desktop = device.config.join("autostart").join(DESKTOP);
         assert!(!device.autostart());
         assert!(device.enabled());
+        assert_eq!(device.sound(), Sound::Default);
+        device.set_sound(Sound::Mute).unwrap();
+        assert_eq!(device.sound(), Sound::Mute);
         device.set_autostart(false).unwrap();
         assert!(!desktop.parent().unwrap().exists());
         device.set_enabled(false).unwrap();
@@ -185,7 +222,15 @@ mod tests {
             .unwrap()
             .ends_with("Exec=\"/home/test/Apps/Klaxon Planner.AppImage\" --background\n"));
         assert!(entry(path, true).unwrap().ends_with(" --background --waybar\n"));
-        for bad in ["bin/klaxon-planner", "/a\nExec=/foo", "/a%u", "/a\" --flag", "/a\\", "/a`foo`", "/$home"] {
+        for bad in [
+            "bin/klaxon-planner",
+            "/a\nExec=/foo",
+            "/a%u",
+            "/a\" --flag",
+            "/a\\",
+            "/a`foo`",
+            "/$home",
+        ] {
             assert!(entry(Path::new(bad), false).is_err());
         }
     }

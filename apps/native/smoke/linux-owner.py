@@ -9,11 +9,45 @@ from pathlib import Path
 import pyatspi
 
 
-def controls(node):
-    yield node.getRoleName(), node.name
+def descendants(node):
+    yield node
     for child in node:
         if child:
-            yield from controls(child)
+            yield from descendants(child)
+
+
+def controls(node):
+    for item in descendants(node):
+        yield item.getRoleName(), item.name
+
+
+def check_alert(executable):
+    # Use the same presenter as Reminders > Test alert, without signing in or scheduling anything.
+    env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN="1")
+    proc = subprocess.Popen([executable, "--alert-self-test=normal,2"], env=env, start_new_session=True)
+    try:
+        until = time.monotonic() + 45
+        clicked = False
+        while time.monotonic() < until:
+            if proc.poll() is not None:
+                raise RuntimeError(f"Unexpected exit during alert check {proc.returncode}")
+            try:
+                nodes = list(descendants(pyatspi.Registry.getDesktop(0)))
+                buttons = {n.name: n for n in nodes if n.getRoleName() in ("button", "push button")}
+                if clicked:
+                    if "Dismiss" not in buttons and "Minimize" in buttons:
+                        print(f"Answered a packaged Planner test alert in {executable}")
+                        return
+                elif {"Snooze 5 minutes", "Open", "Dismiss", "Done"}.issubset(buttons):
+                    clicked = buttons["Snooze 5 minutes"].queryAction().doAction(0)
+            except RuntimeError:
+                pass  # AT-SPI can briefly reference the window that just closed.
+            time.sleep(0.25)
+        raise RuntimeError("Expected one actionable reminder card and a working snooze button")
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=10)
 
 
 def check_frameless():
@@ -67,3 +101,4 @@ if __name__ == "__main__":
     if not os.environ.get("KLAXON_TEST_HOME") or Path.home() != Path(os.environ["KLAXON_TEST_HOME"]):
         raise RuntimeError("Run through linux-owner.sh with a disposable profile")
     inspect(sys.argv[1])
+    check_alert(sys.argv[1])

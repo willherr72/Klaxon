@@ -41,7 +41,6 @@ after(() => browser?.close());
 /** The native side of reminder alerts with nothing waiting, which is all these tests need of it. */
 const alertsReply = args => args.action === 'take' ? { actions: [] }
   : args.action === 'state' ? { enabled: true, sound: 'default', autostart: false } : null;
-const linuxAlertsReply = args => args.action === 'state' ? { enabled: true, autostart: false } : alertsReply(args);
 /** The same on the phone, with everything allowed. */
 const androidAlertsReply = args => args.action === 'state' ? { enabled: true, notifications: 'granted', categoryOff: false, exactAlarms: true,
   batteryUnrestricted: true, backgroundRestricted: false } : alertsReply(args);
@@ -139,7 +138,6 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 'windows_alerts':
       case 'android_alerts':
         if (slot.alerts) return slot.alerts(args);
-        if (command === 'linux_alerts') return linuxAlertsReply(args);
         if (command === 'android_alerts') return androidAlertsReply(args);
         return args.action === 'set' ? slot.saveAlerts(args) : alertsReply(args);
       default:
@@ -846,7 +844,6 @@ async function checkOwnerBridge(t, ownerPlatform) {
           return 'revoked';
         case ownerPlatform + '_alerts':
           if (args.action === 'sync') alertPlans.push(JSON.parse(args.payload));
-          if (ownerPlatform === 'linux') return linuxAlertsReply(args);
           return ownerPlatform === 'android' ? androidAlertsReply(args) : alertsReply(args);
         default: throw new Error('Unexpected native command');
       }
@@ -1571,11 +1568,13 @@ for (const platform of ['windows', 'linux', 'android']) {
     });
     await transport.queryAdded.next();
     transport.publish([]);
-    const state = (phone ? androidAlertsReply : platform === 'linux' ? linuxAlertsReply : alertsReply)({ action: 'state' });
+    const state = (phone ? androidAlertsReply : alertsReply)({ action: 'state' });
     const changes = [];
     const delivery = [];
+    const tests = [];
     let unavailable = false;
     slot.alerts = request => {
+      if (request.action === 'test') tests.push(JSON.parse(request.payload));
       if (request.action === 'state' && unavailable) throw new Error('Device unavailable');
       if (request.action === 'set') {
         changes.push(JSON.parse(request.payload));
@@ -1601,7 +1600,11 @@ for (const platform of ['windows', 'linux', 'android']) {
     if (phone) await dialog.getByText('Android lets Klaxon notify you at the exact time.').waitFor();
     else if (platform === 'linux') {
       await dialog.getByRole('switch', { name: 'Start Klaxon when I sign in to Linux' }).waitFor();
-      assert.doesNotMatch(await dialog.innerText(), /Windows|Android|phone|Sound/);
+      assert.doesNotMatch(await dialog.innerText(), /Windows|Android|phone/);
+      await dialog.getByRole('combobox', { name: 'Sound', exact: true }).waitFor();
+      await dialog.getByRole('combobox', { name: 'Test alert priority' }).selectOption('urgent');
+      await dialog.getByRole('button', { name: 'Test alert', exact: true }).click();
+      await t.waitFor(() => assert.deepEqual(tests, ['urgent']));
     } else await dialog.getByRole('switch', { name: 'Start Klaxon when I sign in to Windows' }).waitFor();
     assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth));
     if (process.env.KLAXON_SCREENSHOT_DIR) await page.screenshot({ path: process.env.KLAXON_SCREENSHOT_DIR + '/notifications-' + platform + '.png' });

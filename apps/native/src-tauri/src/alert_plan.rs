@@ -11,13 +11,11 @@ use serde::{Deserialize, Serialize};
 const MAX_ITEMS: usize = 200;
 /// The most answers kept for the planner. Older ones are dropped first: the reminder they answered stays open on the
 /// server and shows as due in the planner.
-#[cfg(any(windows, test))]
 const MAX_ACTIONS: usize = 200;
 const MAX_ID: usize = 128;
 const MAX_TITLE: usize = 2048;
 const MAX_DESCRIPTION: usize = 4096;
 /// The longest snooze an alert offers, a week.
-#[cfg(windows)]
 pub(crate) const MAX_SNOOZE_MINUTES: u32 = 10_080;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -242,14 +240,12 @@ impl Book {
     }
 
     /// Whether this reminder still rings at this time: false once it was answered or moved, here or elsewhere.
-    #[cfg(any(windows, test))]
     pub(crate) fn still_rings(&self, scope: &str, reminder: &str, at: i64) -> bool {
         self.plan.as_ref().is_some_and(|plan| plan.scope == scope)
             && self.ringing().iter().any(|item| item.reminder == reminder && item.at == at)
     }
 
     /// Records an answer for the planner to send. `key` is a fresh UUID.
-    #[cfg(any(windows, test))]
     pub(crate) fn answer(&mut self, scope: &str, item: &Item, kind: Kind, until: Option<i64>, key: String) {
         if self.actions.len() >= MAX_ACTIONS {
             self.actions.remove(0);
@@ -268,7 +264,6 @@ impl Book {
     }
 
     /// The planner has finished with these answers: sent, or found no longer to apply.
-    #[cfg(any(windows, test))]
     pub(crate) fn settle(&mut self, keys: &[String]) {
         self.actions.retain(|action| !keys.contains(&action.key));
     }
