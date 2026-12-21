@@ -54,7 +54,7 @@ export const alertSounds: [AlertSound, string][] = [['default', 'By priority'], 
 /** What this device does with alerts. Each platform reports only what it has. */
 export type AlertState = {
   enabled: boolean;
-  /** Windows plays the sound itself. Android's sound belongs to its notification channels. */
+  /** Desktop Planner plays the sound itself. Android's sound belongs to its notification channels. */
   sound?: AlertSound;
   /** Desktop: Klaxon starts when the owner signs in. */
   autostart?: boolean;

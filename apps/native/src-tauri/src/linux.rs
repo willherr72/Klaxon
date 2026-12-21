@@ -10,7 +10,7 @@ use std::{
 use tauri::{Builder, Manager, WebviewWindow, Wry};
 
 pub(crate) const ORIGIN: &str = env!("KLAXON_PLANNER_ORIGIN");
-const IDENTIFIER: &str = "com.klaxon.planner";
+pub(crate) const IDENTIFIER: &str = "com.klaxon.planner";
 const UNAVAILABLE: &str = "unavailable";
 
 pub(crate) fn trusted(window: &WebviewWindow) -> bool {
@@ -136,6 +136,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             crate::desktop_owner_activation::windows_take_task_link,
             crate::desktop_window::desktop_window,
             crate::linux_alerts::linux_alerts,
+            crate::linux_alerts::linux_alert,
             linux_waybar,
             linux_open_obsidian_note,
             open_external,

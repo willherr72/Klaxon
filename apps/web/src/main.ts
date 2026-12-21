@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 import { mount } from 'svelte';
-import { nativeInvoke, nativeOwner, nativeSession } from './native-development';
+import { nativeInvoke, nativeOwner, nativeSession, packagedPage } from './native-development';
 import { installExternalLinks } from './external-links';
 import App from './App.svelte';
 
@@ -28,14 +28,14 @@ if ((import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' || import.meta.env.KLAX
 }
 
 /**
- * The Windows app opens a second window, labelled "alert-" and a number, when a reminder comes due. It loads this
+ * The desktop app opens a second window, labelled "alert-" and a number, when a reminder comes due. It loads this
  * same page and shows only the alert: it is not the planner's window, so it has no session and none of the planner's
  * commands.
  */
 const windowLabel = (window as Window & { __TAURI_INTERNALS__?: { metadata?: { currentWindow?: { label: string } } } })
   .__TAURI_INTERNALS__?.metadata?.currentWindow?.label;
-const alertWindow = import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' && window.top === window
-  && location.origin === 'http://tauri.localhost' && /^alert-\d+$/.test(windowLabel ?? '');
+const alertWindow = (import.meta.env.KLAXON_OWNER_PLATFORM === 'windows' || import.meta.env.KLAXON_OWNER_PLATFORM === 'linux')
+  && window.top === window && packagedPage() && /^alert-\d+$/.test(windowLabel ?? '');
 
 if (alertWindow) {
   void import('./alerts/AlertWindow.svelte').then(({ default: AlertWindow }) => { mount(AlertWindow, { target }); });

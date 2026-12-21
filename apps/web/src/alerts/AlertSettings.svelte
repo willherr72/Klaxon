@@ -117,13 +117,10 @@
         <div class="k-settings-row-text">
           <h2 class="k-settings-title" id="alerts-heading">Reminder alerts</h2>
           <p class="k-settings-desc" id="alerts-desc">
-            {#if platform === 'windows'}
+            {#if platform === 'windows' || platform === 'linux'}
               When a reminder comes due, Klaxon shows it on this computer and plays a sound. Low priority shows a small card that
               leaves by itself, normal a card that stays, and high or urgent fills the screen. Klaxon rings while it is running,
               including from the tray.
-            {:else if platform === 'linux'}
-              While Klaxon is running, it sends a desktop notification when a reminder comes due.
-              Your desktop notification settings control how it appears.
             {:else}
               When a reminder comes due, this phone notifies you, also when Klaxon is closed and after a restart. Low priority arrives
               silently, normal with the notification sound, and high or urgent appears over what you are doing with the alarm sound.

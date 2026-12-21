@@ -56,7 +56,7 @@ test('builds both formats and forwards task links with a disposable ELF', async 
   const metadata = extract('.PKGINFO').toString().split('\n');
   for (const line of ['pkgname = klaxon-planner', `pkgver = ${version}-1`, 'arch = x86_64',
     'depend = webkit2gtk-4.1', 'depend = libayatana-appindicator', 'depend = libsecret',
-    'depend = xdg-utils', 'depend = polkit']) assert.ok(metadata.includes(line), line);
+    'depend = gtk-layer-shell', 'depend = libpulse', 'depend = xdg-utils', 'depend = polkit']) assert.ok(metadata.includes(line), line);
   assert.deepEqual(extract('usr/bin/klaxon-planner'), stub);
   assert.deepEqual(extract('usr/share/klaxon-planner/klaxon-omarchy'),
     await readFile(join(here, 'klaxon-omarchy')));
@@ -86,7 +86,7 @@ test('builds both formats and forwards task links with a disposable ELF', async 
     for process in WebKitWebProcess WebKitNetworkProcess WebKitGPUProcess; do
       test -x "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/$process"
     done
-    for lib in libwebkit2gtk-4.1.so.0 libayatana-appindicator3.so.1 libsecret-1.so.0; do
+    for lib in libwebkit2gtk-4.1.so.0 libayatana-appindicator3.so.1 libsecret-1.so.0 libgtk-layer-shell.so.0; do
       test -s "usr/lib/$lib"
     done
     ./AppRun "$2"

@@ -7,18 +7,22 @@ pub(super) fn is_trusted_origin(label: &str, url: &Url) -> bool {
     #[cfg(target_os = "linux")]
     {
         // Custom schemes can have opaque origins. Match the complete packaged document.
-        label == "main"
-            && url.scheme() == "tauri"
-            && url.host_str() == Some("localhost")
-            && url.port().is_none()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && matches!(url.path(), "/" | "/index.html")
+        label == "main" && is_packaged_document(url)
     }
     #[cfg(not(target_os = "linux"))]
     {
         label == "main" && url.origin().ascii_serialization() == APP_ORIGIN
     }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn is_packaged_document(url: &Url) -> bool {
+    url.scheme() == "tauri"
+        && url.host_str() == Some("localhost")
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && matches!(url.path(), "/" | "/index.html")
 }
 
 #[cfg(any(

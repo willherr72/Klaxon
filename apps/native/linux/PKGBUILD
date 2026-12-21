@@ -6,7 +6,7 @@ pkgdesc='Klaxon Planner desktop app'
 arch=('x86_64')
 url='https://github.com/willherr72/Klaxon'
 license=('MIT')
-depends=('glibc' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'libsecret'
+depends=('glibc' 'gtk3' 'gtk-layer-shell' 'libpulse' 'webkit2gtk-4.1' 'libayatana-appindicator' 'libsecret'
          'xdg-utils' 'desktop-file-utils' 'hicolor-icon-theme' 'dbus' 'polkit')
 optdepends=('gnome-keyring: Secret Service provider for sign-in'
             'mako: notification daemon for Wayland'
