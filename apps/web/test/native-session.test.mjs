@@ -503,6 +503,59 @@ test('Linux uses the planner header for window actions and leaves navigation cli
   await t.waitFor(() => assert.deepEqual(slot.windowActions, ['drag', 'maximize', 'maximize', 'minimize', 'close']));
 });
 
+test('Linux task dates release focus after selection and only save an explicitly chosen day', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin, true);
+  const { page, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, update: () => null });
+  const row = { ...task('pump', 'Inspect pump'), plannedDate: '2026-12-01', deadline: { kind: 'date', date: '2027-01-06' } };
+  await transport.queryAdded.next();
+  transport.publish([row]);
+  await page.getByRole('link', { name: row.title, exact: true }).click();
+  const read = await transport.taskRequested.next();
+  read.respond(row);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const planned = button('Planned date');
+  const calendar = page.getByRole('dialog', { name: 'Planned date' });
+  await planned.click();
+  await button('Next month').click();
+  await calendar.getByText('January 2027').waitFor();
+  await page.keyboard.press('Escape');
+  await calendar.waitFor({ state: 'hidden' });
+  await planned.click();
+  await calendar.getByText('December 2026').waitFor();
+  await button('Next month').click();
+  await button('January 2, 2027').click();
+  await calendar.waitFor({ state: 'hidden' });
+  assert.ok(await planned.evaluate(el => el.ownerDocument.activeElement === el));
+  await button('Due date').click();
+  await button('Cancel').click();
+  const edit = await transport.writes.next();
+  assert.deepEqual(edit.args.command, { kind: 'task.update', publicId: row.publicId, expectedRevision: row.revision,
+    patch: { plannedDate: '2027-01-02' } });
+  const saved = { ...row, plannedDate: '2027-01-02', revision: row.revision + 1 };
+  read.respond(saved);
+  edit.succeed([saved]);
+  await page.getByText('Saved', { exact: true }).waitFor();
+  await planned.click();
+  await button('Clear date').click();
+  const clear = await transport.writes.next();
+  assert.deepEqual(clear.args.command.patch, { plannedDate: null });
+  const unplanned = { ...row, revision: saved.revision + 1 };
+  delete unplanned.plannedDate;
+  read.respond(unplanned);
+  clear.succeed([unplanned]);
+  await button('Due date').click();
+  await button('January 7, 2027').click();
+  const due = await transport.writes.next();
+  assert.deepEqual(due.args.command.patch, { deadline: { kind: 'date', date: '2027-01-07' } });
+  const updated = { ...unplanned, ...due.args.command.patch, revision: unplanned.revision + 1 };
+  read.respond(updated);
+  due.succeed([updated]);
+  await button('Close task').click();
+  await planned.waitFor({ state: 'hidden' });
+  assert.equal(transport.writes.count, 3);
+});
+
 test('Linux offers a guarded pacman install only for Arch and keeps the verified download available', async t => {
   const origin = 'https://offline-proof-v2.convex.cloud';
   const bundle = await buildOwnerAssets('linux', origin, true);

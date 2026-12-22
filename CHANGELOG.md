@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.34] — 2026-12-21
+
+### Klaxon Planner
+
+- **Linux task dates.** The Planned and Due calendars now close as soon as you choose a day, so your next click works. Browsing months leaves the task unchanged.
+
 ## [2.0.33] — 2026-12-21
 
 ### Klaxon Planner

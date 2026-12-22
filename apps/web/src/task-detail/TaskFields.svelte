@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { editableStatuses, taskStatuses, titleLimit } from '../contracts';
+  import { nativeOwner } from '../native-development';
+  import DateChip from './DateChip.svelte';
   import { taskHref } from '../planner-route';
   import WorkstreamSelect from '../projects/WorkstreamSelect.svelte';
   import { assignWorkstream, workstreamOf } from '../projects/workstreams';
@@ -82,6 +84,7 @@
     }
     return monthDay.format(at);
   }
+  const plannedLabel = $derived(draft.plannedDate ? 'Planned ' + dayLabel(draft.plannedDate) : 'Not planned');
   const dueLabel = $derived.by(() => {
     if (draft.deadlineType === 'date' && draft.deadlineDate) return `Due ${dayLabel(draft.deadlineDate)}`;
     if (dueAt !== undefined) return 'Due ' + deadlineLabel(dueAt, draft.deadlineTimezone);
@@ -152,10 +155,15 @@
 
       <!-- Quick chips: each shows its value and is its own control, so one tap changes it. -->
       <div class="task-detail-chips">
-        <span class="task-detail-chip" data-set={draft.plannedDate ? '' : undefined}>
-          <Icon name="calendar" /><span aria-hidden="true">{draft.plannedDate ? 'Planned ' + dayLabel(draft.plannedDate) : 'Not planned'}</span>
-          <input type="date" aria-label="Planned date" bind:value={draft.plannedDate} required={Boolean(draft.repeat)} onclick={openPicker} />
-        </span>
+        {#if nativeOwner?.platform === 'linux'}
+          <DateChip label="Planned date" text={plannedLabel} value={draft.plannedDate} {today}
+            required={Boolean(draft.repeat)} onSelect={date => draft.plannedDate = date} />
+        {:else}
+          <span class="task-detail-chip" data-set={draft.plannedDate ? '' : undefined}>
+            <Icon name="calendar" /><span aria-hidden="true">{plannedLabel}</span>
+            <input type="date" aria-label="Planned date" bind:value={draft.plannedDate} required={Boolean(draft.repeat)} onclick={openPicker} />
+          </span>
+        {/if}
         <span class="task-detail-chip" data-set={draft.estimateMinutes ? '' : undefined}>
           <Icon name="clock" /><span aria-hidden="true">{draft.estimateMinutes && Number(draft.estimateMinutes) > 0
             ? clock(Number(draft.estimateMinutes)) : 'Estimate'}</span>
@@ -175,16 +183,20 @@
             {/each}
           </select>
         </span>
-        <span class="task-detail-chip" data-set={draft.deadlineType !== 'none' ? '' : undefined}>
-          <Icon name="alert" /><span aria-hidden="true">{dueLabel}</span>
-          {#if draft.deadlineType === 'instant'}
-            <!-- A deadline with a time is edited in full under More options. -->
-            <button type="button" class="task-detail-chip-control" aria-label={`${dueLabel}. Edit under More options`} onclick={() => onMore?.()}></button>
-          {:else}
-            <input type="date" aria-label="Due date" value={draft.deadlineType === 'date' ? draft.deadlineDate : ''}
-              onchange={event => setDue(event.currentTarget.value)} onclick={openPicker} />
-          {/if}
-        </span>
+        {#if nativeOwner?.platform === 'linux' && draft.deadlineType !== 'instant'}
+          <DateChip label="Due date" text={dueLabel} value={draft.deadlineType === 'date' ? draft.deadlineDate : ''} {today} onSelect={setDue} />
+        {:else}
+          <span class="task-detail-chip" data-set={draft.deadlineType !== 'none' ? '' : undefined}>
+            <Icon name="alert" /><span aria-hidden="true">{dueLabel}</span>
+            {#if draft.deadlineType === 'instant'}
+              <!-- A deadline with a time is edited in full under More options. -->
+              <button type="button" class="task-detail-chip-control" aria-label={`${dueLabel}. Edit under More options`} onclick={() => onMore?.()}></button>
+            {:else}
+              <input type="date" aria-label="Due date" value={draft.deadlineType === 'date' ? draft.deadlineDate : ''}
+                onchange={event => setDue(event.currentTarget.value)} onclick={openPicker} />
+            {/if}
+          </span>
+        {/if}
         <span class="task-detail-chip task-detail-tag-chip" data-set={chosenTags.length ? '' : undefined}>
           <Icon name="tag" /><span class="task-detail-tag-names" aria-hidden="true">{#if chosenTags.length}{#each chosenTags as name (name)}<span
             class="task-detail-tag-name" data-tag-color={listedTag(name)?.color ?? 'slate'}><span class="tag-swatch"></span>{name}</span>{/each}{:else}Tags{/if}</span>
