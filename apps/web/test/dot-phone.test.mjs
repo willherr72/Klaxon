@@ -91,6 +91,16 @@ before(async () => {
         let dirty = $state(false);
         let signedOut = $state(false);
         const listeners = new Set();
+        const queueListeners = new Set();
+        const review = { publicId: 'review', title: 'Review firmware startup logs', priority: 'urgent', reasons: ['P1', 'Due today'],
+          nextStep: { title: 'Compare startup timing with the released build' } };
+        const assembly = { publicId: 'assembly', title: 'Confirm assembly dates', priority: 'high', reasons: ['Unblocks 2 tasks', 'P2'] };
+        const hold = { kind: 'waiting', count: 2, reason: 'Waiting for board samples', followUpDue: true,
+          tasks: [{ publicId: 'a', title: 'Verify the first sample', priority: 'urgent' }, { publicId: 'b', title: 'Test the second sample' }] };
+        const next = { recommendations: [review, assembly], eligibleCount: 2, heldCount: 2, holds: [hold], partial: false };
+        window.updateNext = state => {
+          for (const receive of queueListeners) receive({ ...next, ...state });
+        };
         const receipts = new Map();
         const publish = () => { for (const receive of [...listeners]) receive(plans); };
         window.settingsPage = settingsPage;
@@ -105,6 +115,7 @@ before(async () => {
             const deliver = value => { if (!stopped) receive(value); };
             if (name === 'agentPlans:pending') listeners.add(deliver);
             if (name === 'deadlineProposals:pending') deadlineListeners.add(deliver);
+            if (name === 'agenda:nextUp') queueListeners.add(deliver);
             queueMicrotask(() => {
               if (stopped || scenario === 'offline') return;
               reads = [...reads, { name, args }];
@@ -113,10 +124,15 @@ before(async () => {
                 else deliver({ page: [{ label: 'Dot', expiresAt: at('2027-12-01T00:00Z'),
                   scopes: ['planning:read', 'planning:preview', 'planning:apply'] }], isDone: true, continueCursor: 'end' });
               } else if (name === 'activity:list') deliver({ page: [{ actor: 'Agent - Dot', action: 'planning.apply', createdAt: at('2026-12-02T13:00Z') }] });
+              else if (name === 'planning:getPreferences' && scenario === 'next-prefs-error') fail(new Error('Unavailable'));
               else if (name === 'planning:getPreferences') deliver({ timezone, publicId: 'prefs', revision: 1 });
-              else if (name === 'agenda:today') {
+              else if (name === 'agenda:nextUp') {
+                if (scenario === 'next-error' && reads.filter(r => r.name === name).length === 1) fail(new Error('Unavailable'));
+                else deliver(scenario.startsWith('next') ? next : { recommendations: [], eligibleCount: 0, heldCount: 0, holds: [], partial: false });
+              } else if (name === 'agenda:today') {
                 if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
-                else deliver({ needsReplan: false, ...(scenario === 'empty' ? {} : { briefing: ${JSON.stringify(briefing)} }) });
+                else deliver({ needsReplan: false, ...(scenario === 'empty' ? {} : {
+                  briefing: scenario === 'next' ? 'The firmware logs are due today. Two tests are waiting on board samples.' : ${JSON.stringify(briefing)} }) });
               } else if (name === 'autonomy:get') {
                 if (scenario === 'error') fail(new ConvexError({ code: 'INTERNAL' }));
                 else deliver({ revision: 1, timezone, taskNames: [], projectNames: [], policy: {
@@ -132,7 +148,7 @@ before(async () => {
               else if (scenario === 'signed-out') fail(new ConvexError('UNAUTHENTICATED'));
               else deliver(plans);
             });
-            const stop = () => { stopped = true; listeners.delete(deliver); deadlineListeners.delete(deliver); };
+            const stop = () => { stopped = true; listeners.delete(deliver); deadlineListeners.delete(deliver); queueListeners.delete(deliver); };
             stop.getCurrentValue = () => undefined;
             return stop;
           },
@@ -168,6 +184,7 @@ before(async () => {
       </script>
       {#snippet content()}
         <DotPhone {client} workspaceId="w" connectionCount={connection} disabled={scenario === 'locked'}
+          onOpenTask={id => window.openedTask = id}
           onDirtyChange={value => dirty = value} onUnauthenticated={() => signedOut = true} onWorkspaceUnavailable={() => {}} />
       {/snippet}
       {#snippet outputs()}
@@ -274,14 +291,18 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual((await box(brief.locator('svg'))).slice(2), [16, 16]);
   // It is the planner's today that is read, not the device's.
   const reads = await output(page, 'Reads');
-  assert.deepEqual(reads.map(read => read.name).sort(), ['activity:list', 'agenda:today', 'agentCredentials:list', 'agentPlans:pending', 'autonomy:get', 'deadlineProposals:pending', 'planning:getPreferences']);
+  assert.deepEqual(reads.map(read => read.name).sort(), ['activity:list', 'agenda:nextUp', 'agenda:today', 'agentCredentials:list', 'agentPlans:pending', 'autonomy:get', 'deadlineProposals:pending', 'planning:getPreferences']);
+  assert.deepEqual(reads.find(read => read.name === 'agenda:nextUp').args, { workspaceId: 'w', localDate: '2026-12-02' });
+  const nextUp = page.getByRole('region', { name: 'Next up' });
+  await nextUp.getByText('No ready or in-progress tasks in planning scope.').waitFor();
+  const offset = (await box(nextUp))[3] + 16;
   assert.deepEqual(reads.find(read => read.name === 'agenda:today').args,
     { workspaceId: 'w', localDate: '2026-12-02', timezone: 'America/Chicago', asOf: Date.parse(now) });
   assert.deepEqual(reads.find(read => read.name === 'agentPlans:pending').args, { workspaceId: 'w' });
   assert.deepEqual(reads.find(read => read.name === 'autonomy:get').args, { workspaceId: 'w' });
 
   const group = page.getByRole('heading', { level: 2, name: 'Suggestions' });
-  assert.deepEqual(await box(group), [16, 222, 358, 20]);
+  assert.deepEqual(await box(group), [16, 222 + offset, 358, 20]);
   assert.deepEqual(await style(group, 'font-size', 'font-weight'), ['12px', '600']);
   assert.deepEqual(await page.getByRole('article').evaluateAll(cards => cards.map(item => item.querySelector('h3').textContent)),
     ['Plan for today', 'Carry two tasks to tomorrow']);
@@ -296,7 +317,7 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   ]);
   assert.deepEqual((await rows(today, true)).map(row => row[0]), ['9:30 am to 11:00 am', '1:00 pm to 1:45 pm', '3:30 pm to 4:30 pm', 'Not placed']);
   assert.equal(await today.getByRole('list', { name: 'Changes' }).getByRole('listitem').count(), 4);
-  assert.deepEqual(await box(today), [16, 250, 358, 308]);
+  assert.deepEqual(await box(today), [16, 250 + offset, 358, 308]);
   assert.deepEqual(await style(today, 'background-color', 'border-radius', 'padding-top', 'padding-left', 'row-gap'),
     ['rgb(27, 29, 35)', '10px', '12px', '12px', '10px']);
   assert.match((await style(today, 'box-shadow'))[0], /^rgba\(255, 255, 255, 0\.06\) 0px 0px 0px 1px, rgba\(0, 0, 0, 0\.6\) 0px 1px 3px 0px$/);
@@ -304,7 +325,7 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual(await style(today.locator('.dot-card-sub'), 'font-size', 'color'), ['12px', 'rgb(146, 149, 164)']);
   const first = today.locator('.dot-change').first();
   assert.deepEqual(await style(first, 'font-size', 'line-height', 'column-gap'), ['13px', '18px', '10px']);
-  assert.deepEqual((await box(first.locator('.dot-when'))).slice(0, 3), [28, 332, 84]);
+  assert.deepEqual((await box(first.locator('.dot-when'))).slice(0, 3), [28, 332 + offset, 84]);
   assert.deepEqual(await style(first.locator('.dot-when'), 'font-size', 'color', 'font-variant-numeric'), ['12px', 'rgb(146, 149, 164)', 'tabular-nums']);
   assert.deepEqual([(await box(first.locator('.dot-bar')))[0], (await box(first.locator('.dot-bar')))[2]], [122, 3]);
   assert.equal((await style(first.locator('.dot-bar'), 'background-color'))[0], 'rgb(114, 207, 210)');
@@ -316,8 +337,8 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   // Buttons are drawn 36px tall and take touches over 44px.
   const approve = today.getByRole('button', { name: 'Approve' });
   const reject = today.getByRole('button', { name: 'Reject' });
-  assert.deepEqual(await box(approve), [28, 510, 87, 36]);
-  assert.deepEqual((await box(reject)).slice(0, 2), [123, 510]);
+  assert.deepEqual(await box(approve), [28, 510 + offset, 87, 36]);
+  assert.deepEqual((await box(reject)).slice(0, 2), [123, 510 + offset]);
   assert.deepEqual(await style(approve, 'background-color', 'color', 'font-weight', 'border-radius'), ['rgb(114, 207, 210)', 'rgb(4, 42, 46)', '500', '8px']);
   assert.deepEqual(await style(reject, 'background-color', 'border-top-color', 'font-weight'), ['rgba(0, 0, 0, 0)', 'rgb(44, 46, 54)', '400']);
   for (const button of await page.getByRole('button').all()) {
@@ -338,7 +359,7 @@ test('the page shows the briefing, the suggestions and the autonomy row, at the 
   assert.deepEqual(await rows(carried), [['To Thu, Dec 3', 'Flaky Android login test From Tue, Dec 1'], ['To Thu, Dec 3', 'Write MergeLane migration notes From Tue, Dec 1']]);
   assert.deepEqual(await carried.locator('time').evaluateAll(times => times.map(time => time.dateTime)), ['2026-12-03', '2026-12-01', '2026-12-03', '2026-12-01']);
   assert.equal((await style(carried.locator('.dot-bar').first(), 'background-color'))[0], 'rgb(121, 168, 250)');
-  assert.equal((await box(carried))[1], 566);
+  assert.equal((await box(carried))[1], 566 + offset);
 
   // The last row opens Settings on what Dot may do.
   const row = page.getByRole('link', { name: /What Dot may do on its own/ });
@@ -689,6 +710,67 @@ test('empty, loading, offline, failed and locked states explain themselves', asy
 // The same page in a computer's window, inside the app's desktop frame.
 const desktops = [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }];
 const shot = (page, name) => process.env.KLAXON_SCREENSHOT_DIR ? page.screenshot({ path: join(process.env.KLAXON_SCREENSHOT_DIR, name) }) : undefined;
+
+test('Next up shows one pick, why, its step, and shared holds without changing the plan', async t => {
+  for (const desktop of [undefined, desktops[0]]) {
+    const page = await open(t, { scenario: 'next', desktop, theme: desktop ? 'light' : 'dark' });
+    const next = page.getByRole('region', { name: 'Next up' });
+    const pick = next.getByRole('button', { name: /Review firmware startup logs/ });
+    await pick.waitFor();
+    assert.match(await pick.textContent(), /Compare startup timing with the released build/);
+    assert.match(await pick.textContent(), /P1 · Due today/);
+    await next.getByText('P1 on hold').waitFor();
+    await pick.click();
+    assert.equal(await page.evaluate(() => globalThis.openedTask), 'review');
+    const second = next.getByRole('button', { name: /Confirm assembly dates/ });
+    assert.equal(await second.count(), 0);
+    await next.getByText('Queue and holds').click();
+    await second.waitFor();
+    await next.getByText(/Follow-up due · Waiting for board samples/).waitFor();
+    await next.getByText('2 tasks share this wait').click();
+    await next.getByRole('button', { name: 'P1 · Verify the first sample' }).waitFor();
+    await next.getByRole('button', { name: /Verify the first sample/ }).click();
+    assert.equal(await page.evaluate(() => globalThis.openedTask), 'a');
+    await shot(page, desktop ? 'next-up-desktop.png' : 'next-up-phone.png');
+    await page.evaluate(() => globalThis.updateNext({ eligibleCount: 0, recommendations: [], partial: true }));
+    await next.getByText(/Partial list/).waitFor();
+    await next.getByText(/No available work/).waitFor();
+    assert.equal(await pick.count(), 0);
+    await page.evaluate(() => globalThis.setConnection(null));
+    await next.getByText(/Offline/).waitFor();
+    await page.evaluate(() => globalThis.setConnection(2));
+    await pick.waitFor();
+    assert.deepEqual(await writes(page), []);
+  }
+});
+
+test('Next up stays available when preferences fail and refreshes on a new planning day', async t => {
+  const failed = await open(t, { scenario: 'next-prefs-error' });
+  await failed.getByRole('alert').filter({ hasText: "Could not load today's briefing" }).waitFor();
+  await failed.getByText('Review firmware startup logs').waitFor();
+  const page = await open(t, { scenario: 'next' });
+  await page.getByText('Review firmware startup logs').waitFor();
+  await page.clock.setFixedTime(new Date('2026-12-03T06:00:01Z'));
+  await page.evaluate(() => globalThis.document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByRole('status', { name: 'Reads' }).filter({ hasText: '2026-12-03' }).waitFor({ state: 'attached' });
+  await page.getByText('Review firmware startup logs').waitFor();
+  const requests = (await output(page, 'Reads')).filter(r => r.name === 'agenda:nextUp');
+  assert.deepEqual(requests.map(r => r.args.localDate), ['2026-12-02', '2026-12-03']);
+});
+
+test('a failed queue read can retry independently and a long task fits the phone', async t => {
+  const page = await open(t, { scenario: 'next-error' });
+  const next = page.getByRole('region', { name: 'Next up' });
+  await next.getByRole('button', {name: 'Try again'}).click();
+  await next.getByText('Review firmware startup logs').waitFor();
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.evaluate(() => globalThis.updateNext({ recommendations: [
+    { publicId: 'wide', title: 'x'.repeat(512), reasons: ['Ready'], priority: 'none' },
+  ] }));
+  await next.getByText('x'.repeat(512)).waitFor();
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 320);
+  assert.deepEqual(await writes(page), []);
+});
 
 test('on a computer the page is a centred column with pointer-sized buttons, and the keyboard decides a suggestion', async t => {
   for (const desktop of desktops) for (const theme of ['dark', 'light']) {

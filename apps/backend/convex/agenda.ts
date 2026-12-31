@@ -9,6 +9,17 @@ import { activeTaskStatuses, readEarlierPlannedPage, plannedCandidates, taskPrio
 import { planReviewTasks, visibleDayPlan } from "./model/scheduling";
 import { boardColumns, completedForDay, type BoardReference, type Carry } from "./model/boardColumns";
 import { readUnplannedCommitments, readUpcomingPage, type UpcomingItem } from "./model/upcomingPage";
+import { readNextUp } from "./model/nextUp";
+
+// The date key invalidates the live subscription at local midnight. The server
+// owns the day used for ranking, including when a device clock is wrong.
+export const nextUp = query({
+  args: { workspaceId: v.id("workspaces"), localDate: v.string() },
+  handler: async (ctx, { workspaceId }) => {
+    await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
+    return readNextUp(ctx.db, workspaceId);
+  },
+});
 
 const groupLimit = 8;
 const focusScanLimit = 40;

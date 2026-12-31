@@ -39,6 +39,14 @@ A single due date is enough to put a task on the timeline. Select a row to set a
 
 Use **Project options → Workstreams** to group work by type. For example, a map can belong to **Design** while its status is **In progress**. Workstreams appear only inside Projects.
 
+## Choose what to work on next
+
+Open **Dot → Next up** or choose **Dot’s plan** on the Board. The first card shows why Klaxon recommends it and the first unfinished step if there is one. Select a task to see its details. Expand the list to see other choices, shared waits and blocked work. A partial list means Klaxon checked only part of the workspace.
+
+Set a task to P1 in its details to move it to the front when it’s available. If a P1 depends on another task, its available prerequisite moves up. The suggestion updates when the underlying tasks change. It never starts work or changes your calendar.
+
+If you take a task yourself in T3, open **Settings → Dot and agents → What Dot may do on its own → Edit**. Add it under **Exclude individual tasks** and save. Remove the exclusion when you want to hand it back. This also affects Dot’s planning scope. Klaxon does not monitor your T3 threads.
+
 ## Connect your tools
 
 In **Settings → Connections**, bring in Linear issues, GitHub pull requests or Outlook meetings. Linked Linear deadlines stay read-only. You can plan work locally without changing the source issue.

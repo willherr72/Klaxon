@@ -9,6 +9,7 @@
   import { settingsPage } from '../settings/settings-page.svelte';
   import Icon from '../ui/Icon.svelte';
   import DeadlineProposals from './DeadlineProposals.svelte';
+  import NextUp from './NextUp.svelte';
   import { watchQuery } from '../watch-query';
   import PlanDecision, { type Decision, type Selection } from './PlanDecision.svelte';
   import { suggestions, expires, type Proposal } from './suggestions.svelte';
@@ -33,13 +34,14 @@
   };
   const autonomy = makeFunctionReference<'query', { workspaceId: string }, Autonomy>('autonomy:get');
 
-  let { client, workspaceId, connectionCount, disabled = false, onDirtyChange, onUnauthenticated, onWorkspaceUnavailable }: {
+  let { client, workspaceId, connectionCount, disabled = false, onDirtyChange, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
     client: ConvexClient; workspaceId: string;
     /** The connection's count while connected; undefined while offline, as on the other phone pages. */
     connectionCount?: number;
     disabled?: boolean;
     /** True while a decision is being written or waits to be tried again. */
     onDirtyChange?: (dirty: boolean) => void;
+    onOpenTask: (publicId: string) => void;
     onUnauthenticated: () => void; onWorkspaceUnavailable?: () => void;
   } = $props();
 
@@ -68,6 +70,7 @@
   let errorFor = $state.raw<Revision>();
   let notice = $state('');
   let timezone = $state('');
+  let preferencesFailed = $state(false);
   let asOf = $state(Date.now());
   /** Today's briefing: undefined while loading, null when the day has none. */
   let briefing = $state<string | null>();
@@ -79,6 +82,9 @@
   const offline = $derived(connectionCount === undefined);
   const locked = $derived(disabled || offline);
   const today = $derived(timezone ? dateInZone(now, timezone) : '');
+  // This is only a subscription key. If preferences fail, the server still
+  // ranks on the planner's own day and the client refreshes on the UTC day.
+  const nextUpDay = $derived(preferencesFailed ? dateInZone(now, 'UTC') : today);
 
   function matches(row: Proposal, revision: Revision | undefined) {
     return revision !== undefined && row.publicId === revision.publicId && row.revision === revision.expectedRevision;
@@ -157,9 +163,13 @@
   $effect(() => {
     if (signedOut) return;
     timezone = '';
+    preferencesFailed = false;
     let active = true;
-    const stop = watchQuery(client, queries.preferences, { workspaceId }, value => { if (active) timezone = value.timezone; },
-      reason => { if (active && alive) refuse(reason); });
+    const stop = watchQuery(client, queries.preferences, { workspaceId }, value => {
+      if (!active) return;
+      timezone = value.timezone;
+      preferencesFailed = false;
+    }, reason => { if (active && alive) preferencesFailed = !refuse(reason); });
     return () => { active = false; stop(); };
   });
 
@@ -331,7 +341,7 @@
       <p class="dot-briefing-text">{briefing}</p>
     {:else if briefing === null}
       <p class="dot-quiet">No briefing for today yet. Ask Dot to plan your day.</p>
-    {:else if briefingError}
+    {:else if briefingError || preferencesFailed}
       <p class="dot-quiet" role="alert">Could not load today's briefing.</p>
     {:else if signedOut}
       <p class="dot-quiet">Sign in again to see today's briefing.</p>
@@ -339,6 +349,11 @@
       <p class="dot-quiet" role="status">{offline ? 'Offline. The briefing loads when you reconnect.' : 'Loading briefing…'}</p>
     {/if}
   </section>
+
+  {#if !signedOut}
+    <NextUp {client} {workspaceId} today={nextUpDay} {connectionCount} {onOpenTask} disabled={disabled || writing}
+      onUnauthenticated={expire} {onWorkspaceUnavailable} />
+  {/if}
 
   <h2 class="kp-group" id="dot-suggestions-heading">Suggestions</h2>
   {#if signedOut}

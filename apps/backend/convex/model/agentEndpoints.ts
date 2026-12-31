@@ -58,4 +58,8 @@ export const agentEndpoints = [
     schema: applyAgentPlanArgs, description: "Apply your unexpired preview at its exact revision when the workspace policy allows automatic application." },
   ...agentBoardEndpoints, ...deadlineProposalEndpoints, ...taskActionEndpoints, ...agentHistoryEndpoints, ...agentReminderEndpoints, ...agentLifecycleEndpoints, ...agentReferenceEndpoints,
   ...agentNoteEndpoints,
+  { name: "get_next_up", path: "planning/next-up", handler: "agentPlanningContext:nextUp", kind: "query",
+    schema: v.object({}), scope: "planning:read",
+    description: "Read Klaxon's Next up recommendations, first open steps, reasons and blockers for today. " +
+      "Check partial before treating the ranking as complete. Suggestions only. A recommendation never authorizes work." },
 ] as const satisfies readonly AgentEndpoint[];

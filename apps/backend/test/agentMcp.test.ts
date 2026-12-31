@@ -108,7 +108,7 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
   const names = (readOnly: boolean, destructive: boolean) => tools.filter(({ annotations }) =>
     annotations.readOnlyHint === readOnly && annotations.destructiveHint === destructive).map(tool => tool.name).sort();
   expect(names(true, false)).toEqual([
-    "get_board", "get_day_plan", "get_deadline_proposal", "get_note", "get_planning_context", "get_reminder", "get_task",
+    "get_board", "get_day_plan", "get_deadline_proposal", "get_next_up", "get_note", "get_planning_context", "get_reminder", "get_task",
     "list_activity", "list_calendar",
     "list_earlier_planned_tasks",
     "list_notes", "list_projects", "list_steps", "list_tags", "list_task_links", "list_tasks", "list_waiting", "preview_deadline_correction",
@@ -123,7 +123,7 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "update_step",
     "update_task", "write_note_section",
   ]);
-  expect(tools).toHaveLength(48);
+  expect(tools).toHaveLength(49);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
@@ -165,7 +165,7 @@ test("planning context is separately scoped on both HTTPS and MCP", async () => 
   const { t, post } = await fixture(["planning:read"]);
   const { result: discovery } = await message(await post("tools/list", {}));
   expect(discovery.tools.map(({ name }: { name: string }) => name)).toEqual([
-    "get_planning_context", "list_earlier_planned_tasks", "get_board", "get_day_plan", "list_calendar",
+    "get_planning_context", "list_earlier_planned_tasks", "get_board", "get_day_plan", "list_calendar", "get_next_up",
   ]);
   expect(discovery.tools[0].description).toContain("list_earlier_planned_tasks");
   const args = { date: "2028-03-12", timezone: "America/Chicago" };
@@ -179,6 +179,26 @@ test("planning context is separately scoped on both HTTPS and MCP", async () => 
   expect(await (await https()).json()).toMatchObject({ ...args, startAt: result.structuredContent.startAt, timezone: args.timezone });
   expect((await https(t, "foreign")).status).toBe(401);
   expect((await https((await fixture(["tasks:read"])).t)).status).toBe(403);
+});
+
+test("Next up is read-only, scoped to the owner and identical over MCP and HTTPS", async () => {
+  const { t, post, credentialId } = await fixture(["planning:read"]);
+  const { result } = await message(await post("tools/call", { name: "get_next_up", arguments: {} }));
+  expect(result.structuredContent).toMatchObject({ workspacePublicId: "mcp-workspace", partial: false,
+    recommendations: [{ publicId: "sample-task", revision: 1, title: "Review sample" }], holds: [] });
+  const read = (backend = t, workspacePublicId = "mcp-workspace") =>
+    backend.fetch("/api/v1/planning/next-up", { method: "POST", headers: { authorization: "Bearer " + bearer,
+      "content-type": "application/json" }, body: JSON.stringify({ workspacePublicId }) });
+  expect(await (await read()).json()).toEqual(result.structuredContent);
+  expect((await read(t, "elsewhere")).status).toBe(401);
+  expect((await read((await fixture(["tasks:read"])).t)).status).toBe(403);
+  await t.run(async ({ db }) => {
+    const { workspaceId } = (await db.get(credentialId))!;
+    const userId = await db.insert("users", {});
+    await db.insert("memberships", { workspaceId, userId, role: "planner", publicId: "planner", ...recordVersion });
+    await db.patch(credentialId, { userId });
+  });
+  expect((await read()).status).toBe(403);
 });
 
 test("a planning reader pages through earlier unfinished tasks across both agent transports", async () => {
