@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 90
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/src-tauri/target
+      EMULATOR_API_LEVEL: ${{ inputs.extended && 36 || 35 }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify the instrumentation failure detector
@@ -25,6 +26,19 @@ jobs:
       - uses: ./.github/actions/android-build-setup
         with:
           targets: x86_64-linux-android
+      # Install before the large Rust builds. Retry only SDK setup, never the tests.
+      - name: Install the Android emulator image
+        shell: bash
+        run: |
+          image="system-images;android-${EMULATOR_API_LEVEL};google_apis;x86_64"
+          for attempt in 1 2 3; do
+            if sdkmanager --install "$image" --channel=0; then
+              exit 0
+            fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            echo "::warning::Emulator image installation failed on attempt $attempt. Retrying."
+            sleep "$((attempt * 10))"
+          done
       - name: Host Iroh peer prerequisites
         run: |
           sudo apt-get update
@@ -73,7 +87,7 @@ jobs:
       - name: Run real sync and lifecycle assertions
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ inputs.extended && 36 || 35 }}
+          api-level: ${{ env.EMULATOR_API_LEVEL }}
           arch: x86_64
           target: google_apis
           profile: pixel_6
