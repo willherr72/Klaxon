@@ -4032,7 +4032,7 @@ test('the planner opens on the Board by default', { timeout: 120_000 }, async t 
 });
 
 test('on phones the Calendar tab and the pages behind More open their phone layouts', { timeout: 120_000 }, async t => {
-  const { page } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 844 } });
+  const { page, transport } = await openDevelopment(t, { hash: '', viewport: { width: 390, height: 844 } });
   await signIn(page);
   const bar = page.getByRole('navigation', { name: 'Planner', exact: true });
   const snap = name => process.env.KLAXON_SCREENSHOT_DIR
@@ -4063,6 +4063,14 @@ test('on phones the Calendar tab and the pages behind More open their phone layo
   await page.getByText('Nothing waiting. Dot’s suggestions show up here.').or(page.getByText("Nothing waiting. Dot's suggestions show up here.")).waitFor();
   assert.equal(new URL(page.url()).hash, '#/dot');
   assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 390, 'Dot');
+  const pick = page.getByRole('region', { name: 'Next up' }).getByRole('button', { name: /Calibrate the probe/ });
+  await pick.click();
+  const open = await transport.taskRequested.next();
+  assert.equal(open.args.publicId, 'bench/probe');
+  open.respond(task('bench/probe', 'Calibrate the probe', 'ready'));
+  await page.getByRole('region', { name: 'Task details' }).getByRole('button', { name: 'Close task' }).click();
+  await pick.waitFor();
+  assert.equal(new URL(page.url()).hash, '#/dot');
   await snap('dot');
   // Its last row opens the matching page of Settings, and Back shows the Settings list.
   await page.getByRole('link', { name: /^What Dot may do on its own/ }).click();

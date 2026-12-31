@@ -77,6 +77,11 @@ test("a scoped agent uses the versioned task API on the official local backend",
           assert.ok(!read.isError);
           assert.equal(read.structuredContent.title, patch.patch.title);
           assert.equal(read.structuredContent.revision, 2);
+          const next = await agent.callTool({ name: "get_next_up", arguments: {} });
+          assert.ok(!next.isError);
+          assert.equal(next.structuredContent.recommendations[0].publicId, command.publicId);
+          const shown = await owner.query(ref("agenda:nextUp"), { workspaceId: workspace._id, localDate: next.structuredContent.localDate });
+          assert.deepEqual(next.structuredContent, { ...scope, ...shown });
           const context = await agent.callTool({ name: "get_planning_context",
             arguments: { date: "2026-11-26", timezone: "America/Chicago" } });
           assert.ok(!context.isError);

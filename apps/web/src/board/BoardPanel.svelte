@@ -12,6 +12,7 @@
   import { reminderHref } from '../planner-route';
   import { settingsPage } from '../settings/settings-page.svelte';
   import AgentPlanReview from '../settings/AgentPlanReview.svelte';
+  import NextUp from '../dot/NextUp.svelte';
   import { backLayer } from '../ui/back-layer.svelte';
   import { sheetDrag } from '../ui/gestures';
   import Icon from '../ui/Icon.svelte';
@@ -67,7 +68,7 @@
   const openPanel = $derived(!phone || sheetOpen ? panel : undefined);
   let reminders = $state<{ items: Reminder[]; partial: boolean }>();
   let errors = $state<Partial<Record<BoardPanel, string>>>({});
-  let denied = false;
+  let denied = $state(false);
   const zoned = $derived(timezone ? calendarClock(timezone) : undefined);
   const timeFormat = $derived(new Intl.DateTimeFormat(undefined, { timeZone: timezone || 'UTC', hour: 'numeric', minute: '2-digit' }));
   const dayTimeFormat = $derived(new Intl.DateTimeFormat(undefined, {
@@ -488,6 +489,10 @@
       <header class="board-panel-head"><h2>Dot's plan</h2><a class="board-panel-link" href="#/settings" onclick={() => settingsPage.request = 'agents'}>Planning settings</a></header>
       <p class="board-panel-hint"><a class="board-panel-link" href="#/dot">Open Dot for today’s briefing and all suggestions</a></p>
       <div class="board-dot">
+        {#if !denied}
+          <NextUp {client} {workspaceId} today={zoned?.date(now) ?? ''} {connectionCount} {disabled}
+            onOpenTask={openTask} {onUnauthenticated} {onWorkspaceUnavailable} />
+        {/if}
         <AgentPlanReview {client} {workspaceId} {disabled} {onUnauthenticated} inline />
       </div>
     {/if}

@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.35] — 2026-12-31
+
+### Klaxon Planner
+
+- **Next up.** Open Dot or the Board’s Dot panel to see a suggested task, the first unfinished step and why it comes first. Expand the queue to see other choices and what’s on hold. When a P1 depends on other work, Klaxon can recommend an available prerequisite.
+- **Ask Dot about the queue.** Connected agents with planning read access can use `get_next_up` to explain the same recommendations. Reading them leaves tasks, plans and priorities unchanged.
+
 ## [2.0.34] — 2026-12-21
 
 ### Klaxon Planner

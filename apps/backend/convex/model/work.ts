@@ -154,6 +154,7 @@ export const workTables = {
     .index("by_workspace_status", ["workspaceId", "status"])
     .index("by_workspace_status_rank", ["workspaceId", "status", "rank", "rankTieBreak"])
     .index("by_workspace_status_backlog_rank", ["workspaceId", "status", "tracksPullRequest", "rank", "rankTieBreak"])
+    .index("by_workspace_backlog_priority", ["workspaceId", "status", "tracksPullRequest", "priority", "rank", "rankTieBreak"])
     .index("by_workspace_status_planned_date", ["workspaceId", "status", "plannedDate"])
     .index("by_workspace_status_planned_rank", ["workspaceId", "status", "plannedDate", "rank", "publicId"])
     .index("by_workspace_status_completion_plan", ["workspaceId", "status", "backlogCompletedOn", "plannedDate", "rank", "publicId"])
@@ -185,6 +186,7 @@ export const workTables = {
     rank: v.number(),
   })
     .index("by_workspace_task_rank", ["workspaceId", "taskId", "rank", "publicId"])
+    .index("by_workspace_task_completion_rank", ["workspaceId", "taskId", "completed", "rank", "publicId"])
     .index("by_workspace_public_id", ["workspaceId", "publicId"]),
 
   retiredStepIds: defineTable({ workspaceId: v.id("workspaces"), publicId: v.string(), deletedAt: instant })

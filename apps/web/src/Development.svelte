@@ -1585,7 +1585,7 @@
 {#snippet dotPage(active: Session, personal: Workspace)}
   {#key [active, personal._id]}
     <DotPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
-      disabled={accountBusy} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
+      disabled={accountBusy} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
   {/key}
 {/snippet}

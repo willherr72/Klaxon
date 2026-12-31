@@ -115,6 +115,7 @@ import type * as model_linearOAuthCallback from "../model/linearOAuthCallback.js
 import type * as model_linearRefresh from "../model/linearRefresh.js";
 import type * as model_linearWebhookBinding from "../model/linearWebhookBinding.js";
 import type * as model_linearWebhookHttp from "../model/linearWebhookHttp.js";
+import type * as model_nextUp from "../model/nextUp.js";
 import type * as model_oauthServerConfig from "../model/oauthServerConfig.js";
 import type * as model_oauthServerHttp from "../model/oauthServerHttp.js";
 import type * as model_oauthServerPages from "../model/oauthServerPages.js";
@@ -289,6 +290,7 @@ declare const fullApi: ApiFromModules<{
   "model/linearRefresh": typeof model_linearRefresh;
   "model/linearWebhookBinding": typeof model_linearWebhookBinding;
   "model/linearWebhookHttp": typeof model_linearWebhookHttp;
+  "model/nextUp": typeof model_nextUp;
   "model/oauthServerConfig": typeof model_oauthServerConfig;
   "model/oauthServerHttp": typeof model_oauthServerHttp;
   "model/oauthServerPages": typeof model_oauthServerPages;

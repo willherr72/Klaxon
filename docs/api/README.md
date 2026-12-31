@@ -107,6 +107,18 @@ includes `error.currentRevision`. Versioned JSON responses use `Cache-Control: n
 
 A planning-sensitive task edit can return `TASK_PLAN_REVIEW_LIMIT` when the server cannot identify every affected published plan within its indexed read limits. The entire edit rolls back. A title-only edit can still succeed.
 
+## Next up
+
+`POST /api/v1/planning/next-up` takes `workspacePublicId`. The equivalent MCP tool `get_next_up` takes no arguments. Both require an owner's `planning:read` grant. The query uses the workspace time zone and the same selection as the Dot page. It does not run an agent, reserve work or modify a plan. Recommendation data is workspace content and confers no permission to execute.
+
+- `localDate` and `timezone` identify today's planning day. `eligibleCount` and `heldCount` count individual in-scope tasks considered, including those beyond the displayed results. If `partial` is true these counts and rankings describe a sample. Do not assume a missing task is done or that the queue is empty.
+- `recommendations` returns up to five ranked tasks with public IDs, revisions, status, priority, reasons, the number of direct dependents with just this prerequisite left (`unlocks`), `neededForP1`, and the first incomplete `nextStep` when present. `due` is a local day. An imported deadline near the creation timestamp gets `checkDeadline` and no deadline boost.
+- `holds` lists up to five groups with `kind`, `reason`, `count`, `followUpDue` and up to eight tasks each. An identical nonempty waiting reason within the same project, or among unassigned cards, groups a wait. It cannot prove the dependency was satisfied. A follow-up date never releases a hold.
+
+Klaxon considers Ready, In progress and Waiting tasks within the owner's planning scope, excluding archived projects and automatic pull request tracking cards. Waiting, future planned or start dates, conflicting legacy dates, and any prerequisite without a verified Done status prevent a recommendation. Available P1s come first, followed by work needed for blocked P1s, then deadlines through tomorrow, direct unlocks, priority, work underway, today's plans, earlier plans and board order. A P1 can lift eligible upstream work through a dependency chain. It cannot bypass an explicit wait or change any stored priority.
+
+The query reads up to 21 rows of each status in board order. For lists longer than 20 it also samples P1s, P2s, near deadlines, today's plans and due follow-ups. It checks at most 32 additional predecessor IDs in up to three rounds, including eligible prerequisites outside that sample. A truncated scan or exhausted lookup budget sets `partial`. Missing evidence keeps the dependent on hold. For a full inventory use the paginated task reads with a task read grant.
+
 ## Planning context
 
 `POST /api/v1/planning/context` requires `planning:read` and a body containing
@@ -190,6 +202,7 @@ Clients can use the annotations from `tools/list` to explain an operation before
 | `get_reminder` | `reminders/get` | Reminder read under the reminder write grant, which already returns whole reminders in its receipts. Returns the reminder's description (its notes and to-dos), revision, repeat rule, linked task public ID and current occurrence, or `NOT_FOUND`. |
 | `complete_reminder` | `reminders/complete` | Reminder write. Marks the current occurrence done, as the app's Done does, at the expected revision and occurrence public ID; its pending delivery is cancelled. A one-time reminder becomes `completed`; a repeating reminder closes this occurrence and moves to its next one. Never deletes the reminder or completes its linked task. Retry with the same operation ID replays the receipt. |
 | `list_calendar`, `get_day_plan` | `calendar/list`, `planning/day` | Planning read. Supply local date and IANA timezone. Calendar also takes day or week and returns at most 100 blocks and 100 visible meetings with partial indicators. |
+| `get_next_up` | `planning/next-up` | Owner planning read. Today's recommendations and holds. No MCP arguments. |
 | `list_earlier_planned_tasks` | `planning/earlier-tasks` | Planning read. Supply the exclusive local date in `beforeDate`. Accepts optional `cursor` and `limit`. |
 | `preview_plan`, `apply_plan` | `planning/preview`, `planning/apply` | Separate planning preview and apply scopes, each requiring write membership. The owner can review in Settings. See below. |
 | `publish_briefing`, `carry_forward_task` | `planning/briefing`, `planning/carry-forward` | Planning apply. Direct writes require automatic mode. Briefing targets one local date and expected day-plan revision. Carry-forward names the task, its revision and the source and destination dates. |

@@ -521,7 +521,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 });
               } else if (['projects:list', 'steps:list', 'links:list', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status',
                 // Read by the Tasks and Notes pages and the phone Projects page; empty unless a test scripts them.
-                'agenda:unplannedCommitments', 'dayNotes:get', 'organization:lanes',
+                'agenda:unplannedCommitments', 'agenda:nextUp', 'dayNotes:get', 'organization:lanes',
                 // Read by the phone Settings list for its Workspaces row.
                 'workspaces:getStartupPreference',
                 // The workspace's tags, read by Settings, the Board, task details and the phone Tasks page; none unless a test adds them.
@@ -540,6 +540,9 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   'reminders:get': fixture.reminder?.(args) ?? null,
                   'delivery:status': { available: false, enabled: false, grantRevision: 0, device: null },
                   'agenda:unplannedCommitments': { items: [], nextCursor: null },
+                  'agenda:nextUp': { localDate: args.localDate, timezone: 'UTC', partial: false,
+                    eligibleCount: 1, heldCount: 0, holds: [],
+                    recommendations: [{ ...task('bench/probe', 'Calibrate the probe', 'ready'), reasons: ['Ready'] }] },
                   'dayNotes:get': { note: null },
                   'organization:lanes': { lanes: [], partial: false },
                   'workspaces:getStartupPreference': { revision: 0, isStartup: false, isPersonal: true },

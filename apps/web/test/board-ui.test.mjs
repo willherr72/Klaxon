@@ -57,6 +57,8 @@ before(async () => {
           verification: 'verified', pullRequest: { sourceUpdatedAt: Date.now(), ...pullRequest } });
         const responses = {
           'planning:getPreferences': () => ({ timezone: 'UTC', publicId: 'prefs', revision: 1 }),
+          'agenda:nextUp': () => ({ partial: false, eligibleCount: 1, heldCount: 0, holds: [],
+            recommendations: [{ publicId: 't-next', title: 'Check assembly dates', reasons: ['P2'], priority: 'high' }] }),
           'agenda:board': args => scenario === 'error' ? new ConvexError({ code: 'INTERNAL' })
             : scenario === 'signed-out' ? new ConvexError('UNAUTHENTICATED') : { from: args.from, columns: columns(args.from).map(column =>
               column.localDate === args.today?.localDate ? { ...column, tasks: [...column.tasks.slice(0, 2),
@@ -390,6 +392,8 @@ test('the side panel shows the schedule, plans backlog items and lists pull requ
   // Dot's waiting suggestions are offered from the toolbar and open its panel.
   await page.getByRole('button', { name: 'Dot has 2 suggestions' }).click();
   assert.equal(await panel.getByRole('tab', { name: "Dot's plan" }).getAttribute('aria-selected'), 'true');
+  await panel.getByRole('region', { name: 'Next up' }).getByRole('button', { name: /Check assembly dates/ }).click();
+  assert.equal(await page.getByRole('status', { name: 'Opened task' }).textContent(), 't-next');
   await panel.getByRole('tab', { name: 'Calendar' }).click();
   // A private meeting without a title shows as Busy; a time block opens its task.
   assert.equal(await schedule.getByText('Busy', { exact: true }).count(), 1);
