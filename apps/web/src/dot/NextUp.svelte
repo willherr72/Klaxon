@@ -2,6 +2,9 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { errorCode } from '../contracts';
+  import { t3ThreadUrl } from '../task-detail/t3-thread';
+  import WorkStatus from '../WorkStatus.svelte';
+  import type { Work } from '../work-tracking';
   import Icon from '../ui/Icon.svelte';
   import { watchQuery } from '../watch-query';
 
@@ -9,7 +12,7 @@
   type Choice = Task & { reasons: string[]; nextStep?: { title: string } };
   type Hold = { kind: 'waiting' | 'future' | 'dependency' | 'schedule'; reason: string;
     tasks: Task[]; count: number; followUpDue: boolean };
-  type Queue = { eligibleCount: number; heldCount: number; partial: boolean; recommendations: Choice[]; holds: Hold[] };
+  type Queue = { tracked?: (Task & { work: Work; sessionUrl?: string })[]; eligibleCount: number; heldCount: number; partial: boolean; recommendations: Choice[]; holds: Hold[] };
   const nextUp = makeFunctionReference<'query', { workspaceId: string; localDate: string }, Queue>('agenda:nextUp');
 
   let { client, workspaceId, today, connectionCount, disabled, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
@@ -74,7 +77,32 @@
     {#if first}
       {@render choice(first, 1)}
     {:else}
-      <p>{queue.partial || queue.heldCount ? 'No available work among the tasks checked.' : 'No ready or in-progress tasks in planning scope.'}</p>
+      <p>{queue.partial || queue.heldCount || queue.tracked?.length ? 'No available work among the tasks checked.' : 'No ready or in-progress tasks in planning scope.'}</p>
+    {/if}
+    {#if queue.tracked?.length}
+      <section class="tracked" aria-label="Work tracking">
+        <div class="heading">
+          <h3>Work tracking</h3>
+          <span>T3 · {queue.tracked.length}</span>
+        </div>
+        {#each queue.tracked as item (item.publicId)}
+          {@const href = t3ThreadUrl(item.sessionUrl ?? '')}
+          <div class="work-row">
+            <button type="button" {disabled} data-quick-task={item.publicId} onclick={() => onOpenTask(item.publicId)}>
+              <span class="copy">
+                <span class="title">{#if item.priority === 'urgent'}<strong class="urgent">P1 · </strong>{/if}{item.title}</span>
+                <WorkStatus work={item.work} />
+              </span>
+              <Icon name="right" size={15} />
+            </button>
+            {#if href}
+              <a {href} rel="noopener noreferrer" target="_blank" aria-label={'Open T3 session for ' + item.title}>
+                <Icon name="link" size={14} /> T3
+              </a>
+            {/if}
+          </div>
+        {/each}
+      </section>
     {/if}
     {#if queue.recommendations.length > 1 || queue.holds.length}
       <details class="queue">
@@ -178,6 +206,14 @@
   .next button :global(svg) { color: var(--planner-text-muted); }
   .queue .pick + .pick, .next .hold { border-block-start: 1px solid var(--planner-border); }
   .next .hold, .hint { padding-block-start: 8px; }
+  .tracked { margin-block: 12px 4px; }
+  .next .tracked h3 { margin: 0; color: var(--planner-text); }
+  .work-row { display: flex; align-items: center; gap: 8px; border-block-start: 1px solid var(--planner-border); }
+  .next .tracked button { flex: 1; min-inline-size: 0; padding: 8px 4px; font-size: 13px; }
+  .work-row a {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    min-inline-size: 44px; min-block-size: 44px; color: var(--planner-accent); font-size: 12px;
+  }
   .next .held { font-size: 13px; }
   @media (min-width: 50.01rem) {
     .next button, .next summary { min-block-size: 32px; }

@@ -16,8 +16,8 @@ import { readNextUp } from "./model/nextUp";
 export const nextUp = query({
   args: { workspaceId: v.id("workspaces"), localDate: v.string() },
   handler: async (ctx, { workspaceId }) => {
-    await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
-    return readNextUp(ctx.db, workspaceId);
+    const { role, workspace } = await authorize(ctx.db, workspaceId, requireSessionUser(await getAuthUserId(ctx)), "read");
+    return readNextUp(ctx.db, workspaceId, role === "owner" ? { ownerId: workspace.ownerId, sessionLinks: true } : undefined);
   },
 });
 

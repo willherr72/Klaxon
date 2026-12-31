@@ -110,6 +110,9 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
           throw new Error(slot.refreshFailure ?? 'retry-required');
         }
         return slot.access ?? transport.nativeGrant.accessToken;
+      case 't3_thread_status':
+        if (!slot.readThread) unexpected.push(command);
+        return slot.readThread?.(args);
       case 'open_external':
         (slot.opened ??= []).push(args);
         if (slot.openFailure) throw new Error(slot.openFailure);
@@ -1704,3 +1707,25 @@ for (const platform of ['windows', 'linux', 'android']) {
     assert.equal(await page.evaluate(() => Object.keys(globalThis.localStorage).some(key => key.startsWith('klaxon:web-push-device:'))), false);
   });
 }
+
+test('the signed-in desktop syncs only metadata for an opted-in thread while the Inbox is open', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin);
+  const gate = Promise.withResolvers();
+  const { slot, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, resumeGate: gate.promise });
+  const url = 'https://app.t3.codes/threads/local/test';
+  transport.detailPages = { 'links:tracked': [{ publicId: 'test-link', revision: 4, canonicalUrl: url, previousAttempt: null }] };
+  const reports = [];
+  transport.onObservation = args => reports.push(args);
+  slot.readThread = args => {
+    assert.deepEqual(args, { url });
+    return { state: 'completed', updatedAt: '2026-01-01T00:00:00.000Z', title: 'Do not forward' };
+  };
+  gate.resolve();
+  await transport.queryAdded.next();
+  transport.publish([]);
+  await t.waitFor(() => assert.deepEqual(reports, [{
+    workspaceId: 'personal-workspace', publicId: 'test-link', expectedRevision: 4, previousAttempt: null,
+    observation: { state: 'completed', sourceUpdatedAt: 1767225600000 },
+  }]));
+});

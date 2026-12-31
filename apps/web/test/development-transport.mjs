@@ -519,7 +519,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                     }]);
                   },
                 });
-              } else if (['projects:list', 'steps:list', 'links:list', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status',
+              } else if (['projects:list', 'steps:list', 'links:list', 'links:tracked', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status',
                 // Read by the Tasks and Notes pages and the phone Projects page; empty unless a test scripts them.
                 'agenda:unplannedCommitments', 'agenda:nextUp', 'dayNotes:get', 'organization:lanes',
                 // Read by the phone Settings list for its Workspaces row.
@@ -628,6 +628,10 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
                   succeed({ targetPublicId: args.publicId, revision }); transition();
                 } });
+            } else if (message.udfPath === 'links:observe' && fixture.onObservation) {
+              fixture.onObservation(args);
+              succeed(null);
+              transition();
             } else if (message.udfPath === 'pullRequests:refreshNow') {
               // Opening Pull requests asks GitHub for updates; the fixture has no GitHub repositories.
               assert.deepEqual(args, { workspaceId: personal._id });

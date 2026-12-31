@@ -848,3 +848,28 @@ test('on a computer the page is a centred column with pointer-sized buttons, and
     await shot(empty, `dot-empty-desktop${tag}.png`);
   }
 });
+
+test('tracked work distinguishes run completion from task completion and flags old or unavailable observations', async t => {
+  const page = await open(t, { scenario: 'next', at: '2026-12-02T14:00:00Z' });
+  await page.getByRole('button', { name: /Review firmware startup logs/ }).waitFor();
+  await page.evaluate(() => {
+    const checkedAt = Date.now();
+    globalThis.updateNext({ tracked: [
+      { publicId: 'report', title: 'Measure thermal cycle', sessionUrl: 'https://app.t3.codes/threads/local/test', work: { state: 'completed', checkedAt } },
+      { publicId: 'input', title: 'Inspect board', work: { state: 'needs_input', checkedAt } },
+      { publicId: 'old', title: 'Check boot', work: { state: 'running', checkedAt: checkedAt - 3_600_000 } },
+      { publicId: 'down', title: 'Run tests', work: { state: 'waiting', checkedAt, unavailableAt: checkedAt + 1 } },
+    ] });
+  });
+  const work = page.getByRole('region', { name: 'Work tracking' });
+  await work.getByText(/Needs input/).waitFor();
+  await work.getByText(/Last known.*Running/).waitFor();
+  await work.getByText(/Unavailable.*Waiting/).waitFor();
+  const session = work.getByRole('link', { name: 'Open T3 session for Measure thermal cycle' });
+  assert.equal(await session.getAttribute('href'), 'https://app.t3.codes/threads/local/test');
+  const result = work.getByRole('button', { name: /Measure thermal cycle/ });
+  assert.match(await result.textContent(), /Ready for review/);
+  await result.click();
+  assert.equal(await page.evaluate(() => globalThis.openedTask), 'report');
+  assert.deepEqual(await writes(page), []);
+});

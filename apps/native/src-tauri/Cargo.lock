@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "klaxon-v2"
-version = "2.0.35"
+version = "2.0.36"
 dependencies = [
  "base64 0.22.1",
  "dbus",
@@ -2088,6 +2088,7 @@ dependencies = [
  "jni 0.21.1",
  "klaxon-legacy-import",
  "libc",
+ "percent-encoding",
  "regex",
  "reqwest",
  "ring",
@@ -2099,6 +2100,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tokio",
  "uuid",
  "webpki-roots",
  "webview2-com",
@@ -4176,6 +4178,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "windows-sys 0.61.2",
 ]

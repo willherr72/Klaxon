@@ -93,7 +93,9 @@ For “What should I do next?” call `get_next_up` with the owner's planning re
 
 For “Why isn't this task next?” check the holds, then the task and its explicit predecessors if task read is available. A shared note is a reason to investigate once. Verify each card before proposing completion. A recommendation never initiates a run. If the owner changes a priority through Dot, use the existing task write permission and revision checks, then reread Next up.
 
-When the owner takes work in T3, confirm the task is excluded in the planning policy before assuming it has left the queue. The owner can use **What Dot may do on its own → Edit → Exclude individual tasks** and later remove the exclusion. Next up has no access to T3 thread activity.
+When asked about work in T3, check `tracked` from `get_next_up`. Use the task title and the most recent confirmed `work.state`. Mention `needs_input` first. If `checkedAt` is missing, the desktop has yet to confirm the run. After five minutes or when `unavailableAt` is present, give the last known state and time and explain the uncertainty. A completed run is ready for review. The task stays open until a separate authorized action closes it. Never infer that a session passed review, merged, or deployed from its status.
+
+Tracked tasks stay out of recommendations. A pasted URL alone does not enable tracking. The owner can use **Track work** under the T3 link or **Exclude individual tasks** to remove a task from planning altogether. Check the current queue before assuming a task was handed back.
 
 ## Planning instructions
 

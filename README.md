@@ -45,7 +45,16 @@ Open **Dot → Next up** or choose **Dot’s plan** on the Board. The first card
 
 Set a task to P1 in its details to move it to the front when it’s available. If a P1 depends on another task, its available prerequisite moves up. The suggestion updates when the underlying tasks change. It never starts work or changes your calendar.
 
-If you take a task yourself in T3, open **Settings → Dot and agents → What Dot may do on its own → Edit**. Add it under **Exclude individual tasks** and save. Remove the exclusion when you want to hand it back. This also affects Dot’s planning scope. Klaxon does not monitor your T3 threads.
+To keep a task entirely outside Dot’s planning scope, use **Settings → Dot and agents → What Dot may do on its own → Edit → Exclude individual tasks**.
+
+## Track work in T3
+
+1. Copy the thread link from T3. In Klaxon open the task and go to **More options → External links**. Paste the link and choose **Add link**. If you already put the link in the task’s saved notes, choose **Add T3 link from notes**.
+2. Choose **Track work** on the session you want to follow. You can track one session per task. Other links stay as references.
+3. Keep Klaxon Planner open in that workspace on the Windows or Linux computer running the T3 session. The desktop checks the local T3 CLI about every two minutes while connected. A session on another computer needs Klaxon running there. You can see its updates on your phone.
+4. In **Dot → Work tracking** or the Board’s Dot panel, select the task to open its details or **T3** to see the session. **Needs input** means there is a request in T3. **Ready for review** means the run finished. Review the result before marking the task done.
+
+Next up skips tracked work even if a check fails. After five minutes without confirmation, Klaxon labels the status **Last known**. If you see **Waiting for the desktop**, check that the workspace is open on the computer hosting the session and that the T3 CLI is installed there. **Stop tracking** makes the task eligible for recommendations again, subject to the usual priorities and holds. It leaves the T3 session running. Completing or archiving a task pauses checks until you reopen it.
 
 ## Connect your tools
 

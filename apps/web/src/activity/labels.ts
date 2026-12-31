@@ -37,6 +37,7 @@ const actionLabels: Record<string, string> = {
   'deadline.propose': 'Deadline changes suggested',
   'deadline.change': 'Deadline changed from a suggestion',
   'deadline.set': 'Deadline changed as instructed',
+  'link.tracking': 'T3 work tracking changed',
   'link.add': 'Link added',
   'link.refresh_github': 'GitHub status refreshed',
   'github.pr_discovered': 'GitHub pull request imported',
