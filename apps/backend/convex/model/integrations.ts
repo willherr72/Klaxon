@@ -1,5 +1,5 @@
 import { defineTable } from "convex/server";
-import { v, type Infer } from "convex/values";
+import { v } from "convex/values";
 import {
   diagnostic,
   instant,
@@ -67,15 +67,14 @@ export const t3Observation = v.object({
 const t3Tracking = v.object({
   paused: v.optional(v.literal(true)),
   ownerId: v.id("users"),
-  last: v.optional(v.object({ ...t3Observation.fields, checkedAt: instant })),
-  unavailableAt: v.optional(instant),
 });
 
-export function workStatus({ last, unavailableAt }: Infer<typeof t3Tracking>) {
-  return { ...last, ...(unavailableAt !== undefined && { unavailableAt }) };
-}
-
 export const integrationTables = {
+  t3Observations: defineTable({
+    linkId: v.id("externalLinks"),
+    last: v.optional(v.object({ ...t3Observation.fields, checkedAt: instant })),
+    unavailableAt: v.optional(instant),
+  }).index("by_link", ["linkId"]),
   externalLinks: defineTable({
     ...workspaceMutableFields,
     taskId: v.id("tasks"),

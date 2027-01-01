@@ -6,26 +6,26 @@
   let now = $state(Date.now());
   $effect(() => {
     const checked = work.checkedAt;
-    if (!checked || paused || work.unavailableAt) return;
+    if (!checked || paused || work.unavailableAt || work.state === 'completed') return;
     const delay = checked + staleAfter - Date.now();
     if (delay <= 0) { now = Date.now(); return; }
     const timer = setTimeout(() => { now = Date.now(); }, delay);
     return () => clearTimeout(timer);
   });
-  const stale = $derived(!!work.checkedAt && now >= work.checkedAt + staleAfter);
+  const stale = $derived(work.state !== 'completed' && !!work.checkedAt && now >= work.checkedAt + staleAfter);
   const label = $derived(work.state && workLabels[work.state]);
   const attention = $derived(work.state === 'needs_input' || work.state === 'failed' || work.state === 'stopped');
 </script>
 
 <span class="work-status">
-  <span class:attention={Boolean(attention || stale || work.unavailableAt)}>
+  <span class:attention={Boolean(attention || work.unavailableAt)}>
     {#if paused}Tracking paused{label ? ' · ' + label : ''}
     {:else if work.unavailableAt}Unavailable{label ? ' · Last known · ' + label : ''}
     {:else if label}{stale ? 'Last known · ' : ''}{label}
     {:else}Waiting for the desktop to check T3{/if}
   </span>
   {#if work.checkedAt}
-    <time datetime={new Date(work.checkedAt).toISOString()}>Checked {format.format(work.checkedAt)}</time>
+    <time datetime={new Date(work.checkedAt).toISOString()}>Reported {format.format(work.checkedAt)}</time>
   {/if}
 </span>
 

@@ -6,7 +6,8 @@ import { mutation, query, type DatabaseReader } from "./_generated/server";
 import { authorize, requireSessionUser } from "./model/access";
 import { automaticImportsDeferred } from "./model/integrationCadenceJobs";
 import { t3ThreadUrl } from "./model/t3Thread";
-import { t3Observation, workStatus } from "./model/integrations";
+import { t3Observation } from "./model/integrations";
+import { clearObservation, observationFor, workStatus } from "./model/workStatus";
 import { runOperation } from "./model/operations";
 import { boundedPage } from "./model/pagination";
 import { addReference, linkByPublicId, referenceFields } from "./model/referenceStore";
@@ -75,7 +76,7 @@ export const list = query({
       return { ...identity, canonicalUrl, label, externalObjectId,
         ...(role === "owner" && provider === "t3" && editable(link) ? {
           canTrack: task.status !== "done" && task.status !== "archived",
-          ...(link.t3Tracking?.ownerId === userId && { work: workStatus(link.t3Tracking) }),
+          ...(link.t3Tracking?.ownerId === userId && { work: await workStatus(ctx.db, link._id) }),
         } : {}),
         ...(selected ? {githubRefresh: await refreshStatus(ctx.db, link, selected.connection, selected.repository, Date.now())} : {}),
         ...(pr ? {pullRequest: pr} : {}) };
@@ -117,6 +118,7 @@ export const apply = mutation({
           q.eq("workspaceId", workspaceId).eq("taskId", taskId).eq("t3Tracking.ownerId", userId)).first()) {
           throw new ConvexError({ code: "ALREADY_EXISTS" });
         }
+        if (!command.enabled) await clearObservation(db, link._id);
         await db.patch("externalLinks", link._id, {
           t3Tracking: command.enabled ? { ownerId: userId } : undefined, revision, updatedAt: now,
         });
@@ -125,6 +127,7 @@ export const apply = mutation({
       const fields = command.kind === "link.remove" ? { removedAt: now, githubPrKey: undefined } : referenceFields(command, true);
       const changedTarget = command.kind === "link.remove" || fields.githubPrKey !== link.githubPrKey;
       const clearTracking = !("canonicalUrl" in fields) || fields.canonicalUrl !== link.canonicalUrl;
+      if (clearTracking && link.t3Tracking) await clearObservation(db, link._id);
       await db.patch("externalLinks", link._id, { ...fields,
         ...(clearTracking && { t3Tracking: undefined }),
         ...(changedTarget && { githubPullRequest: undefined, githubRefreshJob: undefined }),
@@ -150,13 +153,23 @@ export const tracked = query({
       if (!canonicalUrl || link.provider !== "t3" || !editable(link) || link.removedAt !== undefined) return [];
       const task = await ctx.db.get("tasks", link.taskId);
       if (!task || task.workspaceId !== workspaceId || task.status === "done" || task.status === "archived") return [];
-      const { last, unavailableAt } = link.t3Tracking!;
-      return [{ publicId: link.publicId, revision: link.revision, canonicalUrl,
-        previousAttempt: unavailableAt ?? last?.checkedAt ?? null,
-        ...(unavailableAt !== undefined ? { last: null }
-          : last && { last: { state: last.state, sourceUpdatedAt: last.sourceUpdatedAt } }) }];
+      return [{ publicId: link.publicId, revision: link.revision, canonicalUrl }];
     }));
     return { ...result, page: rows.flat() };
+  },
+});
+
+// Shared by the desktop tracker and Dot. Subscribe to just the status of one
+// assignment so its siblings and the task queue stay cached when it changes.
+export const work = query({
+  args: { workspaceId: v.id("workspaces"), publicId: v.string(), revision: v.number() },
+  handler: async (ctx, { workspaceId, publicId, revision }) => {
+    const userId = requireSessionUser(await getAuthUserId(ctx));
+    await authorize(ctx.db, workspaceId, userId, "manage");
+    const link = await linkByPublicId(ctx.db, workspaceId, publicId);
+    if (!link || link.revision !== revision || link.removedAt !== undefined ||
+        link.t3Tracking?.ownerId !== userId || link.t3Tracking.paused) return null;
+    return workStatus(ctx.db, link._id);
   },
 });
 
@@ -165,8 +178,9 @@ export const tracked = query({
 // attempt guards two desktops returning the same poll out of order.
 export const observe = mutation({
   args: { workspaceId: v.id("workspaces"), publicId: v.string(), expectedRevision: v.number(),
-    previousAttempt: v.union(v.null(), v.number()), observation: v.union(v.null(), t3Observation) },
-  handler: async (ctx, { workspaceId, publicId, expectedRevision, previousAttempt, observation }) => {
+    previousAttempt: v.union(v.null(), v.number()), observation: v.union(v.null(), t3Observation),
+    newRun: v.optional(v.literal(true)) },
+  handler: async (ctx, { workspaceId, publicId, expectedRevision, previousAttempt, observation, newRun }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "manage");
     const link = await linkByPublicId(ctx.db, workspaceId, publicId);
@@ -176,16 +190,22 @@ export const observe = mutation({
     const current = link.t3Tracking;
     if (current?.ownerId !== userId || link.provider !== "t3" || !editable(link)
       || task.status === "done" || task.status === "archived") throw new ConvexError({ code: "INVALID_STATE" });
-    const last = current.last;
-    if ((current.unavailableAt ?? last?.checkedAt ?? null) !== previousAttempt) return;
+    const snapshot = await observationFor(ctx.db, link._id);
+    const last = snapshot?.last;
+    if ((snapshot?.unavailableAt ?? last?.checkedAt ?? null) !== previousAttempt) return;
     const now = Math.max(Date.now(), (previousAttempt ?? 0) + 1);
     if (observation) {
       const at = observation.sourceUpdatedAt;
       if (!Number.isSafeInteger(at) || at < 0 || at > now + 300_000) throw new ConvexError({ code: "INVALID_ARGUMENT" });
       if (last && at < last.sourceUpdatedAt) return;
-    }
-    await ctx.db.patch("externalLinks", link._id, { t3Tracking: observation
-      ? { ownerId: userId, last: { ...observation, checkedAt: now } }
-      : { ...current, unavailableAt: now } });
+      if (last?.state === observation.state && snapshot?.unavailableAt === undefined) {
+        if (!newRun || observation.state !== "completed" || at <= last.sourceUpdatedAt) return;
+      }
+    } else if (snapshot?.unavailableAt !== undefined) return;
+    const value = observation
+      ? { linkId: link._id, last: { ...observation, checkedAt: now } }
+      : { linkId: link._id, last, unavailableAt: now };
+    if (snapshot) await ctx.db.replace("t3Observations", snapshot._id, value);
+    else await ctx.db.insert("t3Observations", value);
   },
 });

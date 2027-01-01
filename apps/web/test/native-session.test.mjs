@@ -110,6 +110,9 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
           throw new Error(slot.refreshFailure ?? 'retry-required');
         }
         return slot.access ?? transport.nativeGrant.accessToken;
+      case 't3_resumed':
+        if (!slot.checkProject) unexpected.push(command);
+        return slot.checkProject?.(args);
       case 't3_thread_status':
         if (!slot.readThread) unexpected.push(command);
         return slot.readThread?.(args);
@@ -1714,12 +1717,12 @@ test('the signed-in desktop syncs only metadata for an opted-in thread while the
   const gate = Promise.withResolvers();
   const { slot, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, resumeGate: gate.promise });
   const url = 'https://app.t3.codes/threads/local/test';
-  transport.detailPages = { 'links:tracked': [{ publicId: 'test-link', revision: 4, canonicalUrl: url, previousAttempt: null }] };
+  transport.detailPages = { 'links:tracked': [{ publicId: 'test-link', revision: 4, canonicalUrl: url }] };
   const reports = [];
   transport.onObservation = args => reports.push(args);
   slot.readThread = args => {
     assert.deepEqual(args, { url });
-    return { state: 'completed', updatedAt: '2026-01-01T00:00:00.000Z', title: 'Do not forward' };
+    return { state: 'completed', updatedAt: '2026-01-01T00:00:00.000Z', projectId: 'private', title: 'Do not forward' };
   };
   gate.resolve();
   await transport.queryAdded.next();
@@ -1728,4 +1731,45 @@ test('the signed-in desktop syncs only metadata for an opted-in thread while the
     workspaceId: 'personal-workspace', publicId: 'test-link', expectedRevision: 4, previousAttempt: null,
     observation: { state: 'completed', sourceUpdatedAt: 1767225600000 },
   }]));
+});
+
+test('the desktop keeps a completed thread quiet until the local project signals resumed work', async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin);
+  const gate = Promise.withResolvers();
+  const { page, slot, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, resumeGate: gate.promise });
+  const url = 'https://app.t3.codes/threads/local/test';
+  const reports = [], reads = [], projects = [];
+  await page.clock.install();
+  transport.detailPages = { 'links:tracked': [{ publicId: 'test-link', revision: 4, canonicalUrl: url }] };
+  transport.work = () => ({ state: 'completed', checkedAt: 42, sourceUpdatedAt: 1767225600000 });
+  transport.onObservation = args => reports.push(args);
+  slot.readThread = args => {
+    reads.push(args);
+    return projects.length ? { state: 'running', updatedAt: '2026-01-01T00:04:00Z' }
+      : { state: 'completed', projectId: 'bench', runId: 'local', updatedAt: '2026-01-01T00:00:00Z' };
+  };
+  slot.checkProject = args => { projects.push(args); return [url]; };
+  gate.resolve();
+  await transport.queryAdded.next();
+  transport.publish([]);
+  await t.waitFor(() => assert.deepEqual(reads, [{ url }]));
+  // The Convex client closes a socket after a minute without server
+  // traffic. Keep this connection alive while advancing the desktop clock.
+  const advance = async () => {
+    for (let i = 0; i < 5; i++) {
+      for (const socket of transport.sockets) socket.ping();
+      await page.clock.fastForward(30_100);
+    }
+  };
+  await advance();
+  assert.deepEqual(reports, []);
+  assert.deepEqual(reads, [{ url }]);
+  await advance();
+  await t.waitFor(() => assert.deepEqual(reports, [{
+    workspaceId: 'personal-workspace', publicId: 'test-link', expectedRevision: 4, previousAttempt: 42,
+    observation: { state: 'running', sourceUpdatedAt: 1767225840000 },
+  }]));
+  assert.deepEqual(projects, [{ projectId: 'bench', sessions: [{ url, runId: 'local' }] }]);
+  assert.deepEqual(reads, [{ url }, { url }]);
 });

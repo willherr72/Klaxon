@@ -156,6 +156,16 @@ In the second rehearsal, the source recorded one simulated provider acceptance f
 
 ## Free limits and headroom
 
+### T3 work tracking
+
+The desktop tracks assignments with `links:tracked`. Dot and the desktop subscribe to `links:work` for each relevant link. Each transition replaces one snapshot in `t3Observations`. Handback, URL replacement and removal delete the snapshot. The live Next up query reads assignments only. Dot’s on-demand planning API includes the corresponding status snapshots.
+
+On December 31, 2026, a disposable Linux Convex backend (`precompiled-2026-11-21-cf39368`) ran 25 synthetic tasks with 1 KiB descriptions and five tracked sessions. A timestamp-only report and three state changes produced three updates to the changed link. The assignment and Next up queries each ran just once at subscription time. The transition from running to completed used 3,169 bytes of database I/O and the corresponding status query read 1,433 bytes. The same transition on the original unreleased tracker (`4c92f70`) used 5,275 bytes and reread 48,166 bytes across the two subscriptions. A separate run confirmed that a second completion detected between checks also refreshes only the affected status. Loading the queue and assignment page used 47,502 bytes.
+
+For a 30-day planning estimate, allow 20 changes per thread per day, two uncached status reads per change, and one daily reload of the queue, assignments and ten status reads. That works out to about 20 MB for tracking. The [usage regression](../apps/backend/test/workTracking.test.ts) checks a 100 MB target using the test runtime’s document counters. The [desktop tests](../apps/web/test/work-tracking.test.mjs) also simulate a day without status changes. These figures exclude normal planner traffic, extra views, planning API requests and other deployments. Confirm real headroom in Team → Usage.
+
+### Other planner operations
+
 The dedicated agent day-plan read resolves the saved focus list and checks for calendar conflicts when needed. In a synthetic workspace with 25 tasks and no plan for the requested date, the query used 8 index ranges and read 4 documents, including credential and workspace authorization. The previous implementation used 164 index ranges in the same fixture. With a saved plan already marked for review and 24 focus tasks, the query used 28 ranges and read 25 documents to return the first 20 focus IDs. These are local `convex-test` transaction counters for the query behind `get_day_plan`. MCP transport, quota accounting and hosted billing are outside that measurement. [Read-budget regression](../apps/backend/test/agentMcp.test.ts)
 
 On the official loopback backend, the MCP client read the same empty plan and full context in a separate workspace containing one task. The backend reported 4 documents read by the day-plan query and 7 by the context query on their first uncached executions. After approval of a populated plan, both tools returned the same plan revision, focus IDs and briefing. [Registered MCP acceptance test](../apps/backend/test/agent.session.mjs)

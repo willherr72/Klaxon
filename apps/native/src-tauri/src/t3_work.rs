@@ -1,10 +1,10 @@
-//! Read one explicitly tracked session on this machine. Only a state and
-//! timestamp cross the WebView boundary. Never forward CLI output or errors.
+//! Read opted-in sessions locally. Identifying information for resumed
+//! work stays on this desktop. Never forward raw CLI output or errors.
 #[cfg(target_os = "linux")]
 use crate::linux::trusted;
 #[cfg(windows)]
 use crate::windows_owner_session::is_trusted_owner_window as trusted;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Command, time::timeout};
 
@@ -16,6 +16,17 @@ const PREFIX: &str = "https://app.t3.codes/threads/";
 pub(super) struct Status {
     state: &'static str,
     updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CompletedThread {
+    url: String,
+    run_id: Option<String>,
 }
 
 fn thread_id(url: &str, local: &str) -> Result<String, &'static str> {
@@ -77,10 +88,32 @@ fn observation(bytes: &[u8], url: &str, id: &str) -> Result<Status, &'static str
         _ => return Err(UNAVAILABLE),
     };
     let updated_at = thread["updatedAt"].as_str().ok_or(UNAVAILABLE)?.to_owned();
-    Ok(Status { state, updated_at })
+    let project_id = thread["projectId"]
+        .as_str()
+        .filter(|id| state == "completed" && project_id_safe(id))
+        .map(str::to_owned);
+    Ok(Status {
+        state,
+        updated_at,
+        project_id,
+        run_id: thread["latestRunId"]
+            .as_str()
+            .filter(|_| state == "completed")
+            .map(str::to_owned),
+    })
 }
 
-async fn read_local(url: &str) -> Result<Status, &'static str> {
+// The CLI also accepts paths in --project. Only pass an opaque project ID.
+fn project_id_safe(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+}
+
+fn environment() -> Result<(PathBuf, String), &'static str> {
     let home = std::env::var_os("T3CODE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::home_dir().map(|p| p.join(".t3")))
@@ -90,7 +123,10 @@ async fn read_local(url: &str) -> Result<Status, &'static str> {
     // checked by a different computer as unavailable.
     let local =
         std::fs::read_to_string(home.join("userdata/environment-id")).map_err(|_| "remote")?;
-    let id = thread_id(url, local.trim())?;
+    Ok((home, local.trim().to_string()))
+}
+
+async fn run_cli(home: PathBuf, args: &[&str], max: u64) -> Result<Vec<u8>, &'static str> {
     let bin = home.join("bin");
     #[cfg(windows)]
     let cli = if bin.join("t3.exe").is_file() {
@@ -118,7 +154,7 @@ async fn read_local(url: &str) -> Result<Status, &'static str> {
     }
     let mut child = command
         .current_dir(home)
-        .args(["thread", "show", &id, "--messages", "0", "--json"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -126,7 +162,6 @@ async fn read_local(url: &str) -> Result<Status, &'static str> {
         .spawn()
         .map_err(|_| UNAVAILABLE)?;
     let mut bytes = Vec::new();
-    let max = 128 * 1024;
     child
         .stdout
         .take()
@@ -138,6 +173,18 @@ async fn read_local(url: &str) -> Result<Status, &'static str> {
     if bytes.len() >= max as usize || !child.wait().await.is_ok_and(|status| status.success()) {
         return Err(UNAVAILABLE);
     }
+    Ok(bytes)
+}
+
+async fn read_local(url: &str) -> Result<Status, &'static str> {
+    let (home, local) = environment()?;
+    let id = thread_id(url, &local)?;
+    let bytes = run_cli(
+        home,
+        &["thread", "show", &id, "--messages", "0", "--json"],
+        128 * 1024,
+    )
+    .await?;
     observation(&bytes, url, &id)
 }
 
@@ -152,6 +199,73 @@ pub(super) async fn t3_thread_status(
     timeout(Duration::from_secs(15), read_local(&url))
         .await
         .map_err(|_| UNAVAILABLE)?
+}
+
+// Check the project's summary list once for all sleeping assignments. Return
+// only previously supplied URLs that need an authoritative individual read.
+fn resumed_urls(
+    bytes: &[u8],
+    project: &str,
+    local: &str,
+    sessions: &[CompletedThread],
+) -> Result<Vec<String>, &'static str> {
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
+    let mut resumed = Vec::new();
+    for CompletedThread { url, run_id } in sessions {
+        let id = thread_id(url, local)?;
+        let Some(row) = rows.iter().find(|row| {
+            row["threadId"] == id && row["link"] == *url && row["projectId"] == project
+        }) else {
+            continue;
+        };
+        let another_run = run_id
+            .as_deref()
+            .zip(row["latestRunId"].as_str())
+            .is_some_and(|(old, current)| old != current);
+        if another_run
+            || row["status"] != "completed"
+            || row["waitingForInput"] == true
+            || row["pendingBackgroundTasks"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty())
+            || row["pullRequests"]
+                .as_array()
+                .is_some_and(|prs| prs.iter().any(|pr| pr["watching"] == true))
+        {
+            resumed.push(url.clone());
+        }
+    }
+    Ok(resumed)
+}
+
+#[tauri::command]
+pub(super) async fn t3_resumed(
+    window: tauri::WebviewWindow,
+    project_id: String,
+    sessions: Vec<CompletedThread>,
+) -> Result<Vec<String>, &'static str> {
+    if !trusted(&window)
+        || !project_id_safe(&project_id)
+        || sessions.is_empty()
+        || sessions.len() > 100
+    {
+        return Err(UNAVAILABLE);
+    }
+    let (home, local) = environment()?;
+    for CompletedThread { url, .. } in &sessions {
+        if url.len() > 4096 {
+            return Err(UNAVAILABLE);
+        }
+        thread_id(url, &local)?;
+    }
+    let args = ["thread", "list", "--project", &project_id, "--json"];
+    let bytes = timeout(
+        Duration::from_secs(15),
+        run_cli(home, &args, 8 * 1024 * 1024),
+    )
+    .await
+    .map_err(|_| UNAVAILABLE)??;
+    resumed_urls(&bytes, &project_id, &local, &sessions)
 }
 
 #[cfg(test)]
@@ -177,6 +291,61 @@ mod tests {
             let url = format!("https://app.t3.codes/threads/local/{suffix}");
             assert!(thread_id(&url, "local").is_err());
         }
+    }
+
+    #[test]
+    fn completed_sessions_provide_only_a_safe_local_project_id_for_resume_checks() {
+        let mut thread = json!({"threadId":"mcp:launch:abc", "link":LINK, "status":"completed",
+            "updatedAt":"2026-12-31T12:00:00Z", "pendingRequestCount":0, "title":"private",
+            "projectId":"project-1"});
+        for (project, expected) in [
+            ("project-1", Some("project-1")),
+            ("--help", None),
+            ("/tmp", None),
+            ("bad%PATH%", None),
+            ("x&other", None),
+            ("", None),
+        ] {
+            thread["projectId"] = json!(project);
+            let response = json!({"thread":thread});
+            let status =
+                observation(response.to_string().as_bytes(), LINK, "mcp:launch:abc").unwrap();
+            assert_eq!(
+                serde_json::to_value(status)
+                    .unwrap()
+                    .get("projectId")
+                    .and_then(|p| p.as_str()),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn resume_scan_filters_by_identity_and_ignores_completed_and_unassigned_threads() {
+        let sessions = [CompletedThread {
+            url: LINK.to_string(),
+            run_id: Some("run-1".into()),
+        }];
+        let urls = vec![LINK.to_string()];
+        let mut row = json!({"projectId":"bench", "threadId":"mcp:launch:abc", "link":LINK, "status":"completed"});
+        let scan = |row: &serde_json::Value| {
+            let list = json!([row, {"link":"private", "projectId":"bench", "status":"running"}]);
+            resumed_urls(list.to_string().as_bytes(), "bench", "local", &sessions).unwrap()
+        };
+        assert!(scan(&row).is_empty());
+        row["latestRunId"] = json!("run-2");
+        assert_eq!(scan(&row), urls);
+        row["latestRunId"] = json!("run-1");
+        row["waitingForInput"] = json!(true);
+        assert_eq!(scan(&row), urls);
+        row["waitingForInput"] = json!(false);
+        row["status"] = json!("running");
+        assert_eq!(scan(&row), urls);
+        row["projectId"] = json!("other");
+        assert!(scan(&row).is_empty());
+        row["projectId"] = json!("bench");
+        row["threadId"] = json!("other");
+        assert!(scan(&row).is_empty());
     }
 
     #[test]

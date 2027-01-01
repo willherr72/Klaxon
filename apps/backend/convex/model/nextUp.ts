@@ -6,7 +6,7 @@ import { addLocalDays, zonedClock } from "./calendarTime";
 import { deadlineSource } from "./deadlineSource";
 import { taskByPublicId, taskPriorities } from "./reads";
 import { t3ThreadUrl } from "./t3Thread";
-import { workStatus } from "./integrations";
+import { workStatus } from "./workStatus";
 import { readTimeline } from "./taskTimeline";
 
 type Task = Doc<"tasks">;
@@ -234,14 +234,25 @@ async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { 
       if (link) byTask.set(task._id, link);
     }));
   }
-  const tracked = [...tasks.values()].flatMap(task => {
+  const assignments = [...tasks.values()].flatMap(task => {
     const link = byTask.get(task._id);
     if (!link?.t3Tracking || link.removedAt !== undefined) return [];
-    const sessionUrl = sessionLinks ? t3ThreadUrl(link.canonicalUrl ?? "") : undefined;
-    return [{ ...summary(task), work: workStatus(link.t3Tracking), ...(sessionUrl && { sessionUrl }) }];
-  });
+    return [{ task: summary(task), link }];
+  }).sort((a, b) => priority(a.task) - priority(b.task));
+  if (sessionLinks) {
+    // The live app subscribes to each snapshot separately. A change of
+    // status cannot affect whether this task is already assigned.
+    const tracked = assignments.map(({ task, link }) => ({
+      ...task, link: { publicId: link.publicId, revision: link.revision },
+      sessionUrl: t3ThreadUrl(link.canonicalUrl ?? ""),
+    }));
+    return { tracked, partial };
+  }
+  // One-shot planning reads include snapshots, never session identifiers.
+  const tracked = await Promise.all(assignments.map(async ({ task, link }) =>
+    ({ ...task, work: await workStatus(db, link._id) })));
   const attention = (state: string | undefined) => Number(state === "needs_input" || state === "failed" || state === "stopped");
-  tracked.sort((a, b) => attention(b.work.state) - attention(a.work.state) || priority(a) - priority(b));
+  tracked.sort((a, b) => attention(b.work.state) - attention(a.work.state));
   return { tracked, partial };
 }
 

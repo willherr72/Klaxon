@@ -548,7 +548,7 @@
             {#if !readOnly && editable(link)}
               {#if link.canTrack}
                 <p class="tracking-hint">{#if link.work}
-                  Keep Klaxon open on the computer running T3. It checks every two minutes.
+                  Keep Klaxon open on the computer running T3. It reports changes and checks for resumed work after completion.
                 {:else}
                   Keep this task out of Next up while T3 works. Klaxon shares only the session status and time.
                 {/if}</p>

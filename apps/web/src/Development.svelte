@@ -4,8 +4,9 @@
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
   import { watchPages } from './watch-pages';
-  import { createWorkTracker, observe, tracked, type TrackedLink } from './work-tracking';
+  import { createWorkTracker, observe, tracked, type Thread } from './work-tracking';
   import { watchQuery } from './watch-query';
+  import { watchWork } from './watch-work';
   import { suggestions } from './dot/suggestions.svelte';
   import {
     api, conflictRevision, editableStatuses, errorCode, pageSize, taskPlanReviewLimitMessage, taskStatuses, titleLimit,
@@ -303,11 +304,22 @@
     const { client } = session;
     const workspaceId = workspace._id;
     const tracker = createWorkTracker(url => nativeInvoke('t3_thread_status', { url }),
-      report => client.mutation(observe, { workspaceId, ...report }));
-    const pages = watchPages<TrackedLink>(25, (paginationOpts, receive, fail) =>
+      report => client.mutation(observe, { workspaceId, ...report }),
+      (projectId, sessions) => nativeInvoke('t3_resumed', { projectId, sessions }));
+    const statuses = watchWork<Thread>(client, workspaceId, (links, snapshots) => {
+      void tracker.update(links.flatMap(link => {
+        const work = snapshots.get(link.publicId);
+        if (!work) return [];
+        const { state, sourceUpdatedAt, unavailableAt, checkedAt } = work;
+        const last = unavailableAt !== undefined ? null :
+          state && sourceUpdatedAt !== undefined ? { state, sourceUpdatedAt } : undefined;
+        return [{ ...link, previousAttempt: unavailableAt ?? checkedAt ?? null, last }];
+      }));
+    });
+    const pages = watchPages<Thread>(25, (paginationOpts, receive, fail) =>
       client.onUpdate(tracked, { workspaceId, paginationOpts }, receive, fail),
-    rows => { void tracker.update(rows); }, tracker.stop, Infinity);
-    return () => { tracker.stop(); pages.stop(); };
+    statuses.update, tracker.stop, Infinity);
+    return () => { tracker.stop(); pages.stop(); statuses.stop(); };
   });
 
   // Wait for automatic session recovery before consuming a cold launch. Null disarms both slots.

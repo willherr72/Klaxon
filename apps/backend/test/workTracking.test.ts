@@ -47,9 +47,11 @@ async function fixture() {
   const poll = (client = owner) => client.query(anyApi.links.tracked, { workspaceId, paginationOpts });
   const report = (observation: typeof running | null, previousAttempt: number | null = null, client = owner) =>
     client.mutation(anyApi.links.observe, { workspaceId, publicId: "link", expectedRevision: 2, previousAttempt, observation });
+  const work = (client = owner, revision = 2) =>
+    client.query(anyApi.links.work, { workspaceId, publicId: "link", revision });
   const queue = () => owner.query(anyApi.agenda.nextUp, { workspaceId, localDate: "2026-12-31" });
   const dot = () => t.query(anyApi.agentPlanningContext.nextUp, auth);
-  return { t, editor, taskId, apply, links, poll, report, queue, dot, tracking };
+  return { t, owner, workspaceId, work, editor, taskId, apply, links, poll, report, queue, dot, tracking };
 }
 
 test("opt-in tracking keeps assigned work out of recommendations until handback, including after a run finishes", async () => {
@@ -59,18 +61,20 @@ test("opt-in tracking keeps assigned work out of recommendations until handback,
   const operation = crypto.randomUUID();
   const receipt = await apply(tracking, undefined, operation);
   expect(await apply(tracking, undefined, operation)).toEqual(receipt);
-  expect((await poll()).page).toEqual([{ publicId: "link", canonicalUrl, revision: 2, previousAttempt: null }]);
+  expect((await poll()).page).toEqual([{ publicId: "link", canonicalUrl, revision: 2 }]);
   expect(await queue()).toMatchObject({ eligibleCount: 1, recommendations: [{ publicId: "other" }],
-    tracked: [{ publicId: "test", work: {} }] });
+    tracked: [{ publicId: "test", link: { publicId: "link", revision: 2 } }] });
+  const initial = await queue();
   await report(running);
   const first = (await links()).page[0].work;
   expect(first).toEqual({ ...running, checkedAt: expect.any(Number) });
   await report(completed, first.checkedAt);
   const result = await queue();
-  expect(result).toMatchObject({ eligibleCount: 1, tracked: [{ publicId: "test", work: completed }] });
+  expect(result).toEqual(initial);
   expect(result.tracked[0].sessionUrl).toBe(canonicalUrl);
   const agent = await dot();
-  expect(agent.tracked[0].work).toEqual(result.tracked[0].work);
+  expect(agent.tracked[0].work).toMatchObject(completed);
+  expect(agent.tracked[0]).not.toHaveProperty("link");
   expect(JSON.stringify(agent)).not.toContain("mcp");
   expect(await t.run(({ db }) => db.get(taskId))).toMatchObject({
     status: "in_progress", revision: 1, waitingReason: "84 opens so far",
@@ -81,18 +85,18 @@ test("opt-in tracking keeps assigned work out of recommendations until handback,
 });
 
 test("a late, failed or older poll cannot replace the last confirmed observation", async () => {
-  const { apply, links, poll, report, tracking } = await fixture();
+  const { apply, links, work, report, tracking } = await fixture();
   await apply(tracking);
   await report(completed);
   const confirmed = (await links()).page[0].work;
-  expect((await poll()).page[0].last).toEqual(completed);
+  expect(await work()).toEqual(confirmed);
   await report(running);
   await report(running, confirmed.checkedAt);
   expect((await links()).page[0].work).toEqual(confirmed);
   await report(null, confirmed.checkedAt);
   const unavailable = (await links()).page[0].work;
   expect(unavailable).toEqual({ ...confirmed, unavailableAt: expect.any(Number) });
-  expect((await poll()).page[0].previousAttempt).toBe(unavailable.unavailableAt);
+  expect(await work()).toEqual(unavailable);
   await report({ ...running, sourceUpdatedAt: 300 }, unavailable.unavailableAt);
   expect((await links()).page[0].work).toEqual({ state: "running", sourceUpdatedAt: 300, checkedAt: expect.any(Number) });
 });
@@ -187,4 +191,89 @@ test("the deployment's automatic import hold suppresses desktop polling", async 
     vi.unstubAllEnvs();
   }
   expect((await poll()).page).toHaveLength(1);
+});
+
+test("status and availability sync independently from both assignment and ranking documents", async () => {
+  const { t, apply, work, poll, tracking, report, editor, queue } = await fixture();
+  await apply(tracking);
+  const assignments = await poll();
+  const before = await queue();
+  const link = () => t.run(({ db }) => db.query("externalLinks").unique());
+  const original = await link();
+  await report(running);
+  expect(await link()).toEqual(original);
+  expect(await poll()).toEqual(assignments);
+  expect(await queue()).toEqual(before);
+  const known = await work();
+  expect(known).toMatchObject(running);
+  await expect(work(editor)).rejects.toThrow("FORBIDDEN");
+  expect(await work(undefined, 1)).toBeNull();
+  await report({ ...running, sourceUpdatedAt: 150 }, known.checkedAt);
+  expect(await work()).toEqual(known);
+  await report(null, known.checkedAt);
+  const failed = await work();
+  await report(null, failed.unavailableAt);
+  expect(await work()).toEqual(failed);
+  await report(running, failed.unavailableAt);
+  expect(await work()).toEqual({ ...running, checkedAt: expect.any(Number) });
+  await apply({ ...tracking, enabled: false, expectedRevision: 2 });
+  expect(await work()).toBeNull();
+  await apply({ ...tracking, expectedRevision: 3 });
+  expect(await work(undefined, 4)).toEqual({});
+});
+
+test("five tracked threads and 25 tasks stay under 100 MB for 20 daily transitions per thread over 30 days", async () => {
+  const { t, owner, workspaceId, apply, tracking, report, work } = await fixture();
+  await apply(tracking);
+  await t.run(async ({ db }) => {
+    const description = "x".repeat(1024);
+    for (const task of await db.query("tasks").collect()) await db.patch(task._id, { description });
+    const { ownerId } = (await db.get(workspaceId))!;
+    for (let n = 1; n <= 23; n++) {
+      const taskId = await db.insert("tasks", taskRecord(workspaceId, "task-" + n, { description, rank: n }));
+      if (n < 5) await db.insert("externalLinks", { workspaceId, taskId, publicId: "link-" + n, ...recordVersion,
+        canonicalUrl: canonicalUrl + n, provider: "t3", relationship: "reference", t3Tracking: { ownerId } });
+    }
+  });
+  await report(running);
+  const previousAttempt = (await work()).checkedAt;
+  const mutationBytes = await owner.mutation(async ctx => {
+    await ctx.runMutation(anyApi.links.observe, { workspaceId, publicId: "link", expectedRevision: 2,
+      previousAttempt, observation: completed });
+    const { bytesRead, bytesWritten } = await ctx.meta.getTransactionMetrics();
+    expect(bytesWritten.used).toBeGreaterThan(0);
+    return bytesRead.used + bytesWritten.used;
+  });
+  const readBytes = await owner.query(async ctx => {
+    expect(await ctx.runQuery(anyApi.links.work, { workspaceId, publicId: "link", revision: 2 })).toMatchObject(completed);
+    return (await ctx.meta.getTransactionMetrics()).bytesRead.used;
+  });
+  // Assume separate uncached status reads on the desktop and phone, plus one
+  // daily reconnect of the queue and assignment page. Document bytes only.
+  const startupBytes = await owner.query(async ctx => {
+    const queue = await ctx.runQuery(anyApi.agenda.nextUp, { workspaceId, localDate: "2026-12-31" });
+    expect(queue.tracked).toHaveLength(5);
+    await ctx.runQuery(anyApi.links.tracked, { workspaceId, paginationOpts: { cursor: null, numItems: 25 } });
+    return (await ctx.meta.getTransactionMetrics()).bytesRead.used;
+  });
+  const daily = startupBytes + 10 * readBytes + 5 * 20 * (mutationBytes + 2 * readBytes);
+  expect(daily * 30).toBeLessThan(100_000_000);
+});
+
+test("only a distinct completed run can refresh a completed result with the same state", async () => {
+  const { owner, workspaceId, apply, tracking, report, work } = await fixture();
+  await apply(tracking);
+  await report(completed);
+  const original = await work();
+  const later = { ...completed, sourceUpdatedAt: 350 };
+  await report(later, original.checkedAt);
+  expect(await work()).toEqual(original);
+  const refresh = (sourceUpdatedAt: number) => owner.mutation(anyApi.links.observe, { workspaceId, publicId: "link",
+    expectedRevision: 2, previousAttempt: original.checkedAt, observation: { ...completed, sourceUpdatedAt }, newRun: true });
+  await refresh(completed.sourceUpdatedAt);
+  expect(await work()).toEqual(original);
+  await refresh(later.sourceUpdatedAt);
+  expect(await work()).toMatchObject(later);
+  await refresh(400);
+  expect(await work()).toMatchObject(later);
 });
