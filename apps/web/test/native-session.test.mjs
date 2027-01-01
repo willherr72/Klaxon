@@ -113,6 +113,10 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 't3_resumed':
         if (!slot.checkProject) unexpected.push(command);
         return slot.checkProject?.(args);
+      case 't3_assignment_target':
+      case 't3_assign':
+        if (!slot.dispatch) unexpected.push(command);
+        return slot.dispatch?.(command, args);
       case 't3_thread_status':
         if (!slot.readThread) unexpected.push(command);
         return slot.readThread?.(args);
@@ -1772,4 +1776,71 @@ test('the desktop keeps a completed thread quiet until the local project signals
   }]));
   assert.deepEqual(projects, [{ projectId: 'bench', sessions: [{ url, runId: 'local' }] }]);
   assert.deepEqual(reads, [{ url }, { url }]);
+});
+
+test('automatic assignment previews without sending, then dispatches off the Dot page and pauses', { timeout: 35_000 }, async t => {
+  const origin = 'https://offline-proof-v2.convex.cloud';
+  const bundle = await buildOwnerAssets('linux', origin);
+  const gate = Promise.withResolvers();
+  const { page, slot, transport } = await openPlanner(t, 'linux', { origin, bundle, owner: true, resumeGate: gate.promise });
+  page.setDefaultTimeout(5500);
+  const url = 'https://app.t3.codes/threads/local/worker';
+  const next = { key: 'snapshot', project: 'Controls', title: 'Check the encoder', priority: 'urgent',
+    publicId: 'HW', description: 'Review the wiring', reasons: ['P1'], checks: ['Verify pins'] };
+  transport.detailPages = { 'projects:list': [{ name: 'Controls', _id: 'controls', publicId: 'controls' }] };
+  const sends = [], writes = [], queries = [];
+  let publish;
+  transport.assignmentQueue = (args, update) => {
+    queries.push(args);
+    publish = update;
+    return queries.length === 1 ? { next, eligible: 1 } : { eligible: 0 };
+  };
+  slot.dispatch = (command, args) => {
+    if (command === 't3_assignment_target') return { binding: 'local-only', runtimeMode: 'auto', title: 'Design desk' };
+    sends.push(args);
+    return 'a'.repeat(64);
+  };
+  transport.dispatch = (name, args) => {
+    writes.push({ name, args });
+    return name === 'dispatch:claim' ? { publicId: 'assigned', brief: next } : null;
+  };
+  gate.resolve();
+  await transport.queryAdded.next();
+  transport.publish([]);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.locator('a[href="#/dot"]').first().click();
+  const panel = page.getByRole('region', { name: 'Automatic assignment' });
+  await panel.getByRole('button', { name: /Automatic assignment/ }).click();
+  assert.deepEqual(queries, []);
+  await panel.getByLabel('Klaxon project').selectOption('controls');
+  await panel.getByLabel('T3 thread link').fill(url);
+  await panel.getByLabel('Project guidance').fill('Use the Rev A schematic');
+  await panel.getByRole('button', { name: 'Preview assignment' }).click();
+  await panel.getByText('View exact brief').click();
+  const expected = await panel.locator('pre').innerText();
+  assert.match(expected, /Verify pins/);
+  assert.match(expected, /Rev A schematic/);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(sends, []);
+  await panel.getByRole('button', { name: 'Enable on this computer' }).click();
+  await t.waitFor(() => assert.equal(queries.length, 2));
+  await openRoute(page, 'Inbox');
+  await transport.queryAdded.next();
+  transport.publish([]);
+  publish({ next, eligible: 1 });
+  await t.waitFor(() => assert.equal(writes.length, 2));
+  assert.deepEqual(sends, [{ url, message: expected, binding: 'local-only' }]);
+  assert.equal(writes[0].args.key, 'snapshot');
+  assert.deepEqual(writes[1].args, { workspaceId: 'personal-workspace', publicId: 'assigned', runKey: 'a'.repeat(64) });
+  assert.doesNotMatch(JSON.stringify([queries, writes]), /Rev A schematic|local-only/);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.locator('a[href="#/dot"]').first().click();
+  await panel.getByRole('button', { name: 'Pause', exact: true }).click();
+  await panel.getByText('Paused', { exact: true }).waitFor();
+  await page.reload();
+  await panel.getByText('Paused', { exact: true }).waitFor();
+  await panel.getByRole('button', { name: /Automatic assignment/ }).click();
+  assert.equal(await panel.getByLabel('Project guidance').inputValue(), 'Use the Rev A schematic');
+  assert.equal(queries.length, 2, 'a paused desktop never subscribes on startup');
+  assert.equal(sends.length, 1);
 });

@@ -4,6 +4,7 @@
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
   import { watchPages } from './watch-pages';
+  import { AssignmentDesk } from './assignment-desk.svelte';
   import { createWorkTracker, observe, tracked, type Thread } from './work-tracking';
   import { watchQuery } from './watch-query';
   import { watchWork } from './watch-work';
@@ -297,13 +298,19 @@
   const primaryView = $derived(route.view);
   const detailId = $derived(route.publicId);
   const accountBusy = $derived(signingOut || confirmSignOut || Boolean(signOutError));
+  const assignments = $derived(desktopOwner && session && workspace?.ownerId === session.userId
+    ? new AssignmentDesk(session.client, workspace._id, JSON.stringify([origin, scopeKey(session, workspace)]))
+    : undefined);
+  $effect(() => {
+    if (connected && !accountBusy) return assignments?.connect();
+  });
   // Keep tracking when the window is in the tray. Disconnect, sign-out and
   // workspace changes tear down both the subscription and outstanding reads.
   $effect(() => {
     if (!desktopOwner || !session || !workspace || !connected || accountBusy || workspace.ownerId !== session.userId) return;
     const { client } = session;
     const workspaceId = workspace._id;
-    const tracker = createWorkTracker(url => nativeInvoke('t3_thread_status', { url }),
+    const tracker = createWorkTracker((url, runKey) => nativeInvoke('t3_thread_status', { url, ...(runKey && { runKey }) }),
       report => client.mutation(observe, { workspaceId, ...report }),
       (projectId, sessions) => nativeInvoke('t3_resumed', { projectId, sessions }));
     const statuses = watchWork<Thread>(client, workspaceId, (links, snapshots) => {
@@ -1612,7 +1619,7 @@
 
 {#snippet dotPage(active: Session, personal: Workspace)}
   {#key [active, personal._id]}
-    <DotPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+    <DotPhone {assignments} client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
       disabled={accountBusy} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
   {/key}

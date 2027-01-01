@@ -76,7 +76,8 @@ export const list = query({
       return { ...identity, canonicalUrl, label, externalObjectId,
         ...(role === "owner" && provider === "t3" && editable(link) ? {
           canTrack: task.status !== "done" && task.status !== "archived",
-          ...(link.t3Tracking?.ownerId === userId && { work: await workStatus(ctx.db, link._id) }),
+          ...(link.t3Tracking?.ownerId === userId && { work: await workStatus(ctx.db, link._id),
+            ...(link.t3Tracking.assignment && { automatic: true }) }),
         } : {}),
         ...(selected ? {githubRefresh: await refreshStatus(ctx.db, link, selected.connection, selected.repository, Date.now())} : {}),
         ...(pr ? {pullRequest: pr} : {}) };
@@ -118,6 +119,10 @@ export const apply = mutation({
           q.eq("workspaceId", workspaceId).eq("taskId", taskId).eq("t3Tracking.ownerId", userId)).first()) {
           throw new ConvexError({ code: "ALREADY_EXISTS" });
         }
+        if (command.enabled && await db.query("externalLinks").withIndex("by_target_dispatch", q =>
+          q.eq("canonicalUrl", link.canonicalUrl).eq("t3Tracking.assignment.finished", false)).first()) {
+          throw new ConvexError({ code: "THREAD_ASSIGNED" });
+        }
         if (!command.enabled) await clearObservation(db, link._id);
         await db.patch("externalLinks", link._id, {
           t3Tracking: command.enabled ? { ownerId: userId } : undefined, revision, updatedAt: now,
@@ -145,15 +150,21 @@ export const tracked = query({
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "manage");
     if (automaticImportsDeferred()) return { page: [], isDone: true, continueCursor: "" };
-    const result = await ctx.db.query("externalLinks").withIndex("by_workspace_tracker_updated", q =>
-      q.eq("workspaceId", workspaceId).eq("t3Tracking.ownerId", userId).eq("t3Tracking.paused", undefined))
+    // Undefined (manual) sorts before false (in flight). Completed automatic
+    // assignments stay visible to Dot without adding pages to desktop polling.
+    const result = await ctx.db.query("externalLinks").withIndex("by_workspace_dispatch", q =>
+      q.eq("workspaceId", workspaceId).eq("t3Tracking.ownerId", userId).eq("t3Tracking.paused", undefined)
+        .lt("t3Tracking.assignment.finished", true))
       .paginate(boundedPage(paginationOpts));
     const rows = await Promise.all(result.page.map(async link => {
+      const assignment = link.t3Tracking?.assignment;
+      if (assignment && (assignment.finished || !assignment.runKey)) return [];
       const canonicalUrl = t3ThreadUrl(link.canonicalUrl ?? "");
       if (!canonicalUrl || link.provider !== "t3" || !editable(link) || link.removedAt !== undefined) return [];
       const task = await ctx.db.get("tasks", link.taskId);
       if (!task || task.workspaceId !== workspaceId || task.status === "done" || task.status === "archived") return [];
-      return [{ publicId: link.publicId, revision: link.revision, canonicalUrl }];
+      return [{ publicId: link.publicId, revision: link.revision, canonicalUrl,
+        ...(assignment && { runKey: assignment.runKey }) }];
     }));
     return { ...result, page: rows.flat() };
   },
@@ -179,8 +190,8 @@ export const work = query({
 export const observe = mutation({
   args: { workspaceId: v.id("workspaces"), publicId: v.string(), expectedRevision: v.number(),
     previousAttempt: v.union(v.null(), v.number()), observation: v.union(v.null(), t3Observation),
-    newRun: v.optional(v.literal(true)) },
-  handler: async (ctx, { workspaceId, publicId, expectedRevision, previousAttempt, observation, newRun }) => {
+    newRun: v.optional(v.literal(true)), runKey: v.optional(v.string()) },
+  handler: async (ctx, { workspaceId, publicId, expectedRevision, previousAttempt, observation, newRun, runKey }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "manage");
     const link = await linkByPublicId(ctx.db, workspaceId, publicId);
@@ -190,6 +201,10 @@ export const observe = mutation({
     const current = link.t3Tracking;
     if (current?.ownerId !== userId || link.provider !== "t3" || !editable(link)
       || task.status === "done" || task.status === "archived") throw new ConvexError({ code: "INVALID_STATE" });
+    const assignment = current.assignment;
+    if (assignment ? assignment.finished || !runKey || runKey !== assignment.runKey || newRun : runKey !== undefined) {
+      throw new ConvexError({ code: "INVALID_STATE" });
+    }
     const snapshot = await observationFor(ctx.db, link._id);
     const last = snapshot?.last;
     if ((snapshot?.unavailableAt ?? last?.checkedAt ?? null) !== previousAttempt) return;
@@ -207,5 +222,10 @@ export const observe = mutation({
       : { linkId: link._id, last, unavailableAt: now };
     if (snapshot) await ctx.db.replace("t3Observations", snapshot._id, value);
     else await ctx.db.insert("t3Observations", value);
+    if (assignment && observation?.state === "completed") {
+      await ctx.db.patch("externalLinks", link._id, {
+        t3Tracking: { ...current, assignment: { finished: true } }, revision: link.revision + 1, updatedAt: now,
+      });
+    }
   },
 });

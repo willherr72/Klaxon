@@ -9,6 +9,8 @@
   import { settingsPage } from '../settings/settings-page.svelte';
   import Icon from '../ui/Icon.svelte';
   import DeadlineProposals from './DeadlineProposals.svelte';
+  import type { AssignmentDesk } from '../assignment-desk.svelte';
+  import AutomaticAssignment from './AutomaticAssignment.svelte';
   import NextUp from './NextUp.svelte';
   import { watchQuery } from '../watch-query';
   import PlanDecision, { type Decision, type Selection } from './PlanDecision.svelte';
@@ -34,8 +36,8 @@
   };
   const autonomy = makeFunctionReference<'query', { workspaceId: string }, Autonomy>('autonomy:get');
 
-  let { client, workspaceId, connectionCount, disabled = false, onDirtyChange, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
-    client: ConvexClient; workspaceId: string;
+  let { client, workspaceId, assignments, connectionCount, disabled = false, onDirtyChange, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
+    client: ConvexClient; workspaceId: string; assignments?: AssignmentDesk;
     /** The connection's count while connected; undefined while offline, as on the other phone pages. */
     connectionCount?: number;
     disabled?: boolean;
@@ -351,6 +353,9 @@
   </section>
 
   {#if !signedOut}
+    {#if assignments}
+      <AutomaticAssignment {client} {workspaceId} desk={assignments} disabled={locked || writing} {onOpenTask} />
+    {/if}
     <NextUp {client} {workspaceId} today={nextUpDay} {connectionCount} {onOpenTask} disabled={disabled || writing}
       onUnauthenticated={expire} {onWorkspaceUnavailable} />
   {/if}

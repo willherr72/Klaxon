@@ -32,6 +32,7 @@ import type * as dayNotes from "../dayNotes.js";
 import type * as delivery from "../delivery.js";
 import type * as deliveryTransport from "../deliveryTransport.js";
 import type * as deliveryWorker from "../deliveryWorker.js";
+import type * as dispatch from "../dispatch.js";
 import type * as githubAuthorization from "../githubAuthorization.js";
 import type * as githubDiscovery from "../githubDiscovery.js";
 import type * as githubDiscoveryAction from "../githubDiscoveryAction.js";
@@ -207,6 +208,7 @@ declare const fullApi: ApiFromModules<{
   delivery: typeof delivery;
   deliveryTransport: typeof deliveryTransport;
   deliveryWorker: typeof deliveryWorker;
+  dispatch: typeof dispatch;
   githubAuthorization: typeof githubAuthorization;
   githubDiscovery: typeof githubDiscovery;
   githubDiscoveryAction: typeof githubDiscoveryAction;

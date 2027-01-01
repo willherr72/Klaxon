@@ -1,8 +1,8 @@
 import type { Id } from "../_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
 
-// One replaceable snapshot per assignment. A run transition must not change
-// the link, invalidate the ranking query, or add a task history entry.
+// One replaceable snapshot per assignment. Ordinary status changes leave
+// ranking alone. Finishing an automatic assignment also releases its slot.
 export function observationFor(db: DatabaseReader, linkId: Id<"externalLinks">) {
   return db.query("t3Observations").withIndex("by_link", q => q.eq("linkId", linkId)).unique();
 }

@@ -277,3 +277,19 @@ export async function readNextUp(db: DatabaseReader, workspaceId: Id<"workspaces
   }));
   return { timezone, localDate, partial: partial || tracking.partial, eligibleCount: ranked.length, heldCount, recommendations, holds, tracked };
 }
+
+// A large unrelated backlog must not hide a project's P1s. Bound the read
+// per priority, then use the exact same holds and tie breakers as Next up.
+export async function assignmentCandidates(db: DatabaseReader, workspaceId: Id<"workspaces">,
+  projectId: Id<"projects">, policy: AutonomyPolicy, today: string, clock: Clock) {
+  const batches = await Promise.all(taskPriorities.map(priority =>
+    db.query("tasks").withIndex("by_project_queue", q => q.eq("workspaceId", workspaceId)
+      .eq("projectId", projectId).eq("status", "ready").eq("priority", priority)).take(slice + 1)));
+  const rows = batches.flatMap(batch => batch.slice(0, slice)).filter(t => !t.tracksPullRequest);
+  const resolved = await resolveDependencies(db, workspaceId, policy,
+    { rows, partial: batches.some(batch => batch.length > slice) }, today);
+  const result = rank(resolved.selected, resolved.completed, today, clock);
+  const ranked = result.ranked.filter(({ task }) => task.status === "ready" && task.projectId === projectId &&
+    task.tags?.some(tag => tag.toLowerCase() === "t3"));
+  return { ranked, partial: resolved.partial };
+}

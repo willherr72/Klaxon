@@ -9,6 +9,7 @@ import type { TaskDomainCommand } from "./taskDomainCommands";
 import { followTaskReminders, type ReminderScheduler } from "./taskReminders";
 import { queueLinearStatusPush, type PushScheduler } from "./linearStatusQueue";
 import { isTimelineTag, schedule, type TaskTimeline } from "./taskTimeline";
+import { clearObservation } from "./workStatus";
 import { adoptTags } from "./taskTags";
 import { classifyProjectArea, validWorkstreams } from "./values";
 
@@ -374,15 +375,20 @@ export async function applyTaskDomainCommand(
       const revision = task.revision + 1;
       await db.patch("tasks", task._id, { ...patch, updatedAt: now, revision });
       // Keep closed tasks out of the live tracking list without losing
-      // the last confirmed run. Reopen and undo resume the same session.
+      // the last confirmed run. Reopen resumes manual tracking only, since
+      // the automatic thread can already be working on a different task.
       const closed = (status: Task["status"]) => status === "done" || status === "archived";
       if (patch.status && closed(task.status) !== closed(patch.status)) {
         const link = await db.query("externalLinks").withIndex("by_workspace_tracker_task", q =>
           q.eq("workspaceId", workspaceId).eq("taskId", task._id).gt("t3Tracking.ownerId", undefined)).first();
-        if (link?.t3Tracking) await db.patch("externalLinks", link._id, {
-          t3Tracking: { ...link.t3Tracking, paused: closed(patch.status) ? true : undefined },
-          revision: link.revision + 1, updatedAt: now,
-        });
+        if (link?.t3Tracking) {
+          const handedBack = link.t3Tracking.assignment?.finished === false;
+          if (handedBack) await clearObservation(db, link._id);
+          await db.patch("externalLinks", link._id, {
+            t3Tracking: handedBack ? undefined : { ...link.t3Tracking, paused: closed(patch.status) ? true : undefined },
+            revision: link.revision + 1, updatedAt: now,
+          });
+        }
       }
       await markTaskPlansStale(db, task, patch, now, options?.reviewedPlanId);
       await followTaskReminders(db, task, { ...task, ...patch, updatedAt: now, revision }, now, options?.scheduler, createdSuccessor);

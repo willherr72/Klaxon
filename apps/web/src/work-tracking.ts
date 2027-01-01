@@ -8,11 +8,11 @@ export const workLabels = {
 type State = keyof typeof workLabels;
 type Observation = { state: State; sourceUpdatedAt: number };
 export type Work = Partial<Observation> & { checkedAt?: number; unavailableAt?: number };
-export type Thread = { publicId: string; revision: number; canonicalUrl: string };
+export type Thread = { runKey?: string; publicId: string; revision: number; canonicalUrl: string };
 export type TrackedLink = Thread & {
   previousAttempt: number | null; last?: Observation | null;
 };
-type Report = { newRun?: true; publicId: string; expectedRevision: number; previousAttempt: number | null; observation: Observation | null };
+type Report = { runKey?: string; newRun?: true; publicId: string; expectedRevision: number; previousAttempt: number | null; observation: Observation | null };
 export const tracked = makeFunctionReference<'query', { workspaceId: string;
   paginationOpts: { cursor: string | null; numItems: number; id: number } }, Page<Thread>>('links:tracked');
 export const observe = makeFunctionReference<'mutation', Report & { workspaceId: string }, null>('links:observe');
@@ -24,7 +24,7 @@ export const staleAfter = 5 * 60_000;
 // A live subscription provides the current assignment set. One loop per
 // workspace serializes CLI calls, even when a write updates that subscription.
 export function createWorkTracker(
-  read: (url: string) => Promise<{ state: State; updatedAt: string; projectId?: string; runId?: string }>,
+  read: (url: string, runKey?: string) => Promise<{ state: State; updatedAt: string; projectId?: string; runId?: string }>,
   report: (value: Report) => Promise<unknown>,
   resumed: (projectId: string, sessions: { url: string; runId?: string }[]) => Promise<string[]>,
 ) {
@@ -81,11 +81,11 @@ export function createWorkTracker(
         let completedProject: string | undefined;
         let runId: string | undefined;
         try {
-          const value = await read(row.canonicalUrl);
+          const value = await read(row.canonicalUrl, row.runKey);
           const sourceUpdatedAt = Date.parse(value.updatedAt);
           if (Number.isSafeInteger(sourceUpdatedAt) && Object.hasOwn(workLabels, value.state)) {
             observation = { state: value.state, sourceUpdatedAt };
-            if (value.state === 'completed') {
+            if (value.state === 'completed' && !row.runKey) {
               completedProject = value.projectId;
               runId = value.runId;
             }
@@ -106,7 +106,7 @@ export function createWorkTracker(
         if (changed || newRun) {
           try {
             await report({ publicId: row.publicId, expectedRevision: row.revision,
-              previousAttempt: row.previousAttempt, observation, ...(newRun && { newRun: true }) });
+              previousAttempt: row.previousAttempt, observation, ...(row.runKey && { runKey: row.runKey }), ...(newRun && { newRun: true }) });
           } catch {
             continue; // Retry with a fresh CLI read, never replay an old result.
           }

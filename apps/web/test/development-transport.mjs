@@ -397,6 +397,11 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 assert.equal(modification.udfPath === 'captures:search', typeof args.text === 'string');
                 captures.add(queryId);
                 captureQueries.push({ args });
+              } else if (modification.udfPath === 'dispatch:queue' && fixture.assignmentQueue) {
+                taskQueries.add(queryId);
+                const publish = value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]);
+                const value = fixture.assignmentQueue(modification.args[0], publish);
+                updates.push({ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] });
               } else if (modification.udfPath === 'activity:list') {
                 assert.equal(modification.args[0].workspaceId,personal._id);
                 taskQueries.add(queryId);
@@ -630,6 +635,9 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
                   succeed({ targetPublicId: args.publicId, revision }); transition();
                 } });
+            } else if (['dispatch:claim', 'dispatch:confirm'].includes(message.udfPath) && fixture.dispatch) {
+              succeed(fixture.dispatch(message.udfPath, args));
+              transition();
             } else if (message.udfPath === 'links:observe' && fixture.onObservation) {
               fixture.onObservation(args);
               succeed(null);
