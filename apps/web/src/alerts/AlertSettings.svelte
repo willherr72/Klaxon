@@ -44,7 +44,7 @@
     }
   }
 
-  async function change(patch: Partial<Pick<AlertState, 'enabled' | 'sound' | 'autostart'>>, failure: string) {
+  async function change(patch: Partial<Pick<AlertState, 'enabled' | 'sound' | 'autostart' | 'briefings'>>, failure: string) {
     if (!invoke || busy) return;
     busy = true;
     message = '';
@@ -61,7 +61,7 @@
   }
 
   /** A switch or list shows what the device has, also when the device refused the change just made on it. */
-  async function toggle(input: HTMLInputElement, key: 'enabled' | 'autostart', failure: string) {
+  async function toggle(input: HTMLInputElement, key: 'enabled' | 'autostart' | 'briefings', failure: string) {
     await change({ [key]: input.checked }, failure);
     if (alive) input.checked = device?.[key] ?? false;
   }
@@ -124,8 +124,8 @@
             {:else}
               When a reminder comes due, this phone notifies you, also when Klaxon is closed and after a restart. Low priority arrives
               silently, normal with the notification sound, and high or urgent appears over what you are doing with the alarm sound.
-              <strong>Snooze 10 min</strong> and <strong>Done</strong> on the notification work without opening Klaxon. The phone
-              learns of reminders when Klaxon is open: one made on another device rings here after Klaxon has next been opened.
+              <strong>Snooze 10 min</strong> and <strong>Done</strong> work without opening Klaxon.
+              The phone also checks for changes in the background.
             {/if}
           </p>
         </div>
@@ -141,6 +141,25 @@
           {/if}
         </div>
       </div>
+      {#if platform === 'android' && device?.briefings !== undefined}
+        <div class="k-settings-row">
+          <div class="k-settings-row-text">
+            <h3 class="k-settings-title">Daily briefing</h3>
+            <p class="k-settings-desc" id="briefing-desc">Once a day when Dot’s briefing is ready, starting at 7 AM in your planner’s time zone.
+              Tap to read it in Dot. Background checks can arrive later.</p>
+            {#if device.briefings && device.briefingBlocked}
+              <p class="k-settings-desc">Allow Daily briefing in Android notification settings.</p>
+            {/if}
+          </div>
+          <div class="k-settings-row-control">
+            <label class="alert-switch">
+              <input type="checkbox" role="switch" checked={device.briefings} disabled={busy || !device.enabled}
+                aria-describedby="briefing-desc" onchange={event => toggle(event.currentTarget, 'briefings', 'Briefing alerts could not be changed.')} />
+              <span>Notify when ready</span>
+            </label>
+          </div>
+        </div>
+      {/if}
       {#if failed || message}
         <div class="k-settings-body alert-settings-note">
           <p role="alert">{message || 'Alert settings could not be read from this device.'}</p>

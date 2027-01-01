@@ -38,7 +38,8 @@ export const taskActionEndpoints = [
   { name: "list_waiting", path: "tasks/waiting", handler: "agentTaskActions:listWaiting", kind: "query", scope: "tasks:read",
     schema: v.object(pageArgs), description: "List waiting tasks and their follow-up dates." },
   { name: "add_step", path: "steps/create", handler: "agentTaskActions:write", command: "step.create", kind: "mutation",
-    scope: "tasks:write", schema: addStep, description: "Append one step to a task. Retry with the same operation and step IDs." },
+    scope: "tasks:write", schema: addStep, description: "Append one step to a task. Retry with the same operation and step IDs. " +
+      "For T3 use 1–12 verifiable acceptance checks. Adding a step to a Ready task already tagged t3 may start work." },
   { name: "update_step", path: "steps/update", handler: "agentTaskActions:write", command: "step.update", kind: "mutation",
     scope: "tasks:write", schema: changeStep, description: "Rename a task step at its expected revision." },
   { name: "complete_step", path: "steps/complete", handler: "agentTaskActions:write", command: "step.complete", kind: "mutation",

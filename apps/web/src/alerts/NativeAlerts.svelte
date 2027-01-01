@@ -10,9 +10,9 @@
   import { remindersApi } from '../reminders/reminder-contract';
   import { watchQuery } from '../watch-query';
   import { alertKeysApi, alertPlatform, alertsEvent, planItems, scheduleAsOf, scheduleLimit, scopeOf, type AlertAction, type AlertCheck,
-    type AlertItem, type AlertPlan, type AlertState, type AlertsInvoke } from './alert-contract';
+    type AlertItem, type AlertPlan, type AlertState, type AlertsInvoke, type ScopedBriefing, type BriefingTap } from './alert-contract';
 
-  let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen, onReady }: {
+  let { invoke, platform = alertPlatform, active, signedOut, connected, onOpen, onReady, onBriefing, desktopBriefing = $bindable() }: {
     invoke: AlertsInvoke;
     platform?: NativePlatform;
     /** The signed-in workspace on screen. Undefined while starting, while a session is being renewed, and signed out. */
@@ -24,6 +24,8 @@
     onReady?: () => void;
     /** An alert's Open: show this reminder. */
     onOpen: (reminderPublicId: string) => void;
+    onBriefing: () => void;
+    desktopBriefing?: ScopedBriefing;
   } = $props();
 
   /** How long an answer waits for the server before it is put back to be sent again. */
@@ -78,11 +80,42 @@
   });
 
   let latest = $state<{ scope: string; workspace: string; items: AlertItem[] }>();
+  let briefing = $state.raw<ScopedBriefing>();
+
+  // One indexed day-plan subscription, independent of the agenda and its
+  // many tasks. Only midnight needs a new read on an otherwise idle desktop.
+  $effect(() => {
+    const current = active;
+    if (!current || !connected || signedOut) return;
+    const { workspaceId, userId, client } = current;
+    const key = scopeOf(userId, workspaceId);
+    let live = true;
+    let timer: number | undefined;
+    let stop: (() => void) | undefined;
+    const subscribe = () => {
+      stop?.();
+      stop = watchQuery(client, alertKeysApi.briefing, { workspaceId, tick: Date.now() }, value => {
+        if (!live || !value) return;
+        briefing = { scope: key, value };
+        window.clearTimeout(timer);
+        timer = window.setTimeout(subscribe, Math.max(60_000, value.expiresAt - Date.now() + 1000));
+        if (value.ready) void askToNotify(true);
+      }, () => { if (live) briefing = undefined; });
+    };
+    subscribe();
+    return () => { live = false; stop?.(); window.clearTimeout(timer); };
+  });
 
   $effect(() => {
-    if (!latest) return;
+    if (!latest || latest.scope !== scope || signedOut) return;
     const extra = check?.scope === latest.scope ? check.check : undefined;
-    send(extra ? { ...latest, check: extra } : latest);
+    const info = platform === 'android' && briefing?.scope === latest.scope ? briefing.value : undefined;
+    send({ ...latest, ...(extra && { check: extra }), ...(info && { briefing: info }) });
+  });
+
+  $effect(() => {
+    desktopBriefing = platform !== 'android' && connected && !signedOut && scope && briefing?.scope === scope && briefing.value.ready
+      ? briefing : undefined;
   });
 
   $effect(() => {
@@ -107,7 +140,7 @@
   });
 
   $effect(() => {
-    if (signedOut) { latest = undefined; check = undefined; checkAsked = undefined; send({ scope: null }); }
+    if (signedOut) { briefing = undefined; latest = undefined; check = undefined; checkAsked = undefined; send({ scope: null }); }
   });
 
   $effect(() => {
@@ -116,7 +149,11 @@
 
   onMount(() => {
     const wake = () => { void drain(); };
-    const visible = () => { if (document.visibilityState === 'visible') void drain(); };
+    const visible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (scope && briefing?.scope === scope && briefing.value.ready) void askToNotify(true);
+      void drain();
+    };
     window.addEventListener(alertsEvent, wake);
     document.addEventListener('visibilitychange', visible);
     void drain();
@@ -129,15 +166,16 @@
   });
 
   /**
-   * Android asks its own question before an app may notify. Klaxon raises it once, the first time there is a reminder
-   * to ring for and the app is in front; after that Settings shows what is blocked and how to allow it.
+   * Android asks its own question before an app may notify. Ask once for a reminder or a published briefing
+   * while the app is in front. Settings then shows what is blocked and how to allow it.
    */
-  async function askToNotify() {
+  async function askToNotify(forBriefing = false) {
     if (platform !== 'android' || asked || document.visibilityState !== 'visible') return;
     asked = true;
     try {
       await sending;
       const device = await invoke<AlertState>({ action: 'state' });
+      if (forBriefing && device.briefings === false && !latest?.items.length) { asked = false; return; }
       if (device.enabled && device.notifications === 'unasked') await invoke({ action: 'fix', payload: JSON.stringify('notifications') });
     } catch {
       // Settings shows what the phone allows.
@@ -153,8 +191,13 @@
       do {
         checkedScope = scope;
         again = false;
-        const { actions } = await invoke<{ actions: AlertAction[] }>({ action: 'take' });
+        const { actions, openBriefing } = await invoke<{ actions: AlertAction[]; openBriefing?: BriefingTap }>({ action: 'take' });
+        if (!alive) return;
         const settled: string[] = [];
+        if (openBriefing && (scope || signedOut)) {
+          if (openBriefing.scope === scope && openBriefing.expiresAt > Date.now() && !signedOut) onBriefing();
+          settled.push(openBriefing.key);
+        }
         let waiting = false;
         for (const action of actions) {
           if (!alive) return;

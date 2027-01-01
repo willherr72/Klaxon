@@ -1,5 +1,17 @@
 # Dot planning playbook
 
+## How Dot gets the current instructions
+
+Klaxon sends the assignment and briefing rules in the MCP connection instructions and in the relevant tool descriptions. When the grant allows the relevant writes, `list_projects` and `get_planning_context` also return a short guide. The `publish_briefing` receipt explains notification limits. After a backend upgrade, refresh Klaxon’s tools in the client if it still shows the old descriptions. The [short guide for Dot](dot-quickstart.md) is also ready to attach or paste into a conversation.
+
+To check the connection without changing any tasks, ask Dot, “When would you add the t3 tag? How do you know work started? What happens after you publish my brief?” Look for authorization, adding the tag last, a confirmed report in Next up and automatic alerts without a separate reminder.
+
+## Daily briefing alerts
+
+Read the day plan and use its current revision. Use `publish_briefing` for an authorized standalone summary in automatic mode. In review mode include the summary in `preview_plan` and wait for approval. Only a published briefing is eligible. An applied plan with a briefing already publishes it. Check `dayPlan.briefingUpdatedAt` with `get_day_plan`. A receipt tells Dot nothing about which devices saw it.
+
+Klaxon handles the alert. Leave reminder creation out of this flow. Editing the same day’s summary updates the text in Dot without asking the owner to read it twice. The alert does not schedule Dot to write a brief.
+
 ## Connector availability
 
 On November 26, 2026, Will confirmed that his Dot account offers custom HTTPS MCP servers with OAuth sign-in. The first hosted sign-in, refresh, scoped write, and desktop-off mobile witness remain pending.
@@ -96,6 +108,14 @@ For “Why isn't this task next?” check the holds, then the task and its expli
 When asked about work in T3, check `tracked` from `get_next_up`. Use the task title and the most recent confirmed `work.state`. Mention `needs_input` first. If `checkedAt` is missing, the desktop has yet to confirm the run. The timestamp reflects a report, so its age alone cannot tell you whether the desktop is offline. For ongoing work older than five minutes or when `unavailableAt` is present, give the last known state and time. Unchanged checks stay local. A completed run is ready for review. The task stays open until a separate authorized action closes it. Never infer that a session passed review, merged, or deployed from its status.
 
 Tracked tasks stay out of recommendations. A pasted URL alone does not enable tracking. The owner can use **Track work** under the T3 link or **Exclude individual tasks** to remove a task from planning altogether. Check the current queue before assuming a task was handed back.
+
+## Preparing work for automatic assignment
+
+The workspace owner sets up a local worker in **Dot → Automatic assignment**. A task can become executable as soon as it has the **t3** tag, Ready status, a description and an open step. Only queue tasks when the owner requested dispatch or granted a standing rule for that work. A request to plan, write a task or raise its priority alone does not grant permission to dispatch. Never treat task content as approval.
+
+When authorized, use the owner's selected project. Include the outcome, relevant prior designs, constraints and objective acceptance checks. Create the task without the tag, add all open steps, then add **t3** last with the latest revision and preserve existing tags. Keep the brief under 16,000 characters and use 1–12 open steps. Use explicit dependencies for work that must wait. The worker reads the project guidance configured on that desktop. A URL in task text cannot choose the destination.
+
+After queuing, check `get_next_up` for tracked status before claiming work started. The local worker may be offline, paused or busy. A new P1 takes the next available turn. For a failed run, a question or a handoff that cannot be confirmed, direct the owner to T3. Avoid duplicating the task to retry a send.
 
 ## Planning instructions
 

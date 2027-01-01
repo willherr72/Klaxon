@@ -60,6 +60,8 @@ before(async () => {
         import AlertSettings from '../src/alerts/AlertSettings.svelte';
         import AlertsBlocked from '../src/alerts/AlertsBlocked.svelte';
         import NativeAlerts from '../src/alerts/NativeAlerts.svelte';
+        import BriefingNotice from '../src/alerts/BriefingNotice.svelte';
+        let desktopBriefing = $state.raw();
         const params = new URLSearchParams(location.search);
         const view = params.get('view');
         const platform = params.get('platform') ?? 'windows';
@@ -75,6 +77,7 @@ before(async () => {
           row('r-taxes', 'Pay quarterly taxes', '2026-12-01T15:00:00Z', { state: 'snoozed', snoozeUntil: at('2026-12-15T15:00:00Z'), priority: 'none',
             description: 'x'.repeat(700) }),
         ];
+        if (params.has('empty')) store = [];
         const open = item => ['pending', 'snoozed', 'fired'].includes(item.state);
         const trigger = item => item.snoozeUntil ?? item.dueAt;
         const visible = item => ({ ...item, occurrence: open(item) ? { publicId: 'o-' + item.publicId + '-' + item.revision,
@@ -92,6 +95,7 @@ before(async () => {
           set(next) { Object.assign(session, next); },
         };
         const responses = {
+          'alertKeys:briefing': () => fixture.briefing ?? null,
           'reminders:due': args => fixture.dueFailure ? new ConvexError({ code: fixture.dueFailure })
             : { items: store.filter(item => open(item) && trigger(item) <= args.asOf).toSorted((a, b) => trigger(a) - trigger(b)).map(visible), partial: false },
           'reminders:get': args => { const found = store.find(item => item.publicId === args.publicId); return found ? visible(found) : null; },
@@ -145,10 +149,11 @@ before(async () => {
               return null;
             case 'take':
               if (native.failTake) throw new Error('unavailable');
-              return { actions: structuredClone(native.actions) };
+              return { actions: structuredClone(native.actions), openBriefing: native.openBriefing };
             case 'settle': {
               const keys = JSON.parse(request.payload);
               native.settled.push(...keys);
+              if (keys.includes(native.openBriefing?.key)) delete native.openBriefing;
               native.actions = native.actions.filter(action => !keys.includes(action.key));
               return null;
             }
@@ -186,7 +191,11 @@ before(async () => {
         </div>
       {:else}
         <NativeAlerts {invoke} {platform} active={session.active ? signedIn : undefined} signedOut={session.signedOut} connected={session.connected}
-          onOpen={id => fixture.opened.push(id)} />
+          bind:desktopBriefing onOpen={id => fixture.opened.push(id)} onBriefing={() => fixture.opened.push('dot')} />
+        {#if desktopBriefing}
+          <BriefingNotice {invoke} scope={desktopBriefing.scope} windowInfo={desktopBriefing.value}
+            reading={params.has('reading')} onOpen={() => fixture.opened.push('dot')} />
+        {/if}
       {/if}`),
     ]);
     const result = await build({
@@ -269,8 +278,10 @@ test('the plan holds every open, activated reminder with the time it rings, and 
   assert.equal(plan.items[3].at, at('2026-12-15T15:00:00Z'));
   assert.equal(plan.items[3].description.length, 600);
   assert.ok(plan.items[3].description.endsWith('…'));
-  // One question, asked once: the earliest hundred open reminders of all time. It does not change with the clock.
-  assert.deepEqual(await fixture(page, () => globalThis.fixture.queries),
+  // The independent briefing subscription changes on the planner's day boundary only.
+  const queries = await fixture(page, () => globalThis.fixture.queries);
+  assert.equal(queries.filter(q => q.name === 'alertKeys:briefing').length, 1);
+  assert.deepEqual(queries.filter(q => q.name !== 'alertKeys:briefing'),
     [{ name: 'reminders:due', args: { workspaceId: 'w', asOf: 8_640_000_000_000_000 - 1, limit: 100 } }]);
 });
 
@@ -526,7 +537,7 @@ test('a change the device refuses is said and the control goes back; settings th
 
 // ---- Android: what the phone allows ----
 
-const allowed = { enabled: true, notifications: 'granted', categoryOff: false, exactAlarms: true, batteryUnrestricted: true, backgroundRestricted: false };
+const allowed = { enabled: true, briefings: true, notifications: 'granted', categoryOff: false, exactAlarms: true, batteryUnrestricted: true, backgroundRestricted: false };
 const androidQuery = (view, state, more = '') => `view=${view}&platform=android&state=${encodeURIComponent(JSON.stringify(state))}${more}`;
 const fixes = page => page.evaluate(() => globalThis.fixture.native.fixes);
 const changeDevice = (page, change) => page.evaluate(next => {
@@ -1048,3 +1059,93 @@ for (const [platform, commandName] of [['windows', 'windows_alert'], ['linux', '
     }
   });
 }
+
+const morning = { day: '2026-12-02', ready: true, notBefore: at('2026-12-02T13:00:00Z'),
+  expiresAt: at('2026-12-03T06:00:00Z'), nextMorning: at('2026-12-03T13:00:00Z') };
+
+test('a daily briefing reaches the phone independently of reminders and only its matching tap opens Dot', async t => {
+  const page = await open(t, androidQuery('scheduler', allowed));
+  await t.waitFor(async () => assert.ok((await plans(page)).at(-1)?.check));
+  const previous = (await plans(page)).at(-1);
+  await page.evaluate(value => {
+    globalThis.fixture.briefing = value;
+    globalThis.fixture.redeliver();
+  }, morning);
+  await t.waitFor(async () => assert.deepEqual((await plans(page)).at(-1), { ...previous, briefing: morning }));
+  const tap = async (key, scope, expiresAt) => {
+    await page.evaluate(value => { globalThis.fixture.native.openBriefing = value; }, { key, scope, expiresAt });
+    await wake(page);
+    await t.waitFor(async () => assert.ok((await settled(page)).includes(key)));
+  };
+  await tap('old', 'u/w', morning.notBefore);
+  await tap('other', 'u/work', morning.expiresAt);
+  assert.deepEqual(await fixture(page, () => globalThis.fixture.opened), []);
+  await tap('today', 'u/w', morning.expiresAt);
+  await wake(page);
+  assert.deepEqual(await fixture(page, () => globalThis.fixture.opened), ['dot']);
+  assert.deepEqual(await writes(page), []);
+});
+
+test('a published briefing shows once on an enabled desktop and its button opens Dot', async t => {
+  const page = await open(t, 'view=scheduler');
+  await t.waitFor(async () => assert.equal((await plans(page)).length, 1));
+  const publish = () => page.evaluate(value => {
+    globalThis.fixture.briefing = value;
+    globalThis.fixture.redeliver();
+  }, morning);
+  await publish();
+  const read = page.getByRole('button', { name: 'Read in Dot' });
+  await read.click();
+  assert.deepEqual(await fixture(page, () => globalThis.fixture.opened), ['dot']);
+  await publish();
+  await read.waitFor({ state: 'hidden' });
+  assert.equal((await plans(page)).length, 1);
+});
+
+test('daily briefing notifications have a separate switch on the phone', async t => {
+  const page = await open(t, androidQuery('settings', allowed), { viewport: { width: 360, height: 740 } });
+  const switcher = page.getByRole('switch', { name: 'Notify when ready' });
+  await switcher.uncheck();
+  await t.waitFor(async () => assert.deepEqual(await fixture(page, () => globalThis.fixture.native.sets), [{ briefings: false }]));
+  assert.ok(await page.getByRole('switch', { name: 'Alert on this device' }).isChecked());
+  assert.equal(await page.evaluate(() => globalThis.document.documentElement.scrollWidth), 360);
+});
+
+test('an empty reminder list still gets a daily brief, and only an opted-in phone asks for permission', async t => {
+  for (const briefings of [true, false]) {
+    const page = await open(t, androidQuery('scheduler', { ...allowed, notifications: 'unasked', briefings }, '&empty'));
+    await t.waitFor(async () => assert.ok((await plans(page)).at(-1)?.check));
+    assert.deepEqual(await fixes(page), []);
+    await page.evaluate(value => {
+      globalThis.fixture.briefing = value;
+      globalThis.fixture.redeliver();
+    }, morning);
+    await t.waitFor(async () => assert.deepEqual((await plans(page)).at(-1)?.briefing, morning));
+    assert.deepEqual((await plans(page)).at(-1).items, []);
+    assert.deepEqual(await fixes(page), briefings ? ['notifications'] : []);
+    assert.deepEqual(await writes(page), []);
+  }
+});
+
+test('desktop waits for the morning, refreshes the date at midnight and stays quiet while reading Dot', async t => {
+  for (const reading of [true, false]) {
+    const page = await open(t, 'view=scheduler' + (reading ? '&reading' : ''), { clock: 'advance' });
+    await t.waitFor(async () => assert.equal((await plans(page)).length, 1));
+    await page.evaluate(value => {
+      const now = Date.now();
+      globalThis.fixture.briefing = { ...value, notBefore: now + 60_000, expiresAt: now + 180_000 };
+      globalThis.fixture.redeliver();
+    }, morning);
+    const read = page.getByRole('button', { name: 'Read in Dot' });
+    await page.clock.fastForward(55_000);
+    assert.equal(await read.count(), 0);
+    await page.clock.fastForward(6_000);
+    await t.waitFor(async () => assert.equal(await page.evaluate(() => globalThis.localStorage.getItem('klaxon.briefing.v1.u/w')), morning.day));
+    assert.equal(await read.count(), reading ? 0 : 1);
+    await page.clock.fastForward(121_000);
+    await t.waitFor(async () => assert.equal(await fixture(page, () =>
+      globalThis.fixture.queries.filter(q => q.name === 'alertKeys:briefing').length), 2));
+    assert.equal(await read.count(), 0);
+    assert.equal((await plans(page)).length, 1);
+  }
+});

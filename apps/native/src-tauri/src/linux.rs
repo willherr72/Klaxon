@@ -140,6 +140,8 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             linux_waybar,
             linux_open_obsidian_note,
             crate::t3_work::t3_thread_status,
+            crate::t3_work::t3_assignment_target,
+            crate::t3_work::t3_assign,
             crate::t3_work::t3_resumed,
             open_external,
             crate::linux_session::linux_pending_capture_read,

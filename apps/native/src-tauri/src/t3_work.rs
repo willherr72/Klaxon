@@ -1,12 +1,17 @@
-//! Read opted-in sessions locally. Identifying information for resumed
+//! Read opted-in sessions and send owner-enabled assignments. Identifying information for resumed
 //! work stays on this desktop. Never forward raw CLI output or errors.
 #[cfg(target_os = "linux")]
 use crate::linux::trusted;
 #[cfg(windows)]
 use crate::windows_owner_session::is_trusted_owner_window as trusted;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{path::PathBuf, process::Stdio, time::Duration};
-use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::timeout,
+};
 
 const UNAVAILABLE: &str = "unavailable";
 const PREFIX: &str = "https://app.t3.codes/threads/";
@@ -127,6 +132,15 @@ fn environment() -> Result<(PathBuf, String), &'static str> {
 }
 
 async fn run_cli(home: PathBuf, args: &[&str], max: u64) -> Result<Vec<u8>, &'static str> {
+    cli_with_input(home, args, max, None).await
+}
+
+async fn cli_with_input(
+    home: PathBuf,
+    args: &[&str],
+    max: u64,
+    input: Option<&str>,
+) -> Result<Vec<u8>, &'static str> {
     let bin = home.join("bin");
     #[cfg(windows)]
     let cli = if bin.join("t3.exe").is_file() {
@@ -155,12 +169,23 @@ async fn run_cli(home: PathBuf, args: &[&str], max: u64) -> Result<Vec<u8>, &'st
     let mut child = command
         .current_dir(home)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| UNAVAILABLE)?;
+    if let Some(message) = input {
+        let mut stdin = child.stdin.take().ok_or(UNAVAILABLE)?;
+        stdin
+            .write_all(message.as_bytes())
+            .await
+            .map_err(|_| UNAVAILABLE)?;
+    }
     let mut bytes = Vec::new();
     child
         .stdout
@@ -176,7 +201,7 @@ async fn run_cli(home: PathBuf, args: &[&str], max: u64) -> Result<Vec<u8>, &'st
     Ok(bytes)
 }
 
-async fn read_local(url: &str) -> Result<Status, &'static str> {
+async fn read_local(url: &str, run_key: Option<&str>) -> Result<Status, &'static str> {
     let (home, local) = environment()?;
     let id = thread_id(url, &local)?;
     let bytes = run_cli(
@@ -185,6 +210,12 @@ async fn read_local(url: &str) -> Result<Status, &'static str> {
         128 * 1024,
     )
     .await?;
+    if let Some(key) = run_key {
+        let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
+        if run_digest(&data["thread"]["latestRunId"])? != key {
+            return Err(UNAVAILABLE);
+        }
+    }
     observation(&bytes, url, &id)
 }
 
@@ -192,13 +223,164 @@ async fn read_local(url: &str) -> Result<Status, &'static str> {
 pub(super) async fn t3_thread_status(
     window: tauri::WebviewWindow,
     url: String,
+    run_key: Option<String>,
 ) -> Result<Status, &'static str> {
     if !trusted(&window) || url.len() > 4096 {
         return Err(UNAVAILABLE);
     }
-    timeout(Duration::from_secs(15), read_local(&url))
+    timeout(
+        Duration::from_secs(15),
+        read_local(&url, run_key.as_deref()),
+    )
+    .await
+    .map_err(|_| UNAVAILABLE)?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Target {
+    title: String,
+    runtime_mode: String,
+    binding: String,
+}
+
+fn run_digest(value: &serde_json::Value) -> Result<String, &'static str> {
+    let id = value
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(UNAVAILABLE)?;
+    Ok(format!("{:x}", Sha256::digest(id.as_bytes())))
+}
+
+fn target(bytes: &[u8], url: &str, id: &str) -> Result<Target, &'static str> {
+    let status = observation(bytes, url, id)?;
+    let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
+    let thread = &data["thread"];
+    if !matches!(status.state, "idle" | "completed")
+        || !thread["activeRunId"].is_null()
+        || !thread["parentThreadId"].is_null()
+        || thread["archived"] != false
+        || thread["snoozed"] == true
+        || thread["settled"] == true
+        || thread["readOnly"] == true
+        || thread["pendingBackgroundTasks"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        || thread["pullRequests"]
+            .as_array()
+            .is_some_and(|prs| prs.iter().any(|pr| pr["watching"] == true))
+    {
+        return Err("busy");
+    }
+    let project = thread["projectId"]
+        .as_str()
+        .filter(|s| project_id_safe(s))
+        .ok_or(UNAVAILABLE)?;
+    let mode = thread["runtimeMode"].as_str().ok_or(UNAVAILABLE)?;
+    // Never follow a thread into a different checkout, provider or permission
+    // mode without the owner previewing and enabling the route again.
+    let binding = serde_json::to_vec(&(
+        url,
+        project,
+        mode,
+        &thread["worktreePath"],
+        &thread["providerInstanceId"],
+        &thread["interactionMode"],
+    ))
+    .map_err(|_| UNAVAILABLE)?;
+    Ok(Target {
+        title: thread["title"]
+            .as_str()
+            .unwrap_or("T3 thread")
+            .chars()
+            .take(160)
+            .collect(),
+        runtime_mode: mode.to_owned(),
+        binding: format!("{:x}", Sha256::digest(binding)),
+    })
+}
+
+async fn inspect_target(
+    home: &std::path::Path,
+    url: &str,
+    id: &str,
+) -> Result<Target, &'static str> {
+    let bytes = run_cli(
+        home.to_owned(),
+        &["thread", "show", id, "--messages", "0", "--json"],
+        128 * 1024,
+    )
+    .await?;
+    target(&bytes, url, id)
+}
+
+#[tauri::command]
+pub(super) async fn t3_assignment_target(
+    window: tauri::WebviewWindow,
+    url: String,
+) -> Result<Target, &'static str> {
+    if !trusted(&window) || url.len() > 4096 {
+        return Err(UNAVAILABLE);
+    }
+    let (home, local) = environment()?;
+    let id = thread_id(&url, &local)?;
+    timeout(Duration::from_secs(15), inspect_target(&home, &url, &id))
         .await
         .map_err(|_| UNAVAILABLE)?
+}
+
+fn receipt(bytes: &[u8], id: &str) -> Result<String, &'static str> {
+    let result: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
+    if result["threadId"] != id || result["delivery"] != "started" {
+        return Err(UNAVAILABLE);
+    }
+    run_digest(&result["runId"])
+}
+
+async fn assign(
+    home: PathBuf,
+    url: &str,
+    id: &str,
+    binding: &str,
+    message: &str,
+) -> Result<String, &'static str> {
+    if inspect_target(&home, url, id).await?.binding != binding {
+        return Err("changed");
+    }
+    // A new provider session never answers a pending question. Keep all
+    // owner guidance and untrusted task content out of the command line.
+    let response = cli_with_input(
+        home,
+        &["thread", "send", id, "-", "--fresh", "--json"],
+        64 * 1024,
+        Some(message),
+    )
+    .await?;
+    receipt(&response, id)
+}
+
+#[tauri::command]
+pub(super) async fn t3_assign(
+    window: tauri::WebviewWindow,
+    url: String,
+    binding: String,
+    message: String,
+) -> Result<String, &'static str> {
+    if !trusted(&window)
+        || url.len() > 4096
+        || message.trim().is_empty()
+        || message.len() > 128 * 1024
+    {
+        return Err(UNAVAILABLE);
+    }
+    let (home, local) = environment()?;
+    let id = thread_id(&url, &local)?;
+    timeout(
+        Duration::from_secs(45),
+        assign(home, &url, &id, &binding, &message),
+    )
+    .await
+    .map_err(|_| UNAVAILABLE)?
 }
 
 // Check the project's summary list once for all sleeping assignments. Return
@@ -274,6 +456,106 @@ mod tests {
     use serde_json::json;
 
     const LINK: &str = "https://app.t3.codes/threads/local/mcp%3Alaunch%3Aabc";
+
+    fn available() -> serde_json::Value {
+        json!({"thread": {"threadId":"mcp:launch:abc", "link":LINK, "status":"completed",
+            "updatedAt":"2026-12-31T12:00:00Z", "pendingRequestCount":0,
+            "projectId":"project-1", "runtimeMode":"approval-required", "archived":false}})
+    }
+
+    #[test]
+    fn assignments_require_an_idle_local_top_level_thread() {
+        let check = |value: &serde_json::Value| {
+            target(value.to_string().as_bytes(), LINK, "mcp:launch:abc")
+        };
+        let initial = check(&available()).unwrap();
+        for (field, value) in [
+            ("status", json!("running")),
+            ("pendingRequestCount", json!(1)),
+            ("activeRunId", json!("other")),
+            ("parentThreadId", json!("parent")),
+            ("archived", json!(true)),
+            ("status", json!("failed")),
+            ("pendingBackgroundTasks", json!([{}])),
+            ("pullRequests", json!([{"watching":true}])),
+            ("link", json!("other")),
+            ("projectId", json!(null)),
+        ] {
+            let mut data = available();
+            data["thread"][field] = value;
+            assert!(check(&data).is_err(), "{field}");
+        }
+        for field in [
+            "projectId",
+            "runtimeMode",
+            "worktreePath",
+            "providerInstanceId",
+        ] {
+            let mut data = available();
+            data["thread"][field] = json!("modified");
+            assert_ne!(check(&data).unwrap().binding, initial.binding);
+        }
+    }
+
+    #[test]
+    fn ambiguous_delivery_does_not_unlock_the_next_task() {
+        for delivery in ["queued", "steered", "restarted"] {
+            let data = json!({"delivery": delivery, "threadId":"a", "runId":"x"});
+            assert!(receipt(data.to_string().as_bytes(), "a").is_err());
+        }
+        let data = json!({"delivery":"started","threadId":"a","runId":"x"}).to_string();
+        assert!(receipt(data.as_bytes(), "b").is_err());
+        assert_eq!(
+            receipt(data.as_bytes(), "a").unwrap(),
+            run_digest(&json!("x")).unwrap()
+        );
+        assert_ne!(
+            receipt(data.as_bytes(), "a").unwrap(),
+            run_digest(&json!("y")).unwrap()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_cli_uses_fresh_context_and_literal_stdin() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("klaxon-assign-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let file = dir.join("bin/t3");
+        let script = format!(
+            r#"#!/bin/sh
+set -eu
+case "$*" in
+  'thread show mcp:launch:abc --messages 0 --json') cat target ;;
+  'thread send mcp:launch:abc - --fresh --json') cat > received
+     echo '{{"threadId":"mcp:launch:abc","runId":"private","delivery":"started"}}' ;;
+  *) exit 1 ;;
+esac
+"#
+        );
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(dir.join("target"), available().to_string()).unwrap();
+        let message = "Check the board\n$(exit 1) --help";
+        tauri::async_runtime::block_on(async {
+            let id = "mcp:launch:abc";
+            let original = inspect_target(&dir, LINK, id).await.unwrap();
+            assert_eq!(
+                assign(dir.clone(), LINK, id, "wrong", message).await,
+                Err("changed")
+            );
+            assert!(!dir.join("received").exists());
+            let result = assign(dir.clone(), LINK, id, &original.binding, message)
+                .await
+                .unwrap();
+            assert_eq!(result, run_digest(&json!("private")).unwrap());
+            assert_eq!(
+                std::fs::read_to_string(dir.join("received")).unwrap(),
+                message
+            );
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn thread_arguments_are_local_opaque_ids_and_never_options() {

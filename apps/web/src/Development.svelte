@@ -4,6 +4,7 @@
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
   import { watchPages } from './watch-pages';
+  import { AssignmentDesk } from './assignment-desk.svelte';
   import { createWorkTracker, observe, tracked, type Thread } from './work-tracking';
   import { watchQuery } from './watch-query';
   import { watchWork } from './watch-work';
@@ -53,7 +54,8 @@
   import { pullRequestQueries } from './pull-requests/contract';
   import { remindersApi } from './reminders/reminder-contract';
   import NativeAlerts from './alerts/NativeAlerts.svelte';
-  import { nativeAlerts } from './alerts/alert-contract';
+  import { nativeAlerts, scopeOf, type ScopedBriefing } from './alerts/alert-contract';
+  import BriefingNotice from './alerts/BriefingNotice.svelte';
   import StatusMark from './planner-shell/StatusMark.svelte';
   import { nativeDevelopment, nativeInvoke, nativeOwner, nativeServerLabel, nativeSession } from './native-development';
   import { openNativeSession, signIn, SignInError, type Session } from './session';
@@ -228,6 +230,11 @@
   const appVersion = import.meta.env.KLAXON_VERSION as string | undefined;
   let launchNotes = $state<'waiting' | 'ready' | 'open' | 'done'>('waiting');
   let alertsReady = $state(!nativeAlerts);
+  let desktopBriefing = $state.raw<ScopedBriefing>();
+  function openBriefing() {
+    navigate('#/dot');
+    requestAnimationFrame(() => document.getElementById('dot-briefing-heading')?.scrollIntoView({ block: 'nearest' }));
+  }
   let phone = $state(typeof window !== 'undefined' && window.matchMedia(phoneQuery).matches);
   /** What the screen's width says now. `phone` follows it, except while a page holds unsaved work. */
   let narrow = $state(untrack(() => phone));
@@ -297,13 +304,19 @@
   const primaryView = $derived(route.view);
   const detailId = $derived(route.publicId);
   const accountBusy = $derived(signingOut || confirmSignOut || Boolean(signOutError));
+  const assignments = $derived(desktopOwner && session && workspace?.ownerId === session.userId
+    ? new AssignmentDesk(session.client, workspace._id, JSON.stringify([origin, scopeKey(session, workspace)]))
+    : undefined);
+  $effect(() => {
+    if (connected && !accountBusy) return assignments?.connect();
+  });
   // Keep tracking when the window is in the tray. Disconnect, sign-out and
   // workspace changes tear down both the subscription and outstanding reads.
   $effect(() => {
     if (!desktopOwner || !session || !workspace || !connected || accountBusy || workspace.ownerId !== session.userId) return;
     const { client } = session;
     const workspaceId = workspace._id;
-    const tracker = createWorkTracker(url => nativeInvoke('t3_thread_status', { url }),
+    const tracker = createWorkTracker((url, runKey) => nativeInvoke('t3_thread_status', { url, ...(runKey && { runKey }) }),
       report => client.mutation(observe, { workspaceId, ...report }),
       (projectId, sessions) => nativeInvoke('t3_resumed', { projectId, sessions }));
     const statuses = watchWork<Thread>(client, workspaceId, (links, snapshots) => {
@@ -1612,7 +1625,7 @@
 
 {#snippet dotPage(active: Session, personal: Workspace)}
   {#key [active, personal._id]}
-    <DotPhone client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
+    <DotPhone {assignments} client={active.client} workspaceId={personal._id} connectionCount={connected ? connection?.connectionCount : undefined}
       disabled={accountBusy} onOpenTask={openTaskFrom} onDirtyChange={dirty => pageDirty = dirty} onUnauthenticated={active.expire}
       onWorkspaceUnavailable={() => workspaceUnavailable(active, personal)} />
   {/key}
@@ -1693,6 +1706,7 @@
   <NativeAlerts invoke={nativeAlerts} {connected} signedOut={!session && !signingIn && !signingOut && !resumeRetry}
     active={session && workspace ? { client: session.client, userId: session.userId, workspaceId: workspace._id, workspacePublicId: workspace.publicId } : undefined}
     onReady={() => { alertsReady = true; }}
+    bind:desktopBriefing onBriefing={openBriefing}
     onOpen={publicId => { if (validReminderLinkId(publicId)) navigate(reminderHref(publicId)); }} />
 {/if}
 {#snippet settingsPage(active: Session, personal: Workspace)}
@@ -1852,6 +1866,10 @@
         {@const created = toast}
         <Toast message={created.message} actionLabel="Open" onAction={() => { toast = undefined; openTaskFrom(created.publicId); }}
           onDismiss={() => { toast = undefined; }} />
+      {:else if nativeAlerts && desktopBriefing?.scope === scopeOf(active.userId, workspace._id)
+        && !accountBusy && !newTaskOpen && !quickTarget && launchNotes !== 'open'}
+        <BriefingNotice invoke={nativeAlerts} scope={desktopBriefing.scope} windowInfo={desktopBriefing.value}
+          reading={primaryView.id === 'dot' && !detailId} onOpen={openBriefing} />
       {/if}
     {:else if !offline}
       <p role="status">Loading workspace…</p>

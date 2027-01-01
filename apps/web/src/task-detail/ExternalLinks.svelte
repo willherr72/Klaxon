@@ -35,6 +35,7 @@
     label?: string;
     externalObjectId?: string;
     canTrack?: boolean;
+    automatic?: boolean;
     work?: Work;
     githubRefresh?: GithubRefresh;
     linearIssue?: {
@@ -409,6 +410,7 @@
         conflict = { command: operation.command, revision: conflictRevision(error) };
       } else if (code) {
         problem = code === 'MANAGED_LINK' ? 'This link is managed by an integration.'
+          : code === 'THREAD_ASSIGNED' ? 'This T3 thread is already working on an automatic assignment.'
           : code === 'ALREADY_EXISTS' && 'command' in operation && operation.command.kind === 'link.tracking' ? 'Stop tracking the other session on this task first.'
           : code === 'INVALID_ARGUMENT' ? 'Check the link URL and label.' : 'The workspace rejected this link change.';
         if (code === 'UNAUTHENTICATED') onUnauthenticated?.();
@@ -547,7 +549,9 @@
             {#if link.work}<WorkStatus work={link.work} paused={!link.canTrack} />{/if}
             {#if !readOnly && editable(link)}
               {#if link.canTrack}
-                <p class="tracking-hint">{#if link.work}
+                <p class="tracking-hint">{#if link.automatic}
+                  Automatic assignment tracks this run only. To take over, pause assignments in Dot first. Stopping tracking leaves T3 running.
+                {:else if link.work}
                   Keep Klaxon open on the computer running T3. It reports changes and checks for resumed work after completion.
                 {:else}
                   Keep this task out of Next up while T3 works. Klaxon shares only the session status and time.

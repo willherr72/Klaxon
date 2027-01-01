@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createWorkTracker } from '../src/work-tracking.ts';
+import { createDispatcher } from '../src/automatic-assignment.ts';
 
 const first = { publicId: 'one', revision: 4, canonicalUrl: 'https://app.t3.codes/threads/local/one', previousAttempt: null };
 const second = { ...first, publicId: 'two', canonicalUrl: 'https://app.t3.codes/threads/local/two', previousAttempt: 25 };
@@ -209,4 +210,102 @@ test('a local CLI behind the shared snapshot cannot generate repeated stale muta
   t.mock.timers.tick(120_000);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(reports.length, 0);
+});
+
+const route = { target: { binding: 'local-only' }, guidance: 'Use revision D' };
+const brief = { key: 'a', publicId: 'task-a', title: 'Pinout', checks: ['Verify pins'], description: 'Test', project: 'Controller' };
+const active = { publicId: 'link', confirmed: false };
+const worker = {
+  inspect: async () => route.target,
+  claim: async () => ({ publicId: active.publicId, brief }),
+  send: async () => 'run',
+  confirm: async () => {},
+  notice: () => {},
+};
+
+test('a second assignment can start only after the first leaves the queue', async t => {
+  const events = [];
+  const controller = createDispatcher(route, {
+    ...worker,
+    claim: async key => {
+      events.push(key);
+      await controller.update({ active });
+      return { publicId: active.publicId, brief: { ...brief, key } };
+    },
+    send: async message => {
+      assert.match(message, /Verify pins/);
+      assert.match(message, /revision D/);
+      events.push('send');
+      return 'run';
+    },
+    confirm: async (id, key) => {
+      events.push([id, key]);
+      await controller.update({ active: { ...active, confirmed: true } });
+    },
+  });
+  t.after(controller.stop);
+  await controller.update({ next: brief });
+  await controller.update({ active });
+  await controller.update({ next: { ...brief, key: 'b' } });
+  assert.deepEqual(events, ['a', 'send', ['link', 'run'], 'b', 'send', ['link', 'run']]);
+});
+
+test('a changed checkout, stale preview, pause or handback suppresses the send', async () => {
+  for (const reason of ['binding', 'claim', 'paused', 'handback']) {
+    const sends = [];
+    const controller = createDispatcher(route, {
+      ...worker,
+      inspect: async () => reason === 'binding' ? { binding: 'other' } : route.target,
+      claim: async () => {
+        if (reason === 'paused') controller.stop();
+        if (reason === 'handback') await controller.update({});
+        return reason === 'claim' ? null : { publicId: 'link', brief };
+      },
+      send: async message => sends.push(message),
+    });
+    await controller.update({ next: brief });
+    assert.deepEqual(sends, [], reason);
+    controller.stop();
+  }
+});
+
+test('only local readiness retries on a timer, an uncertain send cannot trigger a second attempt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1000 });
+  let attempts = 0, sends = 0;
+  const notices = [];
+  const controller = createDispatcher(route, {
+    ...worker,
+    notice: message => notices.push(message),
+    inspect: async () => {
+      if (!attempts++) throw new Error('busy');
+      return route.target;
+    },
+    send: async () => { sends++; throw new Error('Private CLI error'); },
+  });
+  t.after(controller.stop);
+  await controller.update({ next: brief });
+  assert.equal(sends, 0);
+  t.mock.timers.tick(120_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sends, 1);
+  assert.match(notices.at(-1), /Delivery uncertain/);
+  assert.doesNotMatch(notices.join(' '), /Private/);
+  await controller.update({ active });
+  t.mock.timers.tick(600_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sends, 1);
+});
+
+test('automatic work reports carry only the assigned run digest and the public status', async t => {
+  const reports = [];
+  const runKey = 'b'.repeat(64);
+  const tracker = createWorkTracker(async (url, expected) => {
+    assert.equal(url, first.canonicalUrl);
+    assert.equal(expected, runKey);
+    return { ...result, state: 'completed', runId: 'private', projectId: 'local' };
+  }, async report => reports.push(report));
+  t.after(tracker.stop);
+  await tracker.update([{ ...first, runKey }]);
+  assert.deepEqual(reports, [{ publicId: first.publicId, expectedRevision: first.revision, previousAttempt: null,
+    runKey, observation: { state: 'completed', sourceUpdatedAt: 1767225600000 } }]);
 });

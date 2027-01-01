@@ -19,13 +19,15 @@ import { githubCallbackPath } from "./model/githubOAuth";
 import { defineGithubOAuthCallback } from "./model/githubOAuthCallback";
 
 const http = httpRouter();
-const alertPlanQuery = makeFunctionReference<"query", { keyHash: string; now: number },
-  Awaited<ReturnType<typeof import("./model/alertKeys").alertPlan>>>("alertKeys:plan");
+const alertPlanQuery = makeFunctionReference<"query", { keyHash: string; now: number; briefing?: "include" | "only" },
+  Record<string, unknown> | null>("alertKeys:plan");
 // A phone's background read of its reminder alerts, with the read-only key its planner session issued (alertKeys.ts).
 http.route({ path: alertPlanPath, method: "POST", handler: httpAction(async (ctx, request) => {
   const header = request.headers.get("authorization") ?? "";
   const keyHash = header.startsWith("Bearer ") ? await hashAlertKey(header.slice(7)) : null;
-  const plan = keyHash ? await ctx.runQuery(alertPlanQuery, { keyHash, now: Date.now() }) : null;
+  const mode = request.headers.get("x-klaxon-briefing");
+  const plan = keyHash ? await ctx.runQuery(alertPlanQuery, { keyHash, now: Date.now(),
+    ...(mode === "include" || mode === "only" ? { briefing: mode } : {}) }) : null;
   return plan
     ? new Response(JSON.stringify(plan), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } })
     : new Response(null, { status: 401, headers: { "cache-control": "no-store" } });

@@ -36,7 +36,7 @@ export type Waiting = Omit<TaskPage, 'page'> & { page: AgendaTask[] };
 type Workspace = { workspaceId: string };
 type Day = Workspace & { localDate: string; timezone: string };
 export type NavCounts = { inbox: { count: number; partial: boolean }; waiting: { count: number; partial: boolean } };
-export type ProjectSummary = { _id: string; publicId: string; name: string };
+export type ProjectSummary = { _id: string; publicId: string; name: string; archivedAt?: number };
 export const queries = {
   preferences: makeFunctionReference<'query', Workspace, {timezone: string; publicId?: string | null; revision?: number}>('planning:getPreferences'),
   today: makeFunctionReference<'query', Day & { asOf: number; earlierCursor?: string }, Today>('agenda:today'),

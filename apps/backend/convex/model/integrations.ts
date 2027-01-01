@@ -65,6 +65,9 @@ export const t3Observation = v.object({
 });
 
 const t3Tracking = v.object({
+  // No run key while delivery is uncertain. Once finished, keep the last
+  // snapshot but never follow the next task in the same thread.
+  assignment: v.optional(v.object({ finished: v.boolean(), runKey: v.optional(v.string()) })),
   paused: v.optional(v.literal(true)),
   ownerId: v.id("users"),
 });
@@ -86,6 +89,8 @@ export const integrationTables = {
     relationship: v.union(v.literal("reference"), v.literal("managed_mirror")),
     importedTaskTitleDigest: v.optional(v.string()),
     t3Tracking: v.optional(t3Tracking),
+    // A permanent receipt survives handback, link edits and soft deletion.
+    autoAssigned: v.optional(v.literal(true)),
     githubPrKey: v.optional(v.string()),
     githubRefreshJob: v.optional(v.object({
       connectionId: v.id("integrationConnections"), connectionRevision: v.number(), linkRevision: v.number(),
@@ -116,6 +121,9 @@ export const integrationTables = {
   })
     .index("by_workspace_task", ["workspaceId", "taskId"])
     .index("by_workspace_tracker_updated", ["workspaceId", "t3Tracking.ownerId", "t3Tracking.paused", "updatedAt"])
+    .index("by_assigned_task", ["taskId", "autoAssigned"])
+    .index("by_workspace_dispatch", ["workspaceId", "t3Tracking.ownerId", "t3Tracking.paused", "t3Tracking.assignment.finished"])
+    .index("by_target_dispatch", ["canonicalUrl", "t3Tracking.assignment.finished", "t3Tracking.ownerId"])
     .index("by_workspace_tracker_task", ["workspaceId", "taskId", "t3Tracking.ownerId"])
     .index("by_workspace_removed_task", ["workspaceId", "removedAt", "taskId"])
     .index("by_workspace_url_removed", ["workspaceId", "canonicalUrl", "removedAt"])

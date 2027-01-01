@@ -2,6 +2,9 @@ import { defineTable } from "convex/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, DatabaseWriter } from "../_generated/server";
+import { preferenceRow, visiblePreferences } from "./calendarStore";
+import { addLocalDays, zonedClock } from "./calendarTime";
+import { dayPlanRow } from "./scheduling";
 import { dueReminders } from "./reminderStore";
 
 /**
@@ -54,6 +57,21 @@ export async function issueAlertKey(db: DatabaseWriter, workspaceId: Id<"workspa
 
 export async function alertKeyRow(db: DatabaseReader, keyHash: string) {
   return db.query("alertKeys").withIndex("by_key_hash", q => q.eq("keyHash", keyHash)).unique();
+}
+
+// Both direct publication and approved previews write the day's briefing.
+// Only send the local day and its delivery window to a background reader.
+// No briefing text, task names or unpublished proposals belong in an alert.
+export async function briefingWindow(db: DatabaseReader, workspaceId: Id<"workspaces">, userId: Id<"users">, now: number) {
+  const { timezone } = visiblePreferences(await preferenceRow(db, workspaceId, userId));
+  const clock = zonedClock(timezone);
+  const day = clock.date(now);
+  const tomorrow = addLocalDays(day, 1);
+  const plan = await dayPlanRow(db, workspaceId, day);
+  return {
+    day, ready: !!plan?.briefing?.trim() && plan.briefingUpdatedAt !== undefined,
+    notBefore: clock.at(day, 7 * 60), expiresAt: clock.at(tomorrow, 0), nextMorning: clock.at(tomorrow, 7 * 60),
+  };
 }
 
 type AlertItem = {

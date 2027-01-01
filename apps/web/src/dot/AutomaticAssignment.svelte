@@ -1,0 +1,177 @@
+<script lang="ts">
+  import type { ConvexClient } from 'convex/browser';
+  import { untrack } from 'svelte';
+  import type { AssignmentDesk } from '../assignment-desk.svelte';
+  import { assignmentMessage, type Queue, type Route } from '../automatic-assignment';
+  import { queries, type ProjectSummary } from '../overview/queries';
+  import { t3ThreadUrl } from '../task-detail/t3-thread';
+  import { watchPages } from '../watch-pages';
+  import Icon from '../ui/Icon.svelte';
+
+  let { client, workspaceId, desk, disabled, onOpenTask }: {
+    client: ConvexClient; workspaceId: string; desk: AssignmentDesk; disabled: boolean; onOpenTask: (id: string) => void;
+  } = $props();
+
+  const initial = untrack(() => desk.settings?.route);
+  let projectId = $state(initial?.projectId ?? '');
+  let thread = $state(initial?.url ?? '');
+  let guidance = $state(initial?.guidance ?? '');
+  let projects = $state.raw<ProjectSummary[]>([]);
+  let expanded = $state(false);
+  let checking = $state(false);
+  let error = $state('');
+  let preview = $state.raw<{ route: Route; result: Queue }>();
+  const url = $derived(t3ThreadUrl(thread.trim()));
+  const enabled = $derived(Boolean(desk.settings?.enabled));
+  const saved = $derived(desk.settings?.route);
+  const unchanged = $derived(saved && saved.projectId === projectId && saved.url === url && saved.guidance === guidance.trim());
+  const selected = $derived(enabled ? saved : preview?.route);
+  const result = $derived(enabled ? desk.current : preview?.result);
+  const active = $derived(result?.active);
+  const summary = $derived(!enabled ? (saved ? 'Paused' : 'Off') : disabled ? 'Offline' :
+    desk.notice || result?.hold ? 'Waiting' : active ? (active.confirmed ? 'Assigned' : 'Check delivery') :
+    result?.next ? 'Ready' : 'Listening');
+
+  $effect(() => {
+    if (!expanded || enabled || disabled) return;
+    const pages = watchPages<ProjectSummary>(25, (paginationOpts, receive, fail) =>
+      client.onUpdate(queries.projects, { workspaceId, paginationOpts }, receive, fail),
+    rows => { projects = rows.filter(row => row.archivedAt === undefined); }, () => { error = 'Could not load projects.'; }, Infinity);
+    return pages.stop;
+  });
+
+  function edit() {
+    preview = undefined;
+    error = '';
+  }
+
+  async function check() {
+    if (!url || !projectId || checking || disabled) return;
+    checking = true;
+    edit();
+    try {
+      preview = await desk.preview(projectId, url, guidance.trim());
+    } catch (reason) {
+      error = reason === 'busy' ? 'Choose an idle top-level thread without questions, background work or PR watches.'
+        : reason === 'remote' ? 'This thread belongs to another computer.'
+        : 'Could not preview. Check your local T3 installation, thread link and connection.';
+    } finally {
+      checking = false;
+    }
+  }
+
+  function pause() {
+    if (saved) desk.save(saved, false);
+    edit();
+  }
+</script>
+
+<section aria-label="Automatic assignment" class="assignment">
+  <div class="line">
+    <button type="button" class="toggle" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+      <Icon name={expanded ? 'down' : 'right'} size={15} />
+      <strong>Automatic assignment</strong>
+      <span class:enabled>{summary}</span>
+    </button>
+    {#if enabled}<button type="button" class="kp-sm" onclick={pause}>Pause</button>{/if}
+  </div>
+  {#if desk.notice || desk.error}<p role="status" class="attention">{desk.error || desk.notice}</p>{/if}
+  {#if enabled && active && !active.confirmed && !desk.notice}
+    <p class="attention">Delivery unconfirmed. Check T3 before taking over. This task will stay on hold.</p>
+  {/if}
+  {#if expanded}
+    <div class="body">
+      {#if !enabled}
+        <p>Choose one project and a dedicated T3 thread on this computer. Klaxon sends one task at a time with fresh context.</p>
+        <label>Klaxon project
+          <select bind:value={projectId} onchange={edit} disabled={checking || disabled}>
+            <option value="">Select a project</option>
+            {#each projects as project (project._id)}<option value={project._id}>{project.name}</option>{/each}
+          </select>
+        </label>
+        <label>T3 thread link
+          <input type="text" bind:value={thread} oninput={edit} maxlength="4096" disabled={checking || disabled}
+            spellcheck="false" placeholder="Paste a local T3 thread link" />
+        </label>
+        <label>Project guidance <span>Optional · saved on this computer</span>
+          <textarea rows="3" bind:value={guidance} oninput={edit} maxlength="4000" disabled={checking || disabled}
+            placeholder="Prior designs, reference paths, test commands and boundaries"></textarea>
+        </label>
+        <p>Use the <strong>t3</strong> tag on Ready tasks with a description and 1–12 open steps. Klaxon uses those steps as acceptance checks and follows your autonomy settings. P1s get the next available turn.</p>
+        <div class="line">
+          <button type="button" class="kp-sm" disabled={checking || disabled || !url || !projectId} onclick={check}>
+            {checking ? 'Checking…' : 'Preview assignment'}
+          </button>
+          {#if saved && unchanged && !preview}
+            <button type="button" class="kp-sm kp-sm-primary" disabled={checking || disabled} onclick={() => saved && desk.save(saved, true)}>Resume</button>
+          {/if}
+        </div>
+        {#if thread.trim() && !url}<p class="attention">Paste a link copied from T3.</p>{/if}
+        {#if error}<p role="alert" class="attention">{error}</p>{/if}
+      {/if}
+      {#if selected}
+        <div class="destination">
+          <span>Dedicated thread · {selected.target.runtimeMode}</span>
+          <a href={selected.url} rel="noopener noreferrer" target="_blank">{selected.target.title}</a>
+        </div>
+        {#if active}
+          <strong>{active.title}</strong>
+          <p>Pause before taking over. Open the task and choose Stop tracking in External links. Stop any running work in T3 separately.</p>
+          {#if active.taskPublicId}
+            <button type="button" class="kp-sm" {disabled} onclick={() => onOpenTask(active.taskPublicId!)}>Open assigned task</button>
+          {/if}
+        {:else if result?.hold}
+          <p class="attention">{result.hold}</p>
+        {:else if result?.next}
+          {@const first = result.next}
+          <div class="candidate">
+            <span>{first.project} · {result.eligible} eligible · {first.reasons.join(' · ')}</span>
+            <strong>{first.title}</strong>
+            <details>
+              <summary>View exact brief</summary>
+              <pre>{assignmentMessage(selected.guidance, first)}</pre>
+            </details>
+          </div>
+        {:else if result}
+          <p>No eligible task yet. {enabled ? 'Listening for changes.' : 'You can enable this now and add tasks later.'}</p>
+        {/if}
+        {#each result?.skipped ?? [] as task (task.publicId)}
+          <button type="button" class="skipped" {disabled} onclick={() => onOpenTask(task.publicId)}>
+            <strong>{task.title}</strong> · {task.reason}
+          </button>
+        {/each}
+        {#if result?.partial}<p class="attention">Partial queue. Klaxon checks the first 20 Ready tasks per priority and a limited number of dependencies.</p>{/if}
+        {#if enabled}
+          <p>Keep Klaxon and T3 running. Pause stops new assignments on this computer. Work already sent continues in T3.</p>
+        {:else}
+          <p class="attention">Anyone who can edit these tasks can queue work under this thread’s permissions. Use a trusted project and check T3’s permissions first. This also applies to future tasks.</p>
+          <button type="button" class="kp-sm kp-sm-primary" disabled={disabled || checking || !!result?.active}
+            onclick={() => selected && desk.save(selected, true)}>Enable on this computer</button>
+        {/if}
+      {/if}
+    </div>
+  {/if}
+</section>
+
+<style>
+  .assignment { padding: 5px 12px; border-radius: 10px; background: var(--kp-card); box-shadow: var(--kp-shadow); }
+  .line, .toggle { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .toggle { flex: 1; min-block-size: 40px; padding: 0; border: 0; background: none; cursor: pointer; }
+  .toggle span { margin-inline-start: auto; }
+  .body, label, .destination, .candidate { display: grid; gap: 5px; min-inline-size: 0; overflow-wrap: anywhere; }
+  .body { gap: 12px; padding-block: 5px 10px; }
+  label { font-size: 13px; font-weight: 500; }
+  p, span { margin: 0; font-size: 12px; line-height: 18px; color: var(--planner-text-muted); font-weight: 400; }
+  .skipped { text-align: start; padding: 0; border: 0; background: none; font-size: 12px; color: var(--planner-accent); cursor: pointer; }
+  .attention { color: var(--planner-warning); }
+  a, summary, .enabled { color: var(--planner-accent); }
+  summary { cursor: pointer; font-size: 13px; }
+  input, select, textarea {
+    min-inline-size: 0; inline-size: 100%; box-sizing: border-box; padding: 8px;
+    border: 1px solid var(--planner-border); border-radius: 7px; background: var(--planner-surface); font-weight: 400;
+  }
+  textarea { resize: vertical; }
+  .destination { border-block-start: 1px solid var(--planner-border); padding-block-start: 10px; }
+  .body > button { justify-self: start; }
+  pre { white-space: pre-wrap; font: inherit; font-size: 12px; margin: 6px 0; color: var(--planner-text-secondary); }
+</style>

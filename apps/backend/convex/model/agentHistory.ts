@@ -12,7 +12,8 @@ export const agentHistoryEndpoints = [
   { name:"undo_change", path:"activity/undo", handler:"agentHistory:undo", kind:"mutation", scope:"activity:undo",
     schema:undoArgs, description:"Undo this credential's eligible task change at its current revision. Requires task write access." },
   { name:"get_day_plan", path:"planning/day", handler:"agentHistory:day", kind:"query", scope:"planning:read",
-    schema:planningContextArgs, description:"Read one saved day plan and its current revision and replan status." },
+    schema:planningContextArgs, description:"Read one saved day plan and its current revision and replan status. " +
+      "Use dayPlan.briefingUpdatedAt to verify publication. Phone delivery and read status are not reported." },
   { name:"list_calendar", path:"calendar/list", handler:"agentHistory:calendar", kind:"query", scope:"planning:read",
     schema:calendarArgs, description:"Read a day or week of workspace blocks and accessible meetings with lock and freshness information." },
 ] as const satisfies readonly AgentEndpoint[];

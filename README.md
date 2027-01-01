@@ -47,6 +47,21 @@ Set a task to P1 in its details to move it to the front when it’s available. I
 
 To keep a task entirely outside Dot’s planning scope, use **Settings → Dot and agents → What Dot may do on its own → Edit → Exclude individual tasks**.
 
+## Assign work automatically
+
+On Windows or Linux, open **More → Dot → Automatic assignment**. This is off by default. One owner desktop can send work from a selected project to one existing local T3 thread. Keep both apps open and the workspace connected. Klaxon can stay in the tray.
+
+1. Choose an active Klaxon project. Copy the link to an idle, top-level T3 thread in the right checkout. Dedicate that thread to this queue. Choose the provider and permissions in T3.
+2. Add any project guidance, such as paths to earlier designs, test commands and limits on hardware changes. Choose **Preview assignment**. Check the thread, permissions and proposed brief. Preview sends no work.
+3. Choose **Enable on this computer**. This authorizes eligible work already in the project and future tasks. Anyone with permission to edit those tasks, including connected agents, can queue work. Use a trusted project and a restricted T3 environment. Instructions in the brief guide the agent. T3 controls what the agent can actually do.
+4. Give a manual or Dot-created task a description and 1–12 unfinished steps. Set it to **Ready** and add the **t3** tag last. For example, ask Dot to prepare a motor controller task with checks for the encoder pinout and a firmware build. Ask Dot to add the tag when the brief is ready.
+
+Klaxon applies the owner's autonomy settings and Next up's priority rules. P1s get the next available turn. Waiting details, incomplete prerequisites, future starts, milestones, imported or captured tasks and manually tracked work stay out. The brief can contain up to 16,000 characters before project guidance. A partial queue checks the first 20 Ready tasks in board order per priority and a bounded set of prerequisites. Move a task up in its group if it falls outside that window.
+
+Each assignment starts with fresh context in the same T3 thread. When the matching run finishes, Work tracking keeps the status for review and the next eligible task can start. Review the output in T3. Klaxon leaves tasks and steps open, so a dependency still needs a confirmed completion. Each task gets at most one automatic assignment.
+
+**Pause** stops new sends on this computer. To take over, pause first, check the thread in T3 and choose **Stop tracking** on the task's external link. Stop the run separately in T3 if needed. If a run fails, asks for input or cannot be confirmed, check T3 before handing it back. Klaxon never retries an uncertain delivery. A different run in the same thread cannot finish the original assignment.
+
 ## Track work in T3
 
 1. Copy the thread link from T3. In Klaxon open the task and go to **More options → External links**. Paste the link and choose **Add link**. If you already put the link in the task’s saved notes, choose **Add T3 link from notes**.
@@ -54,7 +69,7 @@ To keep a task entirely outside Dot’s planning scope, use **Settings → Dot a
 3. Keep Klaxon Planner open in that workspace on the Windows or Linux computer running the T3 session. While connected, Klaxon checks active sessions locally about every two minutes. It syncs the first result, status changes, loss of access and recovery. An unchanged run can go hours without a new report. A session on another computer needs Klaxon running there. You can see its updates on your phone.
 4. In **Dot → Work tracking** or the Board’s Dot panel, select the task to open its details or **T3** to see the session. **Needs input** means there is a request in T3. **Ready for review** means the run finished. Review the result before marking the task done.
 
-Once a run finishes, Klaxon stops checking it individually. Every five minutes, Klaxon checks the local T3 project list for resumed work. It resumes individual checks when it sees new activity. If a follow-up starts and finishes between checks, Klaxon can recognize a new run and update the report time. It keeps the run identifier in memory on that desktop.
+For manually tracked sessions, once a run finishes, Klaxon stops checking it individually. Every five minutes, Klaxon checks the local T3 project list for resumed work. It resumes individual checks when it sees new activity. If a follow-up starts and finishes between checks, Klaxon can recognize a new run and update the report time. It keeps the run identifier in memory on that desktop.
 
 **Reported** is when Klaxon last synced a change. For ongoing work, **Last known** means the last report is over five minutes old. An unchanged run can still be healthy. **Unavailable** means a direct check failed. Next up skips tracked work even if a check fails. If you see **Waiting for the desktop**, check that the workspace is open on the computer hosting the session and that the T3 CLI is installed there. **Stop tracking** makes the task eligible for recommendations again, subject to the usual priorities and holds. It leaves the T3 session running. Completing or archiving a task pauses checks until you reopen it.
 
@@ -62,7 +77,11 @@ Once a run finishes, Klaxon stops checking it individually. Every five minutes, 
 
 In **Settings → Connections**, bring in Linear issues, GitHub pull requests or Outlook meetings. Linked Linear deadlines stay read-only. You can plan work locally without changing the source issue.
 
-Dot shows a daily briefing and proposed time blocks for your tasks. In **Settings → Dot and agents**, choose what Dot can change and what needs your approval. A connected [MCP client](docs/api/README.md#mcp-and-optional-oauth) can work with tasks, workstreams and project schedules within the permissions you grant. With **Write tasks** access, Dot can archive and restore tasks without changing their linked Linear issues. A hosted agent may send workspace content to its model provider. [What leaves your device](apps/README.md#what-leaves-your-device)
+Dot shows a daily briefing and proposed time blocks for your tasks. The [quick guide for Dot](docs/dot-quickstart.md) covers queuing T3 work and publishing the briefing. Klaxon also supplies these instructions through the connected tools.
+
+On Android, open the updated app once while signed in and allow notifications. In **Reminders → Notifications on this phone → Daily briefing**, leave **Notify when ready** on. A published briefing gets one notification per day starting at 7 AM in your planner’s time zone. Tap it to open **Dot → Today’s briefing**. Background checks can arrive later. The notification contains no briefing text. On Windows and Linux, an enabled planner shows a notice when you bring it to the front. A preview awaiting approval stays quiet.
+
+In **Settings → Dot and agents**, choose what Dot can change and what needs your approval. A connected [MCP client](docs/api/README.md#mcp-and-optional-oauth) can work with tasks, workstreams and project schedules within the permissions you grant. With **Write tasks** access, Dot can archive and restore tasks without changing their linked Linear issues. A hosted agent may send workspace content to its model provider. [What leaves your device](apps/README.md#what-leaves-your-device)
 
 ## Update Planner
 

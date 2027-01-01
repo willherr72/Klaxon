@@ -5,6 +5,15 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.37] — 2027-01-01
+
+### Klaxon Planner
+
+- **Read your morning briefing.** Tap the Android notification to open today’s briefing in Dot. It arrives once the briefing is published, starting at 7 AM in your planner’s time zone. Turn it off separately in Notifications on this phone. Windows and Linux show a notice in the open planner.
+- **Give Dot the workflow.** Klaxon’s connected tools now explain how to queue authorized tasks, check the result in Next up and publish a briefing without a second reminder.
+- **Assign work automatically.** In Dot on Windows or Linux, preview a project and a dedicated local T3 thread. Enable assignment on that computer to send Ready tasks tagged t3 with a description and open steps. Keep Klaxon and T3 running.
+- **Review work as it finishes.** Next up gives P1s the next available turn. Klaxon keeps each result in Work tracking and leaves the task open. Pause anytime to handle work yourself. A failed run, a request for input or an uncertain handoff holds the queue.
+
 ## [2.0.36] — 2026-12-31
 
 ### Klaxon Planner
