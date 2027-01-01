@@ -66,6 +66,73 @@ final class AlertBook {
      */
     record Check(String url, String key) {}
 
+    // A briefing is a single tap to Dot. It has no reminder, text, revision,
+    // snooze or completion action. Edits to the same day never ring twice.
+    record Briefing(String day, boolean ready, long notBefore, long expiresAt, long nextMorning) {}
+    Briefing briefing;
+    boolean briefings = true;
+    private String postedDay;
+    private String openBriefing;
+
+    private static Briefing briefing(JsonNode value) {
+        requireFields(value, Set.of("day", "ready", "notBefore", "expiresAt", "nextMorning"));
+        String day = id(value.get("day"));
+        long start = instant(value.get("notBefore"));
+        long end = instant(value.get("expiresAt"));
+        long next = instant(value.get("nextMorning"));
+        if (!day.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") || start < 0 || end <= start || next <= end
+                || next - start > 26 * 3_600_000L) throw new IllegalArgumentException("briefing");
+        return new Briefing(day, flag(value.get("ready")), start, end, next);
+    }
+
+    private void updateBriefing(Briefing next) {
+        if (next == null) return;
+        if (briefing == null || !next.day().equals(briefing.day())) openBriefing = null;
+        briefing = next;
+    }
+
+    // Once a brief is published, its text may change but its notification
+    // cannot. Regular background reads can skip the day plan until tomorrow.
+    boolean needsBriefing(long now) {
+        return briefings && (briefing == null || !briefing.ready() || now >= briefing.expiresAt());
+    }
+
+    boolean hasBriefing(long now) {
+        return enabled && briefings && scope != null && briefing != null && briefing.ready()
+            && now >= briefing.notBefore() && now < briefing.expiresAt();
+    }
+
+    Briefing takeBriefing(long now) {
+        if (!hasBriefing(now) || briefing.day().equals(postedDay)) return null;
+        postedDay = briefing.day();
+        return briefing;
+    }
+
+    void missedBriefing(String day) {
+        if (day.equals(postedDay)) postedDay = null;
+    }
+
+    boolean openBriefing(String account, String day, long now, String key) {
+        if (!hasBriefing(now) || !scope.equals(account) || !briefing.day().equals(day) || !day.equals(postedDay)) return false;
+        openBriefing = key;
+        return true;
+    }
+
+    // One morning wake for a saved brief. While waiting for publication,
+    // use small quarter-hour checks for at most three hours. The usual
+    // background plan checks still see a briefing published later in the day.
+    long nextBriefingCheck(long now) {
+        if (!enabled || !briefings || scope == null || briefing == null) return -1;
+        if (now < briefing.notBefore() && briefing.ready()) return briefing.notBefore();
+        if (!checking()) return -1;
+        long morning = now < briefing.expiresAt() ? briefing.notBefore() : briefing.nextMorning();
+        if (now < morning) return morning;
+        if (now < morning + 3 * 3_600_000L && (now >= briefing.expiresAt() || !briefing.ready())) {
+            return morning + ((now - morning) / 900_000L + 1) * 900_000L;
+        }
+        return now < briefing.nextMorning() ? briefing.nextMorning() : -1;
+    }
+
     /** The account and workspace the plan belongs to. Null: signed out, or nothing handed over yet. */
     String scope;
     String workspace;
@@ -92,11 +159,13 @@ final class AlertBook {
         String nextScope = null;
         String nextWorkspace = null;
         Check nextCheck = null;
+        Briefing window = null;
         List<Item> next = new ArrayList<>();
         if (plan.size() == 1 && plan.path("scope").isNull()) {
             // Signed out.
         } else {
-            requireFields(plan, Set.of("scope", "workspace", "items", "check"));
+            requireFields(plan, Set.of("scope", "workspace", "items", "check", "briefing"));
+            if (plan.has("briefing")) window = briefing(plan.get("briefing"));
             nextScope = id(plan.get("scope"));
             nextWorkspace = id(plan.get("workspace"));
             next = items(plan.get("items"));
@@ -104,7 +173,9 @@ final class AlertBook {
             else if (nextScope.equals(scope)) nextCheck = check;
         }
         check = nextCheck;
-        return apply(nextScope, nextWorkspace, next);
+        List<Shown> gone = apply(nextScope, nextWorkspace, next);
+        updateBriefing(window);
+        return gone;
     }
 
     /**
@@ -114,12 +185,20 @@ final class AlertBook {
      */
     List<Shown> pulled(String payload) {
         JsonNode plan = plan(payload);
-        requireFields(plan, Set.of("scope", "workspace", "items"));
+        requireFields(plan, Set.of("scope", "workspace", "items", "briefing"));
+        Briefing window = plan.has("briefing") ? briefing(plan.get("briefing")) : null;
         String pulledScope = id(plan.get("scope"));
         String pulledWorkspace = id(plan.get("workspace"));
         List<Item> next = items(plan.get("items"));
         if (scope == null || !scope.equals(pulledScope) || check == null) return List.of();
+        updateBriefing(window);
         return apply(pulledScope, pulledWorkspace, next);
+    }
+
+    void pulledBriefing(String payload) {
+        JsonNode plan = plan(payload);
+        requireFields(plan, Set.of("scope", "briefing"));
+        if (checking() && briefings && scope.equals(id(plan.get("scope")))) updateBriefing(briefing(plan.path("briefing")));
     }
 
     /** The phone can read its plan again by itself: signed in, alerts on, and holding a key. */
@@ -162,7 +241,12 @@ final class AlertBook {
         scope = nextScope;
         workspace = nextWorkspace;
         items = next;
-        if (!sameScope) rung.clear();
+        if (!sameScope) {
+            rung.clear();
+            briefing = null;
+            postedDay = null;
+            openBriefing = null;
+        }
         List<Item> live = ringing();
         // A reminder that was answered or moved no longer needs its ring remembered.
         rung.removeIf(entry -> live.stream().noneMatch(item -> item.reminder().equals(entry.reminder()) && item.at() == entry.at()));
@@ -305,6 +389,7 @@ final class AlertBook {
     /** The planner has finished with these answers: sent, or found no longer to apply. */
     void settle(List<String> keys) {
         actions.removeIf(action -> keys.contains(action.key()));
+        if (openBriefing != null && keys.contains(openBriefing)) openBriefing = null;
     }
 
     // ---- The saved form ----
@@ -331,6 +416,9 @@ final class AlertBook {
         ObjectNode reply = JSON.createObjectNode();
         ArrayNode list = reply.putArray("actions");
         for (Action action : actions) list.add(write(action));
+        if (openBriefing != null && scope != null && briefing != null) {
+            reply.putObject("openBriefing").put("key", openBriefing).put("scope", scope).put("expiresAt", briefing.expiresAt());
+        }
         return reply.toString();
     }
 
@@ -350,7 +438,11 @@ final class AlertBook {
         for (Action action : actions) answers.add(write(action));
         ArrayNode up = root.putArray("shown");
         for (Shown entry : shown) up.addObject().put("scope", entry.scope()).set("item", write(entry.item()));
-        root.putObject("settings").put("enabled", enabled);
+        root.putObject("settings").put("enabled", enabled).put("briefings", briefings);
+        if (briefing != null) root.putObject("briefing").put("day", briefing.day()).put("ready", briefing.ready())
+            .put("notBefore", briefing.notBefore()).put("expiresAt", briefing.expiresAt()).put("nextMorning", briefing.nextMorning());
+        if (postedDay != null) root.put("postedDay", postedDay);
+        if (openBriefing != null) root.put("openBriefing", openBriefing);
         root.put("asked", asked);
         return root.toString();
     }
@@ -379,6 +471,12 @@ final class AlertBook {
             for (JsonNode node : root.path("shown")) book.shown.add(new Shown(id(node.get("scope")), item(node.get("item"))));
             book.enabled = root.path("settings").path("enabled").asBoolean(true);
             book.asked = root.path("asked").asBoolean(false);
+            book.briefings = root.path("settings").path("briefings").asBoolean(true);
+            if (book.scope != null && root.has("postedDay")) book.postedDay = id(root.get("postedDay"));
+            if (book.scope != null && root.has("briefing")) {
+                book.briefing = briefing(root.get("briefing"));
+                if (root.has("openBriefing")) book.openBriefing = id(root.get("openBriefing"));
+            }
             return book;
         } catch (Exception error) {
             return new AlertBook();

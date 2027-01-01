@@ -35,10 +35,15 @@ export const agentEndpoints = [
     description: "Get a task's details and current revision by public ID." },
   { name: "create_task", path: "tasks/create", handler: "agentTasks:create", kind: "mutation", schema: createAgentTaskArgs, scope: "tasks:write",
     description: "Create one task with a public ID, a UUID operation ID, and a reason. Retry with the same operation ID and arguments. " +
-      projectFields + "Tag it with names from list_tags; a new name joins the owner's tag list." },
+      projectFields + "Use names from list_tags. A new name joins the owner's tag list. " +
+      "For an authorized T3 assignment, use the owner-selected projectPublicId. Start without the t3 tag. " +
+      "Describe the outcome, design references and constraints. Use add_step for each acceptance check, then update_task to queue." },
   { name: "update_task", path: "tasks/update", handler: "agentTasks:update", kind: "mutation", schema: updateAgentTaskArgs, scope: "tasks:write",
     description: "Update one task using its expected revision, a UUID operation ID, a reason, and a patch. " +
-      projectFields + "A tags patch replaces the task's tags; use names from list_tags, and a new name joins the owner's tag list." },
+      projectFields + "A tags patch replaces all ordinary tags. Preserve existing tags. " +
+      "Only when dispatch is authorized, use get_task for the latest revision and add t3 LAST with status ready. " +
+      "A description and 1–12 open steps are required. P1 (urgent) takes the next available turn. " +
+      "A successful edit does not confirm dispatch. Check get_next_up.tracked. Never duplicate a task to retry a handoff." },
   { name: "list_projects", path: "projects/list", handler: "agentTasks:listProjects", kind: "query",
     schema: listProjectsArgs, scope: "tasks:read",
     description: "List project names, public IDs, revisions, archived state and workstream names. Use nextCursor to continue." },
@@ -53,14 +58,18 @@ export const agentEndpoints = [
   { name: "list_earlier_planned_tasks", path: "planning/earlier-tasks", handler: "agentPlanningContext:earlierTasks", kind: "query", schema: earlierPlannedArgs, scope: "planning:read",
     description: "List unfinished tasks planned before a local date, oldest planned date first. Use nextCursor for the next page." },
   { name: "preview_plan", path: "planning/preview", handler: "agentPlans:preview", kind: "mutation", scope: "planning:preview",
-    schema: previewAgentPlanArgs, description: "Propose a day plan for selected tasks and review its placements, focus and unscheduled work." },
+    schema: previewAgentPlanArgs, description: "Propose a day plan for selected tasks and review its placements, focus and unscheduled work. " +
+      "Include briefing for a daily summary. A briefing alone can use taskPublicIds []. A preview sends no alert. " +
+      "In review mode wait for owner approval. In automatic mode use apply_plan when authorized." },
   { name: "apply_plan", path: "planning/apply", handler: "agentPlans:apply", kind: "mutation", scope: "planning:apply",
-    schema: applyAgentPlanArgs, description: "Apply your unexpired preview at its exact revision when the workspace policy allows automatic application." },
+    schema: applyAgentPlanArgs, description: "Apply your unexpired preview at its exact revision when the workspace policy allows automatic application. " +
+      "An included briefing is published by this operation. Klaxon handles the notification. Do not republish or create a reminder." },
   ...agentBoardEndpoints, ...deadlineProposalEndpoints, ...taskActionEndpoints, ...agentHistoryEndpoints, ...agentReminderEndpoints, ...agentLifecycleEndpoints, ...agentReferenceEndpoints,
   ...agentNoteEndpoints,
   { name: "get_next_up", path: "planning/next-up", handler: "agentPlanningContext:nextUp", kind: "query",
     schema: v.object({}), scope: "planning:read",
     description: "Read Klaxon's Next up recommendations, first open steps, reasons and blockers for today. " +
-      "Tracked tasks already have a T3 session. work.checkedAt timestamps the last report. Unchanged checks stay local. Check unavailableAt. A completed run needs review and leaves the task open. " +
+      "Tracked work may still be awaiting delivery. Without work.checkedAt, the desktop has yet to confirm a run. Use work.state for its reported status. " +
+      "Surface needs_input first. Check T3 before taking over failed or uncertain work. work.checkedAt timestamps the last report. Unchanged checks stay local. Check work.unavailableAt. A completed run needs review and leaves the task open. " +
       "Check partial before treating the ranking as complete. Suggestions only. A recommendation never authorizes work." },
 ] as const satisfies readonly AgentEndpoint[];

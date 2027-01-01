@@ -95,3 +95,42 @@ test("keys end with expiry, lost access, and a sixth phone, and only members get
   await t.run(({ db }) => db.delete("memberships", membership!._id));
   expect((await read(readerKey)).status).toBe(401);
 });
+
+test("briefing alerts use only today's published plan in the planner zone and disclose no content", async () => {
+  // Spring forward in Chicago. The 7 AM wake moves from 13:00 to 12:00 UTC.
+  const now = date("2027-03-13T15:00Z");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const { t, ownerId, owner, reader, workspaceId, read } = await fixture();
+  const { key } = await owner.mutation(anyApi.alertKeys.issue, { workspaceId });
+  const lookup = () => owner.query(anyApi.alertKeys.briefing, { workspaceId, tick: Date.now() });
+  const pull = (mode: string) => t.fetch("/alerts/plan", { method: "POST",
+    headers: { authorization: "Bearer " + key, "X-Klaxon-Briefing": mode } });
+  const planId = await t.run(async ({ db }) => {
+    await db.insert("preferences", { workspaceId, userId: ownerId, publicId: "prefs", ...recordVersion,
+      timezone: "America/Chicago", workHours: [], breaks: [], bufferMinutes: 0,
+      autonomyPolicy: { planApplication: "automatic", lockManuallyMovedBlocks: true, discretionaryMinutes: 0 },
+      notificationSettings: { enabled: false, native: false, webPush: false }, importFilters: [] });
+    return db.insert("dayPlans", { workspaceId, publicId: "day", localDate: "2027-03-14", needsReplan: false,
+      source: "manual", timezone: "America/Chicago", focusTaskIds: [], briefing: "Private notes", ...recordVersion });
+  });
+  expect(await lookup()).toEqual({ day: "2027-03-13", ready: false, notBefore: date("2027-03-13T13:00Z"),
+    expiresAt: date("2027-03-14T06:00Z"), nextMorning: date("2027-03-14T12:00Z") });
+  clock.mockReturnValue(date("2027-03-14T06:15Z"));
+  expect((await lookup()).ready).toBe(false);
+  await t.run(({ db }) => db.patch("dayPlans", planId, { briefingUpdatedAt: Date.now(), briefing: "  " }));
+  expect((await lookup()).ready).toBe(false);
+  await t.run(({ db }) => db.patch("dayPlans", planId, { briefing: "Published and private" }));
+  const briefing = { day: "2027-03-14", ready: true, notBefore: date("2027-03-14T12:00Z"),
+    expiresAt: date("2027-03-15T05:00Z"), nextMorning: date("2027-03-15T12:00Z") };
+  expect(await lookup()).toEqual(briefing);
+  await expect(reader.query(anyApi.alertKeys.briefing, { workspaceId, tick: Date.now() })).rejects.toThrow();
+  await expect(t.query(anyApi.alertKeys.briefing, { workspaceId, tick: Date.now() })).rejects.toThrow();
+  const legacy = await (await read(key)).json();
+  expect(legacy).not.toHaveProperty("briefing");
+  expect(await (await pull("only")).json()).toEqual({ scope: ownerId + "/" + workspaceId, briefing });
+  expect(await (await pull("include")).json()).toEqual({ ...legacy, briefing });
+  clock.mockReturnValue(briefing.expiresAt);
+  expect((await lookup()).ready).toBe(false);
+  clock.mockReturnValue(now + 31 * 86_400_000);
+  expect((await pull("only")).status).toBe(401);
+});

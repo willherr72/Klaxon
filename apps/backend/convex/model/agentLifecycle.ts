@@ -22,7 +22,11 @@ export const carryForwardArgs = v.object({
 export const agentLifecycleEndpoints = [
   { name: "publish_briefing", path: "planning/briefing", handler: "agentLifecycle:publishBriefing", kind: "mutation",
     schema: publishBriefingArgs, scope: "planning:apply",
-    description: "Publish a bounded briefing for one current or future day at the expected day-plan revision. Use null for a new day plan." },
+    description: "Publish up to 2,000 characters for one current or future localDate in automatic mode. " +
+      "Read get_day_plan(date, timezone) first when available. Set expectedDayPlanRevision to dayPlan.revision or null for a new plan. " +
+      "Use a UUID operationId and a reason. Retry identical arguments with the same ID. " +
+      "Klaxon handles one daily notification per enabled device from 7 AM in the planner time zone. " +
+      "Do not create a reminder or republish to trigger a notification. A receipt confirms publication only." },
   { name: "carry_forward_task", path: "planning/carry-forward", handler: "agentLifecycle:carryForward", kind: "mutation",
     schema: carryForwardArgs, scope: "planning:apply",
     description: "Carry one unfinished task from its current planned date to a later date. Existing blocks and deadlines stay in place." },

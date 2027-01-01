@@ -77,7 +77,11 @@ For manually tracked sessions, once a run finishes, Klaxon stops checking it ind
 
 In **Settings → Connections**, bring in Linear issues, GitHub pull requests or Outlook meetings. Linked Linear deadlines stay read-only. You can plan work locally without changing the source issue.
 
-Dot shows a daily briefing and proposed time blocks for your tasks. In **Settings → Dot and agents**, choose what Dot can change and what needs your approval. A connected [MCP client](docs/api/README.md#mcp-and-optional-oauth) can work with tasks, workstreams and project schedules within the permissions you grant. With **Write tasks** access, Dot can archive and restore tasks without changing their linked Linear issues. A hosted agent may send workspace content to its model provider. [What leaves your device](apps/README.md#what-leaves-your-device)
+Dot shows a daily briefing and proposed time blocks for your tasks. The [quick guide for Dot](docs/dot-quickstart.md) covers queuing T3 work and publishing the briefing. Klaxon also supplies these instructions through the connected tools.
+
+On Android, open the updated app once while signed in and allow notifications. In **Reminders → Notifications on this phone → Daily briefing**, leave **Notify when ready** on. A published briefing gets one notification per day starting at 7 AM in your planner’s time zone. Tap it to open **Dot → Today’s briefing**. Background checks can arrive later. The notification contains no briefing text. On Windows and Linux, an enabled planner shows a notice when you bring it to the front. A preview awaiting approval stays quiet.
+
+In **Settings → Dot and agents**, choose what Dot can change and what needs your approval. A connected [MCP client](docs/api/README.md#mcp-and-optional-oauth) can work with tasks, workstreams and project schedules within the permissions you grant. With **Write tasks** access, Dot can archive and restore tasks without changing their linked Linear issues. A hosted agent may send workspace content to its model provider. [What leaves your device](apps/README.md#what-leaves-your-device)
 
 ## Update Planner
 

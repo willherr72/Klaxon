@@ -258,6 +258,36 @@ for (const platform of ['windows', 'android']) {
     await notes.getByRole('button', { name: 'Got it' }).click();
   });
 
+  test(platform + ' opens the published text in Dot from the daily briefing notification', { timeout: 30_000 }, async t => {
+    const { page, slot, transport } = await installed(t, () => null);
+    const now = Date.now();
+    const briefing = 'Start with the encoder pinout comparison.';
+    transport.briefingWindow = { day: new Date(now).toISOString().slice(0, 10), ready: true,
+      notBefore: now - 60_000, expiresAt: now + 3_600_000, nextMorning: now + 86_400_000 };
+    await page.evaluate(({ key, current, phone }) => globalThis.localStorage.setItem(key, phone ? '2.0.9' : current),
+      { key: versionKey, current, phone });
+    if (phone) {
+      let tap = { key: 'read', scope: transport.nativeGrant.userId + '/personal-workspace', expiresAt: now + 3_600_000 };
+      slot.alerts = args => {
+        if (args.action === 'take') return { actions: [], openBriefing: tap };
+        if (args.action === 'settle' && JSON.parse(args.payload).includes('read')) tap = undefined;
+        return androidAlertsReply(args);
+      };
+    }
+    await page.goto(entry + '?launch=briefing#/inbox');
+    if (!phone) {
+      const read = page.getByRole('button', { name: 'Read in Dot' });
+      await read.waitFor();
+      assert.ok(await read.evaluate(el => Boolean(globalThis.getComputedStyle(el).getPropertyValue('--planner-surface-raised'))));
+      await read.click();
+    }
+    await page.waitForURL(url => url.hash === '#/dot');
+    const request = await transport.agendaRequested.next();
+    request.respond({ briefing });
+    await page.getByText(briefing, { exact: true }).waitFor();
+    assert.equal(await page.getByRole('dialog', { name: 'What’s new' }).count(), 0);
+  });
+
   test(platform + ' skips the changelog on downgrade or when storage is unavailable', async t => {
     const { page } = await installed(t, () => null);
     const notes = page.getByRole('dialog', { name: 'What’s new' });

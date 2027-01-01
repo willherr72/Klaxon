@@ -5,7 +5,14 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { hashAgentToken } from "../convex/model/agentCredentials";
 import { agentScopeNames } from "../convex/model/agentScopes";
 import schema from "../convex/schema";
-import { insertWorkspace, recordVersion, taskRecord } from "./fixtures";
+import { insertProject, insertWorkspace, recordVersion, taskRecord } from "./fixtures";
+
+// The owner desktop reads the assignment queue and the phone subscribes to
+// readiness with a session. Dot still uses the real credential checks below.
+vi.mock("@convex-dev/auth/server", () => ({
+  getAuthUserId: async (ctx: { auth: { getUserIdentity(): Promise<{ subject: string } | null> } }) =>
+    (await ctx.auth.getUserIdentity())?.subject ?? null,
+}));
 
 const bearer = "klx_" + "b".repeat(64);
 
@@ -19,6 +26,9 @@ async function fixture(scopes: string[] = ["tasks:read"]) {
     "../convex/agentPlanningContext.ts": () => import("../convex/agentPlanningContext"),
     "../convex/agentReferences.ts": () => import("../convex/agentReferences"),
     "../convex/agentHistory.ts": () => import("../convex/agentHistory"),
+    "../convex/agentLifecycle.ts": () => import("../convex/agentLifecycle"),
+    "../convex/dispatch.ts": () => import("../convex/dispatch"),
+    "../convex/alertKeys.ts": () => import("../convex/alertKeys"),
     "../convex/agentTaskActions.ts": () => import("../convex/agentTaskActions"),
     "../convex/agentTasks.ts": () => import("../convex/agentTasks"),
     "../convex/agentBoard.ts": () => import("../convex/agentBoard"),
@@ -743,4 +753,91 @@ test("a read-only MCP grant cannot edit workstreams or Timeline fields", async (
     body: JSON.stringify({ ...change, workspacePublicId: "mcp-workspace" }) });
   expect(reply.status).toBe(403);
   expect(await t.run(({ db }) => db.query("activityEvents").collect())).toEqual([]);
+});
+
+test("Dot receives briefing and assignment instructions on connection and on the relevant tools", async () => {
+  const { post } = await fixture(["planning:read", "planning:preview", "planning:apply", "tasks:write", "tasks:read"]);
+  const hello = await message(await post("initialize", { protocolVersion: "2025-11-25", capabilities: {},
+    clientInfo: { name: "Dot", version: "1" } }));
+  expect(hello.result.instructions).toContain("Do not create a second reminder");
+  expect(hello.result.instructions).toContain("standing assignment rule");
+  const catalog = await message(await post("tools/list", {}));
+  const tools = Object.fromEntries(catalog.result.tools.map((tool: { name: string; description: string }) =>
+    [tool.name, tool.description]));
+  expect(tools.publish_briefing).toContain("7 AM");
+  expect(tools.publish_briefing).toContain("publication only");
+  expect(tools.preview_plan).toContain("A preview sends no alert");
+  expect(tools.apply_plan).toContain("Do not republish");
+  expect(tools.get_day_plan).toContain("briefingUpdatedAt");
+  expect(tools.create_task).toContain("without the t3 tag");
+  expect(tools.update_task).toContain("add t3 LAST");
+  expect(tools.add_step).toContain("acceptance checks");
+  expect(tools.get_next_up).toContain("awaiting delivery");
+
+  // An existing connector can still learn the workflow without refreshing
+  // tools/list. The original machine-readable payload remains first.
+  const day = new Date().toISOString().slice(0, 10);
+  for (const [name, args, note] of [
+    ["list_projects", {}, "Klaxon assignment guide"],
+    ["get_planning_context", { date: day, timezone: "UTC" }, "Klaxon briefing guide"],
+  ] as const) {
+    const { result } = await message(await post("tools/call", { name, arguments: args }));
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+    expect(result.content[1].text).toContain(note);
+  }
+  const readOnly = await fixture(["tasks:read"]);
+  const projects = await message(await readOnly.post("tools/call", { name: "list_projects", arguments: {} }));
+  expect(projects.result.content).toHaveLength(1);
+});
+
+test("following Dot's instructions queues a complete task and publishing a brief needs no reminder grant", async () => {
+  const { t, post } = await fixture(["tasks:read", "tasks:write", "planning:read", "planning:apply"]);
+  const { workspaceId, userId, projectId } = await t.run(async ({ db }) => {
+    const { workspaceId, userId } = (await db.query("agentCredentials").first())!;
+    const projectId = await insertProject(db, workspaceId, "Controller");
+    return { workspaceId, userId, projectId };
+  });
+  const owner = t.withIdentity({ subject: userId });
+  const destination = { workspaceId, projectId, url: "https://app.t3.codes/threads/local/firmware" };
+  const queue = () => owner.query(anyApi.dispatch.queue, { ...destination, tick: 1 });
+  const call = async (name: string, args = {}) => {
+    const { result } = await message(await post("tools/call", { name, arguments: args }));
+    expect(result.structuredContent).not.toHaveProperty("error");
+    if (name === "publish_briefing") expect(result.content[1].text).toContain("cannot confirm phone delivery");
+    return result.structuredContent;
+  };
+  const write = () => ({ reason: "Owner requested controller work", operationId: crypto.randomUUID() });
+  const publicId = "encoder";
+  const project = (await call("list_projects")).items[0];
+  await call("create_task", { ...write(), publicId, task: { title: "Review encoder", status: "ready",
+    projectPublicId: project.publicId, description: "Compare with Rev B. Leave hardware unchanged.", tags: ["fw"], priority: "urgent" } });
+  const checks = ["Verify pin assignments against Rev B", "Build the firmware"];
+  for (const [index, title] of checks.entries()) {
+    await call("add_step", { ...write(), publicId: "check-" + index, taskPublicId: publicId, title });
+    expect((await queue()).eligible).toBe(0);
+  }
+  const task = await call("get_task", { publicId });
+  await call("update_task", { ...write(), publicId, expectedRevision: task.revision,
+    patch: { tags: [...task.tags, "t3"], status: "ready" } });
+  expect((await call("get_task", { publicId })).tags).toEqual(["fw", "t3"]);
+  const { next } = await queue();
+  expect(next).toMatchObject({ publicId, priority: "urgent", checks });
+  expect((await call("get_next_up")).tracked).toHaveLength(0);
+  await owner.mutation(anyApi.dispatch.claim, { ...destination, key: next.key, operationId: crypto.randomUUID() });
+  const { tracked, localDate, timezone } = await call("get_next_up");
+  expect(tracked[0].publicId).toBe(publicId);
+  expect(tracked[0].work.checkedAt).toBeUndefined();
+
+  const day = { date: localDate, timezone };
+  const { dayPlan } = await call("get_day_plan", day);
+  const ready = () => owner.query(anyApi.alertKeys.briefing, { workspaceId, tick: 1 });
+  expect((await ready()).ready).toBe(false);
+  const args = { ...write(), localDate, expectedDayPlanRevision: dayPlan?.revision ?? null,
+    briefing: "The encoder review is awaiting confirmation." };
+  const receipt = await call("publish_briefing", args);
+  expect(await call("publish_briefing", args)).toEqual(receipt);
+  expect((await call("get_day_plan", day)).dayPlan).toMatchObject({ briefing: args.briefing,
+    revision: receipt.revision, briefingUpdatedAt: expect.any(Number) });
+  expect(await ready()).toMatchObject({ ready: true, day: localDate });
+  expect(await t.run(({ db }) => db.query("reminders").collect())).toEqual([]);
 });

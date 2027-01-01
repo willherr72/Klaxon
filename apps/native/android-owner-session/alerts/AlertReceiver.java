@@ -19,8 +19,9 @@ public final class AlertReceiver extends BroadcastReceiver {
             switch (action) {
                 case Alerts.ACTION_SNOOZE, Alerts.ACTION_DONE -> Alerts.answer(context, intent);
                 // The plan is read from the server first when the phone can, so what was answered elsewhere stays quiet.
+                case Alerts.ACTION_BRIEFING_CHECK -> Alerts.wake(context, goAsync(), true);
                 case Alerts.ACTION_RING, Alerts.ACTION_CHECK, Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
-                     Intent.ACTION_TIME_CHANGED -> Alerts.wake(context, goAsync());
+                     Intent.ACTION_TIME_CHANGED -> Alerts.wake(context, goAsync(), false);
                 default -> { }
             }
         } catch (RuntimeException unavailable) {

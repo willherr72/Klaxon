@@ -481,6 +481,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                       type: 'QueryUpdated', queryId, journal: null, logLines: [],
                       value: {
                         localDate: args.localDate, timezone: args.timezone, needsReplan: false, focus: section('focus'),
+                        ...(sections.briefing && { briefing: sections.briefing }),
                         planned: section('planned'), overdue: section('overdue'), dueToday: section('dueToday'),
                         followUps: section('followUps'), unplanned: section('unplanned'),
                       },
@@ -497,6 +498,10 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   tasks: [], partial: false }));
                 updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [],
                   value: fixture.board?.(args) ?? { from: args.from, columns } });
+              } else if (modification.udfPath === 'alertKeys:briefing') {
+                assert.equal(modification.args[0].workspaceId, personal._id);
+                taskQueries.add(queryId);
+                updates.push({ type: 'QueryUpdated', queryId, journal: null, logLines: [], value: fixture.briefingWindow ?? null });
               } else if (['reminders:due', 'reminders:history', 'pullRequests:list'].includes(modification.udfPath)) {
                 const [args] = modification.args;
                 assert.equal(args.workspaceId, personal._id);

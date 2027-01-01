@@ -305,7 +305,70 @@ public final class AlertBookTest {
         }
     }
 
+    private static void dailyBriefingIsSeparateFromReminderAnswers() {
+        AlertBook book = new AlertBook();
+        String base = checked(plan("u/w", item("a", 500, "")));
+        String window = ",\"briefing\":{\"day\":\"2027-01-01\",\"ready\":true,\"notBefore\":1000,"
+            + "\"expiresAt\":61201000,\"nextMorning\":86401000}}";
+        String fromServer = "{\"scope\":\"u/w\"" + window;
+        String live = base.substring(0, base.length() - 1) + window;
+        book.sync(base);
+        same(-1L, book.nextBriefingCheck(0), "an old server supplies no briefing clock");
+        book.sync(live.replace("true", "false"));
+        same(1000L, book.nextBriefingCheck(0), "wake in the morning");
+        same(901000L, book.nextBriefingCheck(1000), "retry in fifteen minutes");
+        same(86401000L, book.nextBriefingCheck(10801000), "bounded morning reads");
+        same(null, book.takeBriefing(1000), "nothing to read yet");
+        book.pulledBriefing(fromServer.replace("u/w", "other/w"));
+        same(null, book.takeBriefing(1000), "ignore replies for another user");
+        refused(() -> book.pulledBriefing(fromServer.replace("true", "2")), "malformed flag");
+        refused(() -> book.pulledBriefing(fromServer.replace("61201000", "1")), "backward clock");
+        refused(() -> book.pulledBriefing(fromServer.replace("true", "true,\"text\":\"private\"")), "unexpected content");
+        book.pulledBriefing(fromServer);
+        same(false, book.needsBriefing(999), "no further day-plan reads after publication");
+        same(true, book.needsBriefing(61201000), "ordinary checks can pick up tomorrow’s briefing");
+        same(500L, book.nextAt(0), "morning checks leave the reminder intact");
+        same(null, book.takeBriefing(999), "no overnight alert");
+        book.briefings = false;
+        same(-1L, book.nextBriefingCheck(1), "independent opt out");
+        same(false, AlertBook.parse(book.json()).briefings, "saved preference");
+        same(null, book.takeBriefing(1000), "no briefing when disabled");
+        same(500L, book.nextAt(0), "reminder still armed");
+        book.briefings = true;
+        book.enabled = false;
+        same(null, book.takeBriefing(1000), "master off");
+        book.enabled = true;
+        same("2027-01-01", book.takeBriefing(1000).day(), "first alert");
+        book.missedBriefing("2027-01-01");
+        same("2027-01-01", book.takeBriefing(1001).day(), "a failed post can try again");
+        same(86401000L, book.nextBriefingCheck(1001), "stop morning checks once ready");
+        AlertBook saved = AlertBook.parse(book.json());
+        saved.sync(live);
+        same(null, saved.takeBriefing(1002), "edits and process restarts do not repeat an alert");
+        same(false, saved.openBriefing("u/other", "2027-01-01", 1002, "bad"), "wrong workspace");
+        same(false, saved.openBriefing("u/w", "2027-01-01", 61201000, "bad"), "expired tap");
+        same(true, saved.openBriefing("u/w", "2027-01-01", 1002, "read"), "open Dot");
+        AlertBook restarted = AlertBook.parse(saved.json());
+        same("{\"actions\":[],\"openBriefing\":{\"key\":\"read\",\"scope\":\"u/w\",\"expiresAt\":61201000}}",
+            restarted.actionsJson(), "a tap survives cold start without a reminder mutation");
+        restarted.settle(List.of("read"));
+        same("{\"actions\":[]}", restarted.actionsJson(), "consume once");
+        same(null, restarted.takeBriefing(61201000), "never notify yesterday");
+        String plan = plan("u/w", item("a", 500, ""));
+        restarted.pulled(plan.substring(0, plan.length() - 1) + window.replace("2027-01-01", "2027-01-02"));
+        same("2027-01-02", restarted.takeBriefing(1200).day(), "next day from the normal reminder check");
+        saved.sync(plan("u/other"));
+        same("{\"actions\":[]}", saved.actionsJson(), "workspace switch drops pending tap");
+        same(null, saved.takeBriefing(1200), "workspace switch drops cached briefing");
+        AlertBook offline = new AlertBook();
+        offline.sync(live.replace(CHECK, ""));
+        same(1000L, offline.nextBriefingCheck(0), "an overnight brief works offline");
+        offline.sync("{\"scope\":null}");
+        same(-1L, offline.nextBriefingCheck(0), "no check after sign out");
+    }
+
     public static void main(String[] args) throws Exception {
+        dailyBriefingIsSeparateFromReminderAnswers();
         ringsOnceAndNotAgainAfterARestart();
         aChangedTimeRingsAgain();
         aSnoozeRingsAgainBeforeTheServerHearsOfIt();

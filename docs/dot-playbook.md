@@ -1,5 +1,17 @@
 # Dot planning playbook
 
+## How Dot gets the current instructions
+
+Klaxon sends the assignment and briefing rules in the MCP connection instructions and in the relevant tool descriptions. When the grant allows the relevant writes, `list_projects` and `get_planning_context` also return a short guide. The `publish_briefing` receipt explains notification limits. After a backend upgrade, refresh Klaxon’s tools in the client if it still shows the old descriptions. The [short guide for Dot](dot-quickstart.md) is also ready to attach or paste into a conversation.
+
+To check the connection without changing any tasks, ask Dot, “When would you add the t3 tag? How do you know work started? What happens after you publish my brief?” Look for authorization, adding the tag last, a confirmed report in Next up and automatic alerts without a separate reminder.
+
+## Daily briefing alerts
+
+Read the day plan and use its current revision. Use `publish_briefing` for an authorized standalone summary in automatic mode. In review mode include the summary in `preview_plan` and wait for approval. Only a published briefing is eligible. An applied plan with a briefing already publishes it. Check `dayPlan.briefingUpdatedAt` with `get_day_plan`. A receipt tells Dot nothing about which devices saw it.
+
+Klaxon handles the alert. Leave reminder creation out of this flow. Editing the same day’s summary updates the text in Dot without asking the owner to read it twice. The alert does not schedule Dot to write a brief.
+
 ## Connector availability
 
 On November 26, 2026, Will confirmed that his Dot account offers custom HTTPS MCP servers with OAuth sign-in. The first hosted sign-in, refresh, scoped write, and desktop-off mobile witness remain pending.

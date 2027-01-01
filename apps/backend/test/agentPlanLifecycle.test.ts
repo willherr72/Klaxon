@@ -14,6 +14,7 @@ async function setup(planApplication: "review" | "automatic" = "review") {
   const t = convexTest({ schema, modules: {
     "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
     "../convex/agentPlans.ts": () => import("../convex/agentPlans"),
+    "../convex/alertKeys.ts": () => import("../convex/alertKeys"),
   } });
   const auth = { workspacePublicId: "mixed", tokenHash: "d".repeat(64) };
   const today = new Date().toISOString().slice(0, 10);
@@ -54,7 +55,8 @@ async function setup(planApplication: "review" | "automatic" = "review") {
     blocks: await db.query("timeBlocks").collect(), activity: await db.query("activityEvents").collect(),
     receipts: await db.query("operationReceipts").collect(),
   }));
-  return { t, firstId, secondId, sourcePlanId, workspaceId, fromDate, localDate, carryForwards, preview, apply, approve, pending, tables };
+  const alert = () => owner.query(anyApi.alertKeys.briefing, { workspaceId, tick: Date.now() });
+  return { t, firstId, secondId, sourcePlanId, workspaceId, fromDate, localDate, carryForwards, preview, apply, approve, pending, tables, alert };
 }
 
 test("owner approves the reviewed schedule, briefing, and ordered carry-forwards in one proposal", async () => {
@@ -122,6 +124,15 @@ test("a source day revision drift rejects a briefing and carry-only proposal", a
   const before = await f.tables();
   await expect(f.approve(proposed.publicId)).rejects.toThrow("REVISION_CONFLICT");
   expect(await f.tables()).toEqual(before);
+});
+
+test("a briefing for today becomes eligible for an alert only when the owner approves it", async () => {
+  const f = await setup();
+  const { day } = await f.alert();
+  const proposal = await f.preview({ localDate: day, taskPublicIds: [], carryForwards: undefined });
+  expect(await f.alert()).toMatchObject({ day, ready: false });
+  await f.approve(proposal.publicId);
+  expect(await f.alert()).toMatchObject({ day, ready: true });
 });
 
 test("briefing-only approval creates no schedule or focus changes", async () => {

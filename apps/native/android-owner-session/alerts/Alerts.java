@@ -63,6 +63,10 @@ public final class Alerts {
     static final String ACTION_SNOOZE = "dev.klaxon.v2.alerts.SNOOZE";
     static final String ACTION_DONE = "dev.klaxon.v2.alerts.DONE";
     static final String ACTION_OPEN = "dev.klaxon.v2.alerts.OPEN";
+    static final String ACTION_BRIEFING_CHECK = "dev.klaxon.v2.alerts.BRIEFING_CHECK";
+    private static final String OPEN_BRIEFING = "dev.klaxon.v2.alerts.OPEN_BRIEFING";
+    private static final String EXTRA_DAY = "dev.klaxon.v2.alerts.day";
+    private static final String BRIEFING = "klaxon-planner-briefing";
     static final String ACTION_CHECK = "dev.klaxon.v2.alerts.CHECK";
     private static final String EXTRA_SCOPE = "dev.klaxon.v2.alerts.scope";
     private static final String EXTRA_REMINDER = "dev.klaxon.v2.alerts.reminder";
@@ -76,6 +80,7 @@ public final class Alerts {
     private static final long SNOOZE_MS = 10 * 60_000L;
     private static final int RING_REQUEST = 1;
     private static final int CHECK_REQUEST = 2;
+    private static final int BRIEFING_REQUEST = 3;
     /** How often the phone reads its plan while an alert is up, and otherwise. Android may run either later. */
     private static final long CHECK_SHOWN_MS = 15 * 60_000L;
     private static final long CHECK_IDLE_MS = 60 * 60_000L;
@@ -111,22 +116,26 @@ public final class Alerts {
         for (Item item : due.items()) post(app, due.scope(), item);
         arm(app, due.next());
         armCheck(app);
+        refreshBriefing(app, now, allowed);
     }
 
     /**
      * What Android's wake-ups run (a reminder's time, a check, a restart, a clock change): read the plan from the
      * server when the phone can, then ring from the book. Off the main thread, within the receiver's time.
      */
-    static void wake(Context context, BroadcastReceiver.PendingResult pending) {
+    static void wake(Context context, BroadcastReceiver.PendingResult pending, boolean briefingOnly) {
         Context app = context.getApplicationContext();
         new Thread(() -> {
             try {
-                pull(app);
+                pull(app, briefingOnly);
             } catch (RuntimeException unavailable) {
                 // The book rings as it is.
             }
             try {
-                refresh(app);
+                // Do not move the reminder sync alarm forward on each morning check.
+                if (briefingOnly) refreshBriefing(app, System.currentTimeMillis(),
+                    app.getSystemService(NotificationManager.class).areNotificationsEnabled());
+                else refresh(app);
             } catch (RuntimeException unavailable) {
                 // A book that could not be read or saved: the next alarm or opening tries again.
             } finally {
@@ -135,14 +144,19 @@ public final class Alerts {
         }, "klaxon-alerts").start();
     }
 
-    private record Pull(String scope, Check check) {}
+    private record Pull(String scope, Check check, boolean briefings) {}
 
     /**
      * Reads the plan from the server with the planner's key and takes it into the book. A refused key is dropped, so
      * the phone stops asking until the planner hands over a new one. Any other failure leaves the book as it is.
      */
-    static void pull(Context app) {
-        Pull pull = store(app).change(book -> book.checking() ? new Pull(book.scope, book.check) : null);
+    static void pull(Context app, boolean briefingOnly) {
+        Pull pull = store(app).change(book -> {
+            if (!book.checking()) return null;
+            boolean needsBriefing = book.needsBriefing(System.currentTimeMillis());
+            if (briefingOnly && !needsBriefing) return null;
+            return new Pull(book.scope, book.check, needsBriefing);
+        });
         if (pull == null) return;
         String plan;
         try {
@@ -154,6 +168,7 @@ public final class Alerts {
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
                 connection.setRequestProperty("Authorization", "Bearer " + pull.check().key());
+                if (pull.briefings()) connection.setRequestProperty("X-Klaxon-Briefing", briefingOnly ? "only" : "include");
                 connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(0);
                 try (OutputStream out = connection.getOutputStream()) {
@@ -162,7 +177,10 @@ public final class Alerts {
                 int status = connection.getResponseCode();
                 if (status == 401) {
                     store(app).change(book -> {
-                        if (pull.check().equals(book.check)) book.check = null;
+                        if (pull.check().equals(book.check)) {
+                            book.check = null;
+                            book.briefing = null;
+                        }
                         return null;
                     });
                     return;
@@ -177,8 +195,12 @@ public final class Alerts {
         }
         if (plan == null) return;
         String body = plan;
-        List<Shown> gone = store(app).change(book -> pull.scope().equals(book.scope) && pull.check().equals(book.check)
-            ? book.pulled(body) : List.<Shown>of());
+        List<Shown> gone = store(app).change(book -> {
+            if (!pull.scope().equals(book.scope) || !pull.check().equals(book.check)) return List.of();
+            if (!briefingOnly) return book.pulled(body);
+            book.pulledBriefing(body);
+            return List.of();
+        });
         // Answered or moved elsewhere while the planner was closed: its notification here comes down.
         for (Shown entry : gone) takeDown(app, entry.item().reminder());
     }
@@ -262,7 +284,9 @@ public final class Alerts {
             urgent.setSound(alarm, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         }
-        List<NotificationChannel> channels = List.of(quiet, normal, urgent);
+        NotificationChannel briefing = new NotificationChannel(BRIEFING, "Daily briefing", NotificationManager.IMPORTANCE_DEFAULT);
+        briefing.setDescription("A single notification when Dot’s daily briefing is ready.");
+        List<NotificationChannel> channels = List.of(quiet, normal, urgent, briefing);
         // On a locked screen Android shows the reminder's text only if the owner lets notifications show their content there.
         for (NotificationChannel channel : channels) channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         app.getSystemService(NotificationManager.class).createNotificationChannels(channels);
@@ -310,6 +334,49 @@ public final class Alerts {
         app.getSystemService(NotificationManager.class).cancel(TAG, reminder.hashCode());
     }
 
+    private record BriefingState(String scope, AlertBook.Briefing due, boolean keep, long next) {}
+
+    // A distinct channel, tag and alarm keep the briefing independent of
+    // reminder priorities, Snooze, Done and the next exact reminder alarm.
+    private static synchronized void refreshBriefing(Context app, long now, boolean allowed) {
+        NotificationManager manager = app.getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(BRIEFING);
+        boolean available = allowed && (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
+        BriefingState state = store(app).change(book -> new BriefingState(book.scope,
+            available ? book.takeBriefing(now) : null, available && book.hasBriefing(now),
+            available ? book.nextBriefingCheck(now) : -1));
+        AlarmManager alarms = app.getSystemService(AlarmManager.class);
+        PendingIntent check = PendingIntent.getBroadcast(app, BRIEFING_REQUEST,
+            new Intent(app, AlertReceiver.class).setAction(ACTION_BRIEFING_CHECK),
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        if (state.next() < 0) alarms.cancel(check);
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, state.next(), check);
+        if (!state.keep()) manager.cancel(BRIEFING, 0);
+        AlertBook.Briefing brief = state.due();
+        if (brief == null) return;
+        try {
+            ensureChannels(app);
+            Intent open = app.getPackageManager().getLaunchIntentForPackage(app.getPackageName());
+            if (open == null) throw new IllegalStateException("launch");
+            open.setAction(OPEN_BRIEFING).setData(Uri.fromParts("klaxon-briefing", brief.day(), null))
+                .putExtra(EXTRA_SCOPE, state.scope()).putExtra(EXTRA_DAY, brief.day())
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            Notification notification = new Notification.Builder(app, BRIEFING).setSmallIcon(R.drawable.ic_klaxon_alert)
+                .setColor(0xFF0E6A73).setContentTitle("Your daily briefing is ready")
+                .setContentText("Tap to read today’s plan from Dot.")
+                .setCategory(Notification.CATEGORY_STATUS).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setAutoCancel(true).setTimeoutAfter(brief.expiresAt() - now)
+                .setContentIntent(PendingIntent.getActivity(app, BRIEFING_REQUEST, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build();
+            manager.notify(BRIEFING, 0, notification);
+        } catch (RuntimeException unavailable) {
+            store(app).change(book -> {
+                if (state.scope().equals(book.scope)) book.missedBriefing(brief.day());
+                return null;
+            });
+        }
+    }
+
     // ---- Answers ----
 
     /** Snooze or Done on a notification: applied here at once and kept for the planner, with or without the app. */
@@ -330,8 +397,14 @@ public final class Alerts {
 
     /** A notification was tapped: the planner, now opening, shows that reminder. */
     public static void opened(Activity activity, Intent intent) {
-        if (intent == null || !ACTION_OPEN.equals(intent.getAction())) return;
-        answer(activity, intent);
+        if (intent == null) return;
+        if (OPEN_BRIEFING.equals(intent.getAction())) {
+            store(activity).change(book -> book.openBriefing(intent.getStringExtra(EXTRA_SCOPE), intent.getStringExtra(EXTRA_DAY),
+                System.currentTimeMillis(), UUID.randomUUID().toString()));
+            tellPlanner();
+        } else if (ACTION_OPEN.equals(intent.getAction())) {
+            answer(activity, intent);
+        } else return;
         // The tap belongs to this start of the Activity. Do not replay it from the task's history.
         intent.setAction(Intent.ACTION_MAIN);
         intent.setData(null);
@@ -362,7 +435,7 @@ public final class Alerts {
         NotificationManager notifications = app.getSystemService(NotificationManager.class);
         boolean granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
             || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        boolean[] saved = store(app).change(book -> new boolean[] { book.enabled, book.asked });
+        boolean[] saved = store(app).change(book -> new boolean[] { book.enabled, book.asked, book.briefings });
         ensureChannels(app);
         boolean categoryOff = false;
         for (String id : new String[] { QUIET, NORMAL, URGENT }) {
@@ -371,6 +444,9 @@ public final class Alerts {
         }
         ObjectNode state = JSON.createObjectNode();
         state.put("enabled", saved[0]);
+        state.put("briefings", saved[2]);
+        NotificationChannel briefing = notifications.getNotificationChannel(BRIEFING);
+        state.put("briefingBlocked", briefing != null && briefing.getImportance() == NotificationManager.IMPORTANCE_NONE);
         state.put("notifications", !granted && !saved[1] ? "unasked" : notifications.areNotificationsEnabled() ? "granted" : "denied");
         state.put("categoryOff", categoryOff);
         state.put("exactAlarms", exactAllowed(app.getSystemService(AlarmManager.class)));
@@ -452,6 +528,14 @@ public final class Alerts {
             }
             case "set" -> {
                 JsonNode change = JSON.readTree(payload == null ? "null" : payload);
+                if (change != null && change.isObject() && change.size() == 1 && change.path("briefings").isBoolean()) {
+                    store(app).change(book -> {
+                        book.briefings = change.get("briefings").booleanValue();
+                        return null;
+                    });
+                    refresh(app);
+                    return state(app);
+                }
                 if (change == null || !change.isObject() || change.size() != 1 || !change.path("enabled").isBoolean()) {
                     throw new IllegalArgumentException("set");
                 }

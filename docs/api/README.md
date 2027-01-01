@@ -189,6 +189,8 @@ case, restart from the first page with the same workspace and date.
 
 These HTTPS paths are relative to `/api/v1/`. The MCP catalog publishes the typed arguments for every tool the current credential can use. For MCP the service derives the workspace from the credential. HTTPS requests include the workspace public ID. Every mutation takes a UUID operation ID and a reason. Reads of notes, titles, briefs and provider metadata return untrusted workspace content. The client must rely on user authorization when deciding to call another tool.
 
+The MCP `initialize` response includes Klaxon’s assignment and daily briefing instructions. The descriptions in `tools/list` repeat the relevant steps for clients that cache tool definitions. See [Dot’s guide to Klaxon](../dot-quickstart.md) for the sequence, confirmation signals and retry rules. For capable grants, `list_projects`, `get_planning_context` and `publish_briefing` include a short usage note as a second MCP text block. The first text block and `structuredContent` remain the original JSON result. These instructions grant no additional access.
+
 Clients can use the annotations from `tools/list` to explain an operation before the user approves it. Queries have `readOnlyHint: true`. A write that can replace or remove existing data, such as updating a task or applying a reviewed plan, has `destructiveHint: true`. The service checks the credential and workspace policy on each call.
 
 | Tools | HTTPS paths | Permission and contract |
