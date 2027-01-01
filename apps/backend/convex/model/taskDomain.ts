@@ -373,6 +373,17 @@ export async function applyTaskDomainCommand(
       }
       const revision = task.revision + 1;
       await db.patch("tasks", task._id, { ...patch, updatedAt: now, revision });
+      // Keep closed tasks out of the live tracking list without losing
+      // the last confirmed run. Reopen and undo resume the same session.
+      const closed = (status: Task["status"]) => status === "done" || status === "archived";
+      if (patch.status && closed(task.status) !== closed(patch.status)) {
+        const link = await db.query("externalLinks").withIndex("by_workspace_tracker_task", q =>
+          q.eq("workspaceId", workspaceId).eq("taskId", task._id).gt("t3Tracking.ownerId", undefined)).first();
+        if (link?.t3Tracking) await db.patch("externalLinks", link._id, {
+          t3Tracking: { ...link.t3Tracking, paused: closed(patch.status) ? true : undefined },
+          revision: link.revision + 1, updatedAt: now,
+        });
+      }
       await markTaskPlansStale(db, task, patch, now, options?.reviewedPlanId);
       await followTaskReminders(db, task, { ...task, ...patch, updatedAt: now, revision }, now, options?.scheduler, createdSuccessor);
       // Archive and restore are local, including undo. The mirrored issue may have moved on while archived.

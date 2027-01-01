@@ -63,7 +63,7 @@ const ownerCommands = nativeOwner
     // Outside https:// links open in the system browser (src/external-links.ts).
     'open_external'] : [];
 if (nativeOwner?.platform === 'windows' || nativeOwner?.platform === 'linux') {
-  ownerCommands.push(`${ownerPlatform}_capture_ready`, `${ownerPlatform}_take_task_link`, `${ownerPlatform}_window`);
+  ownerCommands.push('t3_thread_status', 't3_resumed', `${ownerPlatform}_capture_ready`, `${ownerPlatform}_take_task_link`, `${ownerPlatform}_window`);
 }
 if (waybarEnabled) ownerCommands.push('linux_waybar');
 if (nativeOwner?.platform === 'android') ownerCommands.push('take_android_share', 'take_android_task_link', 'android_save_workspace_document');

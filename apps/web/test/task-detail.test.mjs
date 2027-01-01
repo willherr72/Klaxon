@@ -70,6 +70,10 @@ before(async () => {
           { publicId: 'malformed', revision: 1, relationship: 'reference', provider: 'obsidian',
             canonicalUrl: '${noteReference('Shop planning', '../unrelated.md')}', label: 'Invalid note' },
         ];
+        if (mode === 'tracking') {
+          task = { ...task, description: '[Performance test](' + '${t3ChipPrefix}${t3Thread}' + ')' };
+          links = [];
+        }
         if (mode === 't3') links = [
           { publicId: 'invalid-session', revision: 1, relationship: 'reference', provider: 't3',
             canonicalUrl: 't3-thread://v1/legacy', label: 'Imported session' },
@@ -209,9 +213,9 @@ before(async () => {
               const existing = links.find(link => link.publicId === command.publicId);
               if (command.kind === 'link.add' && !existing) {
                 revision = 1;
-                const provider = mode === 't3' ? 't3' : command.url.startsWith('obsidian://open?') ? 'obsidian' : 'url';
+                const provider = ['tracking', 't3'].includes(mode) ? 't3' : command.url.startsWith('obsidian://open?') ? 'obsidian' : 'url';
                 links = [...links, { publicId: command.publicId, revision, relationship: 'reference', provider, editable: true,
-                  canonicalUrl: mode === 't3' ? '${t3HostedPrefix}${t3Thread}' : new URL(command.url).href, label: command.label }];
+                  canTrack: mode === 'tracking', canonicalUrl: ['tracking', 't3'].includes(mode) ? '${t3HostedPrefix}${t3Thread}' : new URL(command.url).href, label: command.label }];
                 if (mode === 'link-retry') { publishLinks(); throw new Error('Lost response after storing link'); }
               } else if (command.kind === 'link.add') {
                 if (writes[0].operationId !== operationId) throw new Error('Link operation ID changed');
@@ -235,7 +239,8 @@ before(async () => {
                 }
                 revision = existing.revision + 1;
                 links = links.flatMap(link => link === existing
-                  ? command.kind === 'link.remove' ? [] : [{ ...link, revision, canonicalUrl: new URL(command.url).href, label: command.label }]
+                  ? command.kind === 'link.tracking' ? [{ ...link, revision, work: command.enabled ? {} : undefined }]
+                    : command.kind === 'link.remove' ? [] : [{ ...link, revision, canonicalUrl: new URL(command.url).href, label: command.label }]
                   : [link]);
               }
             } else if (command.kind === 'task.update') {
@@ -1903,4 +1908,20 @@ test('reviewing a conflicting link edit preserves the latest URL and the draft l
     kind: 'link.edit', publicId: (await writes(page))[0].command.publicId, expectedRevision: 2,
     url: 'https://external.example/latest', label: 'My label',
   });
+});
+
+test('a session in saved notes can be attached and tracked explicitly without touching the task', async t => {
+  const page = await open(t, 'tracking');
+  const section = page.getByRole('region', { name: 'External links' });
+  const suggestion = section.getByRole('button', { name: /Add T3 link from notes/ });
+  await suggestion.click({ timeout: 2500 });
+  assert.equal(await suggestion.count(), 0);
+  await section.getByRole('button', { name: 'Track work' }).click();
+  await section.getByText(/Waiting for the desktop/).waitFor();
+  await section.getByRole('button', { name: 'Stop tracking' }).click();
+  await section.getByRole('button', { name: 'Track work' }).waitFor();
+  const [add, start, stop] = await writes(page);
+  assert.equal(add.command.url, t3HostedPrefix + t3Thread);
+  assert.deepEqual(start.command, { kind: 'link.tracking', publicId: add.command.publicId, expectedRevision: 1, enabled: true });
+  assert.deepEqual(stop.command, { ...start.command, expectedRevision: 2, enabled: false });
 });

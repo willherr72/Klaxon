@@ -5,6 +5,14 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.36] — 2026-12-31
+
+### Klaxon Planner
+
+- **Track T3 work.** Open a task’s More options → External links, add a T3 session and choose Track work. Klaxon can also find a session link in saved task notes. Keep Klaxon and T3 running together on the Windows or Linux computer hosting the session.
+- **Keep background checks local.** Klaxon syncs the initial result and changes in status or availability. Completed sessions share a local check for resumed work. Status updates leave the Next up ranking alone.
+- **Review results in Dot.** The Dot page and Board’s Dot panel show which tasks are running, need input or have results ready for review. Older checks show the last known status. Next up skips tracked tasks until you stop tracking. A finished session leaves your notes and task status unchanged.
+
 ## [2.0.35] — 2026-12-31
 
 ### Klaxon Planner

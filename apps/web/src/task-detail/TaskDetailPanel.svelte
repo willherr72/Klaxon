@@ -728,7 +728,7 @@
       <TaskFields part="more" task={base} {showWorkstreams} bind:draft {projects} {projectError} {projectsLoading} moreProjects={Boolean(projectsCursor)}
         {loadProjects} locked={lockFields} onFlush={() => { autosave(); }} />
 
-    <ExternalLinks {client} {workspaceId} taskId={base._id}
+    <ExternalLinks {client} {workspaceId} taskId={base._id} description={base.description}
       disabled={Boolean(disabled || pending || retry || conflict || !serverTask)}
       blockRefresh={taskDirty || stepDirty || Boolean(waitingRevision)}
       readOnly={base.status === 'archived'} {onUnauthenticated}

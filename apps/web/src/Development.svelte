@@ -3,7 +3,10 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { SvelteMap, SvelteURL } from 'svelte/reactivity';
   import type { ConnectionState } from 'convex/browser';
+  import { watchPages } from './watch-pages';
+  import { createWorkTracker, observe, tracked, type Thread } from './work-tracking';
   import { watchQuery } from './watch-query';
+  import { watchWork } from './watch-work';
   import { suggestions } from './dot/suggestions.svelte';
   import {
     api, conflictRevision, editableStatuses, errorCode, pageSize, taskPlanReviewLimitMessage, taskStatuses, titleLimit,
@@ -294,6 +297,31 @@
   const primaryView = $derived(route.view);
   const detailId = $derived(route.publicId);
   const accountBusy = $derived(signingOut || confirmSignOut || Boolean(signOutError));
+  // Keep tracking when the window is in the tray. Disconnect, sign-out and
+  // workspace changes tear down both the subscription and outstanding reads.
+  $effect(() => {
+    if (!desktopOwner || !session || !workspace || !connected || accountBusy || workspace.ownerId !== session.userId) return;
+    const { client } = session;
+    const workspaceId = workspace._id;
+    const tracker = createWorkTracker(url => nativeInvoke('t3_thread_status', { url }),
+      report => client.mutation(observe, { workspaceId, ...report }),
+      (projectId, sessions) => nativeInvoke('t3_resumed', { projectId, sessions }));
+    const statuses = watchWork<Thread>(client, workspaceId, (links, snapshots) => {
+      void tracker.update(links.flatMap(link => {
+        const work = snapshots.get(link.publicId);
+        if (!work) return [];
+        const { state, sourceUpdatedAt, unavailableAt, checkedAt } = work;
+        const last = unavailableAt !== undefined ? null :
+          state && sourceUpdatedAt !== undefined ? { state, sourceUpdatedAt } : undefined;
+        return [{ ...link, previousAttempt: unavailableAt ?? checkedAt ?? null, last }];
+      }));
+    });
+    const pages = watchPages<Thread>(25, (paginationOpts, receive, fail) =>
+      client.onUpdate(tracked, { workspaceId, paginationOpts }, receive, fail),
+    statuses.update, tracker.stop, Infinity);
+    return () => { tracker.stop(); pages.stop(); statuses.stop(); };
+  });
+
   // Wait for automatic session recovery before consuming a cold launch. Null disarms both slots.
   const androidIntentScope = $derived(!androidIntentsMounted || signingIn || (session && !workspace && !workspaceError)
     ? undefined : session && workspace && !accountBusy ? scopeKey(session, workspace) : null);

@@ -2,14 +2,18 @@
   import type { ConvexClient } from 'convex/browser';
   import { makeFunctionReference } from 'convex/server';
   import { errorCode } from '../contracts';
+  import { t3ThreadUrl } from '../task-detail/t3-thread';
+  import WorkStatus from '../WorkStatus.svelte';
+  import type { Work } from '../work-tracking';
   import Icon from '../ui/Icon.svelte';
+  import { watchWork, type Assignment } from '../watch-work';
   import { watchQuery } from '../watch-query';
 
   type Task = { publicId: string; title: string; priority: string };
   type Choice = Task & { reasons: string[]; nextStep?: { title: string } };
   type Hold = { kind: 'waiting' | 'future' | 'dependency' | 'schedule'; reason: string;
     tasks: Task[]; count: number; followUpDue: boolean };
-  type Queue = { eligibleCount: number; heldCount: number; partial: boolean; recommendations: Choice[]; holds: Hold[] };
+  type Queue = { tracked?: (Task & { link: Assignment; sessionUrl?: string })[]; eligibleCount: number; heldCount: number; partial: boolean; recommendations: Choice[]; holds: Hold[] };
   const nextUp = makeFunctionReference<'query', { workspaceId: string; localDate: string }, Queue>('agenda:nextUp');
 
   let { client, workspaceId, today, connectionCount, disabled, onOpenTask, onUnauthenticated, onWorkspaceUnavailable }: {
@@ -18,6 +22,10 @@
   } = $props();
 
   let queue = $state.raw<Queue>();
+  let snapshots = $state.raw(new Map<string, Work | null>());
+  const attention = (work: Work | null | undefined) => Number(work?.state === 'needs_input' || work?.state === 'failed' || work?.state === 'stopped');
+  const tracked = $derived((queue?.tracked ?? []).map(item => ({ ...item, work: snapshots.get(item.link.publicId) }))
+    .sort((a, b) => attention(b.work) - attention(a.work)));
   let failed = $state(false);
   let retry = $state(0);
   const offline = $derived(connectionCount === undefined);
@@ -30,19 +38,22 @@
     failed = false;
     if (connectionCount === undefined || !today) return;
     let active = true;
+    const statuses = watchWork(client, workspaceId, (_, values) => { snapshots = new Map(values); });
     const stop = watchQuery(client, nextUp, { workspaceId, localDate: today }, value => {
       if (!active) return;
+      statuses.update(value.tracked?.map(item => item.link) ?? []);
       queue = value;
       failed = false;
     }, reason => {
       if (!active) return;
       queue = undefined;
+      statuses.stop();
       failed = true;
       const code = errorCode(reason);
       if (code === 'UNAUTHENTICATED') onUnauthenticated();
       if (code === 'WORKSPACE_UNAVAILABLE' || code === 'FORBIDDEN') onWorkspaceUnavailable?.();
     }, { showCached: true });
-    return () => { active = false; stop(); };
+    return () => { active = false; stop(); statuses.stop(); };
   });
 </script>
 
@@ -74,7 +85,34 @@
     {#if first}
       {@render choice(first, 1)}
     {:else}
-      <p>{queue.partial || queue.heldCount ? 'No available work among the tasks checked.' : 'No ready or in-progress tasks in planning scope.'}</p>
+      <p>{queue.partial || queue.heldCount || tracked.length ? 'No available work among the tasks checked.' : 'No ready or in-progress tasks in planning scope.'}</p>
+    {/if}
+    {#if tracked.length}
+      <section class="tracked" aria-label="Work tracking">
+        <div class="heading">
+          <h3>Work tracking</h3>
+          <span>T3 · {tracked.length}</span>
+        </div>
+        {#each tracked as item (item.publicId)}
+          {@const href = t3ThreadUrl(item.sessionUrl ?? '')}
+          <div class="work-row">
+            <button type="button" {disabled} data-quick-task={item.publicId} onclick={() => onOpenTask(item.publicId)}>
+              <span class="copy">
+                <span class="title">{#if item.priority === 'urgent'}<strong class="urgent">P1 · </strong>{/if}{item.title}</span>
+                {#if item.work}<WorkStatus work={item.work} />
+                {:else if item.work === null}<span class="warning">Status unavailable</span>
+                {:else}<span class="reason">Loading status…</span>{/if}
+              </span>
+              <Icon name="right" size={15} />
+            </button>
+            {#if href}
+              <a {href} rel="noopener noreferrer" target="_blank" aria-label={'Open T3 session for ' + item.title}>
+                <Icon name="link" size={14} /> T3
+              </a>
+            {/if}
+          </div>
+        {/each}
+      </section>
     {/if}
     {#if queue.recommendations.length > 1 || queue.holds.length}
       <details class="queue">
@@ -178,6 +216,14 @@
   .next button :global(svg) { color: var(--planner-text-muted); }
   .queue .pick + .pick, .next .hold { border-block-start: 1px solid var(--planner-border); }
   .next .hold, .hint { padding-block-start: 8px; }
+  .tracked { margin-block: 12px 4px; }
+  .next .tracked h3 { margin: 0; color: var(--planner-text); }
+  .work-row { display: flex; align-items: center; gap: 8px; border-block-start: 1px solid var(--planner-border); }
+  .next .tracked button { flex: 1; min-inline-size: 0; padding: 8px 4px; font-size: 13px; }
+  .work-row a {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    min-inline-size: 44px; min-block-size: 44px; color: var(--planner-accent); font-size: 12px;
+  }
   .next .held { font-size: 13px; }
   @media (min-width: 50.01rem) {
     .next button, .next summary { min-block-size: 32px; }

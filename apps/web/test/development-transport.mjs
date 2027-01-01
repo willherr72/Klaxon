@@ -299,6 +299,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
         sockets.delete(connection);
         return socket.close({ code: 1001, reason: 'Synthetic connection loss' });
       },
+      ping: () => send({ type: 'Ping' }),
       publish: (page, cursor) => publish(queries, page, cursor),
       // Sends every open board the test's board again, after the test has changed what that returns.
       publishBoard: () => transition(Array.from(boardQueries, ([queryId, args]) => ({
@@ -519,7 +520,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                     }]);
                   },
                 });
-              } else if (['projects:list', 'steps:list', 'links:list', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status',
+              } else if (['projects:list', 'steps:list', 'links:list', 'links:tracked', 'links:work', 'calendar:list', 'planning:getPreferences','planning:getDayPlan', 'reminders:list', 'reminders:get', 'delivery:status',
                 // Read by the Tasks and Notes pages and the phone Projects page; empty unless a test scripts them.
                 'agenda:unplannedCommitments', 'agenda:nextUp', 'dayNotes:get', 'organization:lanes',
                 // Read by the phone Settings list for its Workspaces row.
@@ -540,6 +541,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   'reminders:get': fixture.reminder?.(args) ?? null,
                   'delivery:status': { available: false, enabled: false, grantRevision: 0, device: null },
                   'agenda:unplannedCommitments': { items: [], nextCursor: null },
+                  'links:work': fixture.work?.(args) ?? {},
                   'agenda:nextUp': { localDate: args.localDate, timezone: 'UTC', partial: false,
                     eligibleCount: 1, heldCount: 0, holds: [],
                     recommendations: [{ ...task('bench/probe', 'Calibrate the probe', 'ready'), reasons: ['Ready'] }] },
@@ -628,6 +630,10 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
                   succeed({ targetPublicId: args.publicId, revision }); transition();
                 } });
+            } else if (message.udfPath === 'links:observe' && fixture.onObservation) {
+              fixture.onObservation(args);
+              succeed(null);
+              transition();
             } else if (message.udfPath === 'pullRequests:refreshNow') {
               // Opening Pull requests asks GitHub for updates; the fixture has no GitHub repositories.
               assert.deepEqual(args, { workspaceId: personal._id });

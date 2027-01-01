@@ -92,6 +92,8 @@ before(async () => {
         let signedOut = $state(false);
         const listeners = new Set();
         const queueListeners = new Set();
+        const workListeners = new Map();
+        window.updateWork = (id, value) => workListeners.get(id)?.(value);
         const review = { publicId: 'review', title: 'Review firmware startup logs', priority: 'urgent', reasons: ['P1', 'Due today'],
           nextStep: { title: 'Compare startup timing with the released build' } };
         const assembly = { publicId: 'assembly', title: 'Confirm assembly dates', priority: 'high', reasons: ['Unblocks 2 tasks', 'P2'] };
@@ -126,7 +128,10 @@ before(async () => {
               } else if (name === 'activity:list') deliver({ page: [{ actor: 'Agent - Dot', action: 'planning.apply', createdAt: at('2026-12-02T13:00Z') }] });
               else if (name === 'planning:getPreferences' && scenario === 'next-prefs-error') fail(new Error('Unavailable'));
               else if (name === 'planning:getPreferences') deliver({ timezone, publicId: 'prefs', revision: 1 });
-              else if (name === 'agenda:nextUp') {
+              else if (name === 'links:work') {
+                workListeners.set(args.publicId, deliver);
+                deliver({});
+              } else if (name === 'agenda:nextUp') {
                 if (scenario === 'next-error' && reads.filter(r => r.name === name).length === 1) fail(new Error('Unavailable'));
                 else deliver(scenario.startsWith('next') ? next : { recommendations: [], eligibleCount: 0, heldCount: 0, holds: [], partial: false });
               } else if (name === 'agenda:today') {
@@ -847,4 +852,41 @@ test('on a computer the page is a centred column with pointer-sized buttons, and
     assert.deepEqual(await style(message, 'text-align', 'border-top-style'), ['center', 'dashed']);
     await shot(empty, `dot-empty-desktop${tag}.png`);
   }
+});
+
+test('tracked work distinguishes run completion from task completion and flags old or unavailable observations', async t => {
+  const page = await open(t, { scenario: 'next', at: '2026-12-02T14:00:00Z' });
+  await page.getByRole('button', { name: /Review firmware startup logs/ }).waitFor();
+  await page.evaluate(() => {
+    globalThis.updateNext({ tracked: [
+      { publicId: 'report', title: 'Measure thermal cycle', sessionUrl: 'https://app.t3.codes/threads/local/test', link: { publicId: 'a', revision: 2 } },
+      { publicId: 'input', title: 'Inspect board', link: { publicId: 'b', revision: 2 } },
+      { publicId: 'old', title: 'Check boot', link: { publicId: 'c', revision: 2 } },
+      { publicId: 'down', title: 'Run tests', link: { publicId: 'd', revision: 2 } },
+    ] });
+  });
+  const work = page.getByRole('region', { name: 'Work tracking' });
+  await work.getByText('Waiting for the desktop to check T3').first().waitFor({ timeout: 3000 });
+  await page.evaluate(() => {
+    const checkedAt = Date.now();
+    globalThis.updateWork('a', { state: 'completed', checkedAt: checkedAt - 3_600_000 });
+    globalThis.updateWork('b', { state: 'needs_input', checkedAt });
+    globalThis.updateWork('c', { state: 'running', checkedAt: checkedAt - 3_600_000 });
+    globalThis.updateWork('d', { state: 'waiting', checkedAt, unavailableAt: checkedAt + 1 });
+  });
+  assert.match(await work.getByRole('button').first().textContent(), /Inspect board/);
+  assert.equal((await output(page, 'Reads')).filter(read => read.name === 'agenda:nextUp').length, 1);
+  await work.getByText(/Needs input/).waitFor();
+  await work.getByText(/Last known.*Running/).waitFor();
+  await work.getByText(/Unavailable.*Waiting/).waitFor();
+  const session = work.getByRole('link', { name: 'Open T3 session for Measure thermal cycle' });
+  assert.equal(await session.getAttribute('href'), 'https://app.t3.codes/threads/local/test');
+  const result = work.getByRole('button', { name: /Measure thermal cycle/ });
+  assert.match(await result.textContent(), /Ready for review/);
+  assert.doesNotMatch(await result.textContent(), /Last known/);
+  await page.evaluate(() => globalThis.updateWork('a', { state: 'running', checkedAt: Date.now() }));
+  await result.getByText('Running', { exact: true }).waitFor();
+  await result.click();
+  assert.equal(await page.evaluate(() => globalThis.openedTask), 'report');
+  assert.deepEqual(await writes(page), []);
 });

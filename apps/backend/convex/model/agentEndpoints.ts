@@ -61,5 +61,6 @@ export const agentEndpoints = [
   { name: "get_next_up", path: "planning/next-up", handler: "agentPlanningContext:nextUp", kind: "query",
     schema: v.object({}), scope: "planning:read",
     description: "Read Klaxon's Next up recommendations, first open steps, reasons and blockers for today. " +
+      "Tracked tasks already have a T3 session. work.checkedAt timestamps the last report. Unchanged checks stay local. Check unavailableAt. A completed run needs review and leaves the task open. " +
       "Check partial before treating the ranking as complete. Suggestions only. A recommendation never authorizes work." },
 ] as const satisfies readonly AgentEndpoint[];

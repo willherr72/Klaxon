@@ -5,6 +5,8 @@ import { ownerAutonomy, planningScope, type AutonomyPolicy } from "./autonomy";
 import { addLocalDays, zonedClock } from "./calendarTime";
 import { deadlineSource } from "./deadlineSource";
 import { taskByPublicId, taskPriorities } from "./reads";
+import { t3ThreadUrl } from "./t3Thread";
+import { workStatus } from "./workStatus";
 import { readTimeline } from "./taskTimeline";
 
 type Task = Doc<"tasks">;
@@ -206,17 +208,72 @@ function rank(selected: Candidate[], completed: Set<string>, today: string, cloc
   })) };
 }
 
-export async function readNextUp(db: DatabaseReader, workspaceId: Id<"workspaces">) {
+type TrackingAccess = { ownerId: Id<"users">; sessionLinks: boolean };
+
+// A tracked task can fall outside the ranking sample. Check recent links
+// separately, and always check every sampled candidate before recommending it.
+async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { ownerId, sessionLinks }: TrackingAccess,
+  policy: AutonomyPolicy, selected: Task[]) {
+  const links = await db.query("externalLinks").withIndex("by_workspace_tracker_updated", q =>
+    q.eq("workspaceId", workspaceId).eq("t3Tracking.ownerId", ownerId).eq("t3Tracking.paused", undefined)).order("desc").take(33);
+  const partial = links.length > 32;
+  const byTask = new Map(links.map(link => [link.taskId, link]));
+  const tasks = new Map(selected.map(task => [task._id, task]));
+  const missing = await Promise.all(links.filter(link => !tasks.has(link.taskId)).map(link => db.get("tasks", link.taskId)));
+  const extra = missing.filter((task): task is Task => !!task && task.workspaceId === workspaceId &&
+    !task.tracksPullRequest && task.status !== "done" && task.status !== "archived");
+  if (extra.length) {
+    const inScope = await planningScope(db, workspaceId, policy, extra, { activeProjectsOnly: true });
+    for (const task of extra.filter(inScope)) tasks.set(task._id, task);
+  }
+  if (partial) {
+    await Promise.all(selected.map(async task => {
+      if (byTask.has(task._id)) return;
+      const link = await db.query("externalLinks").withIndex("by_workspace_tracker_task", q =>
+        q.eq("workspaceId", workspaceId).eq("taskId", task._id).eq("t3Tracking.ownerId", ownerId)).first();
+      if (link) byTask.set(task._id, link);
+    }));
+  }
+  const assignments = [...tasks.values()].flatMap(task => {
+    const link = byTask.get(task._id);
+    if (!link?.t3Tracking || link.removedAt !== undefined) return [];
+    return [{ task: summary(task), link }];
+  }).sort((a, b) => priority(a.task) - priority(b.task));
+  if (sessionLinks) {
+    // The live app subscribes to each snapshot separately. A change of
+    // status cannot affect whether this task is already assigned.
+    const tracked = assignments.map(({ task, link }) => ({
+      ...task, link: { publicId: link.publicId, revision: link.revision },
+      sessionUrl: t3ThreadUrl(link.canonicalUrl ?? ""),
+    }));
+    return { tracked, partial };
+  }
+  // One-shot planning reads include snapshots, never session identifiers.
+  const tracked = await Promise.all(assignments.map(async ({ task, link }) =>
+    ({ ...task, work: await workStatus(db, link._id) })));
+  const attention = (state: string | undefined) => Number(state === "needs_input" || state === "failed" || state === "stopped");
+  tracked.sort((a, b) => attention(b.work.state) - attention(a.work.state));
+  return { tracked, partial };
+}
+
+export async function readNextUp(db: DatabaseReader, workspaceId: Id<"workspaces">, access?: TrackingAccess) {
   const { timezone, policy } = await ownerAutonomy(db, workspaceId);
   const clock = zonedClock(timezone);
   const localDate = clock.date(Date.now());
   const batch = await candidates(db, workspaceId, localDate, clock);
   const { selected, completed, partial } = await resolveDependencies(db, workspaceId, policy, batch, localDate);
-  const { ranked, heldCount, holds } = rank(selected, completed, localDate, clock);
+  // Keep dependencies and explicit waits intact. Tracked work is a separate
+  // list, never a recommendation to start a second run, even after a timeout.
+  const { ranked: candidatesByRank, heldCount, holds } = rank(selected, completed, localDate, clock);
+  const tracking = access ? await trackedWork(db, workspaceId, access, policy, selected.map(item => item.task))
+    : { tracked: [], partial: false };
+  const { tracked } = tracking;
+  const assigned = new Set(tracked.map(t => t.publicId));
+  const ranked = candidatesByRank.filter(({ task }) => !assigned.has(task.publicId));
   const recommendations = await Promise.all(ranked.slice(0, displayed).map(async ({ task, info }) => {
     const step = await db.query("taskSteps").withIndex("by_workspace_task_completion_rank", q =>
       q.eq("workspaceId", workspaceId).eq("taskId", task._id).eq("completed", false)).first();
     return { ...info, ...(step && { nextStep: { title: step.title, publicId: step.publicId, revision: step.revision } }) };
   }));
-  return { timezone, localDate, partial, eligibleCount: ranked.length, heldCount, recommendations, holds };
+  return { timezone, localDate, partial: partial || tracking.partial, eligibleCount: ranked.length, heldCount, recommendations, holds, tracked };
 }

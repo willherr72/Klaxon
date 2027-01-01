@@ -58,7 +58,23 @@ const authorizationAttempt = {
   clientId: v.string(), redirectUri: v.string(),
 };
 
+export const t3Observation = v.object({
+  state: v.union(v.literal("running"), v.literal("waiting"), v.literal("needs_input"),
+    v.literal("completed"), v.literal("failed"), v.literal("stopped"), v.literal("idle")),
+  sourceUpdatedAt: instant,
+});
+
+const t3Tracking = v.object({
+  paused: v.optional(v.literal(true)),
+  ownerId: v.id("users"),
+});
+
 export const integrationTables = {
+  t3Observations: defineTable({
+    linkId: v.id("externalLinks"),
+    last: v.optional(v.object({ ...t3Observation.fields, checkedAt: instant })),
+    unavailableAt: v.optional(instant),
+  }).index("by_link", ["linkId"]),
   externalLinks: defineTable({
     ...workspaceMutableFields,
     taskId: v.id("tasks"),
@@ -69,6 +85,7 @@ export const integrationTables = {
     label: v.optional(v.string()),
     relationship: v.union(v.literal("reference"), v.literal("managed_mirror")),
     importedTaskTitleDigest: v.optional(v.string()),
+    t3Tracking: v.optional(t3Tracking),
     githubPrKey: v.optional(v.string()),
     githubRefreshJob: v.optional(v.object({
       connectionId: v.id("integrationConnections"), connectionRevision: v.number(), linkRevision: v.number(),
@@ -98,6 +115,8 @@ export const integrationTables = {
     refreshedAt: v.optional(instant),
   })
     .index("by_workspace_task", ["workspaceId", "taskId"])
+    .index("by_workspace_tracker_updated", ["workspaceId", "t3Tracking.ownerId", "t3Tracking.paused", "updatedAt"])
+    .index("by_workspace_tracker_task", ["workspaceId", "taskId", "t3Tracking.ownerId"])
     .index("by_workspace_removed_task", ["workspaceId", "removedAt", "taskId"])
     .index("by_workspace_url_removed", ["workspaceId", "canonicalUrl", "removedAt"])
     .index("by_workspace_github_pr_removed", ["workspaceId", "githubPrKey", "removedAt"])

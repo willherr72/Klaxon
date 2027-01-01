@@ -7,6 +7,8 @@
   import { conflictRevision, errorCode } from '../contracts';
   import { nativeSession, nativeInvoke } from '../native-development';
   import { watchPages, type Page } from '../watch-pages';
+  import WorkStatus from '../WorkStatus.svelte';
+  import type { Work } from '../work-tracking';
   import Icon from '../ui/Icon.svelte';
   import { detailPageSize } from './detail-contract';
   import { formatObsidianNote, localObsidianNoteUrl, parseObsidianNote, validVaultAlias } from './obsidian-note';
@@ -32,6 +34,8 @@
     canonicalUrl?: string;
     label?: string;
     externalObjectId?: string;
+    canTrack?: boolean;
+    work?: Work;
     githubRefresh?: GithubRefresh;
     linearIssue?: {
       title?: string;
@@ -71,6 +75,7 @@
   type Command =
     | ({ kind: 'link.add'; publicId: string } & Reference)
     | ({ kind: 'link.edit' } & LinkTarget & Reference)
+    | ({ kind: 'link.tracking'; enabled: boolean } & LinkTarget)
     | ({ kind: 'link.remove' } & LinkTarget);
   type Scope = { workspaceId: string; taskId: string };
   type LinkOperation = Scope & { operationId: string; command: Command };
@@ -92,9 +97,10 @@
   }>('githubRefresh:request');
 
   let {
-    client, workspaceId, taskId, disabled, readOnly, blockRefresh, onStateChange, onUnauthenticated,
+    client, workspaceId, taskId, description, disabled, readOnly, blockRefresh, onStateChange, onUnauthenticated,
   }: Scope & {
     client: ConvexClient;
+    description?: string;
     disabled: boolean;
     readOnly: boolean;
     blockRefresh: boolean;
@@ -128,6 +134,19 @@
   const vaultMappings = new SvelteMap<string, string>();
   let linkPages: ReturnType<typeof watchPages<Link>>;
   let active = false;
+
+  // Offer saved T3 URLs as links. Notes are untrusted and can never opt in.
+  const fromNotes = $derived.by(() => {
+    if (cursor || loading || readError) return [];
+    const attached = rows.map(link => t3ThreadUrl(link.canonicalUrl ?? ''));
+    const links = new SvelteMap<string, string>();
+    for (const match of description?.matchAll(/(?:^|[\s(<])((?:t3-thread:\/\/v2\/|https:\/\/app\.t3\.codes\/threads\/)[^\s)>]+)/gu) ?? []) {
+      const href = t3ThreadUrl(match[1]);
+      if (href && !attached.includes(href)) links.set(href, decodeURIComponent(href.split('/').at(-1)!));
+      if (links.size === 3) break;
+    }
+    return [...links];
+  });
 
   const baseNote = $derived(editing && obsidianNote(editing));
   const addressDirty = $derived(noteDraft
@@ -376,7 +395,9 @@
       await client.mutation(apply, operation);
       if (!active || inFlight !== operation) return;
       reset();
-      if (active) feedback = operation.command.kind === 'link.remove' ? 'Link removed.' : 'Link saved.';
+      if (active) feedback = operation.command.kind === 'link.tracking'
+        ? (operation.command.enabled ? 'Tracking T3 work.' : 'Stopped tracking. The T3 session is unchanged.')
+        : operation.command.kind === 'link.remove' ? 'Link removed.' : 'Link saved.';
     } catch (error) {
       if (!active || inFlight !== operation) return;
       const code = errorCode(error);
@@ -388,6 +409,7 @@
         conflict = { command: operation.command, revision: conflictRevision(error) };
       } else if (code) {
         problem = code === 'MANAGED_LINK' ? 'This link is managed by an integration.'
+          : code === 'ALREADY_EXISTS' && 'command' in operation && operation.command.kind === 'link.tracking' ? 'Stop tracking the other session on this task first.'
           : code === 'INVALID_ARGUMENT' ? 'Check the link URL and label.' : 'The workspace rejected this link change.';
         if (code === 'UNAUTHENTICATED') onUnauthenticated?.();
       } else {
@@ -521,6 +543,24 @@
             <p>{text}</p>
             {#if link.canonicalUrl && link.canonicalUrl !== text}<p>{link.canonicalUrl}</p>{/if}
           {/if}
+          {#if session && href && (link.work || link.canTrack)}
+            {#if link.work}<WorkStatus work={link.work} paused={!link.canTrack} />{/if}
+            {#if !readOnly && editable(link)}
+              {#if link.canTrack}
+                <p class="tracking-hint">{#if link.work}
+                  Keep Klaxon open on the computer running T3. It reports changes and checks for resumed work after completion.
+                {:else}
+                  Keep this task out of Next up while T3 works. Klaxon shares only the session status and time.
+                {/if}</p>
+              {/if}
+              <div class="task-detail-actions">
+                <button type="button" disabled={locked || loading || formDirty || blockRefresh}
+                  onclick={() => start({ kind: 'link.tracking', publicId: link.publicId, expectedRevision: link.revision, enabled: !link.work })}>
+                  {link.work ? 'Stop tracking' : 'Track work'}
+                </button>
+              </div>
+            {/if}
+          {/if}
           {#if link.relationship === 'managed_mirror'}<p>Managed by {link.provider}</p>{/if}
           {#if link.linearIssue}
             <dl class="source-details" aria-label="Linear source">
@@ -596,6 +636,16 @@
   {#if cursor}
     <button type="button" onclick={() => linkPages.loadMore()} disabled={disabled || loading || pending}>Load more links</button>
   {/if}
+  {#if !readOnly}
+    {#each fromNotes as [address, id] (address)}
+      <div class="task-detail-actions">
+        <button type="button" disabled={locked || loading || formDirty || blockRefresh} title={address}
+          onclick={() => start({ kind: 'link.add', publicId: crypto.randomUUID(), url: address })}>
+          Add T3 link from notes · {id.length > 20 ? '…' + id.slice(-16) : id}
+        </button>
+      </div>
+    {/each}
+  {/if}
   {#if !readOnly || formDirty}
     <form class="task-detail-link-form" onsubmit={submit}>
       <fieldset disabled={locked || loading} aria-label={editing ? 'Edit external link' : 'Add external link'}>
@@ -623,6 +673,7 @@
 </section>
 
 <style>
+  .tracking-hint { color: var(--planner-text-muted); font-size: 12px; }
   .source-details {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);

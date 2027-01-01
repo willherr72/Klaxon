@@ -22,6 +22,8 @@ mod desktop_owner_activation;
 mod windows_owner_session;
 #[cfg(any(feature = "linux-owner-session", all(windows, feature = "windows-owner-session")))]
 mod desktop_window;
+#[cfg(any(feature = "linux-owner-session", all(windows, feature = "windows-owner-session")))]
+mod t3_work;
 // Reminder alerts: what rings and when, the tones, and the Windows windows, sound and startup entry.
 #[cfg(any(
     feature = "linux-owner-session",
