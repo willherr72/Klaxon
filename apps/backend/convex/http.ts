@@ -1,3 +1,4 @@
+import { desktop } from "./model/relayHttp";
 import { httpRouter, makeFunctionReference } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { alertPlanPath } from "./alertKeys";
@@ -86,4 +87,5 @@ for (const path of [oauthMetadataPath, serverRoutes.resourceMetadataRoot]) {
 }
 registerOAuthServer(http);
 
+http.route({ path: "/api/relay/exchange", method: "POST", handler: desktop });
 export default http;

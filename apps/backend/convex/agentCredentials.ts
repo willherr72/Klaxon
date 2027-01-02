@@ -28,7 +28,7 @@ export const openMcpRequest = internalMutation({
   handler: async (ctx, auth) => {
     const { workspace, credential, scopes } = await authorizeAgent(ctx.db, auth);
     await chargeAgentQuota(ctx.db, credential);
-    return { workspacePublicId: workspace.publicId, scopes };
+    return { workspacePublicId: workspace.publicId, scopes, ...(credential.relayDeviceId && scopes.includes("tasks:read") && scopes.includes("tasks:write") ? { relay: credential.relayDeviceId } : {}) };
   },
 });
 

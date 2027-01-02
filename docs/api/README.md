@@ -412,3 +412,15 @@ Changing the Klaxon task status from T3 requires an explicit authorized API call
 The plugin reads through `POST /api/v1/tasks/list`. Its optional status actions use `/api/v1/tasks/complete` and `/api/v1/tasks/reopen`. Status actions require write scope and the expected task revision. A separately enabled editor command sends the reviewed title, logical vault alias, relative Markdown path, workspace public ID, task public ID and operation ID to `POST /api/v1/obsidian/capture`. Capture requires `tasks:write` and atomically creates the inbox task and source reference. A retry with the same inputs and operation ID returns the original receipt.
 
 These endpoints support browser CORS for clients that supply the bearer in the Authorization header and omit cookies. Preflight permits POST with Authorization and Content-Type. A missing, expired or revoked credential produces an HTTP 401 that the plugin can read to clear its display. [Plugin setup](../../apps/obsidian/README.md)
+
+## Optional Relay mailbox
+
+A deployment operator can explicitly pair an existing owner OAuth grant with a Relay desktop using the internal `relay:pair` mutation. It takes the selected credential document ID, a SHA-256 digest of a device key and an independently random signal topic. One paired grant with both task read and write scopes sees six additional tools. All other grants and normal Klaxon tasks stay separate. Use `relay:disconnect` with the credential ID to unlink it. Revoking the grant also blocks device access.
+
+- `relay_ping` requests a new, task-free round trip. Check the returned ping against `acknowledged` in `relay_inbox`.
+- `relay_propose` queues a draft on explicit request. Give it a unique, stable key and an exact project, revision, title and brief. Reuse that key for retries. Leave T3 authorization in the local application.
+- `relay_read` returns a single current record by mailbox ID. For a decision, confirm the owner's intent and send only their explicit choice with `relay_answer`, matching the exact version and question ID. Read again to distinguish queued, answered and changed states.
+- `relay_memory` returns decision excerpts from accepted Dot assignments for one project and revision.
+- A client can subscribe to the `relay.attention` MCP event for a new question, blocked handoff or review result. Delivery contains an ID, version and state. Read the current record before acting. Only verified HTTPS callbacks at OpenAI and ChatGPT domains are accepted.
+
+The desktop listens to a change counter and authenticates separately to `POST /api/relay/exchange`. A device credential is distinct from the OAuth grant. The mailbox retains shared briefs and replies across outages. Machine-local files, other projects' drafts and full T3 conversations stay on the desktop. The integration creates no scheduled polling job.
