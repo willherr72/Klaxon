@@ -5,11 +5,14 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.39] — 2027-01-01
+## [2.0.39] — 2027-01-02
 
 ### Klaxon Planner
 
 - **Answer Captain questions in Dot.** Enable questions when previewing a Captain route on Windows or Linux. Choose an answer in Next up on your phone or give a trusted Dot connection permission to relay your choice. Approvals and open-ended questions stay in T3.
+- **Check the assignment before sending it.** Klaxon rechecks the task, open steps and permissions just before handing work to T3. If the task changed or you took over, the desktop holds the send.
+- **Catch up on Android briefings.** After a long offline stretch, the phone checks again for today’s briefing. Overlapping reminder and briefing checks share a read, even after a restart.
+- **Keep Dot and Relay in sync.** An opted-in Dot connection can propose work, follow it and record your answers. With Relay 0.3.2, a late receipt for an earlier question leaves your current answer intact.
 
 ## [2.0.38] — 2027-01-01
 
