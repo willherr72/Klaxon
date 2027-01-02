@@ -253,11 +253,20 @@ export const exchange = internalMutation({
       .unique();
     ensure(d, "AGENT_UNAUTHORIZED");
     await active(db, d);
-    if (body.hello || body.change || body.pong)
+    // Use the effective acknowledgment in this response. Reading d.pong again would
+    // send the same ping straight back and trigger another HTTP mutation.
+    const pong = body.pong && body.pong === d.lastPing ? body.pong : d.pong;
+    const now = Date.now();
+    if (body.hello || body.change || pong !== d.pong)
       await db.patch("relayDevices", d._id, {
-        checkedAt: Date.now(),
-        ...(body.pong === d.lastPing && body.pong ? { pong: body.pong } : {}),
+        checkedAt: now,
+        ...(pong !== d.pong ? { pong } : {}),
       });
+    const subscriptions = await db
+      .query("relaySubscriptions")
+      .withIndex("by_device", (q) => q.eq("device", d._id))
+      .take(8);
+    const activeSubscriptions = subscriptions.filter((s) => s.expires > now);
     if (body.change) {
       const { id, snapshot: s, receipt } = body.change;
       const r = await byId(db, d._id, id);
@@ -280,11 +289,7 @@ export const exchange = internalMutation({
           ...(delivered ? { receipt, pending: false } : {}),
         });
         if (changed && ["ready", "attention", "question"].includes(s.state)) {
-          const subscriptions = await db
-            .query("relaySubscriptions")
-            .withIndex("by_device", (q) => q.eq("device", d._id))
-            .take(8);
-          for (const sub of subscriptions.filter((x) => x.expires > Date.now())) {
+          for (const sub of activeSubscriptions) {
             await ctx.scheduler.runAfter(0, notify, {
               subscription: sub._id,
               item: r._id,
@@ -299,13 +304,9 @@ export const exchange = internalMutation({
       .query("relayItems")
       .withIndex("by_pending", (q) => q.eq("device", d._id).eq("pending", true))
       .first();
-    const activeSubscriptions = await db
-      .query("relaySubscriptions")
-      .withIndex("by_device", (q) => q.eq("device", d._id))
-      .take(8);
     return {
       eventsUntil: Math.max(0, ...activeSubscriptions.map((s) => s.expires)),
-      ping: d.lastPing !== d.pong ? d.lastPing : null,
+      ping: d.lastPing !== pong ? d.lastPing : null,
       contact: d.lastContact ?? null,
       next: r ? { id: r.publicId, ...(r.reply ? { reply: r.reply } : { draft: r.request }) } : null,
     };

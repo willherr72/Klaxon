@@ -219,3 +219,19 @@ test("subscribe, renew and revoke a signed event subscription without sending pr
     vi.unstubAllEnvs();
   }
 });
+
+test("a ping finishes in two desktop exchanges and an old pong never masks a newer ping", async () => {
+  const { call, sync } = await setup();
+  const ping = async () => (await call("relay_ping")).structuredContent.ping as string;
+  const first = await ping();
+  const hello = await (await sync({ hello: true })).json();
+  expect(hello.ping).toBe(first);
+  expect((await (await sync({ pong: first })).json()).ping).toBeNull();
+  const second = await ping();
+  expect(second).not.toBe(first);
+  expect((await (await sync({ pong: first })).json()).ping).toBe(second);
+  expect((await call("relay_inbox")).structuredContent.acknowledged).toBe(first);
+  expect((await (await sync({ pong: second })).json()).ping).toBeNull();
+  expect((await (await sync({ pong: second })).json()).ping).toBeNull();
+  expect((await call("relay_inbox")).structuredContent.acknowledged).toBe(second);
+});
