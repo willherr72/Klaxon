@@ -239,9 +239,24 @@ export const exchangeBody = v.object({
       id: v.string(),
       snapshot,
       receipt: v.optional(v.union(v.literal("received"), v.literal("answered"), v.literal("changed"))),
+      replyTo: v.optional(v.object({ questionId: v.string(), version: v.number() })),
     }),
   ),
 });
+// The command and the snapshot advance independently. A replay can carry
+// today's state for yesterday's question, or an exact receipt can arrive
+// after a later snapshot. Never use a draft receipt to settle an answer.
+function acknowledges(row: Doc<"relayItems">, change: NonNullable<typeof exchangeBody.type.change>) {
+  if (!row.pending) return false;
+  const { receipt, replyTo, snapshot } = change;
+  if (!row.reply) return receipt === "received" && !replyTo;
+  if (receipt !== "answered" && receipt !== "changed") return false;
+  if (snapshot.version <= row.reply.version) return false;
+  if (replyTo) return replyTo.version === row.reply.version && replyTo.questionId === row.reply.questionId;
+  // Legacy desktops omit replyTo. Preserve their original version guard.
+  return snapshot.version >= (row.snapshot?.version ?? 0);
+}
+
 const notify = makeFunctionReference<"action">("relayDelivery:send");
 export const exchange = internalMutation({
   args: { tokenHash: v.string(), body: exchangeBody },
@@ -281,19 +296,22 @@ export const exchange = internalMutation({
           (!s.decisions || (s.decisions.length <= 8 && s.decisions.every(note))),
       );
       const changed = s.version > (r.snapshot?.version ?? 0);
-      if (changed || (receipt && r.pending && s.version === r.snapshot?.version)) {
-        const delivered = receipt && (!r.reply || s.version > r.reply.version);
+      const delivered = acknowledges(r, body.change);
+      if (changed || delivered) {
         await db.patch("relayItems", r._id, {
-          snapshot: s,
-          changedAt: Date.now(),
+          ...(changed ? { snapshot: s } : {}),
+          changedAt: now,
           ...(delivered ? { receipt, pending: false } : {}),
         });
-        if (changed && ["ready", "attention", "question"].includes(s.state)) {
+        // Delivery suppresses pending items. Schedule once when the current
+        // snapshot can actually be read, including a receipt arriving later.
+        const published = changed ? s : r.snapshot!;
+        if ((!r.pending || delivered) && ["ready", "attention", "question"].includes(published.state)) {
           for (const sub of activeSubscriptions) {
             await ctx.scheduler.runAfter(0, notify, {
               subscription: sub._id,
               item: r._id,
-              version: s.version,
+              version: published.version,
               attempt: 0,
             });
           }
@@ -308,6 +326,7 @@ export const exchange = internalMutation({
       eventsUntil: Math.max(0, ...activeSubscriptions.map((s) => s.expires)),
       ping: d.lastPing !== pong ? d.lastPing : null,
       contact: d.lastContact ?? null,
+      ...(r?.reply ? { bindReplies: true } : {}),
       next: r ? { id: r.publicId, ...(r.reply ? { reply: r.reply } : { draft: r.request }) } : null,
     };
   },

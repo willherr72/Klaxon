@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
 import { EventEmitter } from "node:events";
 import { createHmac } from "node:crypto";
 
@@ -22,7 +24,7 @@ import { anyApi } from "convex/server";
 import { expect, test, vi } from "vitest";
 import { hashAgentToken } from "../convex/model/agentCredentials";
 import schema from "../convex/schema";
-import { insertWorkspace, recordVersion } from "./fixtures";
+import { insertProject, insertWorkspace, recordVersion, taskRecord } from "./fixtures";
 vi.mock("@convex-dev/auth/server", () => ({ getAuthUserId: async () => null }));
 async function setup() {
   const t = convexTest({
@@ -33,6 +35,8 @@ async function setup() {
       "../convex/relayDelivery.ts": () => import("../convex/relayDelivery"),
       "../convex/relay.ts": () => import("../convex/relay"),
       "../convex/agentCredentials.ts": () => import("../convex/agentCredentials"),
+      "../convex/agentTasks.ts": () => import("../convex/agentTasks"),
+      "../convex/agentTaskActions.ts": () => import("../convex/agentTaskActions"),
     },
   });
   const token = "klx_" + "a".repeat(64),
@@ -85,6 +89,40 @@ async function setup() {
     });
   return { t, post, call, sync, credentialId, topic, other, pc };
 }
+
+// Opt in from the Relay checkout. Load its Node 24 code outside the mocked
+// webhook transport, while all Klaxon calls still run inside convex-test.
+const relayRoot = process.env.RELAY_TEST_ROOT;
+if (relayRoot) {
+  test("paired Relay desktop round trip with Dot and phone replies", async () => {
+    const { call, sync, t, credentialId } = await setup();
+    await t.run(async ({ db }) => {
+      const { workspaceId } = (await db.get(credentialId))!;
+      const projectId = await insertProject(db, workspaceId, "fixture-board");
+      const taskId = await db.insert(
+        "tasks",
+        taskRecord(workspaceId, "design", {
+          projectId,
+          description: "private-local schematic",
+          priority: "urgent",
+        }),
+      );
+      await db.insert("taskSteps", {
+        workspaceId,
+        taskId,
+        publicId: "step",
+        title: "Check J3",
+        completed: false,
+        rank: 0,
+        ...recordVersion,
+      });
+      await db.insert("tasks", taskRecord(workspaceId, "assigned", { projectId, tags: ["T3"] }));
+    });
+    const { verifyHandoff } = createRequire(import.meta.url)(resolve(relayRoot, "test/klaxon-handoff.js"));
+    await verifyHandoff({ call, sync });
+  });
+}
+
 test("real Klaxon MCP advertises Relay events and tools only to the chosen grant", async () => {
   const { post, other, call, sync, t, topic, credentialId } = await setup();
   const init = await post("initialize", {
@@ -150,6 +188,54 @@ test("queued drafts and exact-version answers survive retries, stay separate fro
     { id, text: "Pin D2" },
   ]);
 });
+test("draft and earlier answer receipts cannot settle a different question or rewrite a published version", async () => {
+  const { call, sync } = await setup();
+  const { id } = (
+    await call("relay_propose", {
+      key: "steps",
+      project: "Board",
+      revision: "B",
+      title: "Pinout",
+      brief: "Check J2",
+    })
+  ).structuredContent;
+  const updated = new Date().toISOString();
+  const question = (version: number) => ({
+    version,
+    updated,
+    state: "question",
+    question: { id: "q" + version, text: "Question " + version },
+  });
+  const update = async (data: object) => {
+    const response = await sync({ change: { id, ...data } });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  const read = async () => (await call("relay_read", { id })).structuredContent;
+  await update({ snapshot: question(1), receipt: "received" });
+  const first = { version: 1, questionId: "q1" };
+  await call("relay_answer", { id, ...first, answer: "J2" });
+  await update({ snapshot: question(5), receipt: "answered" }); // Legacy desktop.
+  const second = { version: 5, questionId: "q5" };
+  const reply = { id, ...second, answer: "Pin 1" };
+  expect((await call("relay_answer", reply)).structuredContent.delivery).toBe("queued");
+  const duplicate = await update({ snapshot: { ...question(1), version: 5 }, receipt: "received" });
+  expect(duplicate.next.reply).toEqual(reply);
+  expect((await read()).question.id).toBe("q5");
+  const snapshot = { version: 6, state: "draft", updated };
+  const late = await update({ snapshot, receipt: "received" });
+  expect(late.next.reply).toEqual(reply);
+  expect(late.bindReplies).toBe(true);
+  for (const replyTo of [first, { ...second, version: 1 }, { ...second, questionId: "q1" }]) {
+    const result = await update({ snapshot, receipt: "answered", replyTo });
+    expect(result.next.reply).toEqual(reply);
+  }
+  const correct = { snapshot, receipt: "changed", replyTo: second };
+  expect((await update(correct)).next).toBeNull();
+  expect((await update(correct)).next).toBeNull();
+  expect(await read()).toMatchObject({ state: "draft", version: 6, delivery: "changed" });
+});
+
 test("invalid callback destinations and unsigned subscriptions cannot enable Relay events", async () => {
   const { post, call } = await setup();
   vi.stubEnv("KLAXON_PROVIDER_STORAGE_KEY", "A".repeat(43));
@@ -212,6 +298,31 @@ test("subscribe, renew and revoke a signed event subscription without sending pr
       .update(h["webhook-id"] + "." + h["webhook-timestamp"] + "." + event.body)
       .digest("base64");
     expect(h["webhook-signature"]).toBe("v1," + signed);
+    // A newer question can arrive while the previous answer receipt is in
+    // flight. Do not schedule an event that delivery will immediately drop.
+    const replyTo = { questionId: "x", version: 1 };
+    await call("relay_answer", { id, ...replyTo, answer: "J2" });
+    const scheduled = () => t.run(async ({ db }) => (await db.system.query("_scheduled_functions").collect()).length);
+    const before = await scheduled();
+    const newer = { ...change.snapshot, version: 5, question: { id: "y", text: "Next pin?" } };
+    await sync({ change: { id, snapshot: newer } });
+    expect(await scheduled()).toBe(before);
+    const receipt = {
+      id,
+      replyTo,
+      receipt: "answered",
+      snapshot: { version: 2, state: "draft", updated: change.snapshot.updated },
+    };
+    expect((await (await sync({ change: receipt })).json()).next).toBeNull();
+    await sync({ change: receipt });
+    expect(await scheduled()).toBe(before + 1);
+    expect((await call("relay_read", { id })).structuredContent).toMatchObject({
+      delivery: "answered",
+      state: "question",
+      version: 5,
+      question: newer.question,
+    });
+    await t.finishInProgressScheduledFunctions();
     expect((await post("events/unsubscribe", params)).result).toEqual({});
     expect((await call("relay_inbox")).structuredContent.events).toBe(false);
     expect(await t.query(anyApi.relay.delivery, job)).toBeNull();
