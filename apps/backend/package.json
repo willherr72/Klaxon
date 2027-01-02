@@ -19,6 +19,7 @@
     "convex": "1.51.0",
     "convex-helpers": "0.1.136",
     "ical.js": "2.2.1",
+    "ipaddr.js": "2.2.0",
     "jose": "6.2.18",
     "web-push": "4.0.0"
   },

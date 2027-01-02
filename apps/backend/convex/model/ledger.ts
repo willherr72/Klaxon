@@ -68,6 +68,7 @@ const importIssue = v.object({
 
 export const ledgerTables = {
   agentCredentials: defineTable({
+    relayDeviceId: v.optional(v.id("relayDevices")),
     ...workspaceMutableFields,
     userId: v.id("users"),
     label: v.string(),
