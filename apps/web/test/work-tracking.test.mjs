@@ -251,11 +251,11 @@ test('a second assignment can start only after the first leaves the queue', asyn
 });
 
 test('a changed checkout, stale preview, pause or handback suppresses the send', async () => {
-  for (const reason of ['binding', 'claim', 'paused', 'handback']) {
+  for (const reason of ['binding', 'role', 'claim', 'paused', 'handback']) {
     const sends = [];
     const controller = createDispatcher(route, {
       ...worker,
-      inspect: async () => reason === 'binding' ? { binding: 'other' } : route.target,
+      inspect: async () => reason === 'binding' ? { binding: 'other' } : reason === 'role' ? { ...route.target, captain: true } : route.target,
       claim: async () => {
         if (reason === 'paused') controller.stop();
         if (reason === 'handback') await controller.update({});

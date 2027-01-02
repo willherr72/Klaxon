@@ -113,6 +113,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 't3_resumed':
         if (!slot.checkProject) unexpected.push(command);
         return slot.checkProject?.(args);
+      case 't3_captains':
       case 't3_assignment_target':
       case 't3_assign':
         if (!slot.dispatch) unexpected.push(command);
@@ -1808,7 +1809,7 @@ test('the desktop keeps a completed thread quiet until the local project signals
   assert.deepEqual(reads, [{ url }, { url }]);
 });
 
-test('automatic assignment previews without sending, then dispatches off the Dot page and pauses', { timeout: 35_000 }, async t => {
+for (const captain of [false, true]) test(`automatic assignment previews ${captain ? 'a Captain' : 'a thread'} without sending, then dispatches off the Dot page and pauses`, { timeout: 35_000 }, async t => {
   const origin = 'https://offline-proof-v2.convex.cloud';
   const bundle = await buildOwnerAssets('linux', origin);
   const gate = Promise.withResolvers();
@@ -1826,7 +1827,8 @@ test('automatic assignment previews without sending, then dispatches off the Dot
     return queries.length === 1 ? { next, eligible: 1 } : { eligible: 0 };
   };
   slot.dispatch = (command, args) => {
-    if (command === 't3_assignment_target') return { binding: 'local-only', runtimeMode: 'auto', title: 'Design desk' };
+    if (command === 't3_captains') return [{ title: 'Design desk', url }];
+    if (command === 't3_assignment_target') return { captain, binding: 'local-only', runtimeMode: 'auto', title: 'Design desk' };
     sends.push(args);
     return 'a'.repeat(64);
   };
@@ -1843,13 +1845,23 @@ test('automatic assignment previews without sending, then dispatches off the Dot
   await panel.getByRole('button', { name: /Automatic assignment/ }).click();
   assert.deepEqual(queries, []);
   await panel.getByLabel('Klaxon project').selectOption('controls');
-  await panel.getByLabel('T3 thread link').fill(url);
+  if (captain) {
+    await panel.getByRole('button', { name: 'Find local Captains' }).click();
+    await panel.getByRole('button', { name: 'Design desk' }).click();
+    assert.equal(await panel.getByLabel('T3 thread link').inputValue(), url);
+    assert.deepEqual(queries, []);
+  } else await panel.getByLabel('T3 thread link').fill(url);
   await panel.getByLabel('Project guidance').fill('Use the Rev A schematic');
   await panel.getByRole('button', { name: 'Preview assignment' }).click();
   await panel.getByText('View exact brief').click();
   const expected = await panel.locator('pre').innerText();
   assert.match(expected, /Verify pins/);
   assert.match(expected, /Rev A schematic/);
+  if (captain) {
+    await panel.getByText('T3 Captain · auto').waitFor();
+    assert.match(expected, /independent read-only reviewer/);
+    assert.match(expected, /t3_submit_output/);
+  } else assert.doesNotMatch(expected, /delegate_task/);
   assert.deepEqual(writes, []);
   assert.deepEqual(sends, []);
   await panel.getByRole('button', { name: 'Enable on this computer' }).click();

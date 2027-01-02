@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import type { AssignmentDesk } from '../assignment-desk.svelte';
   import { assignmentMessage, type Queue, type Route } from '../automatic-assignment';
+  import { nativeInvoke } from '../native-development';
   import { queries, type ProjectSummary } from '../overview/queries';
   import { t3ThreadUrl } from '../task-detail/t3-thread';
   import { watchPages } from '../watch-pages';
@@ -20,6 +21,7 @@
   let expanded = $state(false);
   let checking = $state(false);
   let error = $state('');
+  let captains = $state.raw<{ title: string; url: string }[]>();
   let preview = $state.raw<{ route: Route; result: Queue }>();
   const url = $derived(t3ThreadUrl(thread.trim()));
   const enabled = $derived(Boolean(desk.settings?.enabled));
@@ -45,6 +47,18 @@
     error = '';
   }
 
+  async function findCaptains() {
+    checking = true;
+    edit();
+    try {
+      captains = await nativeInvoke('t3_captains', {});
+    } catch {
+      error = 'Could not read local Captains. Check T3 or paste a thread link.';
+    } finally {
+      checking = false;
+    }
+  }
+
   async function check() {
     if (!url || !projectId || checking || disabled) return;
     checking = true;
@@ -53,6 +67,8 @@
       preview = await desk.preview(projectId, url, guidance.trim());
     } catch (reason) {
       error = reason === 'busy' ? 'Choose an idle top-level thread without questions, background work or PR watches.'
+        : reason === 'disabled' ? 'Enable T3 Captains in Labs on this computer.'
+        : reason === 'role' ? 'Could not verify the thread role. Check the installed T3 version and local profile.'
         : reason === 'remote' ? 'This thread belongs to another computer.'
         : 'Could not preview. Check your local T3 installation, thread link and connection.';
     } finally {
@@ -89,6 +105,16 @@
             {#each projects as project (project._id)}<option value={project._id}>{project.name}</option>{/each}
           </select>
         </label>
+        <div class="line">
+          <button type="button" class="kp-sm" disabled={disabled || checking} onclick={findCaptains}>Find local Captains</button>
+          {#each captains ?? [] as item (item.url)}
+            <button type="button" class="kp-sm" disabled={disabled || checking} aria-pressed={url === item.url}
+              onclick={() => { thread = item.url; edit(); }}>{item.title}</button>
+          {/each}
+        </div>
+        {#if captains && !captains.length}
+          <p role="status">No local Captains found. In a dedicated T3 thread, use /captain, then search again.</p>
+        {/if}
         <label>T3 thread link
           <input type="text" bind:value={thread} oninput={edit} maxlength="4096" disabled={checking || disabled}
             spellcheck="false" placeholder="Paste a local T3 thread link" />
@@ -111,7 +137,10 @@
       {/if}
       {#if selected}
         <div class="destination">
-          <span>Dedicated thread · {selected.target.runtimeMode}</span>
+          <span>{selected.target.captain ? 'T3 Captain' : 'Dedicated thread'} · {selected.target.runtimeMode}</span>
+          {#if selected.target.captain}
+            <p>A worker does the task, then a separate reviewer checks it. Klaxon waits for both and the Captain’s report before sending more work. Answer questions in T3.</p>
+          {/if}
           <a href={selected.url} rel="noopener noreferrer" target="_blank">{selected.target.title}</a>
         </div>
         {#if active}
@@ -129,7 +158,7 @@
             <strong>{first.title}</strong>
             <details>
               <summary>View exact brief</summary>
-              <pre>{assignmentMessage(selected.guidance, first)}</pre>
+              <pre>{assignmentMessage(selected.guidance, first, selected.target.captain)}</pre>
             </details>
           </div>
         {:else if result}
