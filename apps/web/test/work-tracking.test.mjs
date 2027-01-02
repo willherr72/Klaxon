@@ -309,3 +309,49 @@ test('automatic work reports carry only the assigned run digest and the public s
   assert.deepEqual(reports, [{ publicId: first.publicId, expectedRevision: first.revision, previousAttempt: null,
     runKey, observation: { state: 'completed', sourceUpdatedAt: 1767225600000 } }]);
 });
+
+test('only an opted-in assignment publishes the bounded question and subsequent changes wake the phone', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+  let question = { id: 'b'.repeat(64), text: 'Which board?', choices: ['A', 'B'] };
+  const reports = [];
+  const tracker = createWorkTracker(async () => ({ ...result, state: 'needs_input',
+    question: { ...question, requestId: 'private', messages: ['private'] } }), async report => reports.push(report));
+  t.after(tracker.stop);
+  const row = { ...second, runKey: 'a'.repeat(64), captainQuestions: true };
+  await tracker.update([first, row]);
+  assert.equal(reports[0].observation.question, undefined);
+  assert.deepEqual(reports[1].observation.question, question);
+  assert.doesNotMatch(JSON.stringify(reports), /private/);
+  await tracker.update([{ ...row, last: reports[1].observation, previousAttempt: 42 }]);
+  t.mock.timers.tick(120_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reports.length, 2, 'unchanged questions never require another cloud write');
+  question = { ...question, id: 'c'.repeat(64) };
+  t.mock.timers.tick(120_000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reports[2].observation.question, question);
+});
+
+test('a queued answer wakes the desktop even during a local check and an in-flight handback cancels it', async t => {
+  const question = { id: 'first', text: 'Which revision?', choices: ['A', 'B'] };
+  const row = { ...first, captainQuestions: true, runKey: 'a'.repeat(64),
+    last: { state: 'needs_input', question, sourceUpdatedAt: 1 } };
+  const read = Promise.withResolvers(), started = Promise.withResolvers(), claim = Promise.withResolvers();
+  let sent = 0;
+  const tracker = createWorkTracker(() => read.promise, async () => assert.fail('unchanged'), undefined,
+    async (_row, q, current) => {
+      assert.equal(q.id, question.id);
+      started.resolve();
+      await claim.promise;
+      if (current()) sent++;
+    });
+  t.after(tracker.stop);
+  const running = tracker.update([row]);
+  await tracker.update([{ ...row, reply: { state: 'queued', choice: 'B' } }]);
+  read.resolve({ ...result, state: 'needs_input', question });
+  await started.promise;
+  await tracker.update([]);
+  claim.resolve();
+  await running;
+  assert.equal(sent, 0);
+});

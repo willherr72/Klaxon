@@ -122,8 +122,8 @@ export const claim = mutation({
 // A crash before acknowledgement leaves an occupied slot. Only explicit
 // handback can release it. A timeout can mean the worker actually started.
 export const confirm = mutation({
-  args: { workspaceId: v.id("workspaces"), publicId: v.string(), runKey: v.string() },
-  handler: async (ctx, { workspaceId, publicId, runKey }) => {
+  args: { workspaceId: v.id("workspaces"), publicId: v.string(), runKey: v.string(), captainQuestions: v.optional(v.literal(true)) },
+  handler: async (ctx, { workspaceId, publicId, runKey, captainQuestions }) => {
     const userId = requireSessionUser(await getAuthUserId(ctx));
     await authorize(ctx.db, workspaceId, userId, "manage");
     const link = await linkByPublicId(ctx.db, workspaceId, publicId);
@@ -133,7 +133,7 @@ export const confirm = mutation({
       throw new ConvexError({ code: "INVALID_STATE" });
     }
     if (!tracking.assignment.runKey) await ctx.db.patch("externalLinks", link._id, {
-      t3Tracking: { ...tracking, assignment: { finished: false, runKey } }, revision: link.revision + 1, updatedAt: Date.now(),
+      t3Tracking: { ...tracking, assignment: { finished: false, runKey, captainQuestions } }, revision: link.revision + 1, updatedAt: Date.now(),
     });
   },
 });

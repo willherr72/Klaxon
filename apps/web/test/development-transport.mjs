@@ -640,7 +640,7 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                   const revision = streamChange ? args.expectedRevision : args.expectedRevision + 1;
                   succeed({ targetPublicId: args.publicId, revision }); transition();
                 } });
-            } else if (['dispatch:claim', 'dispatch:confirm'].includes(message.udfPath) && fixture.dispatch) {
+            } else if (['dispatch:claim', 'dispatch:confirm', 'captainReplies:claim', 'captainReplies:finish'].includes(message.udfPath) && fixture.dispatch) {
               succeed(fixture.dispatch(message.udfPath, args));
               transition();
             } else if (message.udfPath === 'links:observe' && fixture.onObservation) {

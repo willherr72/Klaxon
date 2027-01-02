@@ -208,11 +208,11 @@ function rank(selected: Candidate[], completed: Set<string>, today: string, cloc
   })) };
 }
 
-type TrackingAccess = { ownerId: Id<"users">; sessionLinks: boolean };
+type TrackingAccess = { ownerId: Id<"users">; sessionLinks: boolean; captainQuestions?: boolean };
 
 // A tracked task can fall outside the ranking sample. Check recent links
 // separately, and always check every sampled candidate before recommending it.
-async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { ownerId, sessionLinks }: TrackingAccess,
+async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { ownerId, sessionLinks, captainQuestions }: TrackingAccess,
   policy: AutonomyPolicy, selected: Task[]) {
   const links = await db.query("externalLinks").withIndex("by_workspace_tracker_updated", q =>
     q.eq("workspaceId", workspaceId).eq("t3Tracking.ownerId", ownerId).eq("t3Tracking.paused", undefined)).order("desc").take(33);
@@ -250,7 +250,7 @@ async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { 
   }
   // One-shot planning reads include snapshots, never session identifiers.
   const tracked = await Promise.all(assignments.map(async ({ task, link }) =>
-    ({ ...task, work: await workStatus(db, link._id) })));
+    ({ ...task, work: await workStatus(db, link._id, captainQuestions) })));
   const attention = (state: string | undefined) => Number(state === "needs_input" || state === "failed" || state === "stopped");
   tracked.sort((a, b) => attention(b.work.state) - attention(a.work.state));
   return { tracked, partial };

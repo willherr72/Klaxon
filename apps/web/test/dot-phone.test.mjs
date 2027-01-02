@@ -160,6 +160,7 @@ before(async () => {
           async mutation(fn, args) {
             const name = getFunctionName(fn);
             writes = [...writes, { name, args }];
+            if (name === 'captainReplies:answer') return { ...args, state: 'queued' };
             if (scenario === 'slow') await new Promise(resolve => setTimeout(resolve, 600));
             // An operation sent again gets its first answer, as the server gives it.
             if (receipts.has(args.operationId)) return receipts.get(args.operationId);
@@ -889,4 +890,36 @@ test('tracked work distinguishes run completion from task completion and flags o
   await result.click();
   assert.equal(await page.evaluate(() => globalThis.openedTask), 'report');
   assert.deepEqual(await writes(page), []);
+});
+
+test('Captain questions need an explicit choice and reset selection when the question changes', async t => {
+  const page = await open(t, { scenario: 'next', at: now });
+  await page.getByRole('button', { name: /Review firmware startup logs/ }).waitFor();
+  await page.evaluate(() => globalThis.updateNext({ tracked: [
+    { publicId: 'board', title: 'Inspect board', link: { publicId: 'b', revision: 2 } },
+  ] }));
+  await page.getByText('Waiting for the desktop to check T3').waitFor();
+  const publish = (id, reply) => page.evaluate(({ id, reply }) => globalThis.updateWork('b', {
+    state: 'needs_input', checkedAt: Date.now(), question: { id, text: 'Which revision?', choices: ['Rev A', 'Rev B'] }, reply,
+  }), { id, reply });
+  await publish('one');
+  const card = page.getByRole('region', { name: 'Captain question' });
+  const send = card.getByRole('button', { name: 'Send to Captain' });
+  await card.getByText('Which revision?').waitFor();
+  assert.ok(await send.isDisabled());
+  await card.getByRole('button', { name: 'Rev A' }).click();
+  assert.deepEqual(await writes(page), []);
+  await publish('two');
+  assert.ok(await send.isDisabled());
+  await card.getByRole('button', { name: 'Rev B' }).click();
+  await send.click();
+  assert.deepEqual(await writes(page), [{ name: 'captainReplies:answer',
+    args: { workspaceId: 'w', taskPublicId: 'board', questionId: 'two', choice: 'Rev B' } }]);
+  await publish('two', { choice: 'Rev B', state: 'queued' });
+  await card.getByText(/Waiting for your enabled desktop/).waitFor();
+  assert.equal(await card.getByRole('button').count(), 0);
+  await publish('two', { choice: 'Rev B', state: 'uncertain' });
+  await card.getByText(/Delivery unconfirmed/).waitFor();
+  await page.evaluate(() => globalThis.updateWork('b', { state: 'running', checkedAt: Date.now() }));
+  await card.waitFor({ state: 'detached' });
 });

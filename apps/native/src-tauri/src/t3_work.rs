@@ -1,6 +1,7 @@
 //! Read opted-in sessions and send owner-enabled assignments. Identifying information for resumed
 //! work stays on this desktop. Never forward raw CLI output or errors.
 mod captain;
+mod reply;
 #[cfg(target_os = "linux")]
 use crate::linux::trusted;
 #[cfg(windows)]
@@ -22,6 +23,8 @@ const PREFIX: &str = "https://app.t3.codes/threads/";
 pub(super) struct Status {
     state: &'static str,
     updated_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: Option<reply::Question>,
     #[serde(skip_serializing_if = "Option::is_none")]
     project_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,6 +110,7 @@ fn observation(bytes: &[u8], url: &str, id: &str) -> Result<Status, &'static str
     Ok(Status {
         state,
         updated_at,
+        question: None,
         project_id,
         run_id: thread["latestRunId"]
             .as_str()
@@ -208,7 +212,11 @@ async fn cli_with_input(
     Ok(bytes)
 }
 
-async fn read_local(url: &str, run_key: Option<&str>) -> Result<Status, &'static str> {
+async fn read_local(
+    url: &str,
+    run_key: Option<&str>,
+    questions: bool,
+) -> Result<Status, &'static str> {
     let (home, local) = environment()?;
     let id = thread_id(url, &local)?;
     let bytes = run_cli(
@@ -222,7 +230,14 @@ async fn read_local(url: &str, run_key: Option<&str>) -> Result<Status, &'static
         let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
         let thread = &data["thread"];
         if run_digest(&thread["latestRunId"])? != key {
-            status.state = captain::progress(&home, &id, thread, key, status.state)?;
+            status.state = captain::progress(
+                &home,
+                &id,
+                thread,
+                key,
+                status.state,
+                questions.then_some(&mut status.question),
+            )?;
             status.project_id = None;
             status.run_id = None;
         }
@@ -235,16 +250,45 @@ pub(super) async fn t3_thread_status(
     window: tauri::WebviewWindow,
     url: String,
     run_key: Option<String>,
+    captain_questions: Option<bool>,
 ) -> Result<Status, &'static str> {
     if !trusted(&window) || url.len() > 4096 {
         return Err(UNAVAILABLE);
     }
     timeout(
         Duration::from_secs(15),
-        read_local(&url, run_key.as_deref()),
+        read_local(&url, run_key.as_deref(), captain_questions == Some(true)),
     )
     .await
     .map_err(|_| UNAVAILABLE)?
+}
+
+#[tauri::command]
+pub(super) async fn t3_answer_captain(
+    window: tauri::WebviewWindow,
+    url: String,
+    run_key: String,
+    question_id: String,
+    choice: String,
+) -> Result<(), &'static str> {
+    if !trusted(&window)
+        || url.len() > 4096
+        || run_key.len() != 64
+        || question_id.len() != 64
+        || choice.len() > 480
+    {
+        return Err(UNAVAILABLE);
+    }
+    let (home, local) = environment()?;
+    let id = thread_id(&url, &local)?;
+    let status = timeout(
+        Duration::from_secs(15),
+        read_local(&url, Some(&run_key), true),
+    )
+    .await
+    .map_err(|_| UNAVAILABLE)??;
+    let question = status.question.ok_or(UNAVAILABLE)?;
+    reply::send(home, id, question, question_id, choice).await
 }
 
 #[derive(Serialize)]

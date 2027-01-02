@@ -5,6 +5,12 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.39] — 2027-01-01
+
+### Klaxon Planner
+
+- **Answer Captain questions in Dot.** Enable questions when previewing a Captain route on Windows or Linux. Choose an answer in Next up on your phone or give a trusted Dot connection permission to relay your choice. Approvals and open-ended questions stay in T3.
+
 ## [2.0.38] — 2027-01-01
 
 ### Klaxon Planner

@@ -11,7 +11,10 @@ export const nextUp = internalQuery({
   handler: async ({ db }, auth) => {
     const grant = await authorizeAgent(db, auth, "planning:read");
     requirePlanningOwner(grant);
-    return { workspacePublicId: grant.workspace.publicId, ...await readNextUp(db, grant.workspaceId, { ownerId: grant.userId, sessionLinks: false }) };
+    const next = await readNextUp(db, grant.workspaceId, {
+      ownerId: grant.userId, sessionLinks: false, captainQuestions: grant.scopes.includes("captains:reply"),
+    });
+    return { workspacePublicId: grant.workspace.publicId, ...next };
   },
 });
 

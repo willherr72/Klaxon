@@ -275,7 +275,8 @@ export const decide = internalMutation({
     const userId = request.userId;
     if (!userId) return { kind: "invalid" as const };
     const scopes = agentScopeNames.filter(scope => args.scopes.includes(scope));
-    if (!scopes.length || scopes.length !== args.scopes.length || !scopes.every(scope => request.scopes.includes(scope))) {
+    if (!scopes.length || scopes.length !== args.scopes.length || (scopes.includes("captains:reply") && !scopes.includes("planning:read")) ||
+        !scopes.every(scope => request.scopes.includes(scope))) {
       return { kind: "invalid" as const };
     }
     const workspace = args.workspacePublicId === undefined ? null

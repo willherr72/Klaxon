@@ -43,6 +43,7 @@ export const issue = mutation({
     const now = Date.now();
     const name = label.trim();
     if (!isAgentTokenHash(tokenHash) || !name || name.length > 100 || scopes.length < 1 ||
+        (scopes.includes("captains:reply") && !scopes.includes("planning:read")) ||
         new Set(scopes).size !== scopes.length || !Number.isSafeInteger(expiresAt)) {
       throw new ConvexError("INVALID_AGENT_CREDENTIAL");
     }

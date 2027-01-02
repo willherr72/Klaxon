@@ -11,6 +11,7 @@ export const scopeLabels = {
   'captures:read': 'Read captures',
   'captures:write': 'Create captures',
   'activity:read': 'Read activity',
+  'captains:reply': 'Read and answer Captain questions (requires Read planning)',
   'activity:undo': 'Undo agent task changes',
 } as const;
 export type Scope = keyof typeof scopeLabels;

@@ -13,6 +13,7 @@ function saved(key: string): Settings | undefined {
       typeof route.projectId === 'string' && typeof route.guidance === 'string' &&
       typeof route.target?.binding === 'string' && typeof route.target.title === 'string' &&
       typeof route.target.runtimeMode === 'string' &&
+      (route.captainQuestions === undefined || (route.target.captain === true && typeof route.captainQuestions === 'boolean')) &&
       (route.target.captain === undefined || typeof route.target.captain === 'boolean') && typeof value.enabled === 'boolean') return value;
   } catch { /* Missing or damaged settings never enable a worker. */ }
 }
@@ -68,7 +69,8 @@ export class AssignmentDesk {
       inspect: () => nativeInvoke('t3_assignment_target', { url }),
       claim: key => client.mutation(claim, { ...scope, key, operationId: crypto.randomUUID() }),
       send: message => nativeInvoke('t3_assign', { url, binding: route.target.binding, message }),
-      confirm: (publicId, runKey) => client.mutation(confirm, { workspaceId, publicId, runKey }),
+      confirm: (publicId, runKey) => client.mutation(confirm, { workspaceId, publicId, runKey,
+        ...(route.target.captain && route.captainQuestions && { captainQuestions: true as const }) }),
       notice: text => { this.notice = text; },
     });
     let unsubscribe: (() => void) | undefined;

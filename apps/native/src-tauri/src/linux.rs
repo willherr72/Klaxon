@@ -143,6 +143,7 @@ pub(super) fn install(builder: Builder<Wry>) -> Builder<Wry> {
             crate::t3_work::t3_captains,
             crate::t3_work::t3_assignment_target,
             crate::t3_work::t3_assign,
+            crate::t3_work::t3_answer_captain,
             crate::t3_work::t3_resumed,
             open_external,
             crate::linux_session::linux_pending_capture_read,

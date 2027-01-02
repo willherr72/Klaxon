@@ -14,13 +14,14 @@ export const scopeDescriptions: Record<AgentScope, string> = {
   "captures:read": "See your inbox captures and your day notes",
   "captures:write": "Add and process inbox captures, and write its own sections in your day notes",
   "activity:read": "See the workspace activity history",
+  "captains:reply": "Requires Read planning. See shared Captain questions and choose an offered answer that can resume work in T3. Klaxon cannot verify that you requested the choice.",
   "activity:undo": "Undo task changes made by agents",
   "deadlines:write": "Change any deadline it can reach directly, with no approval in Klaxon. Klaxon cannot tell whether you asked for " +
     "a change: Dot is instructed to use it only for changes you ask for and to send its own suggestions to you for approval",
 };
 
 /** Permissions the owner must choose: off unless ticked. */
-const optInScopes: readonly string[] = ["deadlines:write"];
+const optInScopes: readonly string[] = ["deadlines:write", "captains:reply"];
 
 export function escapeHtml(value: string) {
   return value.replace(/[&<>"']/gu, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]!));

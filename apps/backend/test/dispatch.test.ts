@@ -18,6 +18,7 @@ async function fixture() {
     modules: {
       "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
       "../convex/dispatch.ts": () => import("../convex/dispatch"),
+      "../convex/captainReplies.ts": () => import("../convex/captainReplies"),
       "../convex/links.ts": () => import("../convex/links"),
       "../convex/agenda.ts": () => import("../convex/agenda"),
     },
@@ -358,4 +359,72 @@ test("imports and milestones require manual work, and large step lists are never
     }
   });
   expect((await queue()).eligible).toBe(0);
+});
+
+async function captainFixture(optIn = true) {
+  const data = await fixture();
+  const { owner, workspaceId, queue, claim, tracked, scope } = data;
+  const { publicId } = await claim((await queue()).next.key);
+  await owner.mutation(anyApi.dispatch.confirm, { workspaceId, publicId, runKey, ...(optIn && { captainQuestions: true }) });
+  const { revision } = (await tracked()).page[0];
+  const question = { id: "b".repeat(64), text: "Which board?", choices: ["A", "B"] };
+  const link = { workspaceId, publicId, revision };
+  const status = () => owner.query(anyApi.links.work, link);
+  const answer = { workspaceId, taskPublicId: "HW", questionId: question.id, choice: "A" };
+  const receipt = { ...link, runKey, questionId: question.id };
+  const acquire = (patch = {}) => owner.mutation(anyApi.captainReplies.claim, { ...receipt, projectId: scope.projectId, ...patch });
+  const observe = async (q: typeof question | null, at = 1) => {
+    const now = await status();
+    return owner.mutation(anyApi.links.observe, { workspaceId, publicId, expectedRevision: revision, runKey,
+      previousAttempt: now.unavailableAt ?? now.checkedAt ?? null,
+      observation: q && { state: "needs_input", sourceUpdatedAt: at, question: q } });
+  };
+  return { ...data, question, link, status, acquire, observe, answer, receipt };
+}
+
+test("Captain replies require opt-in and a valid question on a confirmed assignment", async () => {
+  const off = await captainFixture(false);
+  await expect(off.observe(off.question)).rejects.toThrow("INVALID_ARGUMENT");
+  const { observe, question, owner, answer, editor, status } = await captainFixture();
+  for (const patch of [{ choices: ["A"] }, { choices: ["A", "A"] }, { text: "raw\ntranscript" }, { id: "request-id" }]) {
+    await expect(observe({ ...question, ...patch })).rejects.toThrow("INVALID_ARGUMENT");
+  }
+  await observe(question);
+  const initial = await status();
+  await observe(question, 2);
+  expect(await status()).toEqual(initial);
+  await expect(observe({ ...question, choices: ["B", "A"] }, 2)).rejects.toThrow("INVALID_ARGUMENT");
+  await expect(editor.mutation(anyApi.captainReplies.answer, answer)).rejects.toThrow("FORBIDDEN");
+  await observe(null);
+  expect(await status()).not.toHaveProperty("question");
+  await expect(owner.mutation(anyApi.captainReplies.answer, answer)).rejects.toThrow("INVALID_STATE");
+});
+
+test("phone and desktop races permit only one choice and a single delivery, including after an ambiguous result", async () => {
+  const { question, observe, acquire, owner, status, receipt, answer } = await captainFixture();
+  await observe(question);
+  const choose = (choice: string) => owner.mutation(anyApi.captainReplies.answer, { ...answer, choice });
+  const answers = await Promise.allSettled([choose("A"), choose("B")]);
+  expect(answers.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  const { choice } = (await status()).reply;
+  expect(await choose(choice)).toMatchObject({ state: "queued" });
+  expect(await acquire({ runKey: "f".repeat(64) })).toBeNull();
+  expect(await acquire({ revision: 0 })).toBeNull();
+  const deliveries = await Promise.all([acquire(), acquire()]);
+  expect(deliveries.filter(Boolean)).toEqual([{ choice }]);
+  await owner.mutation(anyApi.captainReplies.finish, { ...receipt, sent: false });
+  await observe(null);
+  await observe(question, 2);
+  expect((await status()).reply).toEqual({ choice, state: "uncertain" });
+  expect(await acquire()).toBeNull();
+  const next = { ...question, id: "c".repeat(64) };
+  await observe(next, 3);
+  expect((await status()).question).toEqual(next);
+  expect(await status()).not.toHaveProperty("reply");
+  await expect(choose(choice)).rejects.toThrow("INVALID_STATE");
+  await expect(acquire()).rejects.toThrow("INVALID_STATE");
+  await owner.mutation(anyApi.captainReplies.answer, { ...answer, questionId: next.id });
+  expect(await acquire({ questionId: next.id })).toEqual({ choice: "A" });
+  await owner.mutation(anyApi.captainReplies.finish, { ...receipt, questionId: next.id, sent: true });
+  expect((await status()).reply.state).toBe("sent");
 });

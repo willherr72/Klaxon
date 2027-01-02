@@ -113,6 +113,7 @@ async function openPlanner(t, platform, { origin = loopback, bundle = assets, se
       case 't3_resumed':
         if (!slot.checkProject) unexpected.push(command);
         return slot.checkProject?.(args);
+      case 't3_answer_captain':
       case 't3_captains':
       case 't3_assignment_target':
       case 't3_assign':
@@ -1854,11 +1855,19 @@ for (const captain of [false, true]) test(`automatic assignment previews ${capta
   await panel.getByLabel('Project guidance').fill('Use the Rev A schematic');
   await panel.getByRole('button', { name: 'Preview assignment' }).click();
   await panel.getByText('View exact brief').click();
+  const share = panel.getByRole('checkbox', { name: 'Answer Captain questions in Dot' });
+  assert.equal(await share.count(), captain ? 1 : 0);
+  assert.doesNotMatch(await panel.locator('pre').innerText(), /\[Klaxon\]/);
+  if (captain) {
+    assert.equal(await share.isChecked(), false);
+    await share.check();
+  }
   const expected = await panel.locator('pre').innerText();
   assert.match(expected, /Verify pins/);
   assert.match(expected, /Rev A schematic/);
   if (captain) {
     await panel.getByText('T3 Captain · auto').waitFor();
+    assert.match(expected, /\[Klaxon\]/);
     assert.match(expected, /independent read-only reviewer/);
     assert.match(expected, /t3_submit_output/);
   } else assert.doesNotMatch(expected, /delegate_task/);
@@ -1873,7 +1882,30 @@ for (const captain of [false, true]) test(`automatic assignment previews ${capta
   await t.waitFor(() => assert.equal(writes.length, 2));
   assert.deepEqual(sends, [{ url, message: expected, binding: 'local-only' }]);
   assert.equal(writes[0].args.key, 'snapshot');
-  assert.deepEqual(writes[1].args, { workspaceId: 'personal-workspace', publicId: 'assigned', runKey: 'a'.repeat(64) });
+  assert.deepEqual(writes[1].args, { workspaceId: 'personal-workspace', publicId: 'assigned', runKey: 'a'.repeat(64),
+    ...(captain && { captainQuestions: true }) });
+  if (captain) {
+    const question = { id: 'c'.repeat(64), text: 'Choose a board', choices: ['A', 'B'] };
+    const link = { publicId: 'assigned', revision: 2, canonicalUrl: url, runKey: 'a'.repeat(64), captainQuestions: true };
+    transport.detailPages['links:tracked'] = [link];
+    transport.work = args => args.publicId === link.publicId ? {
+      state: 'needs_input', checkedAt: 10, sourceUpdatedAt: 7, question, reply: { state: 'queued', choice: 'B' },
+    } : {};
+    const delivery = [];
+    transport.dispatch = (name, args) => {
+      delivery.push({ name, args });
+      return name === 'captainReplies:claim' ? { choice: 'B' } : null;
+    };
+    slot.readThread = () => ({ state: 'running', updatedAt: '2026-01-01T00:00:00.000Z' });
+    transport.onObservation = args => delivery.push({ name: 'observed', args });
+    await page.reload();
+    await t.waitFor(() => assert.equal(delivery.length, 3));
+    assert.deepEqual(delivery.map(d => d.name), ['captainReplies:claim', 'captainReplies:finish', 'observed']);
+    assert.equal(delivery[1].args.sent, true);
+    assert.deepEqual(sends[1], { url, runKey: link.runKey, questionId: question.id, choice: 'B' });
+    transport.detailPages['links:tracked'] = [];
+    transport.work = undefined;
+  }
   assert.doesNotMatch(JSON.stringify([queries, writes]), /Rev A schematic|local-only/);
   await page.getByRole('button', { name: 'More', exact: true }).click();
   await page.locator('a[href="#/dot"]').first().click();
@@ -1883,6 +1915,6 @@ for (const captain of [false, true]) test(`automatic assignment previews ${capta
   await panel.getByText('Paused', { exact: true }).waitFor();
   await panel.getByRole('button', { name: /Automatic assignment/ }).click();
   assert.equal(await panel.getByLabel('Project guidance').inputValue(), 'Use the Rev A schematic');
-  assert.equal(queries.length, 2, 'a paused desktop never subscribes on startup');
-  assert.equal(sends.length, 1);
+  assert.equal(queries.length, captain ? 3 : 2, 'a paused desktop never subscribes on startup');
+  assert.equal(sends.length, captain ? 2 : 1);
 });

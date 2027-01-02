@@ -17,6 +17,7 @@
   let projectId = $state(initial?.projectId ?? '');
   let thread = $state(initial?.url ?? '');
   let guidance = $state(initial?.guidance ?? '');
+  let share = $state(initial?.captainQuestions === true);
   let projects = $state.raw<ProjectSummary[]>([]);
   let expanded = $state(false);
   let checking = $state(false);
@@ -27,7 +28,8 @@
   const enabled = $derived(Boolean(desk.settings?.enabled));
   const saved = $derived(desk.settings?.route);
   const unchanged = $derived(saved && saved.projectId === projectId && saved.url === url && saved.guidance === guidance.trim());
-  const selected = $derived(enabled ? saved : preview?.route);
+  const selected = $derived(enabled ? saved : preview && { ...preview.route,
+    ...(preview.route.target.captain && { captainQuestions: share }) });
   const result = $derived(enabled ? desk.current : preview?.result);
   const active = $derived(result?.active);
   const summary = $derived(!enabled ? (saved ? 'Paused' : 'Off') : disabled ? 'Offline' :
@@ -64,7 +66,10 @@
     checking = true;
     edit();
     try {
-      preview = await desk.preview(projectId, url, guidance.trim());
+      const checked = await desk.preview(projectId, url, guidance.trim());
+      share = saved?.projectId === projectId && saved.url === url &&
+        saved.target.binding === checked.route.target.binding && saved.captainQuestions === true;
+      preview = checked;
     } catch (reason) {
       error = reason === 'busy' ? 'Choose an idle top-level thread without questions, background work or PR watches.'
         : reason === 'disabled' ? 'Enable T3 Captains in Labs on this computer.'
@@ -139,7 +144,15 @@
         <div class="destination">
           <span>{selected.target.captain ? 'T3 Captain' : 'Dedicated thread'} · {selected.target.runtimeMode}</span>
           {#if selected.target.captain}
-            <p>A worker does the task, then a separate reviewer checks it. Klaxon waits for both and the Captain’s report before sending more work. Answer questions in T3.</p>
+            <p>A worker does the task, then a separate reviewer checks it. Klaxon waits for both and the Captain’s report before sending more work.</p>
+            {#if !enabled}
+              <label class="share"><input type="checkbox" bind:checked={share} {disabled} /> Answer Captain questions in Dot</label>
+            {/if}
+            {#if selected.captainQuestions}
+              <p>Klaxon syncs marked design questions and choices. You can answer in Next up or through an app with Captain reply access. Replies use a short-lived local T3 session. Keep approvals and secrets in T3.</p>
+            {:else}
+              <p>Answer questions in T3.</p>
+            {/if}
           {/if}
           <a href={selected.url} rel="noopener noreferrer" target="_blank">{selected.target.title}</a>
         </div>
@@ -158,7 +171,7 @@
             <strong>{first.title}</strong>
             <details>
               <summary>View exact brief</summary>
-              <pre>{assignmentMessage(selected.guidance, first, selected.target.captain)}</pre>
+              <pre>{assignmentMessage(selected.guidance, first, selected.target.captain, selected.captainQuestions)}</pre>
             </details>
           </div>
         {:else if result}
@@ -171,7 +184,7 @@
         {/each}
         {#if result?.partial}<p class="attention">Partial queue. Klaxon checks the first 20 Ready tasks per priority and a limited number of dependencies.</p>{/if}
         {#if enabled}
-          <p>Keep Klaxon and T3 running. Pause stops new assignments on this computer. Work already sent continues in T3.</p>
+          <p>Keep Klaxon and T3 running. Pause stops new assignments and queued replies on this computer. Work already sent continues in T3.</p>
         {:else}
           <p class="attention">Anyone who can edit these tasks can queue work under this thread’s permissions. Use a trusted project and check T3’s permissions first. This also applies to future tasks.</p>
           <button type="button" class="kp-sm kp-sm-primary" disabled={disabled || checking || !!result?.active}
@@ -195,7 +208,9 @@
   .attention { color: var(--planner-warning); }
   a, summary, .enabled { color: var(--planner-accent); }
   summary { cursor: pointer; font-size: 13px; }
-  input, select, textarea {
+  .share { display: flex; gap: 8px; align-items: center; min-block-size: 44px; }
+  .share input { accent-color: var(--planner-accent); inline-size: 18px; block-size: 18px; }
+  input[type="text"], select, textarea {
     min-inline-size: 0; inline-size: 100%; box-sizing: border-box; padding: 8px;
     border: 1px solid var(--planner-border); border-radius: 7px; background: var(--planner-surface); font-weight: 400;
   }

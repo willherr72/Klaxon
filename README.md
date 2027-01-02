@@ -58,11 +58,19 @@ On Windows or Linux, open **More → Dot → Automatic assignment**. This is off
 
 Klaxon applies the owner's autonomy settings and Next up's priority rules. P1s get the next available turn. Waiting details, incomplete prerequisites, future starts, milestones, imported or captured tasks and manually tracked work stay out. The brief can contain up to 16,000 characters before project guidance. A partial queue checks the first 20 Ready tasks in board order per priority and a bounded set of prerequisites. Move a task up in its group if it falls outside that window.
 
-The preview shows **T3 Captain** for a verified Captain. It delegates to a worker and then a separate read-only reviewer in the same local project. Both use your existing provider and can consume extra usage. The Captain can request corrections and a fresh review. Answer questions in its T3 conversation. Klaxon waits for separate completed worker and reviewer threads and a matching final report. Missing evidence holds the queue. If you change the role, pause and preview again.
+The preview shows **T3 Captain** for a verified Captain. It delegates to a worker and then a separate read-only reviewer in the same local project. Both use your existing provider and can consume extra usage. The Captain can request corrections and a fresh review. You can always answer questions in T3. Klaxon waits for separate completed worker and reviewer threads and a matching final report. Missing evidence holds the queue. If you change the role, pause and preview again.
 
 Each assignment starts with fresh context in the same T3 thread. When the assignment finishes, Work tracking keeps the status for review and the next eligible task can start. Review the output in T3. Klaxon leaves tasks and steps open, so a dependency still needs a confirmed completion. Each task gets at most one automatic assignment.
 
 **Pause** stops new sends on this computer. To take over, pause first, check the thread in T3 and choose **Stop tracking** on the task's external link. Stop the run separately in T3 if needed. If a run fails, asks for input or cannot be confirmed, check T3 before handing it back. Klaxon never retries an uncertain delivery. A different run in the same thread cannot finish the original assignment.
+
+### Answer a Captain from your phone
+
+In **Automatic assignment**, preview an idle Captain and select **Answer Captain questions in Dot** before enabling the route. For an existing route, pause and preview it again between assignments. The setting applies to new assignments. Enabling the route also turns on automatic work for eligible tasks.
+
+When the Captain shares a design decision, open **More → Dot → Next up → Work tracking**, select an option and tap **Send to Captain**. Klaxon checks for new questions about every two minutes. A queued reply waits for the enabled desktop. If delivery is uncertain, check the linked T3 thread. Answer open-ended questions and handle approvals and credentials there.
+
+To answer through ChatGPT, reconnect the Klaxon app with **Read planning** and the optional permission to answer Captain questions. An existing connection keeps its previous permissions. A trusted app with both permissions can choose an option and resume T3 work without another confirmation in Klaxon. Ask Dot “Does my Captain need a decision?” and then choose one of the options it shows.
 
 ## Track work in T3
 

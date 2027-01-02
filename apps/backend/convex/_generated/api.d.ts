@@ -25,6 +25,7 @@ import type * as backups from "../backups.js";
 import type * as calendar from "../calendar.js";
 import type * as calendarFeed from "../calendarFeed.js";
 import type * as calendarFeedSync from "../calendarFeedSync.js";
+import type * as captainReplies from "../captainReplies.js";
 import type * as captures from "../captures.js";
 import type * as connectionFilters from "../connectionFilters.js";
 import type * as connections from "../connections.js";
@@ -201,6 +202,7 @@ declare const fullApi: ApiFromModules<{
   calendar: typeof calendar;
   calendarFeed: typeof calendarFeed;
   calendarFeedSync: typeof calendarFeedSync;
+  captainReplies: typeof captainReplies;
   captures: typeof captures;
   connectionFilters: typeof connectionFilters;
   connections: typeof connections;
