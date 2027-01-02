@@ -397,6 +397,10 @@ export async function interceptDevelopment(context, t, entry, origin = deploymen
                 assert.equal(modification.udfPath === 'captures:search', typeof args.text === 'string');
                 captures.add(queryId);
                 captureQueries.push({ args });
+              } else if (modification.udfPath === 'dispatch:canSend' && fixture.canSend) {
+                taskQueries.add(queryId);
+                const value = fixture.canSend(modification.args[0]);
+                updates.push({ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] });
               } else if (modification.udfPath === 'dispatch:queue' && fixture.assignmentQueue) {
                 taskQueries.add(queryId);
                 const publish = value => transition([{ type: 'QueryUpdated', queryId, value, journal: null, logLines: [] }]);

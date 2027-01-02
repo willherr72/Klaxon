@@ -1820,7 +1820,8 @@ for (const captain of [false, true]) test(`automatic assignment previews ${capta
   const next = { key: 'snapshot', project: 'Controls', title: 'Check the encoder', priority: 'urgent',
     publicId: 'HW', description: 'Review the wiring', reasons: ['P1'], checks: ['Verify pins'] };
   transport.detailPages = { 'projects:list': [{ name: 'Controls', _id: 'controls', publicId: 'controls' }] };
-  const sends = [], writes = [], queries = [];
+  const sends = [], writes = [], queries = [], checks = [];
+  transport.canSend = args => { checks.push(args); return true; };
   let publish;
   transport.assignmentQueue = (args, update) => {
     queries.push(args);
@@ -1835,7 +1836,7 @@ for (const captain of [false, true]) test(`automatic assignment previews ${capta
   };
   transport.dispatch = (name, args) => {
     writes.push({ name, args });
-    return name === 'dispatch:claim' ? { publicId: 'assigned', brief: next } : null;
+    return name === 'dispatch:claim' ? { publicId: 'assigned', taskRevision: 1, brief: next } : null;
   };
   gate.resolve();
   await transport.queryAdded.next();
@@ -1881,6 +1882,7 @@ for (const captain of [false, true]) test(`automatic assignment previews ${capta
   publish({ next, eligible: 1 });
   await t.waitFor(() => assert.equal(writes.length, 2));
   assert.deepEqual(sends, [{ url, message: expected, binding: 'local-only' }]);
+  assert.deepEqual(checks, [{ workspaceId: 'personal-workspace', projectId: 'controls', url, publicId: 'assigned', key: 'snapshot' }]);
   assert.equal(writes[0].args.key, 'snapshot');
   assert.deepEqual(writes[1].args, { workspaceId: 'personal-workspace', publicId: 'assigned', runKey: 'a'.repeat(64),
     ...(captain && { captainQuestions: true }) });

@@ -212,12 +212,13 @@ test('a local CLI behind the shared snapshot cannot generate repeated stale muta
   assert.equal(reports.length, 0);
 });
 
-const route = { target: { binding: 'local-only' }, guidance: 'Use revision D' };
+const route = { url: first.canonicalUrl, target: { binding: 'local-only' }, guidance: 'Use revision D' };
 const brief = { key: 'a', publicId: 'task-a', title: 'Pinout', checks: ['Verify pins'], description: 'Test', project: 'Controller' };
-const active = { publicId: 'link', confirmed: false };
+const active = { publicId: 'link', taskPublicId: brief.publicId, taskRevision: 1, title: brief.title, url: route.url, confirmed: false };
 const worker = {
   inspect: async () => route.target,
-  claim: async () => ({ publicId: active.publicId, brief }),
+  claim: async () => ({ publicId: active.publicId, taskRevision: 1, brief }),
+  canSend: async () => true,
   send: async () => 'run',
   confirm: async () => {},
   notice: () => {},
@@ -230,7 +231,7 @@ test('a second assignment can start only after the first leaves the queue', asyn
     claim: async key => {
       events.push(key);
       await controller.update({ active });
-      return { publicId: active.publicId, brief: { ...brief, key } };
+      return { publicId: active.publicId, taskRevision: 1, brief: { ...brief, key } };
     },
     send: async message => {
       assert.match(message, /Verify pins/);
@@ -259,14 +260,95 @@ test('a changed checkout, stale preview, pause or handback suppresses the send',
       claim: async () => {
         if (reason === 'paused') controller.stop();
         if (reason === 'handback') await controller.update({});
-        return reason === 'claim' ? null : { publicId: 'link', brief };
+        return reason === 'claim' ? null : { publicId: 'link', taskRevision: 1, brief };
       },
+      canSend: async () => { sends.push('unexpected check'); return true; },
       send: async message => sends.push(message),
     });
     await controller.update({ next: brief });
     assert.deepEqual(sends, [], reason);
     controller.stop();
   }
+});
+
+test('a delayed claim cannot send an obsolete task, even when the active reservation still matches', async t => {
+  const gate = Promise.withResolvers();
+  const entered = Promise.withResolvers();
+  const calls = [];
+  const controller = createDispatcher(route, {
+    ...worker,
+    claim: () => { entered.resolve(); return gate.promise; },
+    canSend: async () => { calls.push('check'); return false; },
+    send: async () => { calls.push('sent'); return 'run'; },
+    confirm: async () => calls.push('confirmed'),
+  });
+  t.after(controller.stop);
+  const pending = controller.update({ next: brief });
+  await entered.promise;
+  await controller.update({ active: { ...active, taskRevision: 2, title: 'Updated pinout' } });
+  gate.resolve({ publicId: active.publicId, taskRevision: 1, brief });
+  await pending;
+  assert.deepEqual(calls, [], 'the known revision mismatch needs no server check');
+});
+
+test('a delayed final check cannot override a pause, handback, edit or receipt', async () => {
+  for (const change of ['pause', 'handback', 'edit', 'receipt', 'replaced']) {
+    const events = [];
+    const controller = createDispatcher(route, {
+      ...worker,
+      canSend: async (publicId, key) => {
+        events.push([publicId, key]);
+        if (change === 'pause') controller.stop();
+        if (change === 'handback') await controller.update({});
+        if (change === 'edit') await controller.update({ active: { ...active, taskRevision: 2 } });
+        if (change === 'receipt') await controller.update({ active: { ...active, confirmed: true } });
+        if (change === 'replaced') await controller.update({ active: { ...active, publicId: 'other' } });
+        return true;
+      },
+      send: async () => { events.push('sent'); return 'run'; },
+      confirm: async () => events.push('confirmed'),
+    });
+    await controller.update({ next: brief });
+    controller.stop();
+    assert.deepEqual(events, [[active.publicId, brief.key]], change);
+  }
+});
+
+test('even without a subscription update a refused or unavailable check holds the assignment without retrying', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const offline of [false, true]) {
+    const events = [], notices = [];
+    const controller = createDispatcher(route, {
+      ...worker,
+      canSend: async () => {
+        events.push('check');
+        if (offline) throw new Error('Private connection details');
+        return false;
+      },
+      send: async () => { events.push('sent'); return 'run'; },
+      confirm: async () => events.push('confirmed'),
+      notice: message => notices.push(message),
+    });
+    await controller.update({ next: brief });
+    await controller.update({ active });
+    t.mock.timers.tick(600_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events, ['check']);
+    assert.match(notices.at(-1), /Stop tracking/);
+    assert.doesNotMatch(notices.join(' '), /Private/);
+    controller.stop();
+  }
+});
+
+test('pausing after the local send begins still records its receipt', async () => {
+  const receipts = [];
+  const controller = createDispatcher(route, {
+    ...worker,
+    send: async () => { controller.stop(); return 'run'; },
+    confirm: async (publicId, runKey) => receipts.push([publicId, runKey]),
+  });
+  await controller.update({ next: brief });
+  assert.deepEqual(receipts, [[active.publicId, 'run']]);
 });
 
 test('only local readiness retries on a timer, an uncertain send cannot trigger a second attempt', async t => {

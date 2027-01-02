@@ -280,16 +280,23 @@ export async function readNextUp(db: DatabaseReader, workspaceId: Id<"workspaces
 
 // A large unrelated backlog must not hide a project's P1s. Bound the read
 // per priority, then use the exact same holds and tie breakers as Next up.
-export async function assignmentCandidates(db: DatabaseReader, workspaceId: Id<"workspaces">,
-  projectId: Id<"projects">, policy: AutonomyPolicy, today: string, clock: Clock) {
+async function projectQueue(db: DatabaseReader, workspaceId: Id<"workspaces">, projectId: Id<"projects">) {
   const batches = await Promise.all(taskPriorities.map(priority =>
     db.query("tasks").withIndex("by_project_queue", q => q.eq("workspaceId", workspaceId)
       .eq("projectId", projectId).eq("status", "ready").eq("priority", priority)).take(slice + 1)));
   const rows = batches.flatMap(batch => batch.slice(0, slice)).filter(t => !t.tracksPullRequest);
-  const resolved = await resolveDependencies(db, workspaceId, policy,
-    { rows, partial: batches.some(batch => batch.length > slice) }, today);
+  return { rows, partial: batches.some(batch => batch.length > slice) };
+}
+
+// After a claim, recheck only the reserved task and its prerequisites. A new
+// P1 competes for the next slot and cannot replace an existing reservation.
+export async function assignmentCandidates(db: DatabaseReader, workspaceId: Id<"workspaces">,
+  projectId: Id<"projects">, policy: AutonomyPolicy, today: string, clock: Clock, reserved?: Task) {
+  const batch = reserved ? { rows: [reserved], partial: false } : await projectQueue(db, workspaceId, projectId);
+  const resolved = await resolveDependencies(db, workspaceId, policy, batch, today);
   const result = rank(resolved.selected, resolved.completed, today, clock);
-  const ranked = result.ranked.filter(({ task }) => task.status === "ready" && task.projectId === projectId &&
+  const ranked = result.ranked.filter(({ task }) => (!reserved || task._id === reserved._id) &&
+    task.status === "ready" && task.projectId === projectId && !task.tracksPullRequest &&
     task.tags?.some(tag => tag.toLowerCase() === "t3"));
   return { ranked, partial: resolved.partial };
 }
