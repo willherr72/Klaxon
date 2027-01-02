@@ -48,7 +48,8 @@ function usageNote(tool: typeof agentEndpoints[number]["name"], scopes: AgentSco
   if (tool === "list_projects" && scopes.includes("tasks:write")) {
     return "Klaxon assignment guide. Only explicit owner instructions or a standing rule authorize T3 work. " +
       "In the owner-selected project, prepare the description and 1–12 open acceptance steps before adding t3 to a Ready task. " +
-      "P1 alone does not authorize assignment. A queued task still needs a confirmed report in Next up.";
+      "P1 alone does not authorize assignment. A queued task still needs a confirmed report in Next up. " +
+      "If the owner uses a T3 Captain, it handles delegation and review. Never queue a separate review task automatically.";
   }
   if (tool === "get_planning_context" && (scopes.includes("planning:apply") || scopes.includes("planning:preview"))) {
     return "Klaxon briefing guide. Use the current dayPlan.revision or null for a new day. " +
@@ -92,7 +93,8 @@ export const agentMcp = httpAction(async (ctx, request) => {
           "Klaxon alerts the user when a daily briefing is published. Do not create a second reminder or claim device delivery. " +
           "A ready task tagged t3 can start work in a dedicated T3 thread on an enabled desktop. " +
           "Only queue work on explicit instruction or a standing assignment rule. Planning or P1 priority alone is insufficient. " +
-          "Prepare the description and all steps before adding t3. Check get_next_up for tracked work when available.",
+          "Prepare the description and all steps before adding t3. Check get_next_up for tracked work when available. " +
+          "For T3 Captains, let the Captain manage workers and review. Surface needs_input and direct the owner to the linked T3 thread. Leave completed work open for owner review.",
       });
       for (const tool of agentEndpoints) {
         if (!grant.scopes.includes(tool.scope)) continue;

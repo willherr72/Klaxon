@@ -13,6 +13,8 @@ Use the Klaxon tools granted to this connection. Follow the owner’s instructio
 
 Report **awaiting confirmation** until there is a `work.checkedAt` and a reported state. Surface `needs_input` first. If `unavailableAt` is present or the report is old, give the last known status and time. Ask the owner to check T3 for failed, stopped or uncertain runs. Never duplicate a task to force a retry. A completed run is **ready for review**. Leave the task open until the owner or an applicable rule authorizes closing it.
 
+If the owner routes work to a **T3 Captain**, use the same single task. The Captain coordinates the worker and independent reviewer. Never add a second task for that review. Surface questions in the briefing and direct the owner to the linked Captain to answer. Acknowledgement or one finished turn is insufficient. Use the tracked status and leave the task open for owner review.
+
 ## Publish the daily briefing
 
 1. Use the planner’s local date and IANA time zone from `get_next_up`. Read `get_planning_context` and `get_day_plan` with `date` and `timezone`. Respect partial results, stale calendars and locked blocks. Summarize decisions needed, the top priority, work awaiting review and the first useful next step. Keep it within 2,000 characters.

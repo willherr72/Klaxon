@@ -51,14 +51,16 @@ To keep a task entirely outside Dot’s planning scope, use **Settings → Dot a
 
 On Windows or Linux, open **More → Dot → Automatic assignment**. This is off by default. One owner desktop can send work from a selected project to one existing local T3 thread. Keep both apps open and the workspace connected. Klaxon can stay in the tray.
 
-1. Choose an active Klaxon project. Copy the link to an idle, top-level T3 thread in the right checkout. Dedicate that thread to this queue. Choose the provider and permissions in T3.
+1. Choose an active Klaxon project. For a Captain, enable Captains in T3 Labs, use `/captain` on an idle thread in the right project, then choose **Find local Captains** in Klaxon and select its name. You can also paste a link to an idle, top-level T3 thread. Dedicate that thread to this queue. Choose the provider and permissions in T3.
 2. Add any project guidance, such as paths to earlier designs, test commands and limits on hardware changes. Choose **Preview assignment**. Check the thread, permissions and proposed brief. Preview sends no work.
 3. Choose **Enable on this computer**. This authorizes eligible work already in the project and future tasks. Anyone with permission to edit those tasks, including connected agents, can queue work. Use a trusted project and a restricted T3 environment. Instructions in the brief guide the agent. T3 controls what the agent can actually do.
 4. Give a manual or Dot-created task a description and 1–12 unfinished steps. Set it to **Ready** and add the **t3** tag last. For example, ask Dot to prepare a motor controller task with checks for the encoder pinout and a firmware build. Ask Dot to add the tag when the brief is ready.
 
 Klaxon applies the owner's autonomy settings and Next up's priority rules. P1s get the next available turn. Waiting details, incomplete prerequisites, future starts, milestones, imported or captured tasks and manually tracked work stay out. The brief can contain up to 16,000 characters before project guidance. A partial queue checks the first 20 Ready tasks in board order per priority and a bounded set of prerequisites. Move a task up in its group if it falls outside that window.
 
-Each assignment starts with fresh context in the same T3 thread. When the matching run finishes, Work tracking keeps the status for review and the next eligible task can start. Review the output in T3. Klaxon leaves tasks and steps open, so a dependency still needs a confirmed completion. Each task gets at most one automatic assignment.
+The preview shows **T3 Captain** for a verified Captain. It delegates to a worker and then a separate read-only reviewer in the same local project. Both use your existing provider and can consume extra usage. The Captain can request corrections and a fresh review. Answer questions in its T3 conversation. Klaxon waits for separate completed worker and reviewer threads and a matching final report. Missing evidence holds the queue. If you change the role, pause and preview again.
+
+Each assignment starts with fresh context in the same T3 thread. When the assignment finishes, Work tracking keeps the status for review and the next eligible task can start. Review the output in T3. Klaxon leaves tasks and steps open, so a dependency still needs a confirmed completion. Each task gets at most one automatic assignment.
 
 **Pause** stops new sends on this computer. To take over, pause first, check the thread in T3 and choose **Stop tracking** on the task's external link. Stop the run separately in T3 if needed. If a run fails, asks for input or cannot be confirmed, check T3 before handing it back. Klaxon never retries an uncertain delivery. A different run in the same thread cannot finish the original assignment.
 

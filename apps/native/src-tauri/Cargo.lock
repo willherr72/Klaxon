@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "klaxon-v2"
-version = "2.0.37"
+version = "2.0.38"
 dependencies = [
  "base64 0.22.1",
  "dbus",
@@ -2092,6 +2092,7 @@ dependencies = [
  "regex",
  "reqwest",
  "ring",
+ "rusqlite",
  "rustls",
  "semver",
  "serde",
@@ -2100,6 +2101,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
  "uuid",
  "webpki-roots",

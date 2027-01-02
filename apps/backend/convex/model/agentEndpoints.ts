@@ -70,6 +70,6 @@ export const agentEndpoints = [
     schema: v.object({}), scope: "planning:read",
     description: "Read Klaxon's Next up recommendations, first open steps, reasons and blockers for today. " +
       "Tracked work may still be awaiting delivery. Without work.checkedAt, the desktop has yet to confirm a run. Use work.state for its reported status. " +
-      "Surface needs_input first. Check T3 before taking over failed or uncertain work. work.checkedAt timestamps the last report. Unchanged checks stay local. Check work.unavailableAt. A completed run needs review and leaves the task open. " +
+      "Surface needs_input first. Check T3 before taking over failed or uncertain work. work.checkedAt timestamps the last report. Unchanged checks stay local. Check work.unavailableAt. A completed run needs review and leaves the task open. With a T3 Captain, the worker and reviewer report in the same linked thread. Never infer completion from a single turn. " +
       "Check partial before treating the ranking as complete. Suggestions only. A recommendation never authorizes work." },
 ] as const satisfies readonly AgentEndpoint[];

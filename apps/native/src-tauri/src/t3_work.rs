@@ -1,5 +1,6 @@
 //! Read opted-in sessions and send owner-enabled assignments. Identifying information for resumed
 //! work stays on this desktop. Never forward raw CLI output or errors.
+mod captain;
 #[cfg(target_os = "linux")]
 use crate::linux::trusted;
 #[cfg(windows)]
@@ -69,7 +70,13 @@ fn observation(bytes: &[u8], url: &str, id: &str) -> Result<Status, &'static str
     let status = thread["status"].as_str().ok_or(UNAVAILABLE)?;
     let pending = thread["pendingRequestCount"].as_u64().ok_or(UNAVAILABLE)?;
     let state = match status {
-        _ if pending > 0 => "needs_input",
+        _ if pending > 0
+            || thread["pendingBackgroundTasks"]
+                .as_array()
+                .is_some_and(|tasks| tasks.iter().any(|task| task["needsUserAction"] == true)) =>
+        {
+            "needs_input"
+        }
         "preparing" | "queued" | "starting" | "running" => "running",
         "waiting" => "waiting",
         "completed"
@@ -205,18 +212,22 @@ async fn read_local(url: &str, run_key: Option<&str>) -> Result<Status, &'static
     let (home, local) = environment()?;
     let id = thread_id(url, &local)?;
     let bytes = run_cli(
-        home,
+        home.clone(),
         &["thread", "show", &id, "--messages", "0", "--json"],
         128 * 1024,
     )
     .await?;
+    let mut status = observation(&bytes, url, &id)?;
     if let Some(key) = run_key {
         let data: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| UNAVAILABLE)?;
-        if run_digest(&data["thread"]["latestRunId"])? != key {
-            return Err(UNAVAILABLE);
+        let thread = &data["thread"];
+        if run_digest(&thread["latestRunId"])? != key {
+            status.state = captain::progress(&home, &id, thread, key, status.state)?;
+            status.project_id = None;
+            status.run_id = None;
         }
     }
-    observation(&bytes, url, &id)
+    Ok(status)
 }
 
 #[tauri::command]
@@ -242,6 +253,7 @@ pub(super) struct Target {
     title: String,
     runtime_mode: String,
     binding: String,
+    captain: bool,
 }
 
 fn run_digest(value: &serde_json::Value) -> Result<String, &'static str> {
@@ -252,7 +264,12 @@ fn run_digest(value: &serde_json::Value) -> Result<String, &'static str> {
     Ok(format!("{:x}", Sha256::digest(id.as_bytes())))
 }
 
-fn target(bytes: &[u8], url: &str, id: &str) -> Result<Target, &'static str> {
+fn target(
+    bytes: &[u8],
+    url: &str,
+    id: &str,
+    home: &std::path::Path,
+) -> Result<Target, &'static str> {
     let status = observation(bytes, url, id)?;
     let data: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
     let thread = &data["thread"];
@@ -276,28 +293,49 @@ fn target(bytes: &[u8], url: &str, id: &str) -> Result<Target, &'static str> {
         .as_str()
         .filter(|s| project_id_safe(s))
         .ok_or(UNAVAILABLE)?;
-    let mode = thread["runtimeMode"].as_str().ok_or(UNAVAILABLE)?;
-    // Never follow a thread into a different checkout, provider or permission
-    // mode without the owner previewing and enabling the route again.
-    let binding = serde_json::to_vec(&(
-        url,
-        project,
-        mode,
-        &thread["worktreePath"],
-        &thread["providerInstanceId"],
-        &thread["interactionMode"],
-    ))
-    .map_err(|_| UNAVAILABLE)?;
-    Ok(Target {
-        title: thread["title"]
-            .as_str()
-            .unwrap_or("T3 thread")
-            .chars()
-            .take(160)
-            .collect(),
-        runtime_mode: mode.to_owned(),
-        binding: format!("{:x}", Sha256::digest(binding)),
-    })
+    let promotion = captain::role(home, id, project)?;
+    Target::from_thread(thread, promotion.as_deref())
+}
+
+impl Target {
+    fn from_thread(
+        thread: &serde_json::Value,
+        promotion: Option<&str>,
+    ) -> Result<Self, &'static str> {
+        let url = thread["link"].as_str().ok_or(UNAVAILABLE)?;
+        let project = thread["projectId"].as_str().ok_or(UNAVAILABLE)?;
+        let mode = thread["runtimeMode"].as_str().ok_or(UNAVAILABLE)?;
+        // Never follow a thread into a different checkout, provider or permission
+        // mode without the owner previewing and enabling the route again.
+        let binding = serde_json::to_vec(&(
+            url,
+            project,
+            mode,
+            &thread["worktreePath"],
+            &thread["providerInstanceId"],
+            &thread["interactionMode"],
+        ))
+        .map_err(|_| UNAVAILABLE)?;
+        let mut digest = Sha256::new();
+        digest.update(binding);
+        // Preserve existing bindings for ordinary threads.
+        if let Some(at) = promotion {
+            digest.update(
+                serde_json::to_vec(&("captain", at, &thread["model"])).map_err(|_| UNAVAILABLE)?,
+            );
+        }
+        Ok(Target {
+            captain: promotion.is_some(),
+            title: thread["title"]
+                .as_str()
+                .unwrap_or("T3 thread")
+                .chars()
+                .take(160)
+                .collect(),
+            runtime_mode: mode.to_owned(),
+            binding: format!("{:x}", digest.finalize()),
+        })
+    }
 }
 
 async fn inspect_target(
@@ -311,7 +349,26 @@ async fn inspect_target(
         128 * 1024,
     )
     .await?;
-    target(&bytes, url, id)
+    target(&bytes, url, id, home)
+}
+
+#[derive(Serialize)]
+pub(super) struct CaptainLink {
+    title: String,
+    url: String,
+}
+
+#[tauri::command]
+pub(super) async fn t3_captains(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<CaptainLink>, &'static str> {
+    if !trusted(&window) {
+        return Err(UNAVAILABLE);
+    }
+    let (home, local) = environment()?;
+    tauri::async_runtime::spawn_blocking(move || captain::list(&home, &local))
+        .await
+        .map_err(|_| UNAVAILABLE)?
 }
 
 #[tauri::command]
@@ -329,12 +386,16 @@ pub(super) async fn t3_assignment_target(
         .map_err(|_| UNAVAILABLE)?
 }
 
-fn receipt(bytes: &[u8], id: &str) -> Result<String, &'static str> {
+fn receipt(bytes: &[u8], id: &str, captain_binding: Option<&str>) -> Result<String, &'static str> {
     let result: serde_json::Value = serde_json::from_slice(bytes).map_err(|_| UNAVAILABLE)?;
     if result["threadId"] != id || result["delivery"] != "started" {
         return Err(UNAVAILABLE);
     }
-    run_digest(&result["runId"])
+    let digest = run_digest(&result["runId"])?;
+    Ok(match captain_binding {
+        Some(binding) => captain::key(binding, result["runId"].as_str().ok_or(UNAVAILABLE)?),
+        None => digest,
+    })
 }
 
 async fn assign(
@@ -344,19 +405,25 @@ async fn assign(
     binding: &str,
     message: &str,
 ) -> Result<String, &'static str> {
-    if inspect_target(&home, url, id).await?.binding != binding {
+    let target = inspect_target(&home, url, id).await?;
+    if target.binding != binding {
         return Err("changed");
     }
     // A new provider session never answers a pending question. Keep all
     // owner guidance and untrusted task content out of the command line.
-    let response = cli_with_input(
-        home,
-        &["thread", "send", id, "-", "--fresh", "--json"],
-        64 * 1024,
-        Some(message),
-    )
-    .await?;
-    receipt(&response, id)
+    let mut args = vec!["thread", "send", id, "-", "--fresh", "--json"];
+    let schema;
+    if target.captain {
+        schema = captain::schema_file(&home)?;
+        let name = schema
+            .path()
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or(UNAVAILABLE)?;
+        args.extend(["--output-schema", name]);
+    }
+    let response = cli_with_input(home, &args, 64 * 1024, Some(message)).await?;
+    receipt(&response, id, target.captain.then_some(binding))
 }
 
 #[tauri::command]
@@ -465,8 +532,15 @@ mod tests {
 
     #[test]
     fn assignments_require_an_idle_local_top_level_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        captain::fixture(dir.path());
         let check = |value: &serde_json::Value| {
-            target(value.to_string().as_bytes(), LINK, "mcp:launch:abc")
+            target(
+                value.to_string().as_bytes(),
+                LINK,
+                "mcp:launch:abc",
+                dir.path(),
+            )
         };
         let initial = check(&available()).unwrap();
         for (field, value) in [
@@ -493,7 +567,10 @@ mod tests {
         ] {
             let mut data = available();
             data["thread"][field] = json!("modified");
-            assert_ne!(check(&data).unwrap().binding, initial.binding);
+            assert_ne!(
+                check(&data).ok().map(|t| t.binding).as_ref(),
+                Some(&initial.binding)
+            );
         }
     }
 
@@ -501,16 +578,16 @@ mod tests {
     fn ambiguous_delivery_does_not_unlock_the_next_task() {
         for delivery in ["queued", "steered", "restarted"] {
             let data = json!({"delivery": delivery, "threadId":"a", "runId":"x"});
-            assert!(receipt(data.to_string().as_bytes(), "a").is_err());
+            assert!(receipt(data.to_string().as_bytes(), "a", None).is_err());
         }
         let data = json!({"delivery":"started","threadId":"a","runId":"x"}).to_string();
-        assert!(receipt(data.as_bytes(), "b").is_err());
+        assert!(receipt(data.as_bytes(), "b", None).is_err());
         assert_eq!(
-            receipt(data.as_bytes(), "a").unwrap(),
+            receipt(data.as_bytes(), "a", None).unwrap(),
             run_digest(&json!("x")).unwrap()
         );
         assert_ne!(
-            receipt(data.as_bytes(), "a").unwrap(),
+            receipt(data.as_bytes(), "a", None).unwrap(),
             run_digest(&json!("y")).unwrap()
         );
     }
@@ -521,6 +598,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("klaxon-assign-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let database = captain::fixture(&dir);
         let file = dir.join("bin/t3");
         let script = format!(
             r#"#!/bin/sh
@@ -528,6 +606,10 @@ set -eu
 case "$*" in
   'thread show mcp:launch:abc --messages 0 --json') cat target ;;
   'thread send mcp:launch:abc - --fresh --json') cat > received
+     echo '{{"threadId":"mcp:launch:abc","runId":"private","delivery":"started"}}' ;;
+  'thread send mcp:launch:abc - --fresh --json --output-schema klaxon-'*.json)
+     cat "$8" > contract
+     cat > received
      echo '{{"threadId":"mcp:launch:abc","runId":"private","delivery":"started"}}' ;;
   *) exit 1 ;;
 esac
@@ -553,7 +635,35 @@ esac
                 std::fs::read_to_string(dir.join("received")).unwrap(),
                 message
             );
+            assert!(!dir.join("contract").exists());
+            database.execute_batch(r#"UPDATE orchestration_v2_projection_threads SET payload_json='{"captain":{"promotedAt":"start"}}' WHERE thread_id='mcp:launch:abc';"#).unwrap();
+            assert_eq!(
+                assign(dir.clone(), LINK, id, &original.binding, message).await,
+                Err("changed")
+            );
+            let captain = inspect_target(&dir, LINK, id).await.unwrap();
+            assert!(captain.captain);
+            let key = assign(dir.clone(), LINK, id, &captain.binding, message)
+                .await
+                .unwrap();
+            assert_eq!(key, captain::key(&captain.binding, "private"));
+            assert_ne!(key, result);
+            assert_eq!(
+                std::fs::read_to_string(dir.join("contract")).unwrap(),
+                include_str!("t3_work/captain-result.json")
+            );
+            assert!(std::fs::read_dir(&dir).unwrap().all(|entry| !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("klaxon-")));
+            std::fs::write(dir.join("userdata/settings.json"), "{}").unwrap();
+            assert_eq!(
+                assign(dir.clone(), LINK, id, &captain.binding, message).await,
+                Err("disabled")
+            );
         });
+        drop(database);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

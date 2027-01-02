@@ -5,6 +5,13 @@ All notable changes to Klaxon are documented in this file.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.38] — 2027-01-01
+
+### Klaxon Planner
+
+- **Assign work to a T3 Captain.** On Windows or Linux, open Dot → Automatic assignment and choose Find local Captains. Preview the exact instructions before enabling the queue. Ordinary T3 threads still work.
+- **Wait for independent review.** A Captain sends each task to a worker and a separate reviewer. Klaxon waits for their work and the Captain’s final report before starting the next task. Open the linked Captain to answer questions and review the result.
+
 ## [2.0.37] — 2027-01-01
 
 ### Klaxon Planner

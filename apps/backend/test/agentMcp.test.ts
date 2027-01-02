@@ -761,6 +761,7 @@ test("Dot receives briefing and assignment instructions on connection and on the
     clientInfo: { name: "Dot", version: "1" } }));
   expect(hello.result.instructions).toContain("Do not create a second reminder");
   expect(hello.result.instructions).toContain("standing assignment rule");
+  expect(hello.result.instructions).toContain("let the Captain manage workers and review");
   const catalog = await message(await post("tools/list", {}));
   const tools = Object.fromEntries(catalog.result.tools.map((tool: { name: string; description: string }) =>
     [tool.name, tool.description]));

@@ -12,7 +12,8 @@ function saved(key: string): Settings | undefined {
     if (typeof route?.url === 'string' && t3ThreadUrl(route.url) === route.url &&
       typeof route.projectId === 'string' && typeof route.guidance === 'string' &&
       typeof route.target?.binding === 'string' && typeof route.target.title === 'string' &&
-      typeof route.target.runtimeMode === 'string' && typeof value.enabled === 'boolean') return value;
+      typeof route.target.runtimeMode === 'string' &&
+      (route.target.captain === undefined || typeof route.target.captain === 'boolean') && typeof value.enabled === 'boolean') return value;
   } catch { /* Missing or damaged settings never enable a worker. */ }
 }
 
