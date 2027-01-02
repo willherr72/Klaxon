@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -219,8 +220,7 @@ public final class AlertBookTest {
         same(false, book.checking(), "no key, no reading");
         book.sync(plan("u/w", item("a", 100, ""), item("b", 200, "")));
         same(false, book.checking(), "a plan without a key");
-        // Read before the key arrives: nothing is taken in.
-        same(List.of(), book.pulled(plan("u/w", item("a", 100, ""))), "ignored without a key");
+        same(null, book.beginPull(0, false, true), "no request without a key");
         same(List.of("a@100", "b@200"), names(book.ringing()), "the planner's plan stays");
 
         book.sync(checked(plan("u/w", item("a", 100, ""), item("b", 200, ""))));
@@ -233,21 +233,26 @@ public final class AlertBookTest {
         same(book.check, restarted.check, "the key reads back");
 
         // Done on the computer while the planner is closed, and a reminder added there: the read takes a down and adds c.
-        List<AlertBook.Shown> gone = restarted.pulled(plan("u/w", item("b", 200, ""), item("c", 300, "")));
+        AlertBook.Pull read = restarted.beginPull(150, false, true);
+        List<AlertBook.Shown> gone = restarted.pulled(read, plan("u/w", item("b", 200, ""), item("c", 300, "")));
         same(1, gone.size(), "a's notification comes down");
         same("a", gone.get(0).item().reminder(), "it is a's");
         same(List.of("b@200", "c@300"), names(restarted.ringing()), "b and the new c ring");
         same(true, restarted.checking(), "the read keeps the key");
         // A read for another account or workspace is ignored.
-        same(List.of(), restarted.pulled(plan("u/other")), "another scope");
+        same(List.of(), restarted.pulled(read, plan("u/other")), "another scope");
         same(List.of("b@200", "c@300"), names(restarted.ringing()), "unchanged");
-        refused(() -> restarted.pulled(checked(plan("u/w"))), "a read that carries a key");
-        refused(() -> restarted.pulled("{\"scope\":null}"), "a read that is a sign-out");
+        refused(() -> restarted.pulled(read, checked(plan("u/w"))), "a read that carries a key");
+        refused(() -> restarted.pulled(read, "{\"scope\":null}"), "a read that is a sign-out");
 
         // Another account, alerts turned off, or signing out end the reading.
         AlertBook other = AlertBook.parse(restarted.json());
         other.sync(plan("u/other"));
         same(false, other.checking(), "a new scope does not inherit the key");
+        same(List.of(), other.pulled(read, plan("u/w")), "ignore a reply after changing workspace");
+        other.sync(checked(plan("u/w")).replace(KEY, "kla_" + "n".repeat(43)));
+        other.pulled(read, plan("u/w", item("old", 400, "")));
+        same(List.of(), other.ringing(), "an old response cannot update reminders after key rotation");
         restarted.enabled = false;
         same(false, restarted.checking(), "alerts off");
         restarted.enabled = true;
@@ -319,12 +324,13 @@ public final class AlertBookTest {
         same(901000L, book.nextBriefingCheck(1000), "retry in fifteen minutes");
         same(86401000L, book.nextBriefingCheck(10801000), "bounded morning reads");
         same(null, book.takeBriefing(1000), "nothing to read yet");
-        book.pulledBriefing(fromServer.replace("u/w", "other/w"));
+        AlertBook.Pull morning = book.beginPull(1000, true, true);
+        book.pulled(morning, fromServer.replace("u/w", "other/w"));
         same(null, book.takeBriefing(1000), "ignore replies for another user");
-        refused(() -> book.pulledBriefing(fromServer.replace("true", "2")), "malformed flag");
-        refused(() -> book.pulledBriefing(fromServer.replace("61201000", "1")), "backward clock");
-        refused(() -> book.pulledBriefing(fromServer.replace("true", "true,\"text\":\"private\"")), "unexpected content");
-        book.pulledBriefing(fromServer);
+        refused(() -> book.pulled(morning, fromServer.replace("true", "2")), "malformed flag");
+        refused(() -> book.pulled(morning, fromServer.replace("61201000", "1")), "backward clock");
+        refused(() -> book.pulled(morning, fromServer.replace("true", "true,\"text\":\"private\"")), "unexpected content");
+        book.pulled(morning, fromServer);
         same(false, book.needsBriefing(999), "no further day-plan reads after publication");
         same(true, book.needsBriefing(61201000), "ordinary checks can pick up tomorrow’s briefing");
         same(500L, book.nextAt(0), "morning checks leave the reminder intact");
@@ -355,8 +361,9 @@ public final class AlertBookTest {
         same("{\"actions\":[]}", restarted.actionsJson(), "consume once");
         same(null, restarted.takeBriefing(61201000), "never notify yesterday");
         String plan = plan("u/w", item("a", 500, ""));
-        restarted.pulled(plan.substring(0, plan.length() - 1) + window.replace("2027-01-01", "2027-01-02"));
-        same("2027-01-02", restarted.takeBriefing(1200).day(), "next day from the normal reminder check");
+        AlertBook.Pull tomorrow = restarted.beginPull(86401000L, false, true);
+        restarted.pulled(tomorrow, withBriefing(plan, "2027-01-02", true, 86401000L, 86401000L + DAY));
+        same("2027-01-02", restarted.takeBriefing(86401000L).day(), "next day from the normal reminder check");
         saved.sync(plan("u/other"));
         same("{\"actions\":[]}", saved.actionsJson(), "workspace switch drops pending tap");
         same(null, saved.takeBriefing(1200), "workspace switch drops cached briefing");
@@ -367,8 +374,110 @@ public final class AlertBookTest {
         same(-1L, offline.nextBriefingCheck(0), "no check after sign out");
     }
 
+    // Chicago springs forward between these two mornings. The phone's timezone is irrelevant.
+    private static final long SATURDAY = Instant.parse("2027-03-13T13:00:00Z").toEpochMilli();
+    private static final long SUNDAY = Instant.parse("2027-03-14T12:00:00Z").toEpochMilli();
+    private static final long DAY = 86_400_000L;
+    private static final String SCOPE = "{\"scope\":\"u/w\"}";
+    private static final String SATURDAY_PLAN = withBriefing(checked(plan("u/w")), "2027-03-13", true, SATURDAY, SUNDAY);
+
+    // The fixture dates have 17 hours between 7 AM and midnight in both planner zones.
+    private static String withBriefing(String payload, String day, boolean ready, long morning, long nextMorning) {
+        return payload.substring(0, payload.length() - 1) + ",\"briefing\":{\"day\":\"" + day + "\",\"ready\":" + ready
+            + ",\"notBefore\":" + morning + ",\"expiresAt\":" + (morning + 17 * 3_600_000L) + ",\"nextMorning\":" + nextMorning + "}}";
+    }
+
+    private static void briefingRecoversAfterMissingAnEntireMorning() {
+        AlertBook book = new AlertBook();
+        book.sync(SATURDAY_PLAN);
+        same(SUNDAY, book.nextBriefingCheck(SATURDAY), "follow the planner's 23-hour day");
+        same(SUNDAY + 900_000L, book.nextBriefingCheck(SUNDAY), "offline on the next morning");
+        same(SUNDAY + DAY, book.nextBriefingCheck(SUNDAY + 3 * 3_600_000L), "retry on Monday after missing Sunday");
+        AlertBook restarted = AlertBook.parse(book.json());
+        same(SUNDAY + 4 * DAY, restarted.nextBriefingCheck(SUNDAY + 4 * DAY - 1), "several missed days, one future check");
+        same(SUNDAY + 5 * DAY, restarted.nextBriefingCheck(SUNDAY + 4 * DAY), "no burst of missed checks");
+        same(null, restarted.takeBriefing(SUNDAY + 4 * DAY), "a recovery check can never post Saturday's brief");
+        restarted.briefings = false;
+        same(-1L, restarted.nextBriefingCheck(SUNDAY + 4 * DAY), "opt out cancels recovery");
+        restarted.briefings = true;
+        restarted.check = null;
+        same(-1L, restarted.nextBriefingCheck(SUNDAY + 4 * DAY), "no recovery without a key");
+    }
+
+    private static void aRecoveryReadUsesTheCurrentPlannerZone() {
+        AlertBook book = new AlertBook();
+        book.sync(SATURDAY_PLAN);
+        long thursday = SUNDAY + 4 * DAY;
+        long losAngeles = Instant.parse("2027-03-18T14:00:00Z").toEpochMilli();
+        AlertBook.Pull recovery = book.beginPull(thursday, true, true);
+        same("only", recovery.briefingMode(), "a recovery check skips the reminder list");
+        book.pulled(recovery, withBriefing(SCOPE, "2027-03-18", true, losAngeles, losAngeles + DAY));
+        AlertBook restarted = AlertBook.parse(book.json());
+        same(losAngeles, restarted.nextBriefingCheck(thursday), "the new zone sets the real alarm");
+        same(null, restarted.takeBriefing(thursday), "the estimated wake cannot post early");
+        same(null, restarted.beginPull(losAngeles, true, true), "no extra network request for the saved brief");
+        same("2027-03-18", restarted.takeBriefing(losAngeles).day(), "ready offline at the new 7 AM");
+        same(null, AlertBook.parse(restarted.json()).takeBriefing(losAngeles + 1), "notify once after recovery");
+        same(losAngeles + DAY, restarted.nextBriefingCheck(losAngeles), "return to the planner schedule");
+    }
+
+    private static void morningReadsAreSharedAcrossAlarmsAndRestarts() throws Exception {
+        Path directory = Files.createTempDirectory("klaxon-briefing-");
+        try {
+            File folder = directory.toFile();
+            AlertStore store = new AlertStore(folder);
+            store.change(book -> book.sync(SATURDAY_PLAN));
+            same(null, store.change(book -> book.beginPull(SUNDAY - 1, true, true)), "stale alarm before the planner morning");
+            same("include", store.change(book -> book.beginPull(SUNDAY - 1, false, true)).briefingMode(), "overnight plan can still cache a brief");
+            same(null, store.change(book -> book.beginPull(SUNDAY, true, false)), "blocked channel skips a briefing wake");
+            same(null, store.change(book -> book.beginPull(SUNDAY, false, false)).briefingMode(), "blocked channel still checks reminders");
+
+            same("include", store.change(book -> book.beginPull(SUNDAY, false, true)).briefingMode(), "normal plan claims the morning check");
+            same(null, store.change(book -> book.beginPull(SUNDAY + 1, true, true)), "no second HTTP request for the morning alarm");
+            AlertStore restart = new AlertStore(folder);
+            same(null, restart.change(book -> book.beginPull(SUNDAY + 2, true, true)), "a restarted receiver sees the claim");
+            same(SUNDAY + 900_000L, restart.change(book -> book.nextBriefingCheck(SUNDAY + 3)), "duplicates do not move the alarm");
+            same("only", restart.change(book -> book.beginPull(SUNDAY + 900_000L, true, true)).briefingMode(), "retry after offline read");
+            same(null, restart.change(book -> book.beginPull(SUNDAY + 900_001L, false, true)).briefingMode(), "reminder check skips the same day-plan read");
+
+            same("only", restart.change(book -> book.beginPull(SUNDAY, true, true)).briefingMode(), "a corrected clock cannot strand the check");
+            String renewed = SATURDAY_PLAN.replace(KEY, "kla_" + "n".repeat(43));
+            restart.change(book -> book.sync(renewed));
+            same("only", restart.change(book -> book.beginPull(SUNDAY, true, true)).briefingMode(), "a new key does not inherit a failed request");
+            restart.change(book -> book.sync(renewed.replace("u/w", "u/other")));
+            same("only", restart.change(book -> book.beginPull(SUNDAY, true, true)).briefingMode(), "another workspace checks independently");
+            restart.change(book -> book.sync("{\"scope\":null}"));
+            same(null, restart.change(book -> book.beginPull(SUNDAY + 900_000L, true, true)), "sign out prevents future reads");
+        } finally {
+            Files.deleteIfExists(directory.resolve("alerts.json"));
+            Files.delete(directory);
+        }
+    }
+
+    private static void lateReadsCannotReplaceANewerBriefing() {
+        String pending = withBriefing(checked(plan("u/w")), "2027-03-13", false, SATURDAY, SUNDAY);
+        AlertBook book = new AlertBook();
+        book.sync(pending);
+        AlertBook.Pull read = book.beginPull(SATURDAY, false, true);
+        book.sync(SATURDAY_PLAN);
+        book.pulled(read, withBriefing(plan("u/w", item("new", SATURDAY, "")), "2027-03-13", false, SATURDAY, SUNDAY));
+        same(SATURDAY, book.nextAt(0), "still accept the reminder from a delayed plan");
+        same(true, book.hasBriefing(SATURDAY), "a delayed plan cannot undo foreground publication");
+
+        AlertBook.Pull wake = book.beginPull(SUNDAY, true, true);
+        long later = SUNDAY + 2 * 3_600_000L;
+        book.sync(withBriefing(plan("u/w"), "2027-03-14", true, later, later + DAY));
+        book.pulled(wake, withBriefing(SCOPE, "2027-03-14", true, SUNDAY, SUNDAY + DAY));
+        same(null, book.takeBriefing(SUNDAY), "a late morning reply cannot bring back the old zone");
+        same(later, book.nextBriefingCheck(SUNDAY), "keep the new zone even for the same calendar day");
+    }
+
     public static void main(String[] args) throws Exception {
         dailyBriefingIsSeparateFromReminderAnswers();
+        briefingRecoversAfterMissingAnEntireMorning();
+        aRecoveryReadUsesTheCurrentPlannerZone();
+        morningReadsAreSharedAcrossAlarmsAndRestarts();
+        lateReadsCannotReplaceANewerBriefing();
         ringsOnceAndNotAgainAfterARestart();
         aChangedTimeRingsAgain();
         aSnoozeRingsAgainBeforeTheServerHearsOfIt();

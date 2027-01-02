@@ -28,7 +28,7 @@ export const openMcpRequest = internalMutation({
   handler: async (ctx, auth) => {
     const { workspace, credential, scopes } = await authorizeAgent(ctx.db, auth);
     await chargeAgentQuota(ctx.db, credential);
-    return { workspacePublicId: workspace.publicId, scopes };
+    return { workspacePublicId: workspace.publicId, scopes, ...(credential.relayDeviceId && scopes.includes("tasks:read") && scopes.includes("tasks:write") ? { relay: credential.relayDeviceId } : {}) };
   },
 });
 
@@ -43,6 +43,7 @@ export const issue = mutation({
     const now = Date.now();
     const name = label.trim();
     if (!isAgentTokenHash(tokenHash) || !name || name.length > 100 || scopes.length < 1 ||
+        (scopes.includes("captains:reply") && !scopes.includes("planning:read")) ||
         new Set(scopes).size !== scopes.length || !Number.isSafeInteger(expiresAt)) {
       throw new ConvexError("INVALID_AGENT_CREDENTIAL");
     }

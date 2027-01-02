@@ -18,6 +18,7 @@ async function fixture() {
     modules: {
       "../convex/_generated/server.ts": () => import("../convex/_generated/server"),
       "../convex/dispatch.ts": () => import("../convex/dispatch"),
+      "../convex/captainReplies.ts": () => import("../convex/captainReplies"),
       "../convex/links.ts": () => import("../convex/links"),
       "../convex/agenda.ts": () => import("../convex/agenda"),
     },
@@ -134,8 +135,90 @@ test("rechecks the highest priority, dependencies, scope and independent step ch
   expect((await queue()).next).toBeUndefined();
 });
 
+test("a new P1 wins before a claim and waits for an existing reservation", async () => {
+  const { t, owner, scope, queue, claim, first, second } = await fixture();
+  await t.run(({ db }) => db.patch(second, { priority: "low" }));
+  const preview = (await queue()).next;
+  expect(preview.publicId).toBe("FW");
+  await t.run(({ db }) => db.patch(second, { priority: "urgent" }));
+  expect(await claim(preview.key)).toBeNull();
+  await t.run(({ db }) => db.patch(second, { tags: ["t3", "depends-on:FW"] }));
+  const prerequisite = (await queue()).next;
+  expect(prerequisite.reasons).toContain("Needed for P1");
+  const { publicId, brief } = await claim(prerequisite.key);
+  expect(brief.publicId).toBe("FW");
+  await t.run(({ db }) => db.patch(second, { tags: ["t3"] }));
+  const args = { ...scope, publicId, key: brief.key };
+  expect(await owner.query(anyApi.dispatch.canSend, args)).toBe(true);
+  await t.run(({ db }) => db.patch(first, { status: "in_progress" }));
+  expect(await owner.query(anyApi.dispatch.canSend, args)).toBe(false);
+});
+
+test("a reservation still needs the same authorized task, project and independent checks at delivery", async () => {
+  const { t, owner, editor, scope, queue, claim, step, second, workspaceId } = await fixture();
+  const { publicId, brief } = await claim((await queue()).next.key);
+  const args = { ...scope, publicId, key: brief.key };
+  const check = () => owner.query(anyApi.dispatch.canSend, args);
+  expect(await check()).toBe(true);
+  vi.stubEnv("KLAXON_DEFER_AUTOMATIC_IMPORTS", "true");
+  try {
+    expect(await check()).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  await expect(editor.query(anyApi.dispatch.canSend, args)).rejects.toThrow("FORBIDDEN");
+  expect(await owner.query(anyApi.dispatch.canSend, { ...args, url: url + "-other" })).toBe(false);
+  expect(await owner.query(anyApi.dispatch.canSend, { ...args, key: "old-preview" })).toBe(false);
+  await t.run(({ db }) => db.patch(step, { title: "Use pinout D", revision: 2 }));
+  expect(await check()).toBe(false);
+  await t.run(({ db }) => db.patch(step, { title: "Verify pins", revision: 3 }));
+  expect(await check()).toBe(true);
+  await t.run(({ db }) => applyTaskDomainCommand(db, workspaceId, {
+    kind: "task.update", publicId: "HW", expectedRevision: 1, patch: { tags: [] },
+  }));
+  expect(await check()).toBe(false);
+  expect((await queue()).active).toMatchObject({ publicId, confirmed: false, taskRevision: 2 });
+  expect(await claim(brief.key)).toBeNull();
+  expect((await t.run(({ db }) => db.get(second)))?.status).toBe("ready");
+});
+
+test("a reopened prerequisite or revoked autonomy blocks the reserved task without scanning the project", async () => {
+  const { t, owner, scope, queue, claim, second, first, ownerId, workspaceId } = await fixture();
+  await t.run(async ({ db }) => {
+    await db.patch(second, { tags: ["t3", "depends-on:FW"] });
+    await db.patch(first, { status: "done" });
+  });
+  const { publicId, brief } = await claim((await queue()).next.key);
+  const args = { ...scope, publicId, key: brief.key };
+  const read = () => owner.query(async ctx => {
+    expect(await ctx.runQuery(anyApi.dispatch.canSend, args)).toBe(true);
+    return (await ctx.meta.getTransactionMetrics()).bytesRead.used;
+  });
+  const before = await read();
+  expect(before).toBeGreaterThan(0);
+  await t.run(async ({ db }) => {
+    for (let i = 0; i < 80; i++) {
+      await db.insert("tasks", taskRecord(workspaceId, "extra-" + i, {
+        projectId: scope.projectId, description: "x".repeat(1024), priority: "urgent", tags: ["t3"],
+      }));
+    }
+  });
+  expect(await read()).toBe(before);
+  await t.run(({ db }) => db.patch(first, { status: "ready" }));
+  expect(await owner.query(anyApi.dispatch.canSend, args)).toBe(false);
+  await t.run(async ({ db }) => {
+    await db.patch(first, { status: "done" });
+    await db.insert("preferences", {
+      workspaceId, userId: ownerId, publicId: "prefs", ...recordVersion, timezone: "UTC",
+      workHours: [], notificationSettings: { enabled: false, native: false, webPush: false }, importFilters: [],
+      autonomyPolicy: { planApplication: "automatic", lockManuallyMovedBlocks: true, excludedTaskPublicIds: ["HW"] },
+    });
+  });
+  expect(await owner.query(anyApi.dispatch.canSend, args)).toBe(false);
+});
+
 test("one send permit survives concurrent desktops. Only that run can advance the queue and its result stays frozen", async () => {
-  const { queue, claim, tracked, owner, workspaceId } = await fixture();
+  const { queue, claim, tracked, owner, workspaceId, scope } = await fixture();
   const key = (await queue()).next.key;
   const results = await Promise.all([claim(key), claim(key)]);
   const [won] = results.filter(Boolean);
@@ -144,7 +227,9 @@ test("one send permit survives concurrent desktops. Only that run can advance th
   expect((await queue()).active.title).toBe("HW");
   expect((await tracked()).page).toHaveLength(0);
   const { publicId } = won;
+  expect(await owner.query(anyApi.dispatch.canSend, { ...scope, key, publicId })).toBe(true);
   await owner.mutation(anyApi.dispatch.confirm, { workspaceId, publicId, runKey });
+  expect(await owner.query(anyApi.dispatch.canSend, { ...scope, key, publicId })).toBe(false);
   expect((await tracked()).page).toEqual([expect.objectContaining({ publicId, runKey })]);
   const row = (await tracked()).page[0];
   const args = {
@@ -166,8 +251,8 @@ test("one send permit survives concurrent desktops. Only that run can advance th
 });
 
 test("a manual handback during an uncertain delivery never automatically resends the task", async () => {
-  const { queue, claim, owner, second, workspaceId } = await fixture();
-  const { publicId } = await claim((await queue()).next.key);
+  const { queue, claim, owner, second, workspaceId, scope } = await fixture();
+  const { publicId, brief } = await claim((await queue()).next.key);
   const active = (await queue()).active;
   await owner.mutation(anyApi.links.apply, {
     workspaceId,
@@ -175,6 +260,7 @@ test("a manual handback during an uncertain delivery never automatically resends
     operationId: crypto.randomUUID(),
     command: { kind: "link.tracking", enabled: false, expectedRevision: active.revision, publicId },
   });
+  expect(await owner.query(anyApi.dispatch.canSend, { ...scope, key: brief.key, publicId })).toBe(false);
   await expect(owner.mutation(anyApi.dispatch.confirm, { workspaceId, publicId, runKey })).rejects.toThrow();
   expect((await queue()).next.publicId).toBe("FW");
 });
@@ -358,4 +444,72 @@ test("imports and milestones require manual work, and large step lists are never
     }
   });
   expect((await queue()).eligible).toBe(0);
+});
+
+async function captainFixture(optIn = true) {
+  const data = await fixture();
+  const { owner, workspaceId, queue, claim, tracked, scope } = data;
+  const { publicId } = await claim((await queue()).next.key);
+  await owner.mutation(anyApi.dispatch.confirm, { workspaceId, publicId, runKey, ...(optIn && { captainQuestions: true }) });
+  const { revision } = (await tracked()).page[0];
+  const question = { id: "b".repeat(64), text: "Which board?", choices: ["A", "B"] };
+  const link = { workspaceId, publicId, revision };
+  const status = () => owner.query(anyApi.links.work, link);
+  const answer = { workspaceId, taskPublicId: "HW", questionId: question.id, choice: "A" };
+  const receipt = { ...link, runKey, questionId: question.id };
+  const acquire = (patch = {}) => owner.mutation(anyApi.captainReplies.claim, { ...receipt, projectId: scope.projectId, ...patch });
+  const observe = async (q: typeof question | null, at = 1) => {
+    const now = await status();
+    return owner.mutation(anyApi.links.observe, { workspaceId, publicId, expectedRevision: revision, runKey,
+      previousAttempt: now.unavailableAt ?? now.checkedAt ?? null,
+      observation: q && { state: "needs_input", sourceUpdatedAt: at, question: q } });
+  };
+  return { ...data, question, link, status, acquire, observe, answer, receipt };
+}
+
+test("Captain replies require opt-in and a valid question on a confirmed assignment", async () => {
+  const off = await captainFixture(false);
+  await expect(off.observe(off.question)).rejects.toThrow("INVALID_ARGUMENT");
+  const { observe, question, owner, answer, editor, status } = await captainFixture();
+  for (const patch of [{ choices: ["A"] }, { choices: ["A", "A"] }, { text: "raw\ntranscript" }, { id: "request-id" }]) {
+    await expect(observe({ ...question, ...patch })).rejects.toThrow("INVALID_ARGUMENT");
+  }
+  await observe(question);
+  const initial = await status();
+  await observe(question, 2);
+  expect(await status()).toEqual(initial);
+  await expect(observe({ ...question, choices: ["B", "A"] }, 2)).rejects.toThrow("INVALID_ARGUMENT");
+  await expect(editor.mutation(anyApi.captainReplies.answer, answer)).rejects.toThrow("FORBIDDEN");
+  await observe(null);
+  expect(await status()).not.toHaveProperty("question");
+  await expect(owner.mutation(anyApi.captainReplies.answer, answer)).rejects.toThrow("INVALID_STATE");
+});
+
+test("phone and desktop races permit only one choice and a single delivery, including after an ambiguous result", async () => {
+  const { question, observe, acquire, owner, status, receipt, answer } = await captainFixture();
+  await observe(question);
+  const choose = (choice: string) => owner.mutation(anyApi.captainReplies.answer, { ...answer, choice });
+  const answers = await Promise.allSettled([choose("A"), choose("B")]);
+  expect(answers.filter(r => r.status === "fulfilled")).toHaveLength(1);
+  const { choice } = (await status()).reply;
+  expect(await choose(choice)).toMatchObject({ state: "queued" });
+  expect(await acquire({ runKey: "f".repeat(64) })).toBeNull();
+  expect(await acquire({ revision: 0 })).toBeNull();
+  const deliveries = await Promise.all([acquire(), acquire()]);
+  expect(deliveries.filter(Boolean)).toEqual([{ choice }]);
+  await owner.mutation(anyApi.captainReplies.finish, { ...receipt, sent: false });
+  await observe(null);
+  await observe(question, 2);
+  expect((await status()).reply).toEqual({ choice, state: "uncertain" });
+  expect(await acquire()).toBeNull();
+  const next = { ...question, id: "c".repeat(64) };
+  await observe(next, 3);
+  expect((await status()).question).toEqual(next);
+  expect(await status()).not.toHaveProperty("reply");
+  await expect(choose(choice)).rejects.toThrow("INVALID_STATE");
+  await expect(acquire()).rejects.toThrow("INVALID_STATE");
+  await owner.mutation(anyApi.captainReplies.answer, { ...answer, questionId: next.id });
+  expect(await acquire({ questionId: next.id })).toEqual({ choice: "A" });
+  await owner.mutation(anyApi.captainReplies.finish, { ...receipt, questionId: next.id, sent: true });
+  expect((await status()).reply.state).toBe("sent");
 });

@@ -1,3 +1,4 @@
+import { relayTables } from "./model/relayTables";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { alertKeyTables } from "./model/alertKeys";
@@ -22,6 +23,7 @@ export default defineSchema({
   }).index("by_user", ["userId"]),
   registrationAttempts: defineTable(attemptWindow),
   ...workTables,
+  ...relayTables,
   ...planningTables,
   ...integrationTables,
   ...ledgerTables,

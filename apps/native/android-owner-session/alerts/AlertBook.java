@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -26,6 +27,8 @@ final class AlertBook {
     private static final int MAX_ID = 128;
     private static final int MAX_TITLE = 2048;
     private static final int MAX_DESCRIPTION = 4096;
+    private static final long BRIEFING_INTERVAL = 15 * 60_000L;
+    private static final long DAY = 24 * 3_600_000L;
     private static final long MAX_INSTANT = 8_640_000_000_000_000L;
     private static final Set<String> PRIORITIES = Set.of("none", "low", "normal", "high", "urgent");
     private static final Set<String> KINDS = Set.of("snooze", "done", "dismiss", "open");
@@ -71,6 +74,7 @@ final class AlertBook {
     record Briefing(String day, boolean ready, long notBefore, long expiresAt, long nextMorning) {}
     Briefing briefing;
     boolean briefings = true;
+    private long briefingReadAt = -1;
     private String postedDay;
     private String openBriefing;
 
@@ -95,6 +99,33 @@ final class AlertBook {
     // cannot. Regular background reads can skip the day plan until tomorrow.
     boolean needsBriefing(long now) {
         return briefings && (briefing == null || !briefing.ready() || now >= briefing.expiresAt());
+    }
+
+    record Pull(String scope, Check check, String briefingMode, Briefing previous) {}
+
+    // Called under the store lock before doing any network I/O. A plan read and
+    // a morning wake can arrive together, including just after a process restart.
+    Pull beginPull(long now, boolean briefingOnly, boolean available) {
+        if (!checking()) return null;
+        boolean include = available && needsBriefing(now) && claimBriefingRead(now, briefingOnly);
+        if (briefingOnly && !include) return null;
+        String mode = include ? (briefingOnly ? "only" : "include") : null;
+        return new Pull(scope, check, mode, briefing);
+    }
+
+    private long briefingMorning(long now) {
+        return now < briefing.expiresAt() ? briefing.notBefore() : briefing.nextMorning();
+    }
+
+    private boolean claimBriefingRead(long now, boolean briefingOnly) {
+        // Routine plan reads can discover a new window or cache a brief overnight.
+        if (briefing == null) return !briefingOnly;
+        long morning = briefingMorning(now);
+        if (now < morning) return !briefingOnly;
+        long slot = morning + (now - morning) / BRIEFING_INTERVAL * BRIEFING_INTERVAL;
+        if (briefingReadAt >= slot && briefingReadAt <= now) return false;
+        briefingReadAt = now;
+        return true;
     }
 
     boolean hasBriefing(long now) {
@@ -125,12 +156,16 @@ final class AlertBook {
         if (!enabled || !briefings || scope == null || briefing == null) return -1;
         if (now < briefing.notBefore() && briefing.ready()) return briefing.notBefore();
         if (!checking()) return -1;
-        long morning = now < briefing.expiresAt() ? briefing.notBefore() : briefing.nextMorning();
+        long morning = briefingMorning(now);
         if (now < morning) return morning;
         if (now < morning + 3 * 3_600_000L && (now >= briefing.expiresAt() || !briefing.ready())) {
-            return morning + ((now - morning) / 900_000L + 1) * 900_000L;
+            return morning + ((now - morning) / BRIEFING_INTERVAL + 1) * BRIEFING_INTERVAL;
         }
-        return now < briefing.nextMorning() ? briefing.nextMorning() : -1;
+        if (now < briefing.nextMorning()) return briefing.nextMorning();
+        // Both mornings passed offline. Keep one daily opportunity to fetch a fresh
+        // planner window, even when the phone sleeps through non-waking plan reads.
+        // This estimate is only for a read. It must never advance the delivery window.
+        return morning + ((now - morning) / DAY + 1) * DAY;
     }
 
     /** The account and workspace the plan belongs to. Null: signed out, or nothing handed over yet. */
@@ -172,6 +207,7 @@ final class AlertBook {
             if (plan.has("check")) nextCheck = check(plan.get("check"));
             else if (nextScope.equals(scope)) nextCheck = check;
         }
+        if (!Objects.equals(check, nextCheck)) briefingReadAt = -1;
         check = nextCheck;
         List<Shown> gone = apply(nextScope, nextWorkspace, next);
         updateBriefing(window);
@@ -183,22 +219,25 @@ final class AlertBook {
      * another account or workspace than the one held is ignored: the planner has moved on since. Returns the
      * notifications to take down, as sync does.
      */
-    List<Shown> pulled(String payload) {
+    List<Shown> pulled(Pull pull, String payload) {
+        if (!pull.scope().equals(scope) || !pull.check().equals(check)) return List.of();
         JsonNode plan = plan(payload);
+        // A foreground sync may have announced publication or a new planner zone
+        // while the request was in flight. Keep that window and still take reminders.
+        boolean current = checking() && briefings && pull.briefingMode() != null && Objects.equals(pull.previous(), briefing);
+        if ("only".equals(pull.briefingMode())) {
+            requireFields(plan, Set.of("scope", "briefing"));
+            if (current && scope.equals(id(plan.get("scope")))) updateBriefing(briefing(plan.path("briefing")));
+            return List.of();
+        }
         requireFields(plan, Set.of("scope", "workspace", "items", "briefing"));
         Briefing window = plan.has("briefing") ? briefing(plan.get("briefing")) : null;
         String pulledScope = id(plan.get("scope"));
         String pulledWorkspace = id(plan.get("workspace"));
         List<Item> next = items(plan.get("items"));
-        if (scope == null || !scope.equals(pulledScope) || check == null) return List.of();
-        updateBriefing(window);
+        if (!scope.equals(pulledScope)) return List.of();
+        if (current) updateBriefing(window);
         return apply(pulledScope, pulledWorkspace, next);
-    }
-
-    void pulledBriefing(String payload) {
-        JsonNode plan = plan(payload);
-        requireFields(plan, Set.of("scope", "briefing"));
-        if (checking() && briefings && scope.equals(id(plan.get("scope")))) updateBriefing(briefing(plan.path("briefing")));
     }
 
     /** The phone can read its plan again by itself: signed in, alerts on, and holding a key. */
@@ -244,6 +283,7 @@ final class AlertBook {
         if (!sameScope) {
             rung.clear();
             briefing = null;
+            briefingReadAt = -1;
             postedDay = null;
             openBriefing = null;
         }
@@ -441,6 +481,7 @@ final class AlertBook {
         root.putObject("settings").put("enabled", enabled).put("briefings", briefings);
         if (briefing != null) root.putObject("briefing").put("day", briefing.day()).put("ready", briefing.ready())
             .put("notBefore", briefing.notBefore()).put("expiresAt", briefing.expiresAt()).put("nextMorning", briefing.nextMorning());
+        if (check != null && briefingReadAt >= 0) root.put("briefingReadAt", briefingReadAt);
         if (postedDay != null) root.put("postedDay", postedDay);
         if (openBriefing != null) root.put("openBriefing", openBriefing);
         root.put("asked", asked);
@@ -475,6 +516,7 @@ final class AlertBook {
             if (book.scope != null && root.has("postedDay")) book.postedDay = id(root.get("postedDay"));
             if (book.scope != null && root.has("briefing")) {
                 book.briefing = briefing(root.get("briefing"));
+                if (book.check != null) book.briefingReadAt = root.path("briefingReadAt").asLong(-1);
                 if (root.has("openBriefing")) book.openBriefing = id(root.get("openBriefing"));
             }
             return book;

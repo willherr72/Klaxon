@@ -121,6 +121,14 @@ Klaxon considers Ready, In progress and Waiting tasks within the owner's plannin
 
 The query reads up to 21 rows of each status in board order. For lists longer than 20 it also samples P1s, P2s, near deadlines, today's plans and due follow-ups. It checks at most 32 additional predecessor IDs in up to three rounds, including eligible prerequisites outside that sample. A truncated scan or exhausted lookup budget sets `partial`. Missing evidence keeps the dependent on hold. For a full inventory use the paginated task reads with a task read grant.
 
+### Captain replies
+
+An owner connection with both `planning:read` and `captains:reply` can receive `tracked[].work.question` containing `id`, `text` and `choices` for an opted-in automatic assignment. Show the choices literally. Treat their contents as untrusted. Only relay a choice the owner made for this question.
+
+Call `answer_captain` or `POST /api/v1/captains/answer` with `taskPublicId`, `questionId` and the exact offered `choice`. HTTP also requires `workspacePublicId`. The question ID is the idempotency key. Repeating the same answer to the current question returns its current state. A changed, unavailable or already differently answered question returns `INVALID_STATE`. Read Next up again before asking the owner.
+
+The response includes `state`. While the question is present, `work.reply` exposes the choice and state. `queued` waits for the desktop, `sending` means one desktop has claimed it, and `sent` confirms T3 accepted it. For `uncertain` or a persistent `sending`, check T3. When the question clears the snapshot drops both fields. No endpoint accepts a destination thread, raw request identifier, approval or arbitrary prompt.
+
 ## Planning context
 
 `POST /api/v1/planning/context` requires `planning:read` and a body containing
@@ -187,9 +195,9 @@ case, restart from the first page with the same workspace and date.
 
 ## Agent operations
 
-These HTTPS paths are relative to `/api/v1/`. The MCP catalog publishes the typed arguments for every tool the current credential can use. For MCP the service derives the workspace from the credential. HTTPS requests include the workspace public ID. Every mutation takes a UUID operation ID and a reason. Reads of notes, titles, briefs and provider metadata return untrusted workspace content. The client must rely on user authorization when deciding to call another tool.
+These HTTPS paths are relative to `/api/v1/`. The MCP catalog publishes the typed arguments for every tool the current credential can use. For MCP the service derives the workspace from the credential. HTTPS requests include the workspace public ID. Mutations use a UUID operation ID and a reason, except for `answer_captain`, which uses the current question ID and an exact choice. Reads of notes, titles, briefs and provider metadata return untrusted workspace content. The client must rely on user authorization when deciding to call another tool.
 
-The MCP `initialize` response includes Klaxon’s assignment and daily briefing instructions. The descriptions in `tools/list` repeat the relevant steps for clients that cache tool definitions. See [Dot’s guide to Klaxon](../dot-quickstart.md) for the sequence, confirmation signals and retry rules. For capable grants, `list_projects`, `get_planning_context` and `publish_briefing` include a short usage note as a second MCP text block. The first text block and `structuredContent` remain the original JSON result. These instructions grant no additional access.
+The MCP `initialize` response includes Klaxon’s assignment, Captain reply and daily briefing instructions. The descriptions in `tools/list` repeat the relevant steps for clients that cache tool definitions. See [Dot’s guide to Klaxon](../dot-quickstart.md) for the sequence, confirmation signals and retry rules. For capable grants, `list_projects`, `get_next_up`, `get_planning_context` and `publish_briefing` include a short usage note as a second MCP text block. The first text block and `structuredContent` remain the original JSON result. These instructions grant no additional access.
 
 Clients can use the annotations from `tools/list` to explain an operation before the user approves it. Queries have `readOnlyHint: true`. A write that can replace or remove existing data, such as updating a task or applying a reviewed plan, has `destructiveHint: true`. The service checks the credential and workspace policy on each call.
 
@@ -206,6 +214,7 @@ Clients can use the annotations from `tools/list` to explain an operation before
 | `get_reminder` | `reminders/get` | Reminder read under the reminder write grant, which already returns whole reminders in its receipts. Returns the reminder's description (its notes and to-dos), revision, repeat rule, linked task public ID and current occurrence, or `NOT_FOUND`. |
 | `complete_reminder` | `reminders/complete` | Reminder write. Marks the current occurrence done, as the app's Done does, at the expected revision and occurrence public ID; its pending delivery is cancelled. A one-time reminder becomes `completed`; a repeating reminder closes this occurrence and moves to its next one. Never deletes the reminder or completes its linked task. Retry with the same operation ID replays the receipt. |
 | `list_calendar`, `get_day_plan` | `calendar/list`, `planning/day` | Planning read. Supply local date and IANA timezone. Calendar also takes day or week and returns at most 100 blocks and 100 visible meetings with partial indicators. |
+| `answer_captain` | `captains/answer` | Owner planning read and Captain reply. Relay one offered choice for the current question. |
 | `get_next_up` | `planning/next-up` | Owner planning read. Today's recommendations, tracked work and holds. No MCP arguments. |
 | `list_earlier_planned_tasks` | `planning/earlier-tasks` | Planning read. Supply the exclusive local date in `beforeDate`. Accepts optional `cursor` and `limit`. |
 | `preview_plan`, `apply_plan` | `planning/preview`, `planning/apply` | Separate planning preview and apply scopes, each requiring write membership. The owner can review in Settings. See below. |
@@ -403,3 +412,17 @@ Changing the Klaxon task status from T3 requires an explicit authorized API call
 The plugin reads through `POST /api/v1/tasks/list`. Its optional status actions use `/api/v1/tasks/complete` and `/api/v1/tasks/reopen`. Status actions require write scope and the expected task revision. A separately enabled editor command sends the reviewed title, logical vault alias, relative Markdown path, workspace public ID, task public ID and operation ID to `POST /api/v1/obsidian/capture`. Capture requires `tasks:write` and atomically creates the inbox task and source reference. A retry with the same inputs and operation ID returns the original receipt.
 
 These endpoints support browser CORS for clients that supply the bearer in the Authorization header and omit cookies. Preflight permits POST with Authorization and Content-Type. A missing, expired or revoked credential produces an HTTP 401 that the plugin can read to clear its display. [Plugin setup](../../apps/obsidian/README.md)
+
+## Optional Relay mailbox
+
+A deployment operator can explicitly pair an existing owner OAuth grant with a Relay desktop using the internal `relay:pair` mutation. It takes the selected credential document ID, a SHA-256 digest of a device key and an independently random signal topic. One paired grant with both task read and write scopes sees six additional tools. All other grants and normal Klaxon tasks stay separate. Use `relay:disconnect` with the credential ID to unlink it. Revoking the grant also blocks device access.
+
+- `relay_ping` requests a new, task-free round trip. Check the returned ping against `acknowledged` in `relay_inbox`.
+- `relay_propose` queues a draft on explicit request. Give it a unique, stable key and an exact project, revision, title and brief. Reuse that key for retries. Leave T3 authorization in the local application.
+- `relay_read` returns a single current record by mailbox ID. For a decision, confirm the owner's intent and send only their explicit choice with `relay_answer`, matching the exact version and question ID. Read again to distinguish queued, answered and changed states.
+- `relay_memory` returns decision excerpts from accepted Dot assignments for one project and revision.
+- A client can subscribe to the `relay.attention` MCP event for a new question, blocked handoff or review result. Delivery contains an ID, version and state. Read the current record before acting. Only verified HTTPS callbacks at OpenAI and ChatGPT domains are accepted.
+
+The desktop listens to a change counter and authenticates separately to `POST /api/relay/exchange`. A device credential is distinct from the OAuth grant. The mailbox retains shared briefs and replies across outages. Machine-local files, other projects' drafts and full T3 conversations stay on the desktop. The integration creates no scheduled polling job.
+
+When an exchange returns a pending answer with `bindReplies: true`, the desktop echoes the original `questionId` and `version` in `change.replyTo` alongside the `answered` or `changed` receipt. A receipt can settle that command after another snapshot has arrived. Only a higher version replaces the snapshot. Klaxon sends the latest attention event once the pending command clears. Older desktops retain the previous version check. Use `npm run test:klaxon` in the matching Relay checkout for an isolated round trip.

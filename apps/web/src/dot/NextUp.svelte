@@ -3,6 +3,7 @@
   import { makeFunctionReference } from 'convex/server';
   import { errorCode } from '../contracts';
   import { t3ThreadUrl } from '../task-detail/t3-thread';
+  import CaptainQuestion from './CaptainQuestion.svelte';
   import WorkStatus from '../WorkStatus.svelte';
   import type { Work } from '../work-tracking';
   import Icon from '../ui/Icon.svelte';
@@ -111,6 +112,12 @@
               </a>
             {/if}
           </div>
+          {#if item.work?.question && !item.work.unavailableAt}
+            {#key item.work.question.id}
+              <CaptainQuestion {client} {workspaceId} {disabled} taskPublicId={item.publicId}
+                question={item.work.question} reply={item.work.reply} />
+            {/key}
+          {/if}
         {/each}
       </section>
     {/if}

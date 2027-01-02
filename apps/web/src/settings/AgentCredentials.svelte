@@ -57,7 +57,8 @@
   let lifespan = $state(168);
   const availableScopes = Object.keys(scopeLabels) as Scope[];
   let selectedScopes = $state<Scope[]>(['tasks:read']);
-  const hasScope = $derived(selectedScopes.length > 0);
+  const missingPlanning = $derived(selectedScopes.includes('captains:reply') && !selectedScopes.includes('planning:read'));
+  const hasScope = $derived(selectedScopes.length > 0 && !missingPlanning);
   let page = $state.raw<CredentialPage>();
   let cursors = $state<(string | null)[]>([null]);
   let pending = $state(false);
@@ -552,6 +553,7 @@
                         aria-describedby={scope === 'planning:read' ? 'planning-access' : scope.startsWith('tasks:') ? 'task-access' : undefined} /> {scopeLabels[scope]}</label>
                     {/each}
                   </div>
+                  {#if missingPlanning}<small role="alert">Choose Read planning so this agent can see the question before answering.</small>{/if}
                   <small id="task-access">Read tasks includes projects and workstreams. Write tasks lets agents archive and restore tasks, edit project workstreams and change task timelines.</small>
                   <small id="planning-access">Read planning includes calendar events, time blocks, reminders, and planning preferences.</small>
                 </fieldset>

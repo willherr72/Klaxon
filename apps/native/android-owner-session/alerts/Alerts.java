@@ -24,9 +24,9 @@ import android.webkit.WebView;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import dev.klaxon.v2.alerts.AlertBook.Check;
 import dev.klaxon.v2.alerts.AlertBook.Item;
 import dev.klaxon.v2.alerts.AlertBook.Level;
+import dev.klaxon.v2.alerts.AlertBook.Pull;
 import dev.klaxon.v2.alerts.AlertBook.Shown;
 import dev.klaxon.v2.ownercandidate.R;
 import java.io.ByteArrayOutputStream;
@@ -144,19 +144,14 @@ public final class Alerts {
         }, "klaxon-alerts").start();
     }
 
-    private record Pull(String scope, Check check, boolean briefings) {}
-
     /**
      * Reads the plan from the server with the planner's key and takes it into the book. A refused key is dropped, so
-     * the phone stops asking until the planner hands over a new one. Any other failure leaves the book as it is.
+     * the phone stops asking until the planner hands over a new one. Other failures preserve the cached plan.
      */
     static void pull(Context app, boolean briefingOnly) {
-        Pull pull = store(app).change(book -> {
-            if (!book.checking()) return null;
-            boolean needsBriefing = book.needsBriefing(System.currentTimeMillis());
-            if (briefingOnly && !needsBriefing) return null;
-            return new Pull(book.scope, book.check, needsBriefing);
-        });
+        NotificationManager manager = app.getSystemService(NotificationManager.class);
+        boolean available = briefingAvailable(manager, manager.areNotificationsEnabled());
+        Pull pull = store(app).change(book -> book.beginPull(System.currentTimeMillis(), briefingOnly, available));
         if (pull == null) return;
         String plan;
         try {
@@ -168,7 +163,7 @@ public final class Alerts {
                 connection.setInstanceFollowRedirects(false);
                 connection.setRequestMethod("POST");
                 connection.setRequestProperty("Authorization", "Bearer " + pull.check().key());
-                if (pull.briefings()) connection.setRequestProperty("X-Klaxon-Briefing", briefingOnly ? "only" : "include");
+                if (pull.briefingMode() != null) connection.setRequestProperty("X-Klaxon-Briefing", pull.briefingMode());
                 connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(0);
                 try (OutputStream out = connection.getOutputStream()) {
@@ -194,13 +189,7 @@ public final class Alerts {
             return;
         }
         if (plan == null) return;
-        String body = plan;
-        List<Shown> gone = store(app).change(book -> {
-            if (!pull.scope().equals(book.scope) || !pull.check().equals(book.check)) return List.of();
-            if (!briefingOnly) return book.pulled(body);
-            book.pulledBriefing(body);
-            return List.of();
-        });
+        List<Shown> gone = store(app).change(book -> book.pulled(pull, plan));
         // Answered or moved elsewhere while the planner was closed: its notification here comes down.
         for (Shown entry : gone) takeDown(app, entry.item().reminder());
     }
@@ -336,12 +325,17 @@ public final class Alerts {
 
     private record BriefingState(String scope, AlertBook.Briefing due, boolean keep, long next) {}
 
+    private static boolean briefingAvailable(NotificationManager manager, boolean allowed) {
+        if (!allowed) return false;
+        NotificationChannel channel = manager.getNotificationChannel(BRIEFING);
+        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
+    }
+
     // A distinct channel, tag and alarm keep the briefing independent of
     // reminder priorities, Snooze, Done and the next exact reminder alarm.
     private static synchronized void refreshBriefing(Context app, long now, boolean allowed) {
         NotificationManager manager = app.getSystemService(NotificationManager.class);
-        NotificationChannel channel = manager.getNotificationChannel(BRIEFING);
-        boolean available = allowed && (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
+        boolean available = briefingAvailable(manager, allowed);
         BriefingState state = store(app).change(book -> new BriefingState(book.scope,
             available ? book.takeBriefing(now) : null, available && book.hasBriefing(now),
             available ? book.nextBriefingCheck(now) : -1));

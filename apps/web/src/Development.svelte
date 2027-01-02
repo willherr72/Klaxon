@@ -5,6 +5,7 @@
   import type { ConnectionState } from 'convex/browser';
   import { watchPages } from './watch-pages';
   import { AssignmentDesk } from './assignment-desk.svelte';
+  import { captainDelivery } from './captain-replies';
   import { createWorkTracker, observe, tracked, type Thread } from './work-tracking';
   import { watchQuery } from './watch-query';
   import { watchWork } from './watch-work';
@@ -316,17 +317,20 @@
     if (!desktopOwner || !session || !workspace || !connected || accountBusy || workspace.ownerId !== session.userId) return;
     const { client } = session;
     const workspaceId = workspace._id;
-    const tracker = createWorkTracker((url, runKey) => nativeInvoke('t3_thread_status', { url, ...(runKey && { runKey }) }),
+    const settings = assignments?.settings;
+    const tracker = createWorkTracker((url, runKey, captainQuestions) =>
+      nativeInvoke('t3_thread_status', { url, ...(runKey && { runKey }), ...(captainQuestions && { captainQuestions }) }),
       report => client.mutation(observe, { workspaceId, ...report }),
-      (projectId, sessions) => nativeInvoke('t3_resumed', { projectId, sessions }));
+      (projectId, sessions) => nativeInvoke('t3_resumed', { projectId, sessions }),
+      settings?.enabled && settings.route.captainQuestions ? captainDelivery(client, workspaceId, settings.route) : undefined);
     const statuses = watchWork<Thread>(client, workspaceId, (links, snapshots) => {
       void tracker.update(links.flatMap(link => {
         const work = snapshots.get(link.publicId);
         if (!work) return [];
-        const { state, sourceUpdatedAt, unavailableAt, checkedAt } = work;
+        const { state, sourceUpdatedAt, unavailableAt, checkedAt, question, reply } = work;
         const last = unavailableAt !== undefined ? null :
-          state && sourceUpdatedAt !== undefined ? { state, sourceUpdatedAt } : undefined;
-        return [{ ...link, previousAttempt: unavailableAt ?? checkedAt ?? null, last }];
+          state && sourceUpdatedAt !== undefined ? { state, sourceUpdatedAt, question } : undefined;
+        return [{ ...link, previousAttempt: unavailableAt ?? checkedAt ?? null, last, reply }];
       }));
     });
     const pages = watchPages<Thread>(25, (paginationOpts, receive, fail) =>

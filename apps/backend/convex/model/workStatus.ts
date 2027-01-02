@@ -7,9 +7,12 @@ export function observationFor(db: DatabaseReader, linkId: Id<"externalLinks">) 
   return db.query("t3Observations").withIndex("by_link", q => q.eq("linkId", linkId)).unique();
 }
 
-export async function workStatus(db: DatabaseReader, linkId: Id<"externalLinks">) {
+export async function workStatus(db: DatabaseReader, linkId: Id<"externalLinks">, questions = false) {
   const row = await observationFor(db, linkId);
-  return { ...row?.last, ...(row?.unavailableAt !== undefined && { unavailableAt: row.unavailableAt }) };
+  const { question, ...status } = row?.last ?? {};
+  if (row?.unavailableAt !== undefined) return { ...status, unavailableAt: row.unavailableAt };
+  return { ...status, ...(questions && question && { question,
+    ...(row?.reply && { reply: { choice: row.reply.choice, state: row.reply.state } }) }) };
 }
 
 export async function clearObservation(db: DatabaseWriter, linkId: Id<"externalLinks">) {

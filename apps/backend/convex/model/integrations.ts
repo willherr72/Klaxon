@@ -58,7 +58,9 @@ const authorizationAttempt = {
   clientId: v.string(), redirectUri: v.string(),
 };
 
+export const captainQuestion = v.object({ id: v.string(), text: v.string(), choices: v.array(v.string()) });
 export const t3Observation = v.object({
+  question: v.optional(captainQuestion),
   state: v.union(v.literal("running"), v.literal("waiting"), v.literal("needs_input"),
     v.literal("completed"), v.literal("failed"), v.literal("stopped"), v.literal("idle")),
   sourceUpdatedAt: instant,
@@ -67,7 +69,7 @@ export const t3Observation = v.object({
 const t3Tracking = v.object({
   // No run key while delivery is uncertain. Once finished, keep the last
   // snapshot but never follow the next task in the same thread.
-  assignment: v.optional(v.object({ finished: v.boolean(), runKey: v.optional(v.string()) })),
+  assignment: v.optional(v.object({ captainQuestions: v.optional(v.literal(true)), finished: v.boolean(), runKey: v.optional(v.string()) })),
   paused: v.optional(v.literal(true)),
   ownerId: v.id("users"),
 });
@@ -75,6 +77,10 @@ const t3Tracking = v.object({
 export const integrationTables = {
   t3Observations: defineTable({
     linkId: v.id("externalLinks"),
+    reply: v.optional(v.object({
+      choice: v.string(), credentialId: v.optional(v.id("agentCredentials")),
+      state: v.union(v.literal("queued"), v.literal("sending"), v.literal("sent"), v.literal("uncertain")),
+    })),
     last: v.optional(v.object({ ...t3Observation.fields, checkedAt: instant })),
     unavailableAt: v.optional(instant),
   }).index("by_link", ["linkId"]),

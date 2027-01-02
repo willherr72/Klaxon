@@ -208,11 +208,11 @@ function rank(selected: Candidate[], completed: Set<string>, today: string, cloc
   })) };
 }
 
-type TrackingAccess = { ownerId: Id<"users">; sessionLinks: boolean };
+type TrackingAccess = { ownerId: Id<"users">; sessionLinks: boolean; captainQuestions?: boolean };
 
 // A tracked task can fall outside the ranking sample. Check recent links
 // separately, and always check every sampled candidate before recommending it.
-async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { ownerId, sessionLinks }: TrackingAccess,
+async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { ownerId, sessionLinks, captainQuestions }: TrackingAccess,
   policy: AutonomyPolicy, selected: Task[]) {
   const links = await db.query("externalLinks").withIndex("by_workspace_tracker_updated", q =>
     q.eq("workspaceId", workspaceId).eq("t3Tracking.ownerId", ownerId).eq("t3Tracking.paused", undefined)).order("desc").take(33);
@@ -250,7 +250,7 @@ async function trackedWork(db: DatabaseReader, workspaceId: Id<"workspaces">, { 
   }
   // One-shot planning reads include snapshots, never session identifiers.
   const tracked = await Promise.all(assignments.map(async ({ task, link }) =>
-    ({ ...task, work: await workStatus(db, link._id) })));
+    ({ ...task, work: await workStatus(db, link._id, captainQuestions) })));
   const attention = (state: string | undefined) => Number(state === "needs_input" || state === "failed" || state === "stopped");
   tracked.sort((a, b) => attention(b.work.state) - attention(a.work.state));
   return { tracked, partial };
@@ -280,16 +280,23 @@ export async function readNextUp(db: DatabaseReader, workspaceId: Id<"workspaces
 
 // A large unrelated backlog must not hide a project's P1s. Bound the read
 // per priority, then use the exact same holds and tie breakers as Next up.
-export async function assignmentCandidates(db: DatabaseReader, workspaceId: Id<"workspaces">,
-  projectId: Id<"projects">, policy: AutonomyPolicy, today: string, clock: Clock) {
+async function projectQueue(db: DatabaseReader, workspaceId: Id<"workspaces">, projectId: Id<"projects">) {
   const batches = await Promise.all(taskPriorities.map(priority =>
     db.query("tasks").withIndex("by_project_queue", q => q.eq("workspaceId", workspaceId)
       .eq("projectId", projectId).eq("status", "ready").eq("priority", priority)).take(slice + 1)));
   const rows = batches.flatMap(batch => batch.slice(0, slice)).filter(t => !t.tracksPullRequest);
-  const resolved = await resolveDependencies(db, workspaceId, policy,
-    { rows, partial: batches.some(batch => batch.length > slice) }, today);
+  return { rows, partial: batches.some(batch => batch.length > slice) };
+}
+
+// After a claim, recheck only the reserved task and its prerequisites. A new
+// P1 competes for the next slot and cannot replace an existing reservation.
+export async function assignmentCandidates(db: DatabaseReader, workspaceId: Id<"workspaces">,
+  projectId: Id<"projects">, policy: AutonomyPolicy, today: string, clock: Clock, reserved?: Task) {
+  const batch = reserved ? { rows: [reserved], partial: false } : await projectQueue(db, workspaceId, projectId);
+  const resolved = await resolveDependencies(db, workspaceId, policy, batch, today);
   const result = rank(resolved.selected, resolved.completed, today, clock);
-  const ranked = result.ranked.filter(({ task }) => task.status === "ready" && task.projectId === projectId &&
+  const ranked = result.ranked.filter(({ task }) => (!reserved || task._id === reserved._id) &&
+    task.status === "ready" && task.projectId === projectId && !task.tracksPullRequest &&
     task.tags?.some(tag => tag.toLowerCase() === "t3"));
   return { ranked, partial: resolved.partial };
 }

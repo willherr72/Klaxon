@@ -6,11 +6,13 @@ export const workLabels = {
   failed: 'Run failed', stopped: 'Stopped', idle: 'Idle',
 };
 type State = keyof typeof workLabels;
-type Observation = { state: State; sourceUpdatedAt: number };
-export type Work = Partial<Observation> & { checkedAt?: number; unavailableAt?: number };
-export type Thread = { runKey?: string; publicId: string; revision: number; canonicalUrl: string };
+export type CaptainQuestion = { id: string; text: string; choices: string[] };
+export type CaptainReply = { choice: string; state: 'queued' | 'sending' | 'sent' | 'uncertain' };
+type Observation = { state: State; sourceUpdatedAt: number; question?: CaptainQuestion };
+export type Work = Partial<Observation> & { checkedAt?: number; unavailableAt?: number; reply?: CaptainReply };
+export type Thread = { runKey?: string; captainQuestions?: true; publicId: string; revision: number; canonicalUrl: string };
 export type TrackedLink = Thread & {
-  previousAttempt: number | null; last?: Observation | null;
+  previousAttempt: number | null; last?: Observation | null; reply?: CaptainReply;
 };
 type Report = { runKey?: string; newRun?: true; publicId: string; expectedRevision: number; previousAttempt: number | null; observation: Observation | null };
 export const tracked = makeFunctionReference<'query', { workspaceId: string;
@@ -24,9 +26,10 @@ export const staleAfter = 5 * 60_000;
 // A live subscription provides the current assignment set. One loop per
 // workspace serializes CLI calls, even when a write updates that subscription.
 export function createWorkTracker(
-  read: (url: string, runKey?: string) => Promise<{ state: State; updatedAt: string; projectId?: string; runId?: string }>,
+  read: (url: string, runKey?: string, captainQuestions?: true) => Promise<{ state: State; question?: CaptainQuestion; updatedAt: string; projectId?: string; runId?: string }>,
   report: (value: Report) => Promise<unknown>,
   resumed: (projectId: string, sessions: { url: string; runId?: string }[]) => Promise<string[]>,
+  deliver?: (row: Thread, question: CaptainQuestion, current: () => boolean) => Promise<void>,
 ) {
   let rows: TrackedLink[] = [];
   const next = new Map<string, number>();
@@ -77,14 +80,27 @@ export function createWorkTracker(
           await checkProject(project);
           continue;
         }
+        const question = row.last?.question;
+        if (deliver && row.captainQuestions && row.runKey && question && row.reply?.state === 'queued') {
+          const current = () => active && rows.some(item => key(item) === key(row) &&
+            item.last?.question?.id === question.id && item.reply?.state !== 'uncertain');
+          try {
+            await deliver(row, question, current);
+          } catch { /* A claim may have lost a race. Read T3 before reporting anything. */ }
+          if (!current()) { next.set(key(row), Date.now() + interval); continue; }
+        }
         let observation: Observation | null = null;
         let completedProject: string | undefined;
         let runId: string | undefined;
         try {
-          const value = await read(row.canonicalUrl, row.runKey);
+          const value = await read(row.canonicalUrl, row.runKey, row.captainQuestions);
           const sourceUpdatedAt = Date.parse(value.updatedAt);
           if (Number.isSafeInteger(sourceUpdatedAt) && Object.hasOwn(workLabels, value.state)) {
             observation = { state: value.state, sourceUpdatedAt };
+            if (row.captainQuestions && row.runKey && value.state === 'needs_input' && value.question) {
+              const { id, text, choices } = value.question;
+              observation.question = { id, text, choices };
+            }
             if (value.state === 'completed' && !row.runKey) {
               completedProject = value.projectId;
               runId = value.runId;
@@ -93,7 +109,10 @@ export function createWorkTracker(
         } catch (error) {
           if (error === 'remote') continue; // Leave another machine's status alone.
         } finally {
-          next.set(key(row), Date.now() + interval);
+          // A choice can arrive during an unrelated in-flight status read.
+          const current = rows.find(item => key(item) === key(row));
+          if (current?.reply?.state === 'queued' && row.reply?.state !== 'queued') next.delete(key(row));
+          else next.set(key(row), Date.now() + interval);
         }
         if (!active || !rows.some(item => key(item) === key(row) && item.previousAttempt === row.previousAttempt)) continue;
         if (observation && row.last && observation.sourceUpdatedAt < row.last.sourceUpdatedAt) continue;
@@ -102,7 +121,8 @@ export function createWorkTracker(
         const previousRun = completedRuns.get(key(row));
         const newRun = runId && previousRun && runId !== previousRun && row.last?.state === 'completed'
           && observation && observation.sourceUpdatedAt > row.last.sourceUpdatedAt;
-        const changed = observation ? observation.state !== row.last?.state : row.last !== null;
+        const changed = observation ? observation.state !== row.last?.state ||
+          observation.question?.id !== row.last?.question?.id : row.last !== null;
         if (changed || newRun) {
           try {
             await report({ publicId: row.publicId, expectedRevision: row.revision,
@@ -130,6 +150,11 @@ export function createWorkTracker(
   return {
     update(value: TrackedLink[]) {
       const previous = new Map(rows.map(item => [key(item), item.previousAttempt]));
+      // An answer from a phone wakes the local reader without a cloud timer.
+      for (const item of value) {
+        if (item.reply?.state === 'queued' && !rows.some(old => key(old) === key(item) &&
+            old.last?.question?.id === item.last?.question?.id && old.reply?.state === 'queued')) next.delete(key(item));
+      }
       rows = value;
       const current = new Map(rows.map(item => [key(item), item]));
       for (const id of completedRuns.keys()) if (!current.has(id)) completedRuns.delete(id);

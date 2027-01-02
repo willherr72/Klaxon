@@ -164,7 +164,7 @@ export const tracked = query({
       const task = await ctx.db.get("tasks", link.taskId);
       if (!task || task.workspaceId !== workspaceId || task.status === "done" || task.status === "archived") return [];
       return [{ publicId: link.publicId, revision: link.revision, canonicalUrl,
-        ...(assignment && { runKey: assignment.runKey }) }];
+        ...(assignment && { runKey: assignment.runKey, captainQuestions: assignment.captainQuestions }) }];
     }));
     return { ...result, page: rows.flat() };
   },
@@ -180,9 +180,13 @@ export const work = query({
     const link = await linkByPublicId(ctx.db, workspaceId, publicId);
     if (!link || link.revision !== revision || link.removedAt !== undefined ||
         link.t3Tracking?.ownerId !== userId || link.t3Tracking.paused) return null;
-    return workStatus(ctx.db, link._id);
+    return workStatus(ctx.db, link._id, true);
   },
 });
+
+function validLine(text: string, max: number) {
+  return !!text && text.trim() === text && text.length <= max && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(text);
+}
 
 // Like GitHub's cached details, observations never edit a task or advance its
 // revision. The link revision guards handback and re-linking. The previous
@@ -199,7 +203,7 @@ export const observe = mutation({
     checkRevision(link.revision, expectedRevision);
     const task = await requireTask(ctx.db, workspaceId, link.taskId);
     const current = link.t3Tracking;
-    if (current?.ownerId !== userId || link.provider !== "t3" || !editable(link)
+    if (current?.ownerId !== userId || current.paused || link.provider !== "t3" || !editable(link)
       || task.status === "done" || task.status === "archived") throw new ConvexError({ code: "INVALID_STATE" });
     const assignment = current.assignment;
     if (assignment ? assignment.finished || !runKey || runKey !== assignment.runKey || newRun : runKey !== undefined) {
@@ -210,16 +214,27 @@ export const observe = mutation({
     if ((snapshot?.unavailableAt ?? last?.checkedAt ?? null) !== previousAttempt) return;
     const now = Math.max(Date.now(), (previousAttempt ?? 0) + 1);
     if (observation) {
+      const question = observation.question;
+      if (question && (!assignment?.captainQuestions || observation.state !== "needs_input" ||
+          !/^[a-f0-9]{64}$/.test(question.id) || !validLine(question.text, 500) ||
+          question.choices.length < 2 || question.choices.length > 6 ||
+          !question.choices.every(choice => validLine(choice, 120)) ||
+          new Set(question.choices).size !== question.choices.length ||
+          (last?.question?.id === question.id && (last.question.text !== question.text ||
+            JSON.stringify(last.question.choices) !== JSON.stringify(question.choices))))) {
+        throw new ConvexError({ code: "INVALID_ARGUMENT" });
+      }
       const at = observation.sourceUpdatedAt;
       if (!Number.isSafeInteger(at) || at < 0 || at > now + 300_000) throw new ConvexError({ code: "INVALID_ARGUMENT" });
       if (last && at < last.sourceUpdatedAt) return;
-      if (last?.state === observation.state && snapshot?.unavailableAt === undefined) {
+      if (last?.state === observation.state && last.question?.id === question?.id && snapshot?.unavailableAt === undefined) {
         if (!newRun || observation.state !== "completed" || at <= last.sourceUpdatedAt) return;
       }
     } else if (snapshot?.unavailableAt !== undefined) return;
+    const reply = !observation || observation.question?.id === last?.question?.id ? snapshot?.reply : undefined;
     const value = observation
-      ? { linkId: link._id, last: { ...observation, checkedAt: now } }
-      : { linkId: link._id, last, unavailableAt: now };
+      ? { linkId: link._id, last: { ...observation, checkedAt: now }, reply }
+      : { linkId: link._id, last, unavailableAt: now, reply };
     if (snapshot) await ctx.db.replace("t3Observations", snapshot._id, value);
     else await ctx.db.insert("t3Observations", value);
     if (assignment && observation?.state === "completed") {

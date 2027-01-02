@@ -27,6 +27,8 @@ async function fixture(scopes: string[] = ["tasks:read"]) {
     "../convex/agentReferences.ts": () => import("../convex/agentReferences"),
     "../convex/agentHistory.ts": () => import("../convex/agentHistory"),
     "../convex/agentLifecycle.ts": () => import("../convex/agentLifecycle"),
+    "../convex/captainReplies.ts": () => import("../convex/captainReplies"),
+    "../convex/links.ts": () => import("../convex/links"),
     "../convex/dispatch.ts": () => import("../convex/dispatch"),
     "../convex/alertKeys.ts": () => import("../convex/alertKeys"),
     "../convex/agentTaskActions.ts": () => import("../convex/agentTaskActions"),
@@ -128,12 +130,12 @@ test.each(["2025-11-25", "2026-07-28"])("tools/list reports each tool's effects 
     "add_step", "create_capture", "create_reminder", "create_task", "link_external", "preview_plan", "propose_deadline_changes",
   ]);
   expect(names(false, true)).toEqual([
-    "apply_plan", "archive_task", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
+    "answer_captain", "apply_plan", "archive_task", "carry_forward_task", "complete_reminder", "complete_step", "complete_task", "move_step", "move_task",
     "publish_briefing", "reopen_task", "restore_task", "set_deadlines", "set_planned_date", "set_project_workstreams", "snooze_reminder", "undo_change", "update_reminder",
     "update_step",
     "update_task", "write_note_section",
   ]);
-  expect(tools).toHaveLength(49);
+  expect(tools).toHaveLength(50);
 });
 
 test("uses bearer-derived workspace to read and rejects a forged workspace argument", async () => {
@@ -841,4 +843,52 @@ test("following Dot's instructions queues a complete task and publishing a brief
     revision: receipt.revision, briefingUpdatedAt: expect.any(Number) });
   expect(await ready()).toMatchObject({ ready: true, day: localDate });
   expect(await t.run(({ db }) => db.query("reminders").collect())).toEqual([]);
+});
+
+test("Dot needs separate consent to read and relay a Captain choice, and revocation cancels queued delivery", async () => {
+  const { t, credentialId, post } = await fixture(["planning:read", "tasks:write"]);
+  const question = { id: "c".repeat(64), text: "Which revision?", choices: ["Rev A", "Rev B"] };
+  const { workspaceId, projectId, userId } = await t.run(async ({ db }) => {
+    const { workspaceId, userId } = (await db.get(credentialId))!;
+    const projectId = await insertProject(db, workspaceId, "Controller");
+    const taskId = await db.insert("tasks", taskRecord(workspaceId, "encoder", { projectId }));
+    const linkId = await db.insert("externalLinks", { ...recordVersion, workspaceId, taskId,
+      publicId: "assigned", provider: "t3", relationship: "reference", autoAssigned: true,
+      canonicalUrl: "https://app.t3.codes/threads/local/private", t3Tracking: { ownerId: userId,
+        assignment: { finished: false, runKey: "a".repeat(64), captainQuestions: true } } });
+    await db.insert("t3Observations", { linkId, last: { state: "needs_input", checkedAt: 2, sourceUpdatedAt: 1, question } });
+    return { workspaceId, projectId, userId };
+  });
+  const call = async (name: string, args = {}) =>
+    (await message(await post("tools/call", { name, arguments: args }))).result;
+  const work = async () => (await call("get_next_up")).structuredContent.tracked[0].work;
+  const listed = async () => (await message(await post("tools/list", {}))).result.tools
+    .some((tool: { name: string }) => tool.name === "answer_captain");
+  expect(await listed()).toBe(false);
+  expect(await work()).toEqual({ state: "needs_input", checkedAt: 2, sourceUpdatedAt: 1 });
+  await t.run(({ db }) => db.patch(credentialId, { scopes: ["tasks:read", "captains:reply"] }));
+  expect(await listed()).toBe(false);
+  await t.run(({ db }) => db.patch(credentialId, { scopes: ["captains:reply", "planning:read"] }));
+  expect(await listed()).toBe(true);
+  const next = await call("get_next_up");
+  expect(next.content[1].text).toContain("explicit choice");
+  expect(JSON.stringify(next)).not.toMatch(/local\/private|a{64}|credentialId/);
+  expect((await work()).question).toEqual(question);
+  const args = { taskPublicId: "encoder", questionId: question.id, choice: "Rev A" };
+  for (const patch of [{ choice: "Do something else" }, { taskPublicId: "other" }, { questionId: "b".repeat(64) }]) {
+    expect((await call("answer_captain", { ...args, ...patch })).structuredContent.error.code).toBe("INVALID_STATE");
+  }
+  expect((await call("answer_captain", args)).structuredContent).toEqual({ ...args, state: "queued" });
+  const replay = await t.fetch("/api/v1/captains/answer", { method: "POST",
+    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+    body: JSON.stringify({ ...args, workspacePublicId: "mcp-workspace" }) });
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toEqual({ ...args, state: "queued" });
+  expect((await work()).reply).toEqual({ choice: "Rev A", state: "queued" });
+  await t.run(({ db }) => db.patch(credentialId, { revokedAt: Date.now() }));
+  const owner = t.withIdentity({ subject: userId });
+  const receipt = { workspaceId, publicId: "assigned", revision: recordVersion.revision };
+  expect(await owner.mutation(anyApi.captainReplies.claim, { ...receipt, runKey: "a".repeat(64), questionId: question.id,
+    projectId })).toBeNull();
+  expect(await owner.query(anyApi.links.work, receipt)).not.toHaveProperty("reply");
 });

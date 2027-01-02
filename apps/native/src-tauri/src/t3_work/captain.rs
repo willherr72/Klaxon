@@ -1,6 +1,6 @@
 //! Nightly 7157 omits the Captain role and structured results from 'thread show'.
-//! Read only the local projection fields needed to verify them. All sends go
-//! through the CLI. An incompatible snapshot never grants a new assignment.
+//! Read only the local projection fields needed to verify them. Assignments use
+//! the CLI and answers target the exact T3 request. An incompatible snapshot never grants a new assignment.
 use super::{Target, UNAVAILABLE};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
@@ -104,6 +104,7 @@ pub(super) fn progress(
     thread: &Value,
     expected: &str,
     state: &'static str,
+    question: Option<&mut Option<super::reply::Question>>,
 ) -> Result<&'static str, &'static str> {
     let mut db = open(home).map_err(|_| UNAVAILABLE)?;
     let tx = db.transaction().map_err(|_| UNAVAILABLE)?;
@@ -146,6 +147,20 @@ pub(super) fn progress(
         )", rusqlite::params![id,ordinal], |row| row.get(0)).map_err(|_| UNAVAILABLE)?;
     if pending {
         return Ok("needs_input");
+    }
+    if let Some(slot) = question {
+        if state == "needs_input"
+            && output.is_none()
+            && thread["pendingRequestCount"] == 1
+            && thread["archived"] == false
+            && thread["readOnly"] != true
+            && thread["parentThreadId"].is_null()
+            && thread["settled"] != true
+            && thread["snoozed"] != true
+            && role(home, id, project)?.as_ref() == Some(&at)
+        {
+            *slot = super::reply::pending(&tx, id, ordinal, expected);
+        }
     }
     if state != "completed" {
         return Ok(state);
@@ -226,7 +241,8 @@ pub(super) fn fixture(home: &Path) -> Connection {
         CREATE TABLE orchestration_v2_projection_runs(thread_id, run_id, ordinal, payload_json);
         CREATE TABLE orchestration_v2_projection_subagents(thread_id, run_id, origin, child_thread_id,
             status, started_at, completed_at, subagent_id);
-        CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status);
+        CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id,status,runtime_request_id,node_id,kind,payload_json);
+        CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,node_id,type,status,payload_json);
     ").unwrap();
     db
 }
@@ -263,7 +279,7 @@ mod tests {
             Target::from_thread(&thread, None).unwrap().binding
         );
         let expected = key(&target.binding, "original");
-        let check = |state| progress(home, id, &thread, &expected, state);
+        let check = |state| progress(home, id, &thread, &expected, state, None);
         let payload = json!({"freshContext":true,"outputSchema":serde_json::from_str::<Value>(SCHEMA).unwrap()});
         db.execute(
             "INSERT INTO orchestration_v2_projection_runs VALUES (?1,'original',1,?2)",
@@ -307,10 +323,11 @@ mod tests {
             id,
             &thread,
             &key(&target.binding, "another"),
-            "completed"
+            "completed",
+            None
         )
         .is_err());
-        db.execute_batch("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('reviewer','pending')").unwrap();
+        db.execute_batch("INSERT INTO orchestration_v2_projection_runtime_requests(thread_id,status) VALUES ('reviewer','pending')").unwrap();
         assert_eq!(check("completed"), Ok("needs_input"));
         assert_eq!(check("waiting"), Ok("needs_input"));
         assert_eq!(check("running"), Ok("needs_input"));
